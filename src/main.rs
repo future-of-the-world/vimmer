@@ -64,7 +64,6 @@ enum SceneNode {
     Body,
     Face,
     Eye,
-    Wordmark,
     Coordinates,
     Counter,
     HoldLabel,
@@ -477,16 +476,9 @@ fn setup(
     });
     spawn_text(
         &mut commands,
-        SceneNode::Wordmark,
-        "vimmy",
-        scene::PANEL_FONT_SIZE,
-        Anchor::CENTER_LEFT,
-    );
-    spawn_text(
-        &mut commands,
         SceneNode::Coordinates,
         &coordinates([0, 0]),
-        scene::PANEL_FONT_SIZE,
+        scene::HEADER_FONT_SIZE,
         Anchor::CENTER_LEFT,
     );
     spawn_text(&mut commands, SceneNode::Counter, "", 12.0, Anchor::CENTER);
@@ -1062,7 +1054,7 @@ fn paint(
         grid.bounds = Some(bounds);
     }
     for (node, mut transform, text, material) in &mut nodes {
-        if fullmap && !matches!(node, SceneNode::Wordmark | SceneNode::Coordinates) {
+        if fullmap && !matches!(node, SceneNode::Coordinates) {
             continue;
         }
         let hud = match *node {
@@ -1078,19 +1070,20 @@ fn paint(
                 transform.scale.y = pose.eye_height;
                 continue;
             }
-            SceneNode::Wordmark => scene::header_position(size, 24.0, 29.0),
             SceneNode::Coordinates => {
+                let mode = game.as_ref().map_or(Mode::Hub, |game| game.mode);
                 if let Some(mut text) = text {
-                    let label = scene::aligned_position(
-                        motion.exact_position(),
-                        motion.exact_position(),
-                        mission.target,
-                    );
+                    let position = motion.exact_position();
+                    let label = if mode.has_mission() {
+                        scene::aligned_position(position, position, mission.target)
+                    } else {
+                        format!("{}:{}", position.axis_label(0), position.axis_label(1))
+                    };
                     if text.0 != label {
                         text.0 = label;
                     }
                 }
-                scene::coordinate_position(size, 29.0)
+                scene::current_coordinate_position(size, mode)
             }
             SceneNode::Counter => {
                 if let Some(mut text) = text {

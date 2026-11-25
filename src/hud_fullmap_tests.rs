@@ -143,7 +143,7 @@ fn hub_omits_prompt_and_status_rows_without_hiding_mode_portals() {
                 if matches!(island.group, Group::Mission | Group::Clock) {
                     assert!(island.rectangle.is_none());
                     assert_eq!(transform.scale, Vec3::ZERO);
-                } else if matches!(island.group, Group::Title | Group::Mode) {
+                } else if matches!(island.group, Group::Coordinates | Group::Mode) {
                     assert!(island.rectangle.is_some());
                     assert!(transform.scale.x > 0.0);
                 }
@@ -174,7 +174,7 @@ fn palette_omits_mission_and_status_text_even_during_holds() {
                     if matches!(island.group, Group::Mission | Group::Clock) {
                         assert!(island.rectangle.is_none());
                         assert_eq!(transform.scale, Vec3::ZERO);
-                    } else if matches!(island.group, Group::Title | Group::Mode) {
+                    } else if matches!(island.group, Group::Coordinates | Group::Mode) {
                         assert!(island.rectangle.is_some());
                         assert!(transform.scale.x > 0.0);
                     }
@@ -489,8 +489,43 @@ fn fullmap_reuses_normal_header_content_fonts_alignment_and_hugging_paper_rows()
                 let mut app = app(mode, size, state);
                 let normal = headers(&mut app);
                 let normal_paper = paper(&mut app);
-                assert_eq!(normal.len(), 6);
+                assert_eq!(normal.len(), 5);
                 assert_eq!(normal_paper.len(), 4);
+                let current = normal
+                    .iter()
+                    .find(|row| {
+                        matches!(
+                            app.world().get::<SceneNode>(row.0),
+                            Some(SceneNode::Coordinates)
+                        )
+                    })
+                    .unwrap();
+                let mode_label = normal
+                    .iter()
+                    .find(|row| {
+                        matches!(
+                            app.world().get::<WorldNode>(row.0),
+                            Some(WorldNode::ModeLabel)
+                        )
+                    })
+                    .unwrap();
+                assert_eq!(current.2, mode_label.2);
+                assert_eq!(current.3.y, mode_label.3.y);
+                if !mode.has_mission() {
+                    let position = app.world().resource::<Motion>().exact_position();
+                    assert_eq!(
+                        current.1,
+                        format!("{}:{}", position.axis_label(0), position.axis_label(1))
+                    );
+                    let coord_card = normal_paper[Group::Coordinates as usize].1.unwrap();
+                    let mode_card = normal_paper[Group::Mode as usize].1.unwrap();
+                    assert!((coord_card.min.x + mode_card.max.x).abs() < 0.001);
+                    if state != 3 {
+                        assert_eq!(current.4, mode_label.4);
+                        assert_eq!(coord_card.min.y, mode_card.min.y);
+                        assert_eq!(coord_card.max.y, mode_card.max.y);
+                    }
+                }
                 if mode.has_mission() {
                     let label = normal
                         .iter()
@@ -502,15 +537,6 @@ fn fullmap_reuses_normal_header_content_fonts_alignment_and_hugging_paper_rows()
                         })
                         .unwrap();
                     assert_eq!(label.1, "mission");
-                    let current = normal
-                        .iter()
-                        .find(|row| {
-                            matches!(
-                                app.world().get::<SceneNode>(row.0),
-                                Some(SceneNode::Coordinates)
-                            )
-                        })
-                        .unwrap();
                     let target = normal
                         .iter()
                         .find(|row| {
@@ -522,8 +548,9 @@ fn fullmap_reuses_normal_header_content_fonts_alignment_and_hugging_paper_rows()
                         .unwrap();
                     assert_eq!(
                         current.3.x, target.3.x,
-                        "removing the chevron must not shift the coordinate column"
+                        "mission coordinate columns must stay aligned"
                     );
+                    assert_eq!(current.2, target.2, "coordinate fonts stay aligned");
                     assert_eq!(current.4, target.4, "coordinate glyph scales stay aligned");
                 }
                 if mode == Mode::Level(0) && state != 2 {

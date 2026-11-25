@@ -43,7 +43,7 @@ pub fn plugin(app: &mut App) {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(usize)]
 enum Group {
-    Title,
+    Coordinates,
     Mission,
     Clock,
     Mode,
@@ -62,7 +62,7 @@ enum Group {
 
 impl Group {
     const ALL: [Self; 15] = [
-        Self::Title,
+        Self::Coordinates,
         Self::Mission,
         Self::Clock,
         Self::Mode,
@@ -80,7 +80,10 @@ impl Group {
     ];
 
     fn read_only_header(self) -> bool {
-        matches!(self, Self::Title | Self::Mission | Self::Clock | Self::Mode)
+        matches!(
+            self,
+            Self::Coordinates | Self::Mission | Self::Clock | Self::Mode
+        )
     }
 
     fn available(self, motion: &Motion, mode: Mode) -> bool {
@@ -105,9 +108,9 @@ impl Group {
         let scale = scene::ui_scale(size);
         let width = size.x / scale;
         let (a, b) = match self {
-            Self::Title | Self::Mission | Self::Clock => {
+            Self::Coordinates | Self::Mission | Self::Clock => {
                 let row = match self {
-                    Self::Title => 29.0,
+                    Self::Coordinates => scene::HEADER_TOP_ROW,
                     Self::Mission => 51.0,
                     _ => 73.0,
                 };
@@ -117,8 +120,8 @@ impl Group {
                 )
             }
             Self::Mode => (
-                scene::header_position(size, width - 136.0, 40.0),
-                scene::header_position(size, width - 20.0, 18.0),
+                scene::header_position(size, width - 136.0, scene::HEADER_TOP_ROW + 11.0),
+                scene::header_position(size, width - 20.0, scene::HEADER_TOP_ROW - 11.0),
             ),
             Self::Counter => return counter_slot(size),
             Self::Charging => (
@@ -248,7 +251,7 @@ fn glyph_top_offset(layout: &TextLayoutInfo) -> Option<f32> {
 
 fn text_group(node: Option<&SceneNode>, world: Option<&WorldNode>) -> Option<Group> {
     match (node, world) {
-        (Some(SceneNode::Wordmark | SceneNode::Coordinates), _) => Some(Group::Title),
+        (Some(SceneNode::Coordinates), _) => Some(Group::Coordinates),
         (_, Some(WorldNode::MissionLabel | WorldNode::MissionCoordinates)) => Some(Group::Mission),
         (_, Some(WorldNode::Clock)) => Some(Group::Clock),
         (_, Some(WorldNode::ModeLabel)) => Some(Group::Mode),
@@ -843,7 +846,7 @@ mod tests {
             assert_eq!(query.iter(app.world()).count(), Group::ALL.len());
             let title = query
                 .iter(app.world())
-                .find(|(i, _)| i.group == Group::Title)
+                .find(|(i, _)| i.group == Group::Coordinates)
                 .unwrap()
                 .0
                 .rectangle
@@ -871,7 +874,7 @@ mod tests {
                 }
             }
             for (entity, group, anchor) in [
-                (current, Group::Title, Anchor::CENTER_LEFT),
+                (current, Group::Coordinates, Anchor::CENTER_LEFT),
                 (target, Group::Mission, Anchor::CENTER_LEFT),
                 (counter, Group::Counter, Anchor::CENTER),
             ] {
@@ -1000,7 +1003,6 @@ mod tests {
             .init_resource::<Motion>()
             .add_systems(Update, apply_visibility);
         let controls: Vec<_> = [
-            SceneNode::Wordmark,
             SceneNode::Coordinates,
             SceneNode::Counter,
             SceneNode::HoldLabel,

@@ -89,7 +89,7 @@ fn assert_covered(app: &mut App) {
         .world_mut()
         .query::<(&SceneNode, &InheritedVisibility)>();
     for (node, visibility) in headers.iter(app.world()) {
-        if matches!(node, SceneNode::Wordmark | SceneNode::Coordinates) {
+        if matches!(node, SceneNode::Coordinates) {
             assert!(visibility.get());
         }
     }

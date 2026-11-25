@@ -11,7 +11,9 @@ use crate::{
 };
 use bevy::{prelude::*, sprite::Anchor, text::FontSize, window::PrimaryWindow};
 
-pub(crate) const PANEL_FONT_SIZE: f32 = 14.0;
+const PANEL_FONT_SIZE: f32 = 14.0;
+pub(crate) const HEADER_FONT_SIZE: f32 = 12.0;
+pub(crate) const HEADER_TOP_ROW: f32 = 29.0;
 
 const PAPER: Color = Color::srgb_u8(0xD4, 0xD6, 0xD1);
 const INK: Color = Color::srgb_u8(0x42, 0x49, 0x40);
@@ -156,8 +158,11 @@ pub fn spawn(
         WorldNode::Clock,
         WorldNode::ModeLabel,
     ] {
-        let font_size = if matches!(node, WorldNode::Clock | WorldNode::ModeLabel) {
-            12.0
+        let font_size = if matches!(
+            node,
+            WorldNode::Clock | WorldNode::ModeLabel | WorldNode::MissionCoordinates
+        ) {
+            HEADER_FONT_SIZE
         } else {
             PANEL_FONT_SIZE
         };
@@ -306,6 +311,14 @@ pub fn footer_position(size: Vec2, left: f32, row: f32) -> Vec2 {
 }
 
 /// Both coordinate rows share the same scaled column and per-axis alignment.
+pub fn current_coordinate_position(size: Vec2, mode: Mode) -> Vec2 {
+    if mode.has_mission() {
+        coordinate_position(size, HEADER_TOP_ROW)
+    } else {
+        header_position(size, 24.0, HEADER_TOP_ROW)
+    }
+}
+
 pub fn coordinate_position(size: Vec2, row: f32) -> Vec2 {
     header_position(size, 108.0, row)
 }
@@ -579,7 +592,7 @@ pub fn paint(
                     }
                 }
                 transform.translation = (pose.camera
-                    + header_position(size, size.x / ui_scale(size) - 24.0, 29.0))
+                    + header_position(size, size.x / ui_scale(size) - 24.0, HEADER_TOP_ROW))
                 .extend(101.0);
                 transform.scale = Vec3::splat(ui_scale(size));
             }
@@ -698,7 +711,7 @@ mod tests {
     }
 
     #[test]
-    fn mission_text_matches_vimmer_font_size_without_changing_the_clock() {
+    fn mission_coordinates_match_the_mode_font_size_without_changing_the_clock() {
         let mut app = App::new();
         app.init_resource::<Assets<Mesh>>()
             .init_resource::<Assets<ColorMaterial>>()
@@ -714,8 +727,11 @@ mod tests {
         let mut query = app.world_mut().query::<(&WorldNode, &TextFont)>();
         let mut panels = 0;
         for (node, font) in query.iter(app.world()) {
-            let expected = if matches!(node, WorldNode::Clock | WorldNode::ModeLabel) {
-                12.0
+            let expected = if matches!(
+                node,
+                WorldNode::Clock | WorldNode::ModeLabel | WorldNode::MissionCoordinates
+            ) {
+                HEADER_FONT_SIZE
             } else {
                 PANEL_FONT_SIZE
             };
@@ -869,7 +885,7 @@ mod tests {
             Vec2::new(960.0, 640.0),
             Vec2::new(1920.0, 1080.0),
         ] {
-            let current = coordinate_position(size, 29.0);
+            let current = current_coordinate_position(size, Mode::Journey);
             let mission = coordinate_position(size, 51.0);
             assert_eq!(current.x, mission.x);
             assert!((current.x + size.x * 0.5 - 108.0 * ui_scale(size)).abs() < 0.001);
