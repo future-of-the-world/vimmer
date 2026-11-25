@@ -556,10 +556,9 @@ fn setup(
         mesh: grid_mesh,
         bounds: None,
     });
-    let theme = hud::card_theme(true);
     let key_mesh = meshes.add(art::key_mesh());
     let arrow_mesh = meshes.add(art::arrow_mesh());
-    let arrow_material = materials.add(theme.foreground);
+    let arrow_material = materials.add(INK);
     for (index, (key, amount)) in [("a", "I"), ("s", "III"), ("d", "V")]
         .into_iter()
         .enumerate()
@@ -567,7 +566,7 @@ fn setup(
         commands.spawn((
             SceneNode::SpeedKey(index),
             Mesh2d(key_mesh.clone()),
-            MeshMaterial2d(materials.add(theme.keycap(false))),
+            MeshMaterial2d(materials.add(hud::KEYCAP)),
             Transform::default(),
         ));
         spawn_text(
@@ -588,7 +587,7 @@ fn setup(
     commands.spawn((
         SceneNode::MinusHalfKey,
         Mesh2d(key_mesh.clone()),
-        MeshMaterial2d(materials.add(theme.keycap(false))),
+        MeshMaterial2d(materials.add(hud::KEYCAP)),
         Transform::default(),
     ));
     spawn_text(
@@ -615,7 +614,7 @@ fn setup(
         commands.spawn((
             SceneNode::Key(direction),
             Mesh2d(key_mesh.clone()),
-            MeshMaterial2d(materials.add(theme.keycap(false))),
+            MeshMaterial2d(materials.add(hud::KEYCAP)),
             Transform::default(),
         ));
         spawn_text(
@@ -1067,7 +1066,6 @@ fn paint(
             });
         grid.bounds = Some(bounds);
     }
-    let theme = hud::card_theme(motion.counter_draws_ink());
     for (node, mut transform, text, material) in &mut nodes {
         if fullmap && !matches!(node, SceneNode::Wordmark | SceneNode::Coordinates) {
             continue;
@@ -1162,8 +1160,12 @@ fn paint(
                     _ => (KeyCode::KeyF, scene::minus_half_position(size)),
                 };
                 let held = motion.focused && keys.pressed(key);
-                if let Some(material) = material {
-                    hud::tint_material(&mut materials, material, theme.keycap(held));
+                if let Some(mut material) = material.and_then(|h| materials.get_mut(&h.0)) {
+                    material.color = if held {
+                        Color::srgb_u8(0xAE, 0xBB, 0xA3)
+                    } else {
+                        hud::KEYCAP
+                    };
                 }
                 position
             }
@@ -1192,18 +1194,17 @@ fn paint(
             SceneNode::Key(d) => {
                 let held = motion.focused
                     && (keys.pressed(KEY_CODES[d.index()]) || pointer.captured == Some(d));
-                if let Some(material) = material {
-                    hud::tint_material(&mut materials, material, theme.keycap(held));
+                if let Some(mut material) = material.and_then(|h| materials.get_mut(&h.0)) {
+                    material.color = if held {
+                        Color::srgb_u8(0xAE, 0xBB, 0xA3)
+                    } else {
+                        hud::KEYCAP
+                    };
                 }
                 key_position(d, size)
             }
             SceneNode::KeyLabel(d) => key_position(d, size),
-            SceneNode::Arrow(d) => {
-                if let Some(material) = material {
-                    hud::tint_material(&mut materials, material, theme.foreground);
-                }
-                key_position(d, size) + Vec2::X * 27.0 * scene::ui_scale(size)
-            }
+            SceneNode::Arrow(d) => key_position(d, size) + Vec2::X * 27.0 * scene::ui_scale(size),
         };
         let z = if matches!(
             node,

@@ -650,7 +650,6 @@ fn minus_half_key_uses_asd_styling_and_has_a_stable_label() {
             assert!(
                 (note_position.x - key_position.x - 16.0 * scene::ui_scale(size)).abs() < 0.001
             );
-            let theme = hud::card_theme(true);
             let material = app
                 .world()
                 .get::<MeshMaterial2d<ColorMaterial>>(f_key)
@@ -663,7 +662,7 @@ fn minus_half_key_uses_asd_styling_and_has_a_stable_label() {
                     .get(&material)
                     .unwrap()
                     .color,
-                theme.keycap(false)
+                hud::KEYCAP
             );
 
             app.world_mut()
@@ -671,13 +670,13 @@ fn minus_half_key_uses_asd_styling_and_has_a_stable_label() {
                 .press(KeyCode::KeyF);
             advance(&mut app, 0.0);
             assert_eq!(app.world().get::<Text2d>(f_note).unwrap().0, "−S");
-            assert_eq!(
+            assert_ne!(
                 app.world()
                     .resource::<Assets<ColorMaterial>>()
                     .get(&material)
                     .unwrap()
                     .color,
-                theme.keycap(true)
+                hud::KEYCAP
             );
             advance(&mut app, 0.0); // The action label stays fixed while held.
             assert_eq!(app.world().get::<Text2d>(f_note).unwrap().0, "−S");
@@ -691,7 +690,7 @@ fn minus_half_key_uses_asd_styling_and_has_a_stable_label() {
                     .get(&material)
                     .unwrap()
                     .color,
-                theme.keycap(false)
+                hud::KEYCAP
             );
             tap(&mut app, &[KeyCode::KeyF]);
             assert_eq!(app.world().get::<Text2d>(f_note).unwrap().0, "−S");

@@ -643,7 +643,7 @@ fn palette_only_closes_the_escape_gap_and_keeps_tab_clickable() {
 }
 
 #[test]
-fn palette_ink_note_stays_static_while_all_cards_invert_together() {
+fn palette_ink_note_stays_static_while_only_the_counter_inverts() {
     for size in [Vec2::new(440.0, 320.0), Vec2::new(960.0, 640.0)] {
         for state in [0, 1] {
             let mut app = app(Mode::Palette, size, state);
@@ -661,48 +661,29 @@ fn palette_ink_note_stays_static_while_all_cards_invert_together() {
             let mut cards = app
                 .world_mut()
                 .query::<(&Island, &MeshMaterial2d<ColorMaterial>)>();
-            let mut labels = app
-                .world_mut()
-                .query::<(Option<&SceneNode>, Option<&WorldNode>, &TextColor)>();
-            let mut key_meshes = app
-                .world_mut()
-                .query::<(&SceneNode, &MeshMaterial2d<ColorMaterial>)>();
+            let mut card = |app: &App, group| {
+                let handle = cards
+                    .iter(app.world())
+                    .find(|(island, _)| island.group == group)
+                    .unwrap()
+                    .1;
+                app.world()
+                    .resource::<Assets<ColorMaterial>>()
+                    .get(&handle.0)
+                    .unwrap()
+                    .color
+            };
             for draw in [true, false, true] {
-                let world = app.world();
-                let materials = world.resource::<Assets<ColorMaterial>>();
-                assert_eq!(world.get::<Text2d>(pen).unwrap().0, "; / reverse ink");
-                assert_eq!(world.get::<Text2d>(counter).unwrap().0, "1");
-                let (background, foreground) = if draw {
+                assert_eq!(app.world().get::<Text2d>(pen).unwrap().0, "; / reverse ink");
+                assert_eq!(app.world().get::<Text2d>(counter).unwrap().0, "1");
+                let (background, digit) = if draw {
                     (art::BODY_INK, PAPER)
                 } else {
                     (PAPER, art::BODY_INK)
                 };
-                let mut count = 0;
-                for (island, handle) in cards.iter(world) {
-                    assert_eq!(
-                        materials.get(&handle.0).unwrap().color,
-                        background,
-                        "{:?}",
-                        island.group
-                    );
-                    count += 1;
-                }
-                assert_eq!(count, Group::ALL.len());
-                for (node, world_node, color) in labels.iter(world) {
-                    if let Some(group) = text_group(node, world_node) {
-                        assert_eq!(color.0, foreground, "{group:?}");
-                    }
-                }
-                for (node, handle) in key_meshes.iter(world) {
-                    let expected = match node {
-                        SceneNode::Arrow(_) => foreground,
-                        SceneNode::SpeedKey(_) | SceneNode::MinusHalfKey | SceneNode::Key(_) => {
-                            card_theme(draw).keycap(false)
-                        }
-                        _ => continue,
-                    };
-                    assert_eq!(materials.get(&handle.0).unwrap().color, expected);
-                }
+                assert_eq!(card(&app, Group::Counter), background);
+                assert_eq!(card(&app, Group::Charging), PAPER);
+                assert_eq!(app.world().get::<TextColor>(counter).unwrap().0, digit);
                 crate::tests::tap(&mut app, &[KeyCode::Semicolon]);
             }
             crate::tests::tap(&mut app, &[KeyCode::Semicolon]);

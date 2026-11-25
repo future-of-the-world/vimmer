@@ -38,8 +38,7 @@ async function inkLandmarks({ png, world = false }) {
       const offset = (Math.floor(y * canvas.height / 640) * canvas.width + Math.floor(x * canvas.width / 960)) * 4;
       if (data[offset] < 100 && data[offset + 1] < 100 && data[offset + 2] < 100) bodyDark++;
     }
-    // Sample the card backgrounds beside their text.
-    return { cards: { counter: pixel(26, 585), title: pixel(22, 29) }, bodyDark };
+    return { counter: pixel(26, 585), bodyDark };
   }
   return { horizontalGap: pixel(442, 351), verticalInk: pixel(489, 345), bareAxis: pixel(489, 325),
     image: [canvas.width, canvas.height] };
@@ -120,19 +119,17 @@ for (const name of names) {
       const worldShot = async stem => page.evaluate(inkLandmarks, { world: true,
         png: (await readFile(await shot(`${mode}-${stem}`))).toString('base64') });
       const base = await worldShot('ink-default');
-      assert(base.cards.counter.slice(0, 3).every(channel => channel < 100), `${mode}: default counter is dark`);
-      assert.deepEqual(base.cards.title, base.cards.counter, 'Title and counter share the dark theme');
+      assert(base.counter.slice(0, 3).every(channel => channel < 100), `${mode}: default counter is dark`);
       await tap(';');
       assert.equal(await copied(), initial, 'Arming ink alone cannot replace the last copied picture');
       const armed = await worldShot('ink-armed');
-      assert(armed.cards.counter.slice(0, 3).every(channel => channel > 180), `${mode}: armed counter is light`);
-      assert.deepEqual(armed.cards.title, armed.cards.counter, 'Title and counter share the light theme');
+      assert(armed.counter.slice(0, 3).every(channel => channel > 180), `${mode}: armed counter is light`);
       assert(base.bodyDark > 200 && Math.abs(base.bodyDark - armed.bodyDark) < 40,
         `${mode}: Vimmy stays solid when ink is armed: ${JSON.stringify({ base, armed })}`);
       await tap('l');
       assert.equal(await copied(), ';l', 'Copy retains the one-shot ink modifier');
       const consumed = await worldShot('ink-consumed');
-      assert.deepEqual(consumed.cards, base.cards, 'Both cards return to the default after the move');
+      assert.deepEqual(consumed.counter, base.counter, 'Counter returns to the default after the move');
 
       for (const program of [';g;ll;lg', ';glll;glllgg']) {
         await paste(program);
@@ -153,7 +150,7 @@ for (const name of names) {
     }
     assert.deepEqual(report.errors, []);
     report.passed = true;
-    console.log(`${name}: PASS (Full/Reduced/None, scoped ink, literal clipboard, fixed Vimmy, synchronized cards, small HUD)`);
+    console.log(`${name}: PASS (Full/Reduced/None, scoped ink, literal clipboard, fixed Vimmy, inverted counter, small HUD)`);
   } catch (error) {
     report.passed = false; report.error = error.stack || String(error);
     console.error(`${name}: FAIL`, report.error);
