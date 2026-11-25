@@ -1,0 +1,703 @@
+use super::*;
+use crate::{
+    game::{Game, Mode},
+    level::Levels,
+    map_view::MapState,
+    mission::Mission,
+    tests::advance,
+};
+use bevy::{audio::AudioSource, text::FontSize};
+
+// Supply deterministic measured extents without a GPU/font loader. Label/font/position
+// comparisons still run the actual normal painters and the shared island fitter.
+fn measured_layout(mut texts: Query<(&Text2d, &TextFont, &mut TextLayoutInfo)>) {
+    for (text, font, mut layout) in &mut texts {
+        let FontSize::Px(px) = font.font_size else {
+            panic!("pixel font")
+        };
+        layout.size = Vec2::new(text.chars().count() as f32 * px * 0.6, px * 1.2);
+    }
+}
+fn app(mode: Mode, size: Vec2, state: usize) -> App {
+    let mut app = crate::tests::mode_app(mode);
+    app.init_resource::<Assets<Mesh>>()
+        .init_resource::<Assets<ColorMaterial>>()
+        .init_resource::<Assets<AudioSource>>()
+        .init_resource::<Assets<Font>>()
+        .add_systems(Startup, crate::setup)
+        .add_systems(
+            Update,
+            (
+                crate::paint,
+                scene::paint,
+                measured_layout,
+                paint,
+                apply_visibility,
+            )
+                .chain()
+                .after(crate::game::update),
+        );
+    crate::tests::window_mut(&mut app)
+        .resolution
+        .set(size.x, size.y);
+    if matches!(mode, Mode::Level(_)) {
+        app.world_mut().resource_mut::<Levels>().0[0].name = "Budget · author".into();
+    }
+    advance(&mut app, 0.0);
+    match state {
+        1 => {
+            let mut m = app.world_mut().resource_mut::<Motion>();
+            m.subtract_half();
+            m.add_speed(5);
+            m.hold_input(true, true);
+            m.tick(0.0, &[], [false; 4], true, true, size);
+            m.cycle_input(true, false, Vec::new());
+            m.tick(0.0, &[], [false; 4], true, true, size);
+        }
+        2 => {
+            app.world_mut().resource_mut::<Game>().notice = "Move limit - restarting".into();
+        }
+        3 => {
+            app.world_mut().resource_mut::<Motion>().cell = [(1_i64 << 58) + 7, -(1_i64 << 59) + 1];
+            app.world_mut().resource_mut::<Mission>().target = [-(1_i64 << 58), 1_i64 << 59];
+        }
+        4 => {
+            crate::tests::start_recording(&mut app);
+            crate::tests::tap(&mut app, &[KeyCode::KeyL]);
+            crate::tests::finish_recording(&mut app);
+        }
+        _ => {}
+    }
+    advance(&mut app, 0.0);
+    app
+}
+fn headers(app: &mut App) -> Vec<(Entity, String, FontSize, Vec3, Vec3)> {
+    let mut q = app.world_mut().query::<(
+        Entity,
+        Option<&SceneNode>,
+        Option<&WorldNode>,
+        &Text2d,
+        &TextFont,
+        &Transform,
+    )>();
+    let mut rows = q
+        .iter(app.world())
+        .filter(|(_, n, w, ..)| text_group(*n, *w).is_some_and(Group::read_only_header))
+        .map(|(e, _, _, text, font, t)| (e, text.0.clone(), font.font_size, t.translation, t.scale))
+        .collect::<Vec<_>>();
+    rows.sort_by_key(|r| r.0);
+    rows
+}
+fn paper(app: &mut App) -> Vec<(usize, Option<Rect>, Vec2, Vec3)> {
+    let mut q = app.world_mut().query::<(&Island, &Transform)>();
+    let mut rows = q
+        .iter(app.world())
+        .filter(|(i, _)| i.group.read_only_header())
+        .map(|(i, t)| (i.group as usize, i.rectangle, i.size, t.translation))
+        .collect::<Vec<_>>();
+    rows.sort_by_key(|r| r.0);
+    rows
+}
+#[test]
+fn hub_omits_prompt_and_status_rows_without_hiding_mode_portals() {
+    for size in [Vec2::new(440.0, 320.0), Vec2::new(960.0, 640.0)] {
+        for notice in ["", "Back at hub - choose a mode"] {
+            let mut app = app(Mode::Hub, size, 0);
+            app.world_mut().resource_mut::<Game>().notice = notice.into();
+            advance(&mut app, 0.0);
+            let mut texts = app.world_mut().query::<(&WorldNode, &Text2d, &Transform)>();
+            for (node, text, transform) in texts.iter(app.world()) {
+                if matches!(
+                    node,
+                    WorldNode::MissionLabel | WorldNode::MissionCoordinates | WorldNode::Clock
+                ) {
+                    assert!(text.0.is_empty());
+                } else if matches!(node, WorldNode::PortalLabel(_)) {
+                    assert!(!text.0.is_empty());
+                    assert!(transform.scale.x > 0.0);
+                }
+            }
+            let mut islands = app.world_mut().query::<(&Island, &Transform)>();
+            for (island, transform) in islands.iter(app.world()) {
+                if matches!(island.group, Group::Mission | Group::Clock) {
+                    assert!(island.rectangle.is_none());
+                    assert_eq!(transform.scale, Vec3::ZERO);
+                } else if matches!(island.group, Group::Title | Group::Mode) {
+                    assert!(island.rectangle.is_some());
+                    assert!(transform.scale.x > 0.0);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn palette_omits_mission_and_idle_status_text_and_their_paper_islands() {
+    for size in [Vec2::new(440.0, 320.0), Vec2::new(960.0, 640.0)] {
+        for fullmap in [false, true] {
+            let mut app = app(Mode::Palette, size, 0);
+            app.world_mut().resource_mut::<MapState>().active = fullmap;
+            advance(&mut app, 0.0);
+            for key in [KeyCode::Escape, KeyCode::Backspace] {
+                let mut texts = app.world_mut().query::<(&WorldNode, &Text2d)>();
+                for (node, text) in texts.iter(app.world()) {
+                    if matches!(
+                        node,
+                        WorldNode::MissionLabel | WorldNode::MissionCoordinates | WorldNode::Clock
+                    ) {
+                        assert!(text.0.is_empty(), "Palette has no idle mission/status row");
+                    }
+                }
+                let mut islands = app.world_mut().query::<(&Island, &Transform)>();
+                for (island, transform) in islands.iter(app.world()) {
+                    if matches!(island.group, Group::Mission | Group::Clock) {
+                        assert!(island.rectangle.is_none());
+                        assert_eq!(transform.scale, Vec3::ZERO);
+                    } else if matches!(island.group, Group::Title | Group::Mode) {
+                        assert!(island.rectangle.is_some());
+                        assert!(transform.scale.x > 0.0);
+                    }
+                }
+                app.world_mut()
+                    .resource_mut::<ButtonInput<KeyCode>>()
+                    .press(key);
+                advance(&mut app, 0.0);
+                advance(&mut app, 0.25);
+                let mut islands = app.world_mut().query::<&Island>();
+                let clock = islands
+                    .iter(app.world())
+                    .find(|i| i.group == Group::Clock)
+                    .unwrap();
+                assert!(
+                    clock.rectangle.is_some() == (key == KeyCode::Backspace),
+                    "only clear feedback uses a status island; Esc stays beside its hint"
+                );
+                app.world_mut()
+                    .resource_mut::<ButtonInput<KeyCode>>()
+                    .release(key);
+                advance(&mut app, 0.0);
+            }
+            let mut texts = app.world_mut().query::<(&WorldNode, &Text2d)>();
+            assert!(
+                texts
+                    .iter(app.world())
+                    .filter(|(n, _)| matches!(n, WorldNode::Clock))
+                    .all(|(_, text)| text.0.is_empty())
+            );
+        }
+    }
+}
+
+#[test]
+fn palette_notes_stay_below_tab_with_aligned_slashes_and_matching_hold_progress() {
+    use crate::game::HeldAction;
+    for size in [
+        Vec2::new(440.0, 320.0),
+        Vec2::new(960.0, 640.0),
+        Vec2::new(1280.0, 900.0),
+    ] {
+        let mut app = app(Mode::Palette, size, 1);
+        for (key, action) in [
+            (KeyCode::Escape, HeldAction::Hub),
+            (KeyCode::Backspace, HeldAction::Clear),
+        ] {
+            app.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .press(key);
+            advance(&mut app, 0.0);
+            advance(&mut app, 0.25);
+            advance(&mut app, 0.25);
+            let mut query =
+                app.world_mut()
+                    .query::<(&SceneNode, &Text2d, &TextFont, &Transform, &Visibility)>();
+            let mut rows = query
+                .iter(app.world())
+                .filter_map(|(node, text, font, transform, visibility)| {
+                    let row = match node {
+                        SceneNode::ControlsLabel => 0,
+                        SceneNode::HubReturnLabel => 1,
+                        SceneNode::ClearInkLabel => 2,
+                        _ => return None,
+                    };
+                    assert_eq!(*visibility, Visibility::Inherited);
+                    let FontSize::Px(px) = font.font_size else {
+                        panic!("pixel font")
+                    };
+                    let slash = transform.translation.x
+                        + text.0.find('/').unwrap() as f32 * px * 0.6 * transform.scale.x;
+                    Some((row, text.0.clone(), *transform, slash))
+                })
+                .collect::<Vec<_>>();
+            rows.sort_by_key(|r| r.0);
+            assert_eq!(rows.len(), 3);
+            assert_eq!(rows[0].1, "tab / hide controls");
+            assert_eq!(
+                rows[1].1,
+                app.world().resource::<Game>().action_hint(HeldAction::Hub)
+            );
+            assert_eq!(
+                rows[2].1,
+                app.world()
+                    .resource::<Game>()
+                    .action_hint(HeldAction::Clear)
+            );
+            assert!(
+                rows[if action == HeldAction::Hub { 1 } else { 2 }]
+                    .1
+                    .ends_with("50%")
+            );
+            for pair in rows.windows(2) {
+                assert_eq!(pair[0].2.translation.x, pair[1].2.translation.x);
+                assert!(pair[0].2.translation.y > pair[1].2.translation.y);
+                assert_eq!(pair[0].2.scale, pair[1].2.scale);
+                assert!((pair[0].3 - pair[1].3).abs() < 0.001);
+            }
+            let utility = scene::UtilityLayout::new(size, Mode::Palette);
+            let cursor = |point: Vec2| Vec2::new(point.x + size.x * 0.5, size.y * 0.5 - point.y);
+            assert_eq!(
+                crate::hit_at_layout(cursor(utility.row(0) + Vec2::X * 30.0), size, Mode::Palette),
+                Some(crate::Hit::Controls)
+            );
+            for row in [-1, -2] {
+                assert_eq!(
+                    crate::hit_at_layout(
+                        cursor(utility.row(row) + Vec2::X * 30.0),
+                        size,
+                        Mode::Palette
+                    ),
+                    None,
+                    "hold notes are keyboard-only, not instant mouse actions"
+                );
+            }
+            app.world_mut()
+                .resource_mut::<Preferences>()
+                .controls_hidden = true;
+            advance(&mut app, 0.0);
+            for (entity, ..) in headers(&mut app) {
+                assert_eq!(
+                    *app.world().get::<Visibility>(entity).unwrap(),
+                    Visibility::Hidden
+                );
+            }
+            app.world_mut()
+                .resource_mut::<Preferences>()
+                .controls_hidden = false;
+            app.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .release(key);
+            advance(&mut app, 0.0);
+        }
+    }
+}
+
+#[test]
+fn levels_show_only_the_held_escape_note_and_share_fullmap_progress_without_a_doorway() {
+    for size in [Vec2::new(440.0, 320.0), Vec2::new(960.0, 640.0)] {
+        for fullmap in [false, true] {
+            let mut app = app(Mode::Level(0), size, 0);
+            app.world_mut().resource_mut::<MapState>().active = fullmap;
+            app.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .press(KeyCode::Escape);
+            advance(&mut app, 0.0);
+            advance(&mut app, 0.25);
+            advance(&mut app, 0.25);
+            let mut texts = app
+                .world_mut()
+                .query::<(&SceneNode, &Text2d, &Transform, &Visibility)>();
+            let utility = scene::UtilityLayout::new(size, Mode::Level(0));
+            let camera = app.world().resource::<Motion>().pose(false).camera;
+            for (node, text, transform, visibility) in texts.iter(app.world()) {
+                match node {
+                    SceneNode::HubReturnLabel => {
+                        // Covered controls are intentionally not prepared; only
+                        // the fullmap return hint owns visible progress there.
+                        if !fullmap {
+                            assert_eq!(text.0, "esc / hold to hub 50%");
+                        }
+                        assert_eq!(
+                            *visibility,
+                            if fullmap {
+                                Visibility::Hidden
+                            } else {
+                                Visibility::Inherited
+                            }
+                        );
+                        if !fullmap {
+                            assert_eq!(transform.translation.truncate(), camera + utility.row(-1));
+                        }
+                    }
+                    SceneNode::ClearInkLabel => assert_eq!(*visibility, Visibility::Hidden),
+                    _ => {}
+                }
+            }
+            let mut world = app
+                .world_mut()
+                .query::<(&WorldNode, Option<&Text2d>, &Transform, &Visibility)>();
+            for (node, text, transform, visibility) in world.iter(app.world()) {
+                match node {
+                    WorldNode::HubTile | WorldNode::HubLabel => {
+                        assert_eq!(transform.scale, Vec3::ZERO)
+                    }
+                    WorldNode::Clock => {
+                        assert!(text.unwrap().0.starts_with("moves 0/1   try 1"));
+                        assert_eq!(*visibility, Visibility::Inherited);
+                        assert!(transform.scale.x > 0.0);
+                    }
+                    _ => {}
+                }
+            }
+            let cursor = |p: Vec2| Vec2::new(p.x + size.x * 0.5, size.y * 0.5 - p.y);
+            for (row, hit) in [
+                (0, crate::Hit::Controls),
+                (1, crate::Hit::Motion),
+                (2, crate::Hit::Sound),
+            ] {
+                assert_eq!(
+                    crate::hit_at_layout(
+                        cursor(utility.row(row) + Vec2::X * 30.0),
+                        size,
+                        Mode::Level(0)
+                    ),
+                    Some(hit)
+                );
+            }
+            if fullmap {
+                app.world_mut().resource_mut::<MapState>().active = false;
+                advance(&mut app, 0.0);
+                let mut notes = app
+                    .world_mut()
+                    .query::<(&SceneNode, &Text2d, &Visibility)>();
+                let (_, text, visibility) = notes
+                    .iter(app.world())
+                    .find(|(node, ..)| matches!(node, SceneNode::HubReturnLabel))
+                    .unwrap();
+                assert_eq!(text.0, "esc / hold to hub 50%");
+                assert_eq!(*visibility, Visibility::Inherited);
+            }
+            app.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .release(KeyCode::Escape);
+            advance(&mut app, 0.0);
+            let mut world = app.world_mut().query::<(&WorldNode, &Text2d)>();
+            let clock = world
+                .iter(app.world())
+                .find(|(node, _)| matches!(node, WorldNode::Clock))
+                .unwrap();
+            assert!(
+                clock.1.0.starts_with("moves 0/1   try 1"),
+                "releasing restores the level budget/status"
+            );
+        }
+    }
+}
+
+#[test]
+fn palette_return_does_not_duplicate_progress_in_the_header_or_add_world_guidance() {
+    for size in [Vec2::new(440.0, 320.0), Vec2::new(960.0, 640.0)] {
+        let mut app = app(Mode::Palette, size, 0);
+        app.add_systems(Update, crate::minimap::paint.after(crate::game::update));
+        for fullmap in [false, true] {
+            app.world_mut().resource_mut::<MapState>().active = fullmap;
+            app.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .press(KeyCode::Escape);
+            advance(&mut app, 0.0);
+            advance(&mut app, 0.25);
+            advance(&mut app, 0.25);
+            let mut nodes = app
+                .world_mut()
+                .query::<(&WorldNode, &Transform, Option<&Text2d>, &Visibility)>();
+            for (node, transform, text, visibility) in nodes.iter(app.world()) {
+                match node {
+                    WorldNode::Goal
+                    | WorldNode::GoalFill
+                    | WorldNode::Completion
+                    | WorldNode::Compass
+                    | WorldNode::Halo
+                    | WorldNode::HubTile
+                    | WorldNode::HubLabel
+                    | WorldNode::PortalTile(_)
+                    | WorldNode::PortalLabel(_)
+                    | WorldNode::PortalArrow(_)
+                    | WorldNode::PortalHalo(_) => assert_eq!(transform.scale, Vec3::ZERO),
+                    _ => {
+                        let expected = match node {
+                            WorldNode::MissionLabel | WorldNode::MissionCoordinates => "",
+                            WorldNode::Clock => "",
+                            WorldNode::ModeLabel => "palette",
+                            _ => unreachable!(),
+                        };
+                        assert_eq!(text.unwrap().0, expected);
+                        assert_eq!(*visibility, Visibility::Inherited);
+                        assert!(transform.scale.x > 0.0);
+                    }
+                }
+            }
+            let mut mini = app
+                .world_mut()
+                .query::<(&crate::minimap::Node, &Transform)>();
+            for (node, transform) in mini.iter(app.world()) {
+                if matches!(node, crate::minimap::Node::Target) {
+                    assert_eq!(transform.scale, Vec3::ZERO);
+                }
+            }
+            app.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .release(KeyCode::Escape);
+            advance(&mut app, 0.0);
+        }
+    }
+}
+
+#[test]
+fn fullmap_reuses_normal_header_content_fonts_alignment_and_hugging_paper_rows() {
+    for mode in [Mode::Journey, Mode::Level(0), Mode::Palette] {
+        for size in [
+            Vec2::new(440.0, 320.0),
+            Vec2::new(960.0, 640.0),
+            Vec2::new(1280.0, 900.0),
+        ] {
+            for state in 0..5 {
+                let mut app = app(mode, size, state);
+                let normal = headers(&mut app);
+                let normal_paper = paper(&mut app);
+                assert_eq!(normal.len(), 6);
+                assert_eq!(normal_paper.len(), 4);
+                if mode.has_mission() {
+                    let label = normal
+                        .iter()
+                        .find(|row| {
+                            matches!(
+                                app.world().get::<WorldNode>(row.0),
+                                Some(WorldNode::MissionLabel)
+                            )
+                        })
+                        .unwrap();
+                    assert_eq!(label.1, "mission");
+                    let current = normal
+                        .iter()
+                        .find(|row| {
+                            matches!(
+                                app.world().get::<SceneNode>(row.0),
+                                Some(SceneNode::Coordinates)
+                            )
+                        })
+                        .unwrap();
+                    let target = normal
+                        .iter()
+                        .find(|row| {
+                            matches!(
+                                app.world().get::<WorldNode>(row.0),
+                                Some(WorldNode::MissionCoordinates)
+                            )
+                        })
+                        .unwrap();
+                    assert_eq!(
+                        current.3.x, target.3.x,
+                        "removing the chevron must not shift the coordinate column"
+                    );
+                    assert_eq!(current.4, target.4, "coordinate glyph scales stay aligned");
+                }
+                if mode == Mode::Level(0) && state != 2 {
+                    assert!(normal.iter().any(|r| r.1.contains("Budget · author")));
+                }
+                app.world_mut().resource_mut::<MapState>().active = true;
+                advance(&mut app, 0.0);
+                let full = headers(&mut app);
+                let full_paper = paper(&mut app);
+                for (normal, full) in normal.iter().zip(&full) {
+                    assert_eq!(
+                        (&normal.0, &normal.1, &normal.2),
+                        (&full.0, &full.1, &full.2)
+                    );
+                    assert_eq!(normal.3.truncate(), full.3.truncate());
+                    assert_eq!(normal.4, full.4);
+                    assert_eq!(normal.3.z, 101.0);
+                    assert_eq!(full.3.z, 123.0);
+                    assert_eq!(
+                        *app.world().get::<Visibility>(full.0).unwrap(),
+                        Visibility::Inherited
+                    );
+                }
+                for (normal, full) in normal_paper.iter().zip(&full_paper) {
+                    assert_eq!(
+                        (&normal.0, &normal.1, &normal.2),
+                        (&full.0, &full.1, &full.2)
+                    );
+                    assert_eq!(normal.3.truncate(), full.3.truncate());
+                    assert_eq!(normal.3.z, 90.0);
+                    assert_eq!(full.3.z, 122.0);
+                }
+                let mut q = app.world_mut().query::<(
+                    Option<&SceneNode>,
+                    Option<&WorldNode>,
+                    Option<&Island>,
+                    &Visibility,
+                )>();
+                for (node, world, island, visibility) in q.iter(app.world()) {
+                    let group = island.map(|i| i.group).or_else(|| text_group(node, world));
+                    if is_control(node, world) || island.is_some() {
+                        assert_eq!(
+                            *visibility,
+                            if group.is_some_and(Group::read_only_header) {
+                                Visibility::Inherited
+                            } else {
+                                Visibility::Hidden
+                            }
+                        );
+                    }
+                }
+                let content = crate::map_view::layout(size);
+                assert!(content.max.y + 17.0 < size.y * 0.5 - scene::header_height(size));
+                for (_, rectangle, _, _) in &full_paper {
+                    if let Some(rectangle) = rectangle {
+                        assert!(rectangle.min.y > content.max.y + 17.0);
+                    }
+                }
+                app.world_mut()
+                    .resource_mut::<Preferences>()
+                    .controls_hidden = true;
+                advance(&mut app, 0.0);
+                for (e, ..) in &full {
+                    assert_eq!(
+                        *app.world().get::<Visibility>(*e).unwrap(),
+                        Visibility::Hidden
+                    );
+                }
+                app.world_mut()
+                    .resource_mut::<Preferences>()
+                    .controls_hidden = false;
+                app.world_mut().resource_mut::<MapState>().active = false;
+                advance(&mut app, 0.0);
+                assert_eq!(headers(&mut app), normal);
+                assert_eq!(paper(&mut app), normal_paper);
+            }
+        }
+    }
+}
+
+#[test]
+fn palette_pen_note_has_aligned_slash_private_preview_row_island_and_visibility() {
+    for size in [Vec2::new(440.0, 320.0), Vec2::new(960.0, 640.0)] {
+        for state in [0, 1] {
+            let mut app = app(Mode::Palette, size, state);
+            let mut query = app.world_mut().query::<(Entity, &SceneNode)>();
+            let pen = query
+                .iter(app.world())
+                .find(|(_, n)| matches!(n, SceneNode::PenLabel))
+                .unwrap()
+                .0;
+            assert_eq!(app.world().get::<Text2d>(pen).unwrap().0, "; / ink on");
+            crate::tests::tap(&mut app, &[KeyCode::Semicolon]);
+            advance(&mut app, 0.0);
+            assert_eq!(app.world().get::<Text2d>(pen).unwrap().0, "; / ink off");
+            for fullmap in [false, true] {
+                for hidden in [false, true] {
+                    app.world_mut().resource_mut::<MapState>().active = fullmap;
+                    app.world_mut()
+                        .resource_mut::<Preferences>()
+                        .controls_hidden = hidden;
+                    advance(&mut app, 0.0);
+                    assert_eq!(
+                        *app.world().get::<Visibility>(pen).unwrap(),
+                        if hidden || fullmap {
+                            Visibility::Hidden
+                        } else {
+                            Visibility::Inherited
+                        }
+                    );
+                }
+            }
+            app.world_mut().resource_mut::<MapState>().active = false;
+            app.world_mut()
+                .resource_mut::<Preferences>()
+                .controls_hidden = false;
+            advance(&mut app, 0.0);
+            let layout = scene::UtilityLayout::new(size, Mode::Palette);
+            let pen_transform = *app.world().get::<Transform>(pen).unwrap();
+            let camera = app.world().resource::<Motion>().pose(false).camera;
+            assert!(
+                (pen_transform.translation.truncate() - camera - layout.pen()).length() < 0.001
+            );
+            assert!(layout.row(1).y > layout.pen().y && layout.pen().y > layout.row(0).y);
+            let mut query = app.world_mut().query::<(&SceneNode, &Text2d, &Transform)>();
+            for (node, text, transform) in query.iter(app.world()) {
+                if matches!(node, SceneNode::MotionLabel | SceneNode::SoundLabel) {
+                    assert_eq!(text.0.find('/'), Some(2));
+                    assert!((transform.translation.x - pen_transform.translation.x).abs() < 0.001);
+                }
+                if matches!(
+                    node,
+                    SceneNode::PenLabel
+                        | SceneNode::ControlsLabel
+                        | SceneNode::HubReturnLabel
+                        | SceneNode::ClearInkLabel
+                ) {
+                    assert_eq!(
+                        text.0.find('/'),
+                        Some(if matches!(node, SceneNode::PenLabel) {
+                            2
+                        } else {
+                            4
+                        })
+                    );
+                    assert!((transform.translation.x - pen_transform.translation.x).abs() < 0.001);
+                }
+            }
+            let mut query = app.world_mut().query::<&Island>();
+            let row = query
+                .iter(app.world())
+                .find(|i| i.group == Group::Pen)
+                .unwrap()
+                .rectangle
+                .unwrap();
+            assert!(row.min.cmpgt(-size * 0.5).all());
+            assert!(row.max.cmplt(size * 0.5).all());
+            assert!(row.height() < 20.0 * scene::ui_scale(size));
+            // Check measured text-plus-padding, not just nominal row slots.
+            let scale = scene::ui_scale(size);
+            let mut query = app.world_mut().query::<&Island>();
+            let rows: Vec<_> = query
+                .iter(app.world())
+                .filter(|i| {
+                    matches!(
+                        i.group,
+                        Group::Pen
+                            | Group::ClearInk
+                            | Group::HubReturn
+                            | Group::Controls
+                            | Group::Motion
+                            | Group::Sound
+                            | Group::Hold
+                            | Group::Cycle
+                            | Group::EndCycle
+                    )
+                })
+                .filter_map(|i| i.rectangle)
+                .collect();
+            for (index, rect) in rows.iter().enumerate() {
+                assert!(rect.min.cmpgt(-size * 0.5).all());
+                assert!(rect.max.y <= -size.y * 0.5 + scene::footer_height(size));
+                for other in &rows[index + 1..] {
+                    let overlap = rect.intersect(*other).size();
+                    assert!(overlap.x <= 0.001 || overlap.y <= 0.001);
+                }
+            }
+            assert!(
+                (app.world().get::<Transform>(pen).unwrap().scale.x - scale * layout.text_scale)
+                    .abs()
+                    < 0.001
+            );
+        }
+    }
+    for mode in [Mode::Hub, Mode::Journey, Mode::Level(0)] {
+        let mut app = app(mode, Vec2::new(960.0, 640.0), 0);
+        let mut q = app.world_mut().query::<(&SceneNode, &Visibility)>();
+        assert!(
+            q.iter(app.world())
+                .filter(|(n, _)| matches!(n, SceneNode::PenLabel))
+                .all(|(_, v)| *v == Visibility::Hidden)
+        );
+    }
+}

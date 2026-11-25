@@ -1,0 +1,8 @@
+/target/
+/scripts/__pycache__/
+/web/node_modules/
+/.pi/npm/
+/.pi/subagents/
+.DS_Store
+/screenshots/
+/TASKS.md

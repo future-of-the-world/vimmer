@@ -1,0 +1,1093 @@
+//! Compact paper backgrounds follow individual HUD rows, not the widest panel row.
+
+#[path = "hud_smoke.rs"]
+pub mod smoke;
+
+use crate::{
+    Preferences, SceneNode, art, counter_box_size, counter_position,
+    game::{Game, Mode},
+    key_position,
+    motion::{Direction, Motion},
+    scene::{self, WorldNode},
+    speed_key_position,
+};
+use bevy::{prelude::*, sprite::Anchor, text::TextLayoutInfo, window::PrimaryWindow};
+
+const PAPER: Color = Color::srgb_u8(0xE6, 0xE8, 0xE1);
+pub const KEYCAP: Color = Color::srgb_u8(0xF5, 0xF6, 0xF1);
+const PADDING: Vec2 = Vec2::new(4.0, 2.0);
+const BACKGROUND_Z: f32 = 90.0;
+
+pub fn plugin(app: &mut App) {
+    app.add_systems(
+        PostUpdate,
+        (paint, apply_visibility)
+            .chain()
+            .after(bevy::sprite::update_text2d_layout)
+            // Publish resized meshes before extraction, in the same frame as
+            // their new centers. Otherwise old geometry briefly shifts left/right.
+            .before(bevy::asset::AssetEventSystems)
+            .before(bevy::transform::TransformSystems::Propagate),
+    );
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(usize)]
+enum Group {
+    Title,
+    Mission,
+    Clock,
+    Mode,
+    Counter,
+    Charging,
+    Directions,
+    Hold,
+    Cycle,
+    EndCycle,
+    Controls,
+    Sound,
+    Motion,
+    HubReturn,
+    ClearInk,
+    Pen,
+}
+
+impl Group {
+    const ALL: [Self; 16] = [
+        Self::Title,
+        Self::Mission,
+        Self::Clock,
+        Self::Mode,
+        Self::Counter,
+        Self::Charging,
+        Self::Directions,
+        Self::Hold,
+        Self::Cycle,
+        Self::EndCycle,
+        Self::Controls,
+        Self::Sound,
+        Self::Motion,
+        Self::HubReturn,
+        Self::ClearInk,
+        Self::Pen,
+    ];
+
+    fn read_only_header(self) -> bool {
+        matches!(self, Self::Title | Self::Mission | Self::Clock | Self::Mode)
+    }
+
+    fn available(self, motion: &Motion, mode: Mode) -> bool {
+        match self {
+            Self::HubReturn => mode.holds_to_hub(),
+            Self::ClearInk | Self::Pen => mode == Mode::Palette,
+            Self::Cycle => motion.recording(),
+            Self::EndCycle => motion.recording() && motion.cycle_depth() > 0,
+            _ => true,
+        }
+    }
+
+    /// Maximum safe row bounds; the painted background hugs actual content.
+    fn slot(self, size: Vec2, mode: Mode) -> Rect {
+        let scale = scene::ui_scale(size);
+        let width = size.x / scale;
+        let (a, b) = match self {
+            Self::Title | Self::Mission | Self::Clock => {
+                let row = match self {
+                    Self::Title => 29.0,
+                    Self::Mission => 51.0,
+                    _ => 73.0,
+                };
+                (
+                    scene::header_position(size, 20.0, row + 11.0),
+                    scene::header_position(size, (width - 152.0).min(480.0), row - 11.0),
+                )
+            }
+            Self::Mode => (
+                scene::header_position(size, width - 136.0, 40.0),
+                scene::header_position(size, width - 20.0, 18.0),
+            ),
+            Self::Counter => {
+                let center = counter_position(size);
+                let half = counter_box_size() * scale * 0.5;
+                (center - half, center + half)
+            }
+            Self::Charging => (
+                speed_key_position(0, size) - Vec2::splat(13.75) * scale,
+                scene::minus_half_position(size) + Vec2::new(44.0, 13.75) * scale,
+            ),
+            Self::Directions => (
+                key_position(Direction::Left, size) - Vec2::splat(17.0) * scale,
+                key_position(Direction::Right, size) + Vec2::new(39.0, 17.0) * scale,
+            ),
+            Self::Hold
+            | Self::Cycle
+            | Self::EndCycle
+            | Self::Controls
+            | Self::Sound
+            | Self::Motion
+            | Self::HubReturn
+            | Self::ClearInk
+            | Self::Pen => {
+                let utility = scene::UtilityLayout::new(size, mode);
+                let point = if self == Self::Pen {
+                    utility.pen()
+                } else {
+                    utility.row(match self {
+                        Self::Hold => 3,
+                        Self::Cycle => 5,
+                        Self::EndCycle => 4,
+                        Self::Controls => 0,
+                        Self::Sound => 2,
+                        Self::Motion => 1,
+                        Self::HubReturn => -1,
+                        Self::ClearInk => -2,
+                        _ => unreachable!(),
+                    })
+                };
+                let half_height = if mode == Mode::Palette {
+                    (utility.row(0).y - utility.row(-1).y) * 0.5 / scale - 0.1
+                } else {
+                    10.0 * utility.text_scale
+                };
+                (
+                    point - Vec2::new(4.0, half_height) * scale,
+                    point + Vec2::new(156.0, half_height) * scale,
+                )
+            }
+        };
+        Rect::from_corners(a, b)
+    }
+
+    fn geometry(self, size: Vec2) -> Option<Rect> {
+        let scale = scene::ui_scale(size);
+        match self {
+            Self::Counter => Some(self.slot(size, Mode::Hub)), // Fixed three-digit width for 1..=999.
+            Self::Charging => Some(Rect::from_corners(
+                speed_key_position(0, size) - Vec2::splat(13.75) * scale,
+                scene::minus_half_position(size) + Vec2::splat(13.75) * scale,
+            )),
+            Self::Directions => Some(Rect::from_corners(
+                key_position(Direction::Left, size) - Vec2::splat(17.0) * scale,
+                key_position(Direction::Right, size) + Vec2::new(35.5, 17.0) * scale,
+            )),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Component)]
+pub(crate) struct Island {
+    group: Group,
+    size: Vec2,
+    rectangle: Option<Rect>,
+}
+
+pub fn spawn(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<ColorMaterial>,
+) {
+    let paper = materials.add(PAPER);
+    for group in Group::ALL {
+        commands.spawn((
+            Island {
+                group,
+                size: Vec2::ZERO,
+                rectangle: None,
+            },
+            Mesh2d(meshes.add(art::rounded_panel_mesh(Vec2::ONE, 0.5))),
+            MeshMaterial2d(paper.clone()),
+            Transform::default(),
+        ));
+    }
+}
+
+fn text_group(node: Option<&SceneNode>, world: Option<&WorldNode>) -> Option<Group> {
+    match (node, world) {
+        (Some(SceneNode::Wordmark | SceneNode::Coordinates), _) => Some(Group::Title),
+        (_, Some(WorldNode::MissionLabel | WorldNode::MissionCoordinates)) => Some(Group::Mission),
+        (_, Some(WorldNode::Clock)) => Some(Group::Clock),
+        (_, Some(WorldNode::ModeLabel)) => Some(Group::Mode),
+        (Some(SceneNode::Counter), _) => Some(Group::Counter),
+        (Some(SceneNode::SpeedKeyLabel(_) | SceneNode::SpeedAmount(_)), _) => Some(Group::Charging),
+        (Some(SceneNode::KeyLabel(_)), _) => Some(Group::Directions),
+        (Some(SceneNode::HoldLabel), _) => Some(Group::Hold),
+        (Some(SceneNode::CycleLabel), _) => Some(Group::Cycle),
+        (Some(SceneNode::EndCycleLabel), _) => Some(Group::EndCycle),
+        (Some(SceneNode::MinusHalfKeyLabel | SceneNode::MinusHalfLabel), _) => {
+            Some(Group::Charging)
+        }
+        (Some(SceneNode::ControlsLabel), _) => Some(Group::Controls),
+        (Some(SceneNode::HubReturnLabel), _) => Some(Group::HubReturn),
+        (Some(SceneNode::ClearInkLabel), _) => Some(Group::ClearInk),
+        (Some(SceneNode::PenLabel), _) => Some(Group::Pen),
+        (Some(SceneNode::SoundLabel), _) => Some(Group::Sound),
+        (Some(SceneNode::MotionLabel), _) => Some(Group::Motion),
+        _ => None,
+    }
+}
+
+fn is_control(node: Option<&SceneNode>, world: Option<&WorldNode>) -> bool {
+    node.is_some_and(|node| !matches!(node, SceneNode::Body | SceneNode::Face | SceneNode::Eye))
+        || matches!(
+            world,
+            Some(
+                WorldNode::MissionLabel
+                    | WorldNode::MissionCoordinates
+                    | WorldNode::Clock
+                    | WorldNode::ModeLabel
+            )
+        )
+}
+
+// Apply one visibility rule to glyphs, keycaps, arrows and paper together. World
+// scenery/markers and minimap entities are deliberately not control entities.
+#[allow(clippy::type_complexity)]
+pub fn apply_visibility(
+    prefs: Res<Preferences>,
+    game: Option<Res<Game>>,
+    map: Option<Res<crate::map_view::MapState>>,
+    motion: Res<Motion>,
+    mut nodes: Query<(
+        Option<&SceneNode>,
+        Option<&WorldNode>,
+        Option<&Island>,
+        &mut Visibility,
+    )>,
+) {
+    let mode = game.as_ref().map_or(Mode::Hub, |game| game.mode);
+    for (node, world, island, mut visibility) in &mut nodes {
+        if !is_control(node, world) && island.is_none() {
+            continue;
+        }
+        let group = island
+            .map(|island| island.group)
+            .or_else(|| text_group(node, world));
+        let next = if (map.as_ref().is_some_and(|m| m.active)
+            && !group.is_some_and(Group::read_only_header))
+            || prefs.controls_hidden
+            || group.is_some_and(|group| !group.available(&motion, mode))
+        {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        };
+        if *visibility != next {
+            *visibility = next;
+        }
+    }
+}
+
+fn is_coordinate(node: Option<&SceneNode>, world: Option<&WorldNode>) -> bool {
+    matches!(node, Some(SceneNode::Coordinates))
+        || matches!(world, Some(WorldNode::MissionCoordinates))
+}
+
+fn fitting_scale(rectangle: Rect, position: Vec2, anchor: &Anchor, width: f32) -> f32 {
+    if width <= 0.0 {
+        return 1.0;
+    }
+    let left = 0.5 + anchor.as_vec().x;
+    let right = 0.5 - anchor.as_vec().x;
+    let left_fit = if left > 0.0 {
+        (position.x - rectangle.min.x) / (width * left)
+    } else {
+        1.0
+    };
+    let right_fit = if right > 0.0 {
+        (rectangle.max.x - position.x) / (width * right)
+    } else {
+        1.0
+    };
+    left_fit.min(right_fit).clamp(0.0, 1.0)
+}
+
+fn text_rectangle(position: Vec2, anchor: &Anchor, size: Vec2) -> Rect {
+    let top_left = position + (Anchor::TOP_LEFT.as_vec() - anchor.as_vec()) * size;
+    Rect::from_corners(top_left - Vec2::Y * size.y, top_left + Vec2::X * size.x)
+}
+
+fn include(bounds: &mut Option<Rect>, rectangle: Rect) {
+    *bounds = Some(bounds.map_or(rectangle, |r| {
+        Rect::from_corners(r.min.min(rectangle.min), r.max.max(rectangle.max))
+    }));
+}
+
+// Current-frame text layout runs first; transform propagation and visibility run
+// afterward. Mesh asset events must also run afterward, so the GPU receives the
+// same-frame geometry rather than drawing yesterday's mesh at today's center.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub fn paint(
+    motion: Res<Motion>,
+    prefs: Res<Preferences>,
+    game: Option<Res<Game>>,
+    map: Option<Res<crate::map_view::MapState>>,
+    window: Single<&Window, With<PrimaryWindow>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut islands: Query<(&mut Island, &Mesh2d, &mut Transform), Without<Text2d>>,
+    mut texts: Query<
+        (
+            Option<&SceneNode>,
+            Option<&WorldNode>,
+            &TextLayoutInfo,
+            &Anchor,
+            &mut Transform,
+        ),
+        With<Text2d>,
+    >,
+) {
+    let _span = crate::profile::span(crate::profile::Stage::Hud);
+    let size = Vec2::new(window.width(), window.height());
+    let scale = scene::ui_scale(size);
+    let mode = game.as_ref().map_or(Mode::Hub, |game| game.mode);
+    let utility_layout = scene::UtilityLayout::new(size, mode);
+    let camera = motion.pose(prefs.motion.reduced()).camera;
+    let padding = PADDING * scale;
+    let fullmap = map.as_ref().is_some_and(|m| m.active);
+    let coordinate_fit = texts
+        .iter()
+        .filter(|(node, world, ..)| is_coordinate(*node, *world))
+        .map(|(node, world, layout, anchor, transform)| {
+            let slot = text_group(node, world).unwrap().slot(size, mode);
+            fitting_scale(
+                Rect::from_corners(slot.min + padding, slot.max - padding),
+                transform.translation.truncate() - camera,
+                anchor,
+                layout.size.x * scale,
+            )
+        })
+        .fold(1.0_f32, f32::min);
+    let mut bounds = Group::ALL.map(|group| {
+        (!prefs.controls_hidden && (!fullmap || group.read_only_header()))
+            .then(|| group.geometry(size))
+            .flatten()
+    });
+    for (node, world, layout, anchor, mut transform) in &mut texts {
+        let Some(group) = text_group(node, world) else {
+            continue;
+        };
+        if group.read_only_header() {
+            transform.translation.z = if fullmap { 123.0 } else { 101.0 };
+        }
+        if prefs.controls_hidden
+            || !group.available(&motion, mode)
+            || (fullmap && !group.read_only_header())
+        {
+            continue; // No text bounds means no paper island either.
+        }
+        let slot = group.slot(size, mode);
+        let position = transform.translation.truncate() - camera;
+        let utility = matches!(
+            group,
+            Group::Cycle
+                | Group::EndCycle
+                | Group::Hold
+                | Group::Controls
+                | Group::Sound
+                | Group::Motion
+                | Group::HubReturn
+                | Group::ClearInk
+                | Group::Pen
+        );
+        let padding = if utility && mode == Mode::Palette {
+            Vec2::new(PADDING.x, 1.0) * scale
+        } else {
+            padding
+        };
+        let base_scale = scale
+            * if utility {
+                utility_layout.text_scale
+            } else {
+                1.0
+            };
+        let fit = if is_coordinate(node, world) {
+            coordinate_fit
+        } else {
+            fitting_scale(
+                Rect::from_corners(slot.min + padding, slot.max - padding),
+                position,
+                anchor,
+                layout.size.x * base_scale,
+            )
+        };
+        let text_scale = base_scale * fit;
+        transform.scale = Vec3::splat(text_scale);
+        if layout.size.cmpgt(Vec2::ZERO).all() {
+            let text = text_rectangle(position, anchor, layout.size * text_scale);
+            include(
+                &mut bounds[group as usize],
+                Rect::from_corners(text.min - padding, text.max + padding),
+            );
+        }
+    }
+    for (mut island, mesh, mut transform) in &mut islands {
+        let z = if fullmap && island.group.read_only_header() {
+            122.0
+        } else {
+            BACKGROUND_Z
+        };
+        transform.translation.z = z;
+        island.rectangle = bounds[island.group as usize];
+        let Some(rectangle) = island.rectangle else {
+            transform.scale = Vec3::ZERO;
+            continue;
+        };
+        let design_size = rectangle.size() / scale;
+        if (island.size - design_size).abs().max_element() > 0.01 {
+            *meshes
+                .get_mut(&mesh.0)
+                .expect("island mesh remains allocated") =
+                art::rounded_panel_mesh(design_size, 5.0);
+            island.size = design_size;
+        }
+        transform.translation = (camera + rectangle.center()).extend(z);
+        transform.scale = Vec3::splat(scale);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::motion::MAX_COUNTER;
+
+    const SIZES: [Vec2; 8] = [
+        Vec2::new(440.0, 320.0),
+        Vec2::new(440.0, 1440.0),
+        Vec2::new(759.0, 640.0),
+        Vec2::new(760.0, 640.0),
+        Vec2::new(960.0, 640.0),
+        Vec2::new(960.0, 1080.0),
+        Vec2::new(1920.0, 1080.0),
+        Vec2::new(2560.0, 1440.0),
+    ];
+
+    #[test]
+    fn row_slots_stay_separate_inside_the_header_and_footer() {
+        assert_eq!(PAPER.alpha(), 1.0);
+        assert_ne!(PAPER, KEYCAP);
+        for (size, mode) in SIZES
+            .into_iter()
+            .flat_map(|size| [Mode::Hub, Mode::Level(0), Mode::Palette].map(|mode| (size, mode)))
+        {
+            let slots: Vec<_> = Group::ALL
+                .into_iter()
+                .filter(|group| {
+                    (!matches!(group, Group::HubReturn) || mode.holds_to_hub())
+                        && (!matches!(group, Group::ClearInk | Group::Pen) || mode == Mode::Palette)
+                })
+                .map(|group| group.slot(size, mode))
+                .collect();
+            for (index, slot) in slots.iter().enumerate() {
+                assert!(slot.min.cmpgt(-size * 0.5).all());
+                assert!(slot.max.cmplt(size * 0.5).all());
+                if index < 4 {
+                    assert!(slot.min.y >= size.y * 0.5 - scene::header_height(size));
+                } else {
+                    assert!(slot.max.y <= -size.y * 0.5 + scene::footer_height(size));
+                }
+                for other in &slots[index + 1..] {
+                    let overlap = slot.intersect(*other).size();
+                    assert!(
+                        overlap.x <= 0.001 || overlap.y <= 0.001,
+                        "{size:?}: {slot:?} / {other:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn half_control_shares_the_charging_row_without_an_extra_island() {
+        let mut motion = Motion::default();
+        let count = |motion: &Motion| {
+            Group::ALL
+                .into_iter()
+                .filter(|group| group.available(motion, Mode::Hub))
+                .count()
+        };
+        for node in [
+            SceneNode::SpeedKeyLabel(0),
+            SceneNode::SpeedAmount(2),
+            SceneNode::MinusHalfKeyLabel,
+            SceneNode::MinusHalfLabel,
+        ] {
+            assert_eq!(text_group(Some(&node), None), Some(Group::Charging));
+        }
+        assert_eq!(count(&motion), 11);
+        motion.hold_input(true, true);
+        motion.tick(0.0, &[], [false; 4], true, true, Vec2::new(960.0, 640.0));
+        assert_eq!(count(&motion), 12);
+        motion.cycle_input(true, false, Vec::new());
+        motion.tick(0.0, &[], [false; 4], true, true, Vec2::new(960.0, 640.0));
+        assert_eq!(count(&motion), 13);
+        motion.interrupt();
+        assert_eq!(count(&motion), 11);
+        assert!(Group::Charging.available(&motion, Mode::Hub));
+    }
+
+    #[test]
+    fn counter_has_a_small_fixed_three_digit_row_above_the_charging_row() {
+        for size in SIZES {
+            let scale = scene::ui_scale(size);
+            let counter = Group::Counter.geometry(size).unwrap();
+            let charging = Group::Charging.geometry(size).unwrap();
+            assert!(
+                (counter.size() / scale - counter_box_size())
+                    .abs()
+                    .max_element()
+                    < 0.001
+            );
+            assert!(counter.size().x / scale < 34.0);
+            assert!(counter.max.x < charging.max.x);
+            assert!(counter.min.y > charging.max.y);
+            let bounding_size = counter.max.max(charging.max) - counter.min.min(charging.min);
+            assert!(
+                counter.size().x * counter.size().y + charging.size().x * charging.size().y
+                    < bounding_size.x * bounding_size.y * 0.7
+            );
+        }
+        assert_eq!(MAX_COUNTER, 999);
+    }
+
+    #[test]
+    fn geometry_backings_cover_keycaps_arrows_and_unchanged_click_targets() {
+        for size in SIZES {
+            let scale = scene::ui_scale(size);
+            let directions = Group::Directions.geometry(size).unwrap();
+            for direction in Direction::ALL {
+                let key = key_position(direction, size);
+                assert!(directions.contains(key - Vec2::splat(16.0 * scale)));
+                assert!(directions.contains(key + Vec2::splat(16.0 * scale)));
+                let arrow = key + Vec2::X * 27.0 * scale;
+                assert!(directions.contains(arrow - Vec2::splat(4.5 * scale)));
+                assert!(directions.contains(arrow + Vec2::splat(4.5 * scale)));
+            }
+            let charging = Group::Charging.geometry(size).unwrap();
+            let half_key = scene::minus_half_position(size);
+            assert!(charging.contains(half_key - Vec2::splat(12.0 * scale)));
+            assert!(charging.contains(half_key + Vec2::splat(12.0 * scale)));
+            // The formerly separate backgrounds are now one continuous row.
+            assert!(charging.contains((speed_key_position(2, size) + half_key) * 0.5));
+            for index in 0..3 {
+                let key = speed_key_position(index, size);
+                assert!(charging.contains(key - Vec2::splat(12.0 * scale)));
+                assert!(charging.contains(key + Vec2::splat(12.0 * scale)));
+            }
+        }
+    }
+
+    #[test]
+    fn measured_rows_hug_their_own_content_and_keep_coordinate_columns_aligned() {
+        let mut app = App::new();
+        app.init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<ColorMaterial>>()
+            .init_resource::<Motion>()
+            .insert_resource(Preferences {
+                motion: crate::motion::MotionMode::Reduced,
+                ..default()
+            })
+            .add_systems(
+                Startup,
+                |mut commands: Commands,
+                 mut meshes: ResMut<Assets<Mesh>>,
+                 mut materials: ResMut<Assets<ColorMaterial>>| {
+                    spawn(&mut commands, &mut meshes, &mut materials);
+                },
+            )
+            .add_systems(Update, (paint, apply_visibility).chain());
+        let window = app
+            .world_mut()
+            .spawn((Window::default(), PrimaryWindow))
+            .id();
+        let current = app
+            .world_mut()
+            .spawn((
+                SceneNode::Coordinates,
+                Text2d::new("current"),
+                Anchor::CENTER_LEFT,
+                TextLayoutInfo {
+                    size: Vec2::new(400.0, 16.8),
+                    ..default()
+                },
+                Transform::default(),
+            ))
+            .id();
+        let target = app
+            .world_mut()
+            .spawn((
+                WorldNode::MissionCoordinates,
+                Text2d::new("target and distance"),
+                Anchor::CENTER_LEFT,
+                TextLayoutInfo {
+                    size: Vec2::new(800.0, 16.8),
+                    ..default()
+                },
+                Transform::default(),
+            ))
+            .id();
+        let counter = app
+            .world_mut()
+            .spawn((
+                SceneNode::Counter,
+                Text2d::new("1"),
+                Anchor::CENTER,
+                TextLayoutInfo {
+                    size: Vec2::new(7.2, 14.4),
+                    ..default()
+                },
+                Transform::default(),
+            ))
+            .id();
+        let cycle_hint = app
+            .world_mut()
+            .spawn((
+                SceneNode::CycleLabel,
+                Text2d::new("u / start cycle"),
+                Anchor::CENTER_LEFT,
+                TextLayoutInfo {
+                    size: Vec2::new(108.0, 14.4),
+                    ..default()
+                },
+                Transform::default(),
+            ))
+            .id();
+        let end_hint = app
+            .world_mut()
+            .spawn((
+                SceneNode::EndCycleLabel,
+                Text2d::new("p / end cycle"),
+                Anchor::CENTER_LEFT,
+                TextLayoutInfo {
+                    size: Vec2::new(93.6, 14.4),
+                    ..default()
+                },
+                Transform::default(),
+            ))
+            .id();
+        let half_hint = app
+            .world_mut()
+            .spawn((
+                SceneNode::MinusHalfLabel,
+                Text2d::new("half"),
+                Anchor::CENTER_LEFT,
+                TextLayoutInfo {
+                    size: Vec2::new(24.0, 12.0),
+                    ..default()
+                },
+                Transform::default(),
+            ))
+            .id();
+        for size in SIZES {
+            app.world_mut()
+                .get_mut::<Window>(window)
+                .unwrap()
+                .resolution
+                .set(size.x, size.y);
+            app.world_mut()
+                .resource_mut::<Motion>()
+                .set_camera_bias(Vec2::new(-40.0, 12.0));
+            let camera = app.world().resource::<Motion>().pose(true).camera;
+            for (entity, row) in [(current, 29.0), (target, 51.0)] {
+                *app.world_mut().get_mut::<Transform>(entity).unwrap() =
+                    Transform::from_translation(
+                        (camera + scene::coordinate_position(size, row)).extend(101.0),
+                    );
+            }
+            *app.world_mut().get_mut::<Transform>(counter).unwrap() =
+                Transform::from_translation((camera + counter_position(size)).extend(101.0));
+            let cycle_position = (camera + scene::cycle_position(size)).extend(101.0);
+            *app.world_mut().get_mut::<Transform>(cycle_hint).unwrap() =
+                Transform::from_translation(cycle_position);
+            *app.world_mut().get_mut::<Transform>(end_hint).unwrap() =
+                Transform::from_translation(cycle_position);
+            let half_position = (camera
+                + scene::minus_half_position(size)
+                + Vec2::X * 16.0 * scene::ui_scale(size))
+            .extend(101.0);
+            *app.world_mut().get_mut::<Transform>(half_hint).unwrap() =
+                Transform::from_translation(half_position);
+            app.update();
+            assert_eq!(
+                app.world().get::<Visibility>(cycle_hint),
+                Some(&Visibility::Hidden)
+            );
+            let current_scale = app.world().get::<Transform>(current).unwrap().scale;
+            let target_scale = app.world().get::<Transform>(target).unwrap().scale;
+            assert_eq!(current_scale, target_scale);
+            let mut query = app.world_mut().query::<(&Island, &Transform)>();
+            assert_eq!(query.iter(app.world()).count(), Group::ALL.len());
+            let title = query
+                .iter(app.world())
+                .find(|(i, _)| i.group == Group::Title)
+                .unwrap()
+                .0
+                .rectangle
+                .unwrap();
+            let mission = query
+                .iter(app.world())
+                .find(|(i, _)| i.group == Group::Mission)
+                .unwrap()
+                .0
+                .rectangle
+                .unwrap();
+            assert!(title.size().x < mission.size().x);
+            for (island, transform) in query.iter(app.world()) {
+                if let Some(rectangle) = island.rectangle {
+                    assert_eq!(
+                        transform.translation,
+                        (camera + rectangle.center()).extend(BACKGROUND_Z)
+                    );
+                    assert!(
+                        (island.size - rectangle.size() / scene::ui_scale(size))
+                            .abs()
+                            .max_element()
+                            < 0.01
+                    );
+                }
+            }
+            for (entity, group, anchor) in [
+                (current, Group::Title, Anchor::CENTER_LEFT),
+                (target, Group::Mission, Anchor::CENTER_LEFT),
+                (counter, Group::Counter, Anchor::CENTER),
+            ] {
+                let t = app.world().get::<Transform>(entity).unwrap();
+                let layout = app.world().get::<TextLayoutInfo>(entity).unwrap();
+                let text = text_rectangle(
+                    t.translation.truncate() - camera,
+                    &anchor,
+                    layout.size * t.scale.truncate(),
+                );
+                let row = query
+                    .iter(app.world())
+                    .find(|(i, _)| i.group == group)
+                    .unwrap()
+                    .0
+                    .rectangle
+                    .unwrap();
+                assert!(row.contains(text.min) && row.contains(text.max));
+            }
+            let mesh_count = app.world().resource::<Assets<Mesh>>().len();
+            app.update();
+            assert_eq!(mesh_count, app.world().resource::<Assets<Mesh>>().len());
+            assert_eq!(
+                app.world().get::<Transform>(target).unwrap().scale,
+                target_scale
+            );
+            // One or three digits must use precisely the same counter background.
+            app.world_mut()
+                .get_mut::<TextLayoutInfo>(counter)
+                .unwrap()
+                .size
+                .x = 21.6;
+            app.update();
+            let mut query = app.world_mut().query::<&Island>();
+            assert_eq!(
+                query
+                    .iter(app.world())
+                    .find(|i| i.group == Group::Counter)
+                    .unwrap()
+                    .rectangle,
+                Some(Group::Counter.slot(size, Mode::Hub))
+            );
+            for (down, pressed, start, end, focused) in [
+                (true, true, false, false, true),   // G reveals U.
+                (true, false, true, false, true),   // U reveals a separate P row.
+                (true, false, true, false, true),   // U nests while P remains visible.
+                (true, false, false, true, true),   // P closes only the inner cycle.
+                (true, false, false, true, true),   // Last P hides its row and restores start.
+                (false, false, false, false, true), // Stopping recording hides both layers.
+                (true, true, true, false, true),
+                (true, false, false, false, false), // Focus loss hides both too.
+            ] {
+                {
+                    let mut motion = app.world_mut().resource_mut::<Motion>();
+                    motion.hold_input(down, pressed);
+                    motion.cycle_input(start, end, Vec::new());
+                    motion.tick(0.0, &[], [false; 4], focused, true, size);
+                }
+                app.update();
+                let recording = app.world().resource::<Motion>().recording();
+                let nested = app.world().resource::<Motion>().cycle_depth() > 0;
+                let start_position =
+                    (camera + scene::cycle_start_position(size, nested)).extend(101.0);
+                *app.world_mut().get_mut::<Transform>(cycle_hint).unwrap() =
+                    Transform::from_translation(start_position);
+                app.update();
+                for (entity, group, position) in [
+                    (cycle_hint, Group::Cycle, start_position),
+                    (end_hint, Group::EndCycle, cycle_position),
+                    (half_hint, Group::Charging, half_position),
+                ] {
+                    let visible = group == Group::Charging
+                        || (recording && (group != Group::EndCycle || nested));
+                    assert_eq!(
+                        app.world().get::<Visibility>(entity),
+                        Some(&if visible {
+                            Visibility::Inherited
+                        } else {
+                            Visibility::Hidden
+                        })
+                    );
+                    assert_eq!(
+                        app.world().get::<Transform>(entity).unwrap().translation,
+                        position
+                    );
+                    let mut query = app.world_mut().query::<(&Island, &Transform)>();
+                    let (island, transform) = query
+                        .iter(app.world())
+                        .find(|(i, _)| i.group == group)
+                        .unwrap();
+                    assert_eq!(island.rectangle.is_some(), visible);
+                    assert_eq!(transform.scale == Vec3::ZERO, !visible);
+                    if let Some(row) = island.rectangle {
+                        let height = if group == Group::Charging { 28.0 } else { 20.0 };
+                        assert!(row.size().y < height * scene::ui_scale(size));
+                    }
+                }
+            }
+        }
+        for entity in [current, target] {
+            app.world_mut()
+                .get_mut::<TextLayoutInfo>(entity)
+                .unwrap()
+                .size
+                .x = 20.0;
+        }
+        app.update();
+        assert_eq!(
+            app.world().get::<Transform>(target).unwrap().scale,
+            Vec3::splat(scene::ui_scale(SIZES[7]))
+        );
+    }
+
+    #[test]
+    fn hiding_controls_covers_text_keycaps_arrows_and_islands_but_not_the_world() {
+        let mut app = App::new();
+        app.init_resource::<Preferences>()
+            .init_resource::<Motion>()
+            .add_systems(Update, apply_visibility);
+        let controls: Vec<_> = [
+            SceneNode::Wordmark,
+            SceneNode::Coordinates,
+            SceneNode::Counter,
+            SceneNode::HoldLabel,
+            SceneNode::CycleLabel,
+            SceneNode::EndCycleLabel,
+            SceneNode::MinusHalfKey,
+            SceneNode::MinusHalfKeyLabel,
+            SceneNode::MinusHalfLabel,
+            SceneNode::ControlsLabel,
+            SceneNode::HubReturnLabel,
+            SceneNode::ClearInkLabel,
+            SceneNode::PenLabel,
+            SceneNode::SoundLabel,
+            SceneNode::MotionLabel,
+            SceneNode::SpeedKey(0),
+            SceneNode::SpeedKeyLabel(0),
+            SceneNode::SpeedAmount(0),
+            SceneNode::Key(Direction::Left),
+            SceneNode::KeyLabel(Direction::Left),
+            SceneNode::Arrow(Direction::Left),
+        ]
+        .into_iter()
+        .map(|node| app.world_mut().spawn((node, Visibility::Inherited)).id())
+        .collect();
+        let header: Vec<_> = [
+            WorldNode::MissionLabel,
+            WorldNode::MissionCoordinates,
+            WorldNode::Clock,
+            WorldNode::ModeLabel,
+        ]
+        .into_iter()
+        .map(|node| app.world_mut().spawn((node, Visibility::Inherited)).id())
+        .collect();
+        let islands: Vec<_> = Group::ALL
+            .into_iter()
+            .map(|group| {
+                app.world_mut()
+                    .spawn((
+                        Island {
+                            group,
+                            size: Vec2::ZERO,
+                            rectangle: None,
+                        },
+                        Visibility::Inherited,
+                    ))
+                    .id()
+            })
+            .collect();
+        let mut world: Vec<_> = [SceneNode::Body, SceneNode::Face, SceneNode::Eye]
+            .into_iter()
+            .map(|node| app.world_mut().spawn((node, Visibility::Inherited)).id())
+            .collect();
+        world.push(
+            app.world_mut()
+                .spawn((WorldNode::Goal, Visibility::Inherited))
+                .id(),
+        );
+        let unmarked = app.world_mut().spawn(Visibility::Inherited).id();
+        for (hidden, recording, nested) in [
+            (false, false, false),
+            (true, false, false),
+            (false, false, false),
+            (false, true, false),
+            (false, true, true),
+            (true, true, true),
+            (false, true, true),
+            (false, true, false),
+        ] {
+            app.world_mut()
+                .resource_mut::<Preferences>()
+                .controls_hidden = hidden;
+            {
+                let mut motion = app.world_mut().resource_mut::<Motion>();
+                let pressed = recording && !motion.recording();
+                motion.hold_input(recording, pressed);
+                let open = motion.cycle_depth() > 0;
+                motion.cycle_input(nested && !open, !nested && open, Vec::new());
+                motion.tick(0.0, &[], [false; 4], true, false, Vec2::new(960.0, 640.0));
+            }
+            app.update();
+            for &entity in controls.iter().chain(&header).chain(&islands) {
+                let cycle = matches!(
+                    app.world().get::<SceneNode>(entity),
+                    Some(SceneNode::CycleLabel)
+                ) || app
+                    .world()
+                    .get::<Island>(entity)
+                    .is_some_and(|i| i.group == Group::Cycle);
+                let end = matches!(
+                    app.world().get::<SceneNode>(entity),
+                    Some(SceneNode::EndCycleLabel)
+                ) || app
+                    .world()
+                    .get::<Island>(entity)
+                    .is_some_and(|i| i.group == Group::EndCycle);
+                let palette_only = matches!(
+                    app.world().get::<SceneNode>(entity),
+                    Some(
+                        SceneNode::HubReturnLabel | SceneNode::ClearInkLabel | SceneNode::PenLabel
+                    )
+                ) || app.world().get::<Island>(entity).is_some_and(|i| {
+                    matches!(i.group, Group::HubReturn | Group::ClearInk | Group::Pen)
+                });
+                assert_eq!(
+                    app.world().get::<Visibility>(entity),
+                    Some(&if hidden
+                        || palette_only
+                        || (cycle && !recording)
+                        || (end && (!recording || !nested))
+                    {
+                        Visibility::Hidden
+                    } else {
+                        Visibility::Inherited
+                    })
+                );
+            }
+            for &entity in world.iter().chain([&unmarked]) {
+                assert_eq!(
+                    app.world().get::<Visibility>(entity),
+                    Some(&Visibility::Inherited)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn resized_background_mesh_is_published_in_the_same_frame_as_its_transform() {
+        #[derive(Resource, Default)]
+        struct Published(Vec<AssetId<Mesh>>);
+
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default(), plugin))
+            .init_asset::<Mesh>()
+            .init_resource::<Assets<ColorMaterial>>()
+            .init_resource::<Motion>()
+            .init_resource::<Preferences>()
+            .init_resource::<Published>()
+            .add_systems(
+                Startup,
+                |mut commands: Commands,
+                 mut meshes: ResMut<Assets<Mesh>>,
+                 mut materials: ResMut<Assets<ColorMaterial>>| {
+                    spawn(&mut commands, &mut meshes, &mut materials);
+                },
+            )
+            .add_systems(
+                PostUpdate,
+                (|mut events: MessageReader<AssetEvent<Mesh>>,
+                  mut published: ResMut<Published>| {
+                    published.0.clear();
+                    published
+                        .0
+                        .extend(events.read().filter_map(|event| match event {
+                            AssetEvent::Added { id } | AssetEvent::Modified { id } => Some(*id),
+                            _ => None,
+                        }));
+                })
+                .after(bevy::asset::AssetEventSystems)
+                .after(paint),
+            );
+        let size = Vec2::new(960.0, 640.0);
+        app.world_mut().spawn((Window::default(), PrimaryWindow));
+        let camera = app.world().resource::<Motion>().pose(false).camera;
+        let label = app
+            .world_mut()
+            .spawn((
+                SceneNode::HoldLabel,
+                Text2d::new("g / record"),
+                Anchor::CENTER_LEFT,
+                TextLayoutInfo {
+                    size: Vec2::new(57.6, 14.4),
+                    ..default()
+                },
+                Transform::from_translation((camera + scene::hold_position(size)).extend(101.0)),
+            ))
+            .id();
+        app.update();
+        let mut query = app.world_mut().query::<(&Island, &Mesh2d)>();
+        let mesh = query
+            .iter(app.world())
+            .find(|(i, _)| i.group == Group::Hold)
+            .unwrap()
+            .1
+            .0
+            .id();
+        for width in [93.6, 57.6, 122.4, 115.2, 57.6] {
+            // A pause drains previous events. Consecutive resizes alone can hide
+            // the bug because yesterday's Modified event extracts today's mesh.
+            app.update();
+            app.world_mut()
+                .get_mut::<TextLayoutInfo>(label)
+                .unwrap()
+                .size
+                .x = width;
+            app.update();
+            assert!(
+                app.world().resource::<Published>().0.contains(&mesh),
+                "new panel transform was submitted without its resized mesh (width {width})"
+            );
+        }
+    }
+
+    #[test]
+    fn fitting_respects_left_center_and_right_anchors_without_enlarging_text() {
+        let slot = Rect::from_corners(Vec2::ZERO, Vec2::splat(100.0));
+        for (anchor, x) in [
+            (Anchor::CENTER_LEFT, 10.0),
+            (Anchor::CENTER, 50.0),
+            (Anchor::CENTER_RIGHT, 90.0),
+        ] {
+            for width in [10.0, 80.0, 400.0] {
+                let fit = fitting_scale(slot, Vec2::new(x, 50.0), &anchor, width);
+                assert!(fit > 0.0 && fit <= 1.0);
+                assert!(x - (0.5 + anchor.as_vec().x) * width * fit >= 0.0);
+                assert!(x + (0.5 - anchor.as_vec().x) * width * fit <= 100.0);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "hud_fullmap_tests.rs"]
+mod fullmap_tests;

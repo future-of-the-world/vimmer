@@ -1,0 +1,11 @@
+{
+  "id": "first-step",
+  "name": "First Step",
+  "order": 1,
+  "max_moves": 1,
+  "map": [
+    "#######",
+    "#S...T#",
+    "#######"
+  ]
+}

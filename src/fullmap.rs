@@ -1,0 +1,765 @@
+//! Same-update screen meshes; only public committed Paths and their tip are sampled.
+#[cfg(feature = "palette-grid-trial")]
+#[path = "fullmap_grid_trial.rs"]
+mod grid_trial;
+#[cfg(all(feature = "settled-payload-trial", not(target_arch = "wasm32")))]
+#[path = "fullmap_settled_payload_trial.rs"]
+mod settled_payload_trial;
+#[path = "fullmap_smoke.rs"]
+pub mod smoke;
+use super::*;
+use crate::map_view::{self, Context, Keys, MapPoint, MapScene, MapState, Projection};
+use crate::{game::HeldAction, motion::Direction};
+
+pub fn keys(input: &ButtonInput<KeyCode>) -> Keys {
+    let codes = [
+        KeyCode::KeyI,
+        KeyCode::KeyO,
+        KeyCode::Minus,
+        KeyCode::Equal,
+        KeyCode::ArrowLeft,
+        KeyCode::ArrowRight,
+        KeyCode::ArrowDown,
+        KeyCode::ArrowUp,
+        KeyCode::Backslash,
+    ];
+    Keys {
+        down: codes.map(|k| input.pressed(k)),
+        fresh: codes.map(|k| input.just_pressed(k)),
+    }
+}
+fn scene(game: &Game, levels: &Levels) -> Option<MapScene> {
+    match game.mode {
+        Mode::Level(index) => Some(MapScene::Level {
+            revision: game.revision,
+            index,
+            bounds: levels.0[index].bounds,
+        }),
+        Mode::Journey => Some(MapScene::Journey {
+            revision: game.revision,
+        }),
+        Mode::Palette => Some(MapScene::Palette {
+            revision: game.revision,
+        }),
+        Mode::Hub => None,
+    }
+}
+pub fn context(
+    game: Option<&Game>,
+    levels: Option<&Levels>,
+    motion: &Motion,
+    size: Vec2,
+    allowed: bool,
+    seconds: f32,
+) -> Context {
+    Context {
+        scene: game.zip(levels).and_then(|(g, l)| scene(g, l)),
+        allowed,
+        seconds,
+        content: map_view::layout(size),
+        player: public_player(motion),
+    }
+}
+pub fn reconcile(
+    mut map: ResMut<MapState>,
+    game: Res<Game>,
+    levels: Res<Levels>,
+    motion: Res<Motion>,
+) {
+    map.reconcile(scene(&game, &levels), public_player(&motion));
+}
+const PAN_ARROW_SCALE: f32 = 1.25;
+const GRID_MIN_PITCH: f32 = 9.0;
+const GRID_LINE_WIDTH: f32 = 0.45;
+
+#[derive(Component)]
+pub(crate) enum FullNode {
+    Terrain,
+    Ink,
+    SettledHalo,
+    TipHalo,
+    TipInk,
+    Dynamic,
+    Text(usize),
+    FollowHint,
+    PanArrow(Direction),
+}
+#[derive(Component)]
+pub(crate) struct FullmapRoot;
+
+#[derive(Clone, Copy, PartialEq)]
+struct DynamicKey {
+    attempt: u64,
+    projection: Projection,
+    player: MapPoint,
+    target: Option<Cell>,
+    hub: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct InkKey {
+    #[cfg(all(feature = "settled-payload-trial", not(target_arch = "wasm32")))]
+    arm: settled_payload_trial::Arm,
+    attempt: u64,
+    revision: u64,
+    projection: Projection,
+    tip: Option<(Vec2, Vec2)>,
+}
+#[derive(Clone, Copy, PartialEq)]
+struct SettledKey {
+    #[cfg(all(feature = "settled-payload-trial", not(target_arch = "wasm32")))]
+    arm: settled_payload_trial::Arm,
+    attempt: u64,
+    revision: u64,
+    projection: Projection,
+}
+#[derive(Clone, Copy, PartialEq)]
+struct TipKey {
+    attempt: u64,
+    projection: Projection,
+    tip: Option<(Vec2, Vec2)>,
+}
+
+// Keep the original terrain/ink/dynamic indices stable for the legacy oracle.
+const SETTLED_HALO: usize = 3;
+const TIP_HALO: usize = 4;
+const TIP_INK: usize = 5;
+
+#[derive(Resource)]
+pub struct Layers {
+    meshes: Vec<Handle<Mesh>>,
+    terrain_key: Option<(u64, Projection)>,
+    #[cfg(feature = "palette-grid-trial")]
+    compact_grid: bool,
+    #[cfg(all(feature = "settled-payload-trial", not(target_arch = "wasm32")))]
+    settled_payload: settled_payload_trial::Trial,
+    ink_key: Option<InkKey>,
+    settled_key: Option<SettledKey>,
+    tip_key: Option<TipKey>,
+    settled_segments: usize,
+    settled_strokes: usize,
+    #[cfg(feature = "sampler-live")]
+    live_sampler: crate::ink::sampler_lab::Live,
+    dynamic_key: Option<DynamicKey>,
+    pub terrain_rebuilds: u64,
+    pub ink_rebuilds: u64,
+    pub settled_rebuilds: u64,
+    #[cfg(all(test, feature = "perf"))]
+    pub settled_sampler_calls: u64,
+    pub tip_rebuilds: u64,
+    pub samples: Vec<f64>,
+}
+fn nonempty(mut g: Geometry) -> Mesh {
+    if g.positions.is_empty() {
+        g.square(Vec2::splat(-100_000.0), 0.1, PAPER);
+    }
+    g.mesh()
+}
+pub fn spawn(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<ColorMaterial>,
+) {
+    let root = commands
+        .spawn((FullmapRoot, Transform::default(), Visibility::Hidden))
+        .id();
+    let count = if cfg!(feature = "map-layers") { 6 } else { 3 };
+    let handles: Vec<_> = (0..count)
+        .map(|_| meshes.add(nonempty(Geometry::default())))
+        .collect();
+    let material = materials.add(Color::WHITE);
+    #[cfg(all(feature = "settled-payload-trial", not(target_arch = "wasm32")))]
+    let mut settled_entities = [Entity::PLACEHOLDER; 2];
+    for (i, mesh) in handles.iter().enumerate() {
+        let _node = commands.spawn((
+            ChildOf(root),
+            match i {
+                0 => FullNode::Terrain,
+                1 => FullNode::Ink,
+                2 => FullNode::Dynamic,
+                SETTLED_HALO => FullNode::SettledHalo,
+                TIP_HALO => FullNode::TipHalo,
+                TIP_INK => FullNode::TipInk,
+                _ => unreachable!("fixed fullmap layer inventory"),
+            },
+            Mesh2d(mesh.clone()),
+            MeshMaterial2d(material.clone()),
+            Transform::default(),
+        ));
+        #[cfg(all(feature = "settled-payload-trial", not(target_arch = "wasm32")))]
+        match i {
+            SETTLED_HALO => settled_entities[0] = _node.id(),
+            1 => settled_entities[1] = _node.id(),
+            _ => {}
+        }
+    }
+    let arrow_mesh = meshes.add(art::arrow_mesh());
+    let arrow_material = materials.add(INK);
+    for direction in Direction::ALL {
+        commands.spawn((
+            FullNode::PanArrow(direction),
+            ChildOf(root),
+            Mesh2d(arrow_mesh.clone()),
+            MeshMaterial2d(arrow_material.clone()),
+            Transform::default(),
+        ));
+    }
+    // Navigation/return footer and a bounded pair of ruler inventories.
+    for node in (3..133).map(FullNode::Text).chain([FullNode::FollowHint]) {
+        let anchor = if matches!(node, FullNode::Text(4)) {
+            Anchor::CENTER_RIGHT
+        } else if matches!(node, FullNode::Text(5..=68)) {
+            Anchor::CENTER
+        } else {
+            Anchor::CENTER_LEFT
+        };
+        commands.spawn((
+            node,
+            ChildOf(root),
+            Text2d::new(""),
+            TextFont {
+                font_size: FontSize::Px(12.0),
+                ..default()
+            },
+            TextColor(INK),
+            anchor,
+            Transform::default(),
+        ));
+    }
+    commands.insert_resource(Layers {
+        meshes: handles,
+        terrain_key: None,
+        #[cfg(feature = "palette-grid-trial")]
+        compact_grid: false,
+        #[cfg(all(feature = "settled-payload-trial", not(target_arch = "wasm32")))]
+        settled_payload: settled_payload_trial::Trial::new(settled_entities, material, materials),
+        ink_key: None,
+        settled_key: None,
+        tip_key: None,
+        settled_segments: 0,
+        settled_strokes: 0,
+        #[cfg(feature = "sampler-live")]
+        live_sampler: default(),
+        dynamic_key: None,
+        terrain_rebuilds: 0,
+        ink_rebuilds: 0,
+        settled_rebuilds: 0,
+        #[cfg(all(test, feature = "perf"))]
+        settled_sampler_calls: 0,
+        tip_rebuilds: 0,
+        samples: Vec::new(),
+    });
+}
+fn grid(p: Projection) -> MapGrid {
+    let [low, high] = p.visible();
+    let view = View {
+        min: p.origin,
+        width: (high[0] - low[0] + 1) as usize,
+        height: (high[1] - low[1] + 1) as usize,
+    };
+    MapGrid {
+        view,
+        pitch: p.pitch,
+        origin: p.project(Vec2::new(-0.5, view.height as f32 - 0.5)),
+        scroll: Vec2::ZERO,
+    }
+}
+/// Cull a distant public tip before narrowing, preserving nearby centerline precision.
+fn public_tip(motion: &Motion, p: Projection) -> Option<(Vec2, Vec2)> {
+    let tip = motion.trace_tip(motion.cell)?;
+    let base = MapPoint::new(motion.cell, Vec2::ZERO);
+    let dx = base.cell[0].wrapping_sub(p.origin[0]) as f64;
+    let dy = base.cell[1].wrapping_sub(p.origin[1]) as f64;
+    let half = p.content.size() / (2.0 * p.pitch);
+    let low = p.center - half - Vec2::splat(2.0);
+    let high = p.center + half + Vec2::splat(2.0);
+    for (axis, offset) in [(0, dx), (1, dy)] {
+        let a = offset + tip.0[axis] as f64;
+        let b = offset + tip.1[axis] as f64;
+        if a.max(b) < low[axis] as f64 || a.min(b) > high[axis] as f64 {
+            return None;
+        }
+    }
+    let base = Vec2::new(dx as f32, dy as f32);
+    Some((base + tip.0, base + tip.1))
+}
+fn terrain(p: Projection, size: Vec2, terrain: &Terrain) -> Geometry {
+    let mut g = Geometry::default();
+    g.rect(-size * 0.5, size * 0.5, PAPER);
+    g.clip = Some(p.content);
+    let [low, high] = p.visible();
+    for x in low[0]..=high[0] {
+        for y in low[1]..=high[1] {
+            let point = Vec2::new(x as f32, y as f32);
+            let min = p.project(point - Vec2::splat(0.5));
+            let max = p.project(point + Vec2::splat(0.5));
+            let wall = terrain.blocked(offset(p.origin, [x, y]));
+            g.rect(min, max, if wall { WALL } else { PAPER });
+            if p.pitch >= GRID_MIN_PITCH {
+                g.rect(min, Vec2::new(max.x, min.y + GRID_LINE_WIDTH), GRID);
+                g.rect(min, Vec2::new(min.x + GRID_LINE_WIDTH, max.y), GRID);
+            }
+        }
+    }
+    g
+}
+fn marker(g: &mut Geometry, p: Projection, point: Vec2, color: Color, kind: u8) {
+    let q = p.project(point);
+    let safe = Rect {
+        min: p.content.min + Vec2::splat(9.0),
+        max: p.content.max - Vec2::splat(9.0),
+    };
+    if safe.width() <= 0.0 || safe.height() <= 0.0 {
+        return;
+    }
+    if !safe.contains(q) {
+        let d = q - safe.center();
+        let h = safe.size() * 0.5;
+        let t = (h.x / d.x.abs().max(0.001)).min(h.y / d.y.abs().max(0.001));
+        let tip = safe.center() + d * t;
+        if let Some(d) = d.try_normalize() {
+            g.polygon(
+                &[
+                    tip + d * 4.0,
+                    tip - d * 5.0 + d.perp() * 4.0,
+                    tip - d * 5.0 - d.perp() * 4.0,
+                ],
+                color,
+            );
+        }
+        return;
+    }
+    let r = (p.pitch * 0.30).clamp(3.5, 7.0);
+    if kind == 0 {
+        let points: [Vec2; 16] = std::array::from_fn(|i| {
+            q + Vec2::from_angle(i as f32 * std::f32::consts::TAU / 16.0) * r
+        });
+        g.polygon(&points, color);
+        for x in [-0.35, 0.35] {
+            g.square(q + Vec2::new(x * r, 0.15 * r), 0.7, PAPER);
+        }
+    } else {
+        g.square(q, r + 1.0, PAPER);
+        if kind == 1 {
+            g.polygon(
+                &[
+                    q + Vec2::X * r,
+                    q + Vec2::Y * r,
+                    q - Vec2::X * r,
+                    q - Vec2::Y * r,
+                ],
+                color,
+            );
+        } else {
+            g.square(q, r, color);
+            g.square(q, r * 0.55, PAPER);
+        }
+    }
+}
+fn dynamic(p: Projection, motion: &Motion, target: Option<Cell>, hub: bool) -> Geometry {
+    let mut g = Geometry {
+        clip: Some(p.content),
+        ..default()
+    };
+    let public = public_player(motion);
+    let player = p.marker_point(public);
+    // Crosshair axes are independent: a distant Y must not rescale a nearby X.
+    let q = p.project(public.relative(p.origin));
+    if q.x >= p.content.min.x - 0.4 && q.x <= p.content.max.x + 0.4 {
+        g.rect(
+            Vec2::new(q.x - 0.4, p.content.min.y),
+            Vec2::new(q.x + 0.4, p.content.max.y),
+            AXIS,
+        );
+    }
+    if q.y >= p.content.min.y - 0.4 && q.y <= p.content.max.y + 0.4 {
+        g.rect(
+            Vec2::new(p.content.min.x, q.y - 0.4),
+            Vec2::new(p.content.max.x, q.y + 0.4),
+            AXIS,
+        );
+    }
+    if hub {
+        marker(
+            &mut g,
+            p,
+            p.marker_point(MapPoint::new(HUB_ENTRY, Vec2::ZERO)),
+            INK,
+            2,
+        );
+    }
+    if let Some(target) = target {
+        marker(
+            &mut g,
+            p,
+            p.marker_point(MapPoint::new(target, Vec2::ZERO)),
+            SAGE,
+            1,
+        );
+    }
+    marker(&mut g, p, player, INK, 0);
+    g
+}
+fn paint_ink_layers(
+    layers: &mut Layers,
+    meshes: &mut Assets<Mesh>,
+    motion: &Motion,
+    key: InkKey,
+    #[cfg(all(feature = "settled-payload-trial", not(target_arch = "wasm32")))]
+    bindings: &mut Query<&mut MeshMaterial2d<ColorMaterial>>,
+) -> InkKey {
+    #[cfg(all(feature = "settled-payload-trial", not(target_arch = "wasm32")))]
+    let mut key = key;
+    let p = key.projection;
+    let settled = SettledKey {
+        #[cfg(all(feature = "settled-payload-trial", not(target_arch = "wasm32")))]
+        arm: key.arm,
+        attempt: key.attempt,
+        revision: key.revision,
+        projection: p,
+    };
+    if layers.settled_key != Some(settled) {
+        let [low, high] = p.visible();
+        let sample = || {
+            #[cfg(all(test, feature = "perf"))]
+            {
+                layers.settled_sampler_calls += 1;
+            }
+            let bounds = [low[0] as i32, high[0] as i32, low[1] as i32, high[1] as i32];
+            #[cfg(feature = "sampler-live")]
+            return layers
+                .live_sampler
+                .sample(&motion.ink, p.origin, bounds, key.attempt);
+            #[cfg(not(feature = "sampler-live"))]
+            motion.ink.segments(p.origin, bounds)
+        };
+        #[cfg(feature = "perf")]
+        let trace = crate::profile::settled_sample(key.attempt, key.revision, p, sample);
+        #[cfg(not(feature = "perf"))]
+        let trace = crate::profile::timed(crate::profile::Stage::FullmapSample, sample);
+        #[cfg(all(feature = "sampler-experiment", target_arch = "wasm32"))]
+        crate::ink::sampler_lab::observe_sample(&motion.ink, key.attempt, p, &trace);
+        // Off-grid pen-on dots are separate from the fixed lattice edge/tip
+        // allowance, exactly as in both compact ink compositors.
+        let strokes = trace.iter().filter(|(a, b)| a != b).count();
+        assert!(strokes + usize::from(key.tip.is_some()) <= 32 * p.sample_count() + 1);
+        let prepared = crate::profile::timed(crate::profile::Stage::FullmapInk, || {
+            let (geometry, _) = map_ink::layers(grid(p), &trace, p.content, p.sample_count());
+            let built = |mesh| crate::profile::built(crate::profile::Stage::FullmapInk, mesh);
+            #[cfg(all(feature = "settled-payload-trial", not(target_arch = "wasm32")))]
+            {
+                let mut pair = layers.settled_payload.prepare(key.arm, geometry);
+                pair.meshes = pair.meshes.map(built);
+                pair
+            }
+            #[cfg(not(all(feature = "settled-payload-trial", not(target_arch = "wasm32"))))]
+            geometry.map(|g| built(nonempty(g)))
+        });
+        #[cfg(all(feature = "settled-payload-trial", not(target_arch = "wasm32")))]
+        let (prepared, settled) = {
+            let nodes = bindings
+                .get_many_mut(layers.settled_payload.entities)
+                .unwrap();
+            for (mut node, material) in nodes.into_iter().zip(prepared.materials) {
+                node.set_if_neq(MeshMaterial2d(material));
+            }
+            // Record the actual published arm, not the failed request. Both
+            // admission keys agree immediately on fallback, even in Inspect.
+            key.arm = prepared.arm;
+            (
+                prepared.meshes,
+                SettledKey {
+                    arm: key.arm,
+                    ..settled
+                },
+            )
+        };
+        let [halo, ink] = prepared;
+        *meshes.get_mut(&layers.meshes[SETTLED_HALO]).unwrap() = halo;
+        *meshes.get_mut(&layers.meshes[1]).unwrap() = ink;
+        layers.settled_key = Some(settled);
+        layers.settled_segments = trace.len();
+        layers.settled_strokes = strokes;
+        layers.settled_rebuilds += 1;
+    }
+    // One aggregate lattice admission bound, not a fresh allowance per layer.
+    assert!(layers.settled_strokes + usize::from(key.tip.is_some()) <= 32 * p.sample_count() + 1);
+    let tip = TipKey {
+        attempt: key.attempt,
+        projection: p,
+        tip: key.tip,
+    };
+    if layers.tip_key != Some(tip) {
+        let (halo, ink) = crate::profile::timed(crate::profile::Stage::FullmapTip, || {
+            let ([halo, ink], _) =
+                map_ink::layers(grid(p), key.tip.as_slice(), p.content, p.sample_count());
+            (
+                crate::profile::built(crate::profile::Stage::FullmapTip, nonempty(halo)),
+                crate::profile::built(crate::profile::Stage::FullmapTip, nonempty(ink)),
+            )
+        });
+        *meshes.get_mut(&layers.meshes[TIP_HALO]).unwrap() = halo;
+        *meshes.get_mut(&layers.meshes[TIP_INK]).unwrap() = ink;
+        layers.tip_key = Some(tip);
+        layers.tip_rebuilds += 1;
+    }
+    key
+}
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub fn paint(
+    map: Res<MapState>,
+    motion: Res<Motion>,
+    mission: Res<Mission>,
+    game: Res<Game>,
+    levels: Res<Levels>,
+    prefs: Res<Preferences>,
+    window: Single<&Window, With<PrimaryWindow>>,
+    smoke: Res<smoke::Smoke>,
+    mut layers: ResMut<Layers>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut nodes: Query<(&FullNode, &mut Transform, Option<&mut Text2d>)>,
+    #[cfg(all(feature = "settled-payload-trial", not(target_arch = "wasm32")))] mut bindings: Query<
+        &mut MeshMaterial2d<ColorMaterial>,
+    >,
+    mut root: Single<&mut Visibility, With<FullmapRoot>>,
+) {
+    let _span = crate::profile::span(crate::profile::Stage::Fullmap);
+    let start = bevy::platform::time::Instant::now();
+    let size = Vec2::new(window.width(), window.height());
+    let footer = map_view::footer_layout(size);
+    let ctx = context(Some(&game), Some(&levels), &motion, size, true, 0.0);
+    let projection = map.projection(ctx);
+    // This runs even when no settled mesh is requested (e.g. fixed Inspect).
+    #[cfg(feature = "sampler-live")]
+    layers.live_sampler.frame(
+        projection.is_some() && map.framing == map_view::Framing::Follow,
+        game.revision,
+        motion.ink.revision(),
+    );
+    let camera = motion.pose(prefs.motion.reduced()).camera;
+    root.set_if_neq(if projection.is_some() {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    });
+    #[cfg(feature = "palette-grid-trial")]
+    let compact = game.mode == Mode::Palette && grid_trial::requested(&prefs);
+    #[cfg(all(feature = "palette-grid-trial", target_arch = "wasm32"))]
+    grid_trial::publish(compact && projection.is_some());
+    if let Some(p) = projection {
+        let terrain_key = (game.revision, p);
+        let dirty = layers.terrain_key != Some(terrain_key);
+        #[cfg(feature = "palette-grid-trial")]
+        let dirty = dirty || layers.compact_grid != compact;
+        if dirty {
+            *meshes.get_mut(&layers.meshes[0]).unwrap() =
+                crate::profile::timed(crate::profile::Stage::FullmapTerrain, || {
+                    let build = || terrain(p, size, motion.terrain());
+                    #[cfg(feature = "palette-grid-trial")]
+                    let build = || {
+                        if compact {
+                            grid_trial::terrain(p, size)
+                        } else {
+                            build()
+                        }
+                    };
+                    crate::profile::built(crate::profile::Stage::FullmapTerrain, nonempty(build()))
+                });
+            #[cfg(feature = "palette-grid-trial")]
+            {
+                layers.compact_grid = compact;
+            }
+            layers.terrain_key = Some(terrain_key);
+            layers.terrain_rebuilds += 1;
+        }
+        let tip = public_tip(&motion, p);
+        let ink_key = InkKey {
+            #[cfg(all(feature = "settled-payload-trial", not(target_arch = "wasm32")))]
+            arm: layers.settled_payload.arm(game.mode, &prefs),
+            attempt: game.revision,
+            revision: motion.ink.revision(),
+            projection: p,
+            tip,
+        };
+        if layers.ink_key != Some(ink_key) {
+            let ink_key = if cfg!(feature = "map-layers") {
+                paint_ink_layers(
+                    &mut layers,
+                    &mut meshes,
+                    &motion,
+                    ink_key,
+                    #[cfg(all(feature = "settled-payload-trial", not(target_arch = "wasm32")))]
+                    &mut bindings,
+                )
+            } else {
+                let [low, high] = p.visible();
+                let mut trace = crate::profile::timed(crate::profile::Stage::FullmapSample, || {
+                    motion.ink.segments(
+                        p.origin,
+                        [low[0] as i32, high[0] as i32, low[1] as i32, high[1] as i32],
+                    )
+                });
+                trace.extend(tip);
+                *meshes.get_mut(&layers.meshes[1]).unwrap() =
+                    crate::profile::timed(crate::profile::Stage::FullmapInk, || {
+                        let (g, _) =
+                            compact_trace_sampled(grid(p), &trace, p.content, p.sample_count());
+                        crate::profile::built(crate::profile::Stage::FullmapInk, nonempty(g))
+                    });
+                ink_key
+            };
+            layers.ink_key = Some(ink_key);
+            layers.ink_rebuilds += 1;
+        }
+        let dynamic_key = DynamicKey {
+            attempt: game.revision,
+            projection: p,
+            player: public_player(&motion),
+            target: game.mode.has_mission().then_some(mission.target),
+            hub: game.mode == Mode::Journey,
+        };
+        if layers.dynamic_key != Some(dynamic_key) {
+            *meshes.get_mut(&layers.meshes[2]).unwrap() =
+                crate::profile::timed(crate::profile::Stage::FullmapDynamic, || {
+                    crate::profile::built(
+                        crate::profile::Stage::FullmapDynamic,
+                        nonempty(dynamic(p, &motion, dynamic_key.target, dynamic_key.hub)),
+                    )
+                });
+            layers.dynamic_key = Some(dynamic_key);
+        }
+    }
+    #[cfg(all(feature = "sampler-live", target_arch = "wasm32"))]
+    layers.live_sampler.publish();
+    #[cfg(all(feature = "sampler-experiment", target_arch = "wasm32"))]
+    crate::ink::sampler_lab::observe_frame(
+        game.revision,
+        motion.ink.revision(),
+        projection.is_some(),
+        map.framing,
+    );
+    #[cfg(feature = "perf")]
+    crate::profile::fullmap_view(projection, layers.settled_segments);
+    for (node, mut transform, text) in &mut nodes {
+        let Some(p) = projection else {
+            transform.scale = Vec3::ZERO;
+            continue;
+        };
+        let (position, z, label, visible) = match *node {
+            FullNode::Terrain => (Vec2::ZERO, 115.0, String::new(), true),
+            FullNode::Ink => (
+                Vec2::ZERO,
+                if cfg!(feature = "map-layers") {
+                    116.2
+                } else {
+                    116.0
+                },
+                String::new(),
+                true,
+            ),
+            FullNode::SettledHalo => (Vec2::ZERO, 116.0, String::new(), true),
+            FullNode::TipHalo => (Vec2::ZERO, 116.1, String::new(), true),
+            FullNode::TipInk => (Vec2::ZERO, 116.3, String::new(), true),
+            FullNode::Dynamic => (Vec2::ZERO, 117.0, String::new(), true),
+            FullNode::FollowHint => (
+                footer.follow,
+                123.0,
+                map.follow_hint(),
+                !prefs.controls_hidden,
+            ),
+            FullNode::PanArrow(direction) => {
+                let delta = direction.delta();
+                transform.translation = (camera + footer.arrows[direction.index()]).extend(123.0);
+                transform.rotation = Quat::from_rotation_z(delta.y.atan2(delta.x));
+                transform.scale = if prefs.controls_hidden {
+                    Vec3::ZERO
+                } else {
+                    Vec3::splat(PAN_ARROW_SCALE)
+                };
+                continue;
+            }
+            FullNode::Text(i) => {
+                let mut visible = !prefs.controls_hidden;
+                let (point, label) = match i {
+                    3 => (footer.navigation, "- / = zoom".into()),
+                    4 => (
+                        footer.exit,
+                        if game.action_active(HeldAction::Hub) {
+                            game.action_hint(HeldAction::Hub)
+                        } else {
+                            map.exit_hint()
+                        },
+                    ),
+                    _ => {
+                        visible = true;
+                        let axis = usize::from(i >= 69);
+                        let slot = if axis == 0 { i - 5 } else { i - 69 };
+                        let [low, high] = p.visible();
+                        let span = high[axis] - low[axis] + 1;
+                        let stride = ((40.0 / p.pitch).ceil() as i64)
+                            .max((span + 63) / 64)
+                            .max(1);
+                        // Phase and labels share the public crosshair, including animated fractions.
+                        let origin_offset = p.origin[axis].wrapping_sub(ctx.player.cell[axis]);
+                        let first = low[axis]
+                            + (stride - origin_offset.wrapping_add(low[axis]).rem_euclid(stride))
+                                .rem_euclid(stride);
+                        let value = first + slot as i64 * stride;
+                        let point = if axis == 0 {
+                            Vec2::new(value as f32 + ctx.player.fraction.x, 0.0)
+                        } else {
+                            Vec2::new(0.0, value as f32 + ctx.player.fraction.y)
+                        };
+                        let q = p.project(point);
+                        visible &= value <= high[axis]
+                            && if axis == 0 {
+                                q.x >= p.content.min.x + 8.0 && q.x <= p.content.max.x - 18.0
+                            } else {
+                                q.y >= p.content.min.y + 6.0 && q.y <= p.content.max.y - 6.0
+                            };
+                        (
+                            if axis == 0 {
+                                Vec2::new(q.x, p.content.max.y + 11.0)
+                            } else {
+                                Vec2::new(p.content.min.x - 30.0, q.y)
+                            },
+                            origin_offset.wrapping_add(value).to_string(),
+                        )
+                    }
+                };
+                (point, 123.0, label, visible)
+            }
+        };
+        let text_scale = if matches!(node, FullNode::Text(3 | 4) | FullNode::FollowHint) {
+            ((size.x - 40.0) / (label.chars().count().max(1) as f32 * 6.8)).min(1.0)
+        } else {
+            1.0
+        };
+        if let Some(mut text) = text
+            && text.0 != label
+        {
+            text.0 = label;
+        }
+        transform.translation = (camera + position).extend(z);
+        transform.scale = if visible {
+            Vec3::splat(text_scale)
+        } else {
+            Vec3::ZERO
+        };
+    }
+    #[cfg(target_arch = "wasm32")]
+    crate::web_input::publish_fullmap(
+        size,
+        ctx.scene
+            .zip(projection)
+            .filter(|_| window.focused && !game.transitioning()),
+    );
+    if map.active && smoke.directory.is_some() && layers.samples.len() < 100_000 {
+        layers.samples.push(start.elapsed().as_secs_f64() * 1000.0);
+    }
+}
+
+#[cfg(test)]
+#[path = "fullmap_render_tests.rs"]
+mod tests;

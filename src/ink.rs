@@ -1,0 +1,922 @@
+//! Attempt/visit-local ink stored as exact, undirected cell edges. Retracing never grows
+//! history; rendering samples only the viewport, not the entire explored world.
+
+use crate::{
+    Preferences, art,
+    game::Game,
+    motion::{CELL, Motion},
+    world::{Cell, Position, offset},
+};
+use bevy::{prelude::*, window::PrimaryWindow};
+use std::collections::{HashMap, HashSet};
+
+#[cfg(any(
+    test,
+    feature = "sampler-live",
+    all(feature = "sampler-experiment", target_arch = "wasm32")
+))]
+#[path = "sampler_lab.rs"]
+pub(crate) mod sampler_lab;
+#[path = "ink_smoke.rs"]
+pub mod smoke;
+
+const DIRECTIONS: [Cell; 4] = [[1, 0], [0, 1], [1, 1], [1, -1]];
+
+#[derive(Clone, Debug, Default)]
+pub struct Paths {
+    edges: HashSet<(Cell, Cell)>,
+    // Ink extending from either end of an unfinished edge. Keep these short tips
+    // when interruption snaps the face backward, so already-drawn ink never shrinks.
+    tips: HashMap<(Cell, Cell), [f32; 2]>,
+    // Explicit pen-on stamps, bucketed locally so viewport sampling stays bounded.
+    // Fraction bits deduplicate repeated stamps without snapping animated tails.
+    dots: HashMap<Cell, HashSet<[u32; 2]>>,
+    revision: u64,
+    // Scene entry seeds a circular body at world zero. Explicit clearing removes
+    // that historical seed; the renderer supplies a transient body under Vimmy.
+    hide_spawn: bool,
+    // Four exact phase grids share the ordinary edge/tip representation. Only
+    // fractional starts need another grid; whole-cell history stays unchanged.
+    shifted: HashMap<[u8; 2], Box<Paths>>,
+}
+
+#[cfg(feature = "perf")]
+#[derive(Default, serde::Serialize)]
+pub(crate) struct InkInventory {
+    pub edges: usize,
+    pub tips: usize,
+    pub edge_slots: usize,
+    pub tip_slots: usize,
+    pub dots: usize,
+    pub dot_slots: usize,
+    pub dot_cells: usize,
+    pub dot_cell_slots: usize,
+    pub shifted_phases: usize,
+    pub spawn: bool,
+}
+
+impl Paths {
+    /// Public collection counts/capacity, not allocator bytes or GPU ownership.
+    #[cfg(feature = "perf")]
+    pub(crate) fn inventory(&self) -> InkInventory {
+        let mut result = InkInventory {
+            spawn: !self.hide_spawn,
+            ..default()
+        };
+        for path in std::iter::once(self).chain(self.shifted.values().map(Box::as_ref)) {
+            result.edges += path.edges.len();
+            result.tips += path.tips.len();
+            result.edge_slots += path.edges.capacity();
+            result.tip_slots += path.tips.capacity();
+            result.dot_cells += path.dots.len();
+            result.dot_cell_slots += path.dots.capacity();
+            for dots in path.dots.values() {
+                result.dots += dots.len();
+                result.dot_slots += dots.capacity();
+            }
+        }
+        result.shifted_phases = self.shifted.len();
+        result
+    }
+
+    pub fn clear(&mut self) {
+        *self = Self {
+            revision: self.revision.wrapping_add(1),
+            hide_spawn: true,
+            ..default()
+        };
+    }
+
+    pub fn dot(&mut self, origin: Cell, fraction: Vec2) {
+        let floor = fraction.floor();
+        let cell = offset(origin, [floor.x as i64, floor.y as i64]);
+        let local = (fraction - floor)
+            .to_array()
+            .map(|v| if v == 0.0 { 0 } else { v.to_bits() });
+        if cell == [0, 0] && local == [0, 0] && !self.hide_spawn {
+            return; // The retained spawn seed already supplies this exact dot.
+        }
+        if self.dots.entry(cell).or_default().insert(local) {
+            self.revision = self.revision.wrapping_add(1);
+        }
+    }
+
+    pub fn record_exact(&mut self, from: Position, halves: Cell, travel: f32) {
+        let length = halves[0].unsigned_abs().max(halves[1].unsigned_abs());
+        if length == 0 {
+            return;
+        }
+        let cells = length.div_ceil(2);
+        let delta = halves.map(|axis| axis.signum() * cells as i64);
+        let progress = length as f32 * 0.5 / cells as f32 * travel;
+        if from.half == [0; 2] {
+            self.record_progress(from.cell, delta, progress);
+        } else {
+            let path = self.shifted.entry(from.half).or_default();
+            let before = path.revision;
+            path.record_progress(from.cell, delta, progress);
+            if path.revision != before {
+                self.revision = self.revision.wrapping_add(1);
+            }
+        }
+    }
+
+    pub fn record(&mut self, from: Cell, delta: Cell) {
+        let length = delta[0].unsigned_abs().max(delta[1].unsigned_abs());
+        let direction = delta.map(i64::signum);
+        let mut a = from;
+        for _ in 0..length {
+            let b = offset(a, direction);
+            let edge = if a < b { (a, b) } else { (b, a) };
+            if self.edges.insert(edge) {
+                self.tips.remove(&edge);
+                self.revision = self.revision.wrapping_add(1);
+            }
+            a = b;
+        }
+    }
+
+    pub fn record_progress(&mut self, from: Cell, delta: Cell, travel: f32) {
+        let distance = delta[0].unsigned_abs().max(delta[1].unsigned_abs()) as f64
+            * f64::from(travel.clamp(0.0, 1.0));
+        let whole = distance.floor() as i64;
+        let covered = delta.map(|axis| axis.signum() * whole);
+        self.record(from, covered);
+        let fraction = (distance - whole as f64) as f32;
+        if fraction <= 0.0 {
+            return;
+        }
+        let a = offset(from, covered);
+        let b = offset(a, delta.map(i64::signum));
+        let (edge, side) = if a < b { ((a, b), 0) } else { ((b, a), 1) };
+        if self.edges.contains(&edge) {
+            return;
+        }
+        let tip = self.tips.entry(edge).or_default();
+        if fraction > tip[side] {
+            tip[side] = fraction;
+            if tip[0] + tip[1] >= 1.0 {
+                self.edges.insert(edge);
+                self.tips.remove(&edge);
+            }
+            self.revision = self.revision.wrapping_add(1);
+        }
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Shared centerline in cell units relative to an exact integer origin.
+    /// Query only nearby edges, including permanent partial interruption tips.
+    pub fn segments(&self, origin: Cell, bounds: [i32; 4]) -> Vec<(Vec2, Vec2)> {
+        let [left, right, bottom, top] = bounds;
+        let mut segments = Vec::new();
+        for x in left..=right {
+            for y in bottom..=top {
+                let a = offset(origin, [i64::from(x), i64::from(y)]);
+                let point = Vec2::new(x as f32, y as f32);
+                if a == [0, 0] && !self.hide_spawn {
+                    segments.push((point, point));
+                }
+                if let Some(dots) = self.dots.get(&a) {
+                    for fraction in dots {
+                        let dot = point + Vec2::from_array(fraction.map(f32::from_bits));
+                        segments.push((dot, dot));
+                    }
+                }
+                for direction in DIRECTIONS {
+                    let b = offset(a, direction);
+                    let delta = Vec2::new(direction[0] as f32, direction[1] as f32);
+                    if self.edges.contains(&(a, b)) {
+                        segments.push((point, point + delta));
+                    } else if let Some(tips) = self.tips.get(&(a, b)) {
+                        if tips[0] > 0.0 {
+                            segments.push((point, point + delta * tips[0]));
+                        }
+                        if tips[1] > 0.0 {
+                            segments.push((point + delta * (1.0 - tips[1]), point + delta));
+                        }
+                    }
+                }
+            }
+        }
+        for (phase, path) in &self.shifted {
+            let shift = Vec2::new(f32::from(phase[0]), f32::from(phase[1])) * 0.5;
+            segments.extend(
+                path.segments(origin, bounds)
+                    .into_iter()
+                    .filter(|(a, b)| a != b)
+                    .map(|(a, b)| (a + shift, b + shift)),
+            );
+        }
+        segments
+    }
+
+    fn visible(&self, origin: Cell, bounds: [i32; 4]) -> Vec<(Vec2, Vec2)> {
+        self.segments(origin, bounds)
+            .into_iter()
+            .map(|(a, b)| (a * CELL + Vec2::Y * 30.0, b * CELL + Vec2::Y * 30.0))
+            .collect()
+    }
+}
+
+#[derive(Component)]
+pub struct Stroke;
+
+#[derive(Resource)]
+pub struct Canvas {
+    settled: Handle<Mesh>,
+    growing: Handle<Mesh>,
+    entities: [Entity; 2],
+    cached: Option<(u64, u64, Cell, [i32; 4])>,
+    tip: Option<(Vec2, Vec2)>,
+}
+
+pub fn spawn(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<ColorMaterial>,
+) {
+    // Even hidden meshes need nonempty GPU buffers on Bevy 0.19. Keep a valid
+    // placeholder and hide absent strokes instead of uploading empty geometry.
+    let layer = crate::scene::world_layer(commands);
+    let dot = [(Vec2::ZERO, Vec2::ZERO)];
+    let settled = meshes.add(art::ink_mesh(&dot));
+    let growing = meshes.add(art::ink_mesh(&dot));
+    let material = materials.add(art::BODY_INK);
+    let entities = [&settled, &growing].map(|mesh| {
+        commands
+            .spawn((
+                Stroke,
+                ChildOf(layer),
+                Mesh2d(mesh.clone()),
+                MeshMaterial2d(material.clone()),
+                // Keep return entries, targets and blocks readable over old ink.
+                Transform::from_xyz(0.0, 0.0, 1.0),
+                Visibility::Hidden,
+            ))
+            .id()
+    });
+    commands.insert_resource(Canvas {
+        settled,
+        growing,
+        entities,
+        cached: None,
+        tip: None,
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn paint(
+    motion: Res<Motion>,
+    game: Res<Game>,
+    prefs: Res<Preferences>,
+    window: Single<&Window, With<PrimaryWindow>>,
+    mut canvas: ResMut<Canvas>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut strokes: Query<&mut Visibility, With<Stroke>>,
+    map: Option<Res<crate::map_view::MapState>>,
+) {
+    // Keep valid keys and child visibility intact while the parent hides them.
+    // Exit validates against the current public snapshot before propagation.
+    if map.as_ref().is_some_and(|m| m.active) {
+        return;
+    }
+    let pose = motion.pose(prefs.motion.reduced());
+    let half = Vec2::new(window.width(), window.height()) * 0.5 + Vec2::splat(CELL * 2.0);
+    let min = (pose.camera - half) / CELL;
+    let max = (pose.camera + half) / CELL;
+    let bounds = [
+        min.x.floor() as i32,
+        max.x.ceil() as i32,
+        min.y.floor() as i32,
+        max.y.ceil() as i32,
+    ];
+    let key = (game.revision, motion.ink.revision, pose.origin, bounds);
+    if canvas.cached != Some(key) {
+        let segments = crate::profile::timed(crate::profile::Stage::WorldInkSample, || {
+            motion.ink.visible(pose.origin, bounds)
+        });
+        *strokes.get_mut(canvas.entities[0]).expect("settled stroke") = if segments.is_empty() {
+            Visibility::Hidden
+        } else {
+            *meshes.get_mut(&canvas.settled).expect("settled ink mesh") =
+                crate::profile::timed(crate::profile::Stage::WorldInkMesh, || {
+                    crate::profile::built(
+                        crate::profile::Stage::WorldInkMesh,
+                        art::ink_mesh(&segments),
+                    )
+                });
+            Visibility::Inherited
+        };
+        canvas.cached = Some(key);
+    }
+    let tip = motion
+        .trace_tip(pose.origin)
+        .map(|(from, to)| (from * CELL + Vec2::Y * 30.0, to * CELL + Vec2::Y * 30.0))
+        .or_else(|| {
+            // A hollow vessel must not hide a synthetic ink disk underneath.
+            // Actual latched drawing above remains visible through its interior.
+            motion.pen_down().then(|| {
+                let center = pose.ground + Vec2::Y * 30.0;
+                (center, center)
+            })
+        });
+    if canvas.tip != tip {
+        *strokes.get_mut(canvas.entities[1]).expect("growing stroke") = if let Some(segment) = tip {
+            *meshes.get_mut(&canvas.growing).expect("growing ink mesh") =
+                crate::profile::timed(crate::profile::Stage::WorldInkMesh, || {
+                    crate::profile::built(
+                        crate::profile::Stage::WorldInkMesh,
+                        art::ink_mesh(&[segment]),
+                    )
+                });
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        canvas.tip = tip;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use crate::{
+        game::{LEVELS_PORTAL, Mode},
+        level::Levels,
+        mission::Mission,
+        motion::{Direction, STEP_SECONDS},
+        world::{DEFAULT_SEED, Terrain},
+    };
+
+    const VIEW: Vec2 = Vec2::new(960.0, 640.0);
+    const NONE: [bool; 4] = [false; 4];
+
+    #[test]
+    fn fractional_ink_retains_exact_endpoints_and_retracing_does_not_grow_history() {
+        for half in [[0, 0], [1, 0], [0, 1], [1, 1]] {
+            for delta in [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1]] {
+                let mut paths = Paths::default();
+                let from = Position {
+                    cell: [4, -3],
+                    half,
+                };
+                paths.record_exact(from, delta, 1.0);
+                let revision = paths.revision();
+                paths.record_exact(from, delta, 1.0);
+                assert_eq!(paths.revision(), revision);
+                let start = Vec2::new(4.0, -3.0) + from.fraction();
+                let end = start + Vec2::new(delta[0] as f32, delta[1] as f32) * 0.5;
+                let segments = paths.segments([0, 0], [-8, 8, -8, 8]);
+                assert!(
+                    segments
+                        .iter()
+                        .any(|&(a, b)| (a == start && b == end) || (a == end && b == start))
+                );
+            }
+        }
+    }
+
+    fn paint_app() -> App {
+        let mut app = App::new();
+        app.init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<ColorMaterial>>()
+            .init_resource::<Preferences>()
+            .init_resource::<Motion>()
+            .insert_resource(Game::new(DEFAULT_SEED))
+            .add_systems(
+                Startup,
+                |mut commands: Commands,
+                 mut meshes: ResMut<Assets<Mesh>>,
+                 mut materials: ResMut<Assets<ColorMaterial>>| {
+                    spawn(&mut commands, &mut meshes, &mut materials);
+                },
+            )
+            .add_systems(Update, paint);
+        app.world_mut().spawn((
+            Window {
+                resolution: (960, 640).into(),
+                ..default()
+            },
+            PrimaryWindow,
+        ));
+        app.update();
+        app
+    }
+
+    #[test]
+    fn explicit_clear_keeps_a_transient_body_without_old_ink_empty_uploads_or_spawn_seed() {
+        let mut app = paint_app();
+        {
+            let mut motion = app.world_mut().resource_mut::<Motion>();
+            motion.ink.record([0, 0], [3, 0]);
+            motion.tick(0.0, &[Direction::Up], NONE, true, false, VIEW);
+            motion.tick(STEP_SECONDS * 0.4, &[], NONE, true, false, VIEW);
+        }
+        app.update();
+        assert!(app.world().resource::<Canvas>().tip.is_some());
+        let scene = app.world().resource::<Game>().revision;
+        let ink = app.world().resource::<Motion>().ink.revision();
+        app.world_mut().resource_mut::<Motion>().clear_ink();
+        app.update();
+        let canvas = app.world().resource::<Canvas>();
+        assert_eq!(canvas.cached.unwrap().0, scene);
+        assert!(canvas.cached.unwrap().1 > ink);
+        let center = app.world().resource::<Motion>().pose(false).ground + Vec2::Y * 30.0;
+        assert_eq!(canvas.tip, Some((center, center)));
+        for (i, (entity, mesh)) in canvas
+            .entities
+            .iter()
+            .zip([&canvas.settled, &canvas.growing])
+            .enumerate()
+        {
+            assert_eq!(
+                *app.world().get::<Visibility>(*entity).unwrap(),
+                if i == 0 {
+                    Visibility::Hidden
+                } else {
+                    Visibility::Inherited
+                }
+            );
+            assert!(
+                app.world()
+                    .resource::<Assets<Mesh>>()
+                    .get(mesh)
+                    .unwrap()
+                    .count_vertices()
+                    > 3
+            );
+        }
+        assert!(
+            app.world()
+                .resource::<Motion>()
+                .ink
+                .segments([0, 0], [-5, 5, -5, 5])
+                .is_empty()
+        );
+        app.update();
+        assert_eq!(app.world().resource::<Canvas>().tip, Some((center, center)));
+    }
+
+    #[test]
+    fn scene_reset_replaces_settled_and_growing_ink_with_only_the_spawn_circle() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut app = paint_app();
+        let levels =
+            Levels::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/levels"))
+                .unwrap();
+        app.insert_resource(levels)
+            .insert_resource(Mission::fixed([0, 0]));
+        let mesh = app.world().resource::<Canvas>().settled.clone();
+        let snapshot = |app: &App| {
+            format!(
+                "{:?}",
+                app.world().resource::<Assets<Mesh>>().get(&mesh).unwrap()
+            )
+        };
+        let circle = snapshot(&app);
+        for destination in [Mode::Journey, Mode::Hub, Mode::Level(0)] {
+            {
+                let mut motion = app.world_mut().resource_mut::<Motion>();
+                motion.ink.record([0, 0], [3, 0]);
+                motion.tick(0.0, &[Direction::Up], NONE, true, false, VIEW);
+                motion.tick(STEP_SECONDS * 0.4, &[], NONE, true, false, VIEW);
+            }
+            app.update();
+            assert!(app.world().resource::<Canvas>().tip.is_some());
+            assert_ne!(snapshot(&app), circle);
+            app.world_mut()
+                .run_system_once(
+                    move |levels: Res<Levels>,
+                          mut game: ResMut<Game>,
+                          mut motion: ResMut<Motion>,
+                          mut mission: ResMut<Mission>| {
+                        game.enter(destination, &levels, &mut motion, &mut mission);
+                    },
+                )
+                .unwrap();
+            app.update();
+            let canvas = app.world().resource::<Canvas>();
+            assert_eq!(
+                canvas.cached.as_ref().unwrap().0,
+                app.world().resource::<Game>().revision
+            );
+            assert!(canvas.tip.is_some());
+            assert_eq!(
+                app.world().get::<Visibility>(canvas.entities[1]),
+                Some(&Visibility::Inherited)
+            );
+            assert_eq!(
+                snapshot(&app),
+                circle,
+                "old ink or a teleport connector survived the entry"
+            );
+            assert_eq!(app.world().resource::<Assets<Mesh>>().len(), 2);
+        }
+    }
+
+    #[test]
+    fn canvas_reuses_two_nonempty_meshes_and_hides_absent_strokes() {
+        let mut app = paint_app();
+        let entities = app.world().resource::<Canvas>().entities;
+        assert_eq!(
+            *app.world().get::<Visibility>(entities[0]).unwrap(),
+            Visibility::Inherited
+        );
+        assert_eq!(
+            *app.world().get::<Visibility>(entities[1]).unwrap(),
+            Visibility::Inherited
+        );
+        for direction in [
+            Direction::Up,
+            Direction::Down,
+            Direction::Left,
+            Direction::Right,
+        ] {
+            app.world_mut().resource_mut::<Motion>().tick(
+                0.0,
+                &[direction],
+                NONE,
+                true,
+                false,
+                VIEW,
+            );
+            app.world_mut().resource_mut::<Motion>().tick(
+                STEP_SECONDS * 0.5,
+                &[],
+                NONE,
+                true,
+                false,
+                VIEW,
+            );
+            app.update();
+            assert_eq!(
+                *app.world().get::<Visibility>(entities[1]).unwrap(),
+                Visibility::Inherited
+            );
+            app.world_mut().resource_mut::<Motion>().interrupt();
+            app.update();
+            assert_eq!(
+                *app.world().get::<Visibility>(entities[1]).unwrap(),
+                Visibility::Inherited
+            );
+        }
+        // A whole move from a half-cell start must not ink a diagonal from
+        // the neighboring integer anchor. The growing mesh shares trace_tip.
+        {
+            let mut motion = app.world_mut().resource_mut::<Motion>();
+            *motion = Motion::default();
+            motion.subtract_half();
+            motion.tick(0.0, &[Direction::Right], NONE, true, false, VIEW);
+            motion.tick(STEP_SECONDS, &[], NONE, true, false, VIEW);
+            motion.tick(0.0, &[Direction::Up], NONE, true, false, VIEW);
+            motion.tick(STEP_SECONDS * 0.5, &[], NONE, true, false, VIEW);
+        }
+        app.update();
+        assert_eq!(
+            app.world().resource::<Canvas>().tip,
+            Some((
+                Vec2::new(CELL * 0.5, 30.0),
+                Vec2::new(CELL * 0.5, 30.0 + CELL * 0.5)
+            ))
+        );
+        app.world_mut()
+            .resource_mut::<Motion>()
+            .tick(STEP_SECONDS, &[], NONE, true, false, VIEW);
+        app.world_mut().resource_mut::<Motion>().cell = [1000, 1000];
+        app.update();
+        assert_eq!(
+            *app.world().get::<Visibility>(entities[0]).unwrap(),
+            Visibility::Hidden
+        );
+        let assets = app.world().resource::<Assets<Mesh>>();
+        assert_eq!(assets.len(), 2);
+        let canvas = app.world().resource::<Canvas>();
+        for handle in [&canvas.settled, &canvas.growing] {
+            assert!(assets.get(handle).unwrap().count_vertices() > 3);
+            assert!(!assets.get(handle).unwrap().indices().unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn motion_inks_only_actual_travel_including_clipped_and_interrupted_steps() {
+        for reduced in [false, true] {
+            let mut motion = Motion::new(Terrain::fixed([[0, 0], [1, 0], [2, 0]]));
+            motion.add_speed(8);
+            motion.tick(0.0, &[Direction::Right], NONE, true, reduced, VIEW);
+            assert_eq!(motion.ink.edges.len(), if reduced { 2 } else { 0 });
+            if !reduced {
+                motion.tick(STEP_SECONDS * 0.5, &[], NONE, true, false, VIEW);
+                assert_eq!(motion.pose(false).ground, Vec2::X * CELL);
+                assert!(
+                    motion.ink.edges.is_empty(),
+                    "unfinished path stays in growing mesh"
+                );
+            }
+            motion.interrupt();
+            let stopped = if reduced { 2 } else { 1 };
+            assert_eq!(motion.cell, [stopped, 0]);
+            assert_eq!(motion.ink.edges.len(), stopped as usize);
+            let before = motion.ink.revision;
+            motion.tick(0.0, &[Direction::Up], NONE, true, reduced, VIEW);
+            assert_eq!(
+                motion.ink.revision, before,
+                "blocked input must not leave ink"
+            );
+            motion.tick(0.0, &[Direction::Left], NONE, true, reduced, VIEW);
+            motion.tick(STEP_SECONDS, &[], NONE, true, reduced, VIEW);
+            assert_eq!(motion.ink.revision, before, "retracing only moves the face");
+        }
+    }
+
+    #[test]
+    fn batch_inks_every_leg_but_recording_and_unplayed_commands_leave_no_ink() {
+        let mut motion = Motion::default();
+        motion.hold_input(true, true);
+        motion.tick(0.0, &[Direction::Up], NONE, true, false, VIEW);
+        motion.tick(0.0, &[Direction::Right], NONE, true, false, VIEW);
+        assert!(motion.ink.edges.is_empty());
+        motion.hold_input(false, false);
+        motion.tick(0.0, &[], NONE, true, false, VIEW);
+        motion.tick(STEP_SECONDS, &[], NONE, true, false, VIEW);
+        assert!(
+            motion.landings().is_empty(),
+            "first leg is not a mission landing"
+        );
+        assert_eq!(motion.ink.edges.len(), 1);
+        motion.tick(0.0, &[], NONE, false, false, VIEW);
+        assert_eq!(
+            motion.ink.edges.len(),
+            2,
+            "focus loss settles and inks the active leg"
+        );
+    }
+
+    #[test]
+    fn every_scene_entry_starts_with_clean_ink_without_connecting_maps() {
+        let levels =
+            Levels::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/levels"))
+                .unwrap();
+        for mode in [
+            crate::motion::MotionMode::Full,
+            crate::motion::MotionMode::Reduced,
+            crate::motion::MotionMode::None,
+        ] {
+            let mut game = Game::new(DEFAULT_SEED);
+            let mut motion = Motion::default();
+            let mut mission = Mission::fixed([0, 0]);
+            game.enter(Mode::Hub, &levels, &mut motion, &mut mission);
+            motion.add_speed(1);
+            motion.tick_mode(0.0, &[Direction::Right], NONE, true, mode, VIEW);
+            if mode == crate::motion::MotionMode::Full {
+                motion.tick_mode(STEP_SECONDS, &[], NONE, true, mode, VIEW);
+            }
+            assert!(motion.landings().contains(&LEVELS_PORTAL));
+            game.tick(0.0, &levels, &mut motion, &mut mission);
+            assert_eq!(game.mode, Mode::Level(0));
+            assert!(
+                motion.ink.edges.is_empty(),
+                "selection travel belongs to hub only"
+            );
+            for destination in [
+                Mode::Level(0),
+                Mode::Hub,
+                Mode::Journey,
+                Mode::Hub,
+                Mode::Journey,
+                Mode::Level(1),
+                Mode::Level(0),
+            ] {
+                motion.ink.record([0, 0], [0, 1]);
+                motion.ink.record_progress([0, 1], [0, 1], 0.3);
+                motion.ink.record_exact(
+                    Position {
+                        cell: [0, 0],
+                        half: [1, 0],
+                    },
+                    [0, 1],
+                    1.0,
+                );
+                assert!(
+                    !motion.ink.edges.is_empty()
+                        && !motion.ink.tips.is_empty()
+                        && !motion.ink.shifted.is_empty()
+                );
+                let revision = game.revision;
+                game.enter(destination, &levels, &mut motion, &mut mission);
+                assert_ne!(game.revision, revision);
+                assert!(motion.ink.edges.is_empty());
+                assert!(motion.ink.tips.is_empty());
+                assert!(motion.ink.shifted.is_empty());
+                assert_eq!(motion.ink.revision(), 0);
+                assert_eq!(
+                    motion.ink.segments([0, 0], [-3, 3, -3, 3]),
+                    vec![(Vec2::ZERO, Vec2::ZERO)]
+                );
+                assert_eq!(motion.cell, [0, 0]);
+                assert!(!motion.moving() && !motion.replaying());
+            }
+        }
+    }
+
+    #[test]
+    fn retracing_both_directions_does_not_change_the_ink() {
+        let mut ink = Paths::default();
+        ink.record([0, 0], [0, 1]);
+        let before = ink.visible([0, 0], [-2, 2, -2, 2]);
+        ink.record([0, 1], [0, -1]);
+        assert_eq!(ink.revision, 1);
+        assert_eq!(ink.visible([0, 0], [-2, 2, -2, 2]), before);
+        for delta in [[8, 0], [0, 8], [8, 8], [8, -8]] {
+            let mut ink = Paths::default();
+            ink.record([0, 0], delta);
+            ink.record(delta, delta.map(|v| -v));
+            assert_eq!(ink.edges.len(), 8);
+        }
+    }
+
+    #[test]
+    fn partial_tips_are_permanent_deduplicated_and_merge_only_when_connected() {
+        let mut ink = Paths::default();
+        ink.record_progress([0, 0], [1, 0], 0.3);
+        let before = ink.visible([0, 0], [-2, 2, -2, 2]);
+        let revision = ink.revision;
+        ink.record_progress([0, 0], [1, 0], 0.2);
+        assert_eq!(ink.visible([0, 0], [-2, 2, -2, 2]), before);
+        assert_eq!(ink.revision, revision);
+        ink.record_progress([1, 0], [-1, 0], 0.4);
+        assert_eq!(ink.tips.len(), 1);
+        assert!(ink.edges.is_empty(), "do not bridge untraveled gaps");
+        ink.record_progress([1, 0], [-1, 0], 0.75);
+        assert_eq!(ink.edges.len(), 1);
+        assert!(ink.tips.is_empty());
+        let revision = ink.revision;
+        ink.record_progress([0, 0], [1, 0], 0.5);
+        assert_eq!(ink.revision, revision);
+    }
+
+    #[test]
+    fn interruption_extends_ink_to_the_stop_in_every_direction() {
+        for direction in [
+            [1, 0],
+            [-1, 0],
+            [0, 1],
+            [0, -1],
+            [1, 1],
+            [-1, 1],
+            [1, -1],
+            [-1, -1],
+        ] {
+            // Smoothstep at these times is approximately 0.01 and 0.515 cells.
+            for (elapsed, halves) in [(0.06, 1), (0.51, 2)] {
+                let mut motion = Motion::default();
+                let presses: Vec<_> = Direction::ALL
+                    .into_iter()
+                    .filter(|d| {
+                        let delta = d.delta();
+                        delta.x != 0.0 && delta.x as i64 == direction[0]
+                            || delta.y != 0.0 && delta.y as i64 == direction[1]
+                    })
+                    .collect();
+                motion.tick(0.0, &presses, NONE, true, false, VIEW);
+                motion.tick(STEP_SECONDS * elapsed, &[], NONE, true, false, VIEW);
+                motion.interrupt();
+                let segments = motion.ink.visible([0, 0], [-2, 2, -2, 2]);
+                let stop = Position::whole([0, 0]).advance(direction.map(|axis| axis * halves));
+                assert_eq!(motion.position(), stop);
+                assert_eq!(motion.ink.edges.len(), usize::from(halves == 2));
+                assert_eq!(motion.ink.tips.len(), usize::from(halves == 1));
+                let tip = Vec2::new(direction[0] as f32, direction[1] as f32)
+                    * CELL
+                    * (halves as f32 * 0.5)
+                    + Vec2::Y * 30.0;
+                assert!(
+                    segments
+                        .iter()
+                        .any(|(a, b)| a.distance(tip) < 0.001 || b.distance(tip) < 0.001)
+                );
+            }
+        }
+    }
+
+    #[cfg(feature = "perf")]
+    #[test]
+    fn inventory_includes_pen_on_dot_buckets_and_releases_them_on_clear() {
+        let mut ink = Paths::default();
+        for fraction in [Vec2::splat(0.25), Vec2::splat(0.75), Vec2::splat(0.25)] {
+            ink.dot([2, 0], fraction);
+        }
+        let inventory = ink.inventory();
+        assert_eq!(inventory.dots, 2);
+        assert_eq!(inventory.dot_cells, 1);
+        assert!(inventory.dot_slots >= inventory.dots);
+        assert!(inventory.dot_cell_slots >= inventory.dot_cells);
+        ink.clear();
+        let inventory = ink.inventory();
+        assert_eq!(
+            (
+                inventory.dots,
+                inventory.dot_slots,
+                inventory.dot_cells,
+                inventory.dot_cell_slots
+            ),
+            (0, 0, 0, 0)
+        );
+    }
+
+    #[test]
+    fn off_grid_dots_are_exact_local_and_clear_with_all_history() {
+        let mut ink = Paths::default();
+        ink.clear();
+        let origin = [i64::MAX - 10, i64::MIN + 10];
+        ink.dot(origin, Vec2::new(-0.125, 0.625));
+        let point = Vec2::new(-0.125, 0.625);
+        assert_eq!(ink.segments(origin, [-2, 2, -2, 2]), vec![(point, point)]);
+        assert!(ink.segments([0, 0], [-2, 2, -2, 2]).is_empty());
+        let revision = ink.revision();
+        ink.dot(origin, point);
+        assert_eq!(ink.revision(), revision);
+        ink.clear();
+        assert!(ink.segments(origin, [-2, 2, -2, 2]).is_empty());
+    }
+
+    #[test]
+    fn old_ink_returns_to_view_and_keeps_integer_precision() {
+        let mut ink = Paths::default();
+        let origin = [i64::MAX - 100, i64::MIN + 100];
+        ink.record(origin, [3, 0]);
+        assert!(
+            ink.visible([0, 0], [-2, 2, -2, 2])
+                .iter()
+                .all(|(a, b)| a == b)
+        );
+        let segments = ink.visible(origin, [-2, 4, -2, 2]);
+        assert_eq!(segments.len(), 3);
+        assert_eq!(segments[0], (Vec2::new(0.0, 30.0), Vec2::new(80.0, 30.0)));
+        assert_eq!(ink.visible(origin, [-2, 4, -2, 2]), segments);
+    }
+
+    #[test]
+    fn visible_geometry_is_bounded_by_the_viewport_not_total_history() {
+        let mut ink = Paths::default();
+        ink.record([0, 0], [100_000, 0]);
+        assert_eq!(ink.visible([50_000, 0], [-2, 2, -2, 2]).len(), 5);
+    }
+    #[test]
+    fn hollow_body_has_no_synthetic_disk_and_idle_toggle_down_stamps_one_local_dot() {
+        use crate::{command::Command, motion::MotionMode};
+        let mut app = paint_app();
+        {
+            let mut m = app.world_mut().resource_mut::<Motion>();
+            m.ink.record([-3, -3], [1, 0]);
+            let input = Command::TogglePen.input(&mut m);
+            m.handle_input(input, 0.0, true, MotionMode::None, VIEW);
+            m.add_speed(5);
+            let input = Command::Move(vec![Direction::Right]).input(&mut m);
+            m.handle_input(input, 0.0, true, MotionMode::None, VIEW);
+        }
+        app.update();
+        let before = app.world().resource::<Motion>().ink.revision();
+        for toggle_down in [false, true] {
+            if toggle_down {
+                let mut m = app.world_mut().resource_mut::<Motion>();
+                let input = Command::TogglePen.input(&mut m);
+                m.handle_input(input, 0.0, true, MotionMode::None, VIEW);
+            }
+            app.update();
+            let m = app.world().resource::<Motion>();
+            assert_eq!(m.ink.revision(), before + u64::from(toggle_down));
+            assert_eq!(m.cell, [6, 0]);
+            let center = m.pose(false).ground + Vec2::Y * 30.0;
+            let canvas = app.world().resource::<Canvas>();
+            assert_eq!(canvas.tip, toggle_down.then_some((center, center)));
+            assert_eq!(
+                app.world().get::<Visibility>(canvas.entities[1]),
+                Some(if toggle_down {
+                    &Visibility::Inherited
+                } else {
+                    &Visibility::Hidden
+                })
+            );
+            let segments = m.ink.segments([0, 0], [-10, 10, -10, 10]);
+            assert_eq!(segments.len(), 2 + usize::from(toggle_down));
+            assert_eq!(
+                segments.contains(&(Vec2::new(6.0, 0.0), Vec2::new(6.0, 0.0))),
+                toggle_down
+            );
+        }
+        app.world_mut().resource_mut::<Motion>().clear_ink();
+        app.update();
+        assert!(
+            app.world()
+                .resource::<Motion>()
+                .ink
+                .segments([0, 0], [-10, 10, -10, 10])
+                .is_empty()
+        );
+        assert!(app.world().resource::<Canvas>().tip.is_some());
+    }
+}

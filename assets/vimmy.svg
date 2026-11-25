@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="76" height="76" viewBox="11 19 76 76"
+     role="img" aria-labelledby="vimmy-title">
+  <title id="vimmy-title">Vimmy, a charcoal ink circle with eyes and a grin</title>
+
+  <g id="vimmy-body">
+    <ellipse cx="49" cy="57" rx="30" ry="30" fill="#303532"/>
+
+    <g id="vimmy-face">
+      <g id="vimmy-left-eye">
+        <ellipse cx="38" cy="52" rx="5" ry="6" fill="#E5E8DC"/>
+        <ellipse cx="38.6" cy="52.7" rx="2.1" ry="3" fill="#242B26"/>
+      </g>
+      <g id="vimmy-right-eye">
+        <ellipse cx="59" cy="52" rx="5" ry="6" fill="#E5E8DC"/>
+        <ellipse cx="59.6" cy="52.7" rx="2.1" ry="3" fill="#242B26"/>
+      </g>
+      <path d="M44 64.5 Q48.5 68 53 64"
+            fill="none" stroke="#BBC5B1" stroke-width="1.7"
+            stroke-linecap="round"/>
+      <g id="vimmy-open-mouth" opacity="0">
+        <ellipse cx="49" cy="65" rx="2.5" ry="3.3"
+                 fill="none" stroke="#E5E8DC" stroke-width="3.2"/>
+        <ellipse cx="49" cy="65" rx="2.5" ry="3.3"
+                 fill="none" stroke="#303532" stroke-width="1.6"/>
+      </g>
+    </g>
+  </g>
+</svg>
