@@ -443,6 +443,11 @@ fn paint(
         } else {
             padding
         };
+        let end_padding = if matches!(node, Some(SceneNode::MinusHalfLabel)) {
+            Vec2::new(padding.x * 2.0, padding.y)
+        } else {
+            padding
+        };
         let base_scale = scale
             * if utility {
                 utility_layout.text_scale
@@ -453,7 +458,7 @@ fn paint(
             coordinate_fit
         } else {
             fitting_scale(
-                Rect::from_corners(slot.min + padding, slot.max - padding),
+                Rect::from_corners(slot.min + padding, slot.max - end_padding),
                 position,
                 anchor,
                 layout.size.x * base_scale,
@@ -468,7 +473,7 @@ fn paint(
             }
             include(
                 &mut bounds[group as usize],
-                Rect::from_corners(text.min - padding, text.max + padding),
+                Rect::from_corners(text.min - padding, text.max + end_padding),
             );
         }
     }
@@ -960,8 +965,16 @@ mod tests {
                     assert_eq!(island.rectangle.is_some(), visible);
                     assert_eq!(transform.scale == Vec3::ZERO, !visible);
                     if let Some(row) = island.rectangle {
+                        let scale = scene::ui_scale(size);
                         let height = if group == Group::Charging { 28.0 } else { 20.0 };
-                        assert!(row.size().y < height * scene::ui_scale(size));
+                        assert!(row.size().y < height * scale);
+                        if group == Group::Charging {
+                            let label = app.world().get::<Transform>(entity).unwrap();
+                            let layout = app.world().get::<TextLayoutInfo>(entity).unwrap();
+                            let text_end =
+                                label.translation.x - camera.x + layout.size.x * label.scale.x;
+                            assert!((row.max.x - text_end - 2.0 * PADDING.x * scale).abs() < 0.001);
+                        }
                     }
                 }
             }
