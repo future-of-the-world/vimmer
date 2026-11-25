@@ -351,7 +351,7 @@ pub fn measure(
     let (transform, visibility) = *indicator;
     assert_eq!(
         *visibility,
-        if !prefs.controls_hidden && motion.counter_draws_ink() {
+        if !prefs.controls_hidden {
             Visibility::Inherited
         } else {
             Visibility::Hidden
@@ -456,19 +456,19 @@ fn verify_pixels(
     assert_eq!(pixel(Vec2::ZERO)[3], 255, "blank/incomplete GPU readback");
     let near = |a: [u8; 4], b: [u8; 4]| (0..3).all(|i| a[i].abs_diff(b[i]) <= 3);
     if let Some((position, draws_ink)) = ink_dot {
-        assert_eq!(
-            near(
-                pixel(position),
-                crate::art::BODY_INK.to_srgba().to_u8_array()
-            ),
-            draws_ink,
+        let center = if draws_ink {
+            crate::art::BODY_INK
+        } else {
+            PAPER
+        };
+        assert!(
+            near(pixel(position), center.to_srgba().to_u8_array()),
             "ink dot must match the visible counter ink state"
         );
         let rim = position
             + Vec2::X * ((INK_DOT_RADIUS + INK_INDICATOR_RADIUS) * 0.5 * scene::ui_scale(size));
-        assert_eq!(
+        assert!(
             near(pixel(rim), PAPER.to_srgba().to_u8_array()),
-            draws_ink,
             "ink indicator must have the same paper color as the counter"
         );
     }

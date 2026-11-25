@@ -132,7 +132,7 @@ for (const name of names) {
     assert.equal(await copied(), initial, 'Arming ink alone cannot replace the last copied picture');
     const armed = await worldShot('ink-armed');
     assert.deepEqual(armed.counter, base.counter, 'Counter card does not change color');
-    assert.equal(armed.circleBottom, null, 'Ink indicator hides when ink is off');
+    assert.equal(armed.circleBottom, base.circleBottom, 'The light circle stays in place when ink is off');
     assert.equal(armed.insetDot, false, 'Ink dot hides when ink is off');
     assert(base.bodyDark > 200 && Math.abs(base.bodyDark - armed.bodyDark) < 40,
       `Vimmy stays solid when ink is armed: ${JSON.stringify({ base, armed })}`);

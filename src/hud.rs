@@ -24,6 +24,9 @@ const INK_INDICATOR_RADIUS: f32 = 5.0;
 #[derive(Component)]
 pub(crate) struct CounterInkIndicator;
 
+#[derive(Component)]
+struct CounterInkDot;
+
 pub fn plugin(app: &mut App) {
     app.add_systems(
         PostUpdate,
@@ -198,6 +201,7 @@ pub fn spawn(
             Visibility::Hidden,
         ))
         .with_child((
+            CounterInkDot,
             Mesh2d(meshes.add(Circle::new(INK_DOT_RADIUS))),
             MeshMaterial2d(materials.add(art::BODY_INK)),
             Transform::from_xyz(0.0, 0.0, 1.0),
@@ -351,7 +355,7 @@ fn include(bounds: &mut Option<Rect>, rectangle: Rect) {
 // afterward. Mesh asset events must also run afterward, so the GPU receives the
 // same-frame geometry rather than drawing yesterday's mesh at today's center.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-pub fn paint(
+fn paint(
     motion: Res<Motion>,
     prefs: Res<Preferences>,
     game: Option<Res<Game>>,
@@ -363,6 +367,7 @@ pub fn paint(
         (&mut Transform, &mut Visibility),
         (With<CounterInkIndicator>, Without<Island>, Without<Text2d>),
     >,
+    mut ink_dot: Query<&mut Visibility, (With<CounterInkDot>, Without<CounterInkIndicator>)>,
     mut texts: Query<
         (
             Option<&SceneNode>,
@@ -477,13 +482,18 @@ pub fn paint(
             transform.translation = (camera + position).extend(BACKGROUND_Z);
             transform.scale = Vec3::splat(scale);
         }
-        visibility.set_if_neq(
-            if indicator_position.is_some() && motion.counter_draws_ink() {
-                Visibility::Inherited
-            } else {
-                Visibility::Hidden
-            },
-        );
+        visibility.set_if_neq(if indicator_position.is_some() {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
+    }
+    for mut visibility in &mut ink_dot {
+        visibility.set_if_neq(if motion.counter_draws_ink() {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
     }
     for (mut island, mesh, mut transform) in &mut islands {
         let z = if fullmap && island.group.read_only_header() {

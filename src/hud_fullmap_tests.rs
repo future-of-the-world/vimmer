@@ -660,7 +660,7 @@ fn palette_only_closes_the_escape_gap_and_keeps_tab_clickable() {
 }
 
 #[test]
-fn counter_ink_indicator_edge_mirrors_the_digit_gap_and_only_shows_with_ink() {
+fn counter_ink_indicator_keeps_its_gap_and_only_hides_the_dot_when_ink_is_off() {
     for size in [
         Vec2::new(440.0, 320.0),
         Vec2::new(960.0, 640.0),
@@ -722,6 +722,10 @@ fn counter_ink_indicator_edge_mirrors_the_digit_gap_and_only_shows_with_ink() {
                 assert_eq!(app.world().get::<TextColor>(counter).unwrap().0, crate::INK);
                 assert_eq!(
                     *app.world().get::<Visibility>(indicator).unwrap(),
+                    Visibility::Inherited
+                );
+                assert_eq!(
+                    *app.world().get::<Visibility>(dot).unwrap(),
                     if draw {
                         Visibility::Inherited
                     } else {
