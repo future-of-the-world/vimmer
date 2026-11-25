@@ -14,16 +14,56 @@ use crate::{
 use bevy::{prelude::*, sprite::Anchor, text::TextLayoutInfo, window::PrimaryWindow};
 
 const PAPER: Color = Color::srgb_u8(0xE6, 0xE8, 0xE1);
-pub const KEYCAP: Color = Color::srgb_u8(0xF5, 0xF6, 0xF1);
+const LIGHT_KEYCAP: Color = Color::srgb_u8(0xF5, 0xF6, 0xF1);
 const PADDING: Vec2 = Vec2::new(4.0, 2.0);
 const BACKGROUND_Z: f32 = 90.0;
 
-/// Background, then digit. Only the counter uses this pair of colors.
-fn counter_colors(draw: bool) -> (Color, Color) {
+/// Shared by every HUD card. Keycaps retain a contrasting surface and a press tint.
+pub(crate) struct CardTheme {
+    pub background: Color,
+    pub foreground: Color,
+    keycap: Color,
+    pressed_keycap: Color,
+}
+
+impl CardTheme {
+    pub fn keycap(&self, pressed: bool) -> Color {
+        if pressed {
+            self.pressed_keycap
+        } else {
+            self.keycap
+        }
+    }
+}
+
+pub(crate) fn card_theme(draw: bool) -> CardTheme {
     if draw {
-        (art::BODY_INK, PAPER)
+        CardTheme {
+            background: art::BODY_INK,
+            foreground: PAPER,
+            keycap: Color::srgb_u8(0x42, 0x49, 0x40),
+            pressed_keycap: Color::srgb_u8(0x54, 0x62, 0x4F),
+        }
     } else {
-        (PAPER, art::BODY_INK)
+        CardTheme {
+            background: PAPER,
+            foreground: art::BODY_INK,
+            keycap: LIGHT_KEYCAP,
+            pressed_keycap: Color::srgb_u8(0xAE, 0xBB, 0xA3),
+        }
+    }
+}
+
+pub(crate) fn tint_material(
+    materials: &mut Assets<ColorMaterial>,
+    handle: &MeshMaterial2d<ColorMaterial>,
+    color: Color,
+) {
+    if materials
+        .get(&handle.0)
+        .is_some_and(|material| material.color != color)
+    {
+        materials.get_mut(&handle.0).expect("HUD material").color = color;
     }
 }
 
@@ -195,8 +235,7 @@ pub fn spawn(
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<ColorMaterial>,
 ) {
-    let paper = materials.add(PAPER);
-    let counter = materials.add(counter_colors(true).0);
+    let card = materials.add(card_theme(true).background);
     for group in Group::ALL {
         commands.spawn((
             Island {
@@ -205,11 +244,7 @@ pub fn spawn(
                 rectangle: None,
             },
             Mesh2d(meshes.add(art::rounded_panel_mesh(Vec2::ONE, 0.5))),
-            MeshMaterial2d(if group == Group::Counter {
-                counter.clone()
-            } else {
-                paper.clone()
-            }),
+            MeshMaterial2d(card.clone()),
             Transform::default(),
         ));
     }
@@ -373,7 +408,7 @@ pub fn paint(
     let camera = motion.pose(prefs.motion.reduced()).camera;
     let padding = PADDING * scale;
     let fullmap = map.as_ref().is_some_and(|m| m.active);
-    let (counter_card, counter_digit) = counter_colors(motion.counter_draws_ink());
+    let theme = card_theme(motion.counter_draws_ink());
     let coordinate_fit = texts
         .iter()
         .filter(|(node, world, ..)| is_coordinate(*node, *world))
@@ -398,8 +433,8 @@ pub fn paint(
         let Some(group) = text_group(node, world) else {
             continue;
         };
-        if group == Group::Counter && color.0 != counter_digit {
-            color.0 = counter_digit;
+        if color.0 != theme.foreground {
+            color.0 = theme.foreground;
         }
         if group.read_only_header() {
             transform.translation.z = if fullmap { 123.0 } else { 101.0 };
@@ -456,16 +491,7 @@ pub fn paint(
         }
     }
     for (mut island, mesh, material, mut transform) in &mut islands {
-        if island.group == Group::Counter
-            && materials
-                .get(&material.0)
-                .is_some_and(|m| m.color != counter_card)
-        {
-            materials
-                .get_mut(&material.0)
-                .expect("counter card material")
-                .color = counter_card;
-        }
+        tint_material(&mut materials, material, theme.background);
         let z = if fullmap && island.group.read_only_header() {
             122.0
         } else {
@@ -509,7 +535,11 @@ mod tests {
     #[test]
     fn row_slots_stay_separate_inside_the_header_and_footer() {
         assert_eq!(PAPER.alpha(), 1.0);
-        assert_ne!(PAPER, KEYCAP);
+        for draw in [true, false] {
+            let theme = card_theme(draw);
+            assert_ne!(theme.background, theme.keycap(false));
+            assert_ne!(theme.keycap(false), theme.keycap(true));
+        }
         for (size, (mode, can_return_to_hub)) in SIZES.into_iter().flat_map(|size| {
             [
                 (Mode::Hub, false),

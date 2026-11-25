@@ -255,7 +255,7 @@ pub fn capture(
     let hidden = prefs.controls_hidden;
     let mode = game.mode;
     let return_visible = game.can_return_to_hub();
-    let counter_draws_ink = motion.counter_draws_ink();
+    let draws_ink = motion.counter_draws_ink();
     let cycle_visible = !hidden && motion.recording();
     let end_visible = cycle_visible && motion.has_nested_cycle();
     let map = (game.mode != Mode::Hub)
@@ -290,7 +290,7 @@ pub fn capture(
                     &smoke.expected_rows,
                     cycle_visible,
                     hidden,
-                    (mode, return_visible, counter_draws_ink),
+                    (mode, return_visible, draws_ink),
                 );
                 if let Some(map) = map {
                     verify_minimap_footer(&event.image, size, map, hidden);
@@ -431,8 +431,11 @@ fn verify_pixels(
     rows: &[(Group, Rect)],
     cycle_visible: bool,
     hidden: bool,
-    (mode, return_visible, counter_draws_ink): (Mode, bool, bool),
+    (mode, return_visible, draws_ink): (Mode, bool, bool),
 ) {
+    let theme = super::card_theme(draws_ink);
+    let background = theme.background.to_srgba().to_u8_array();
+    let foreground = theme.foreground.to_srgba().to_u8_array();
     let utility = scene::UtilityLayout::new(size, mode, return_visible);
     let pixel = |point| sample(image, size, point);
     assert_eq!(pixel(Vec2::ZERO)[3], 255, "blank/incomplete GPU readback");
@@ -457,7 +460,7 @@ fn verify_pixels(
                         "hidden {group:?} paper rendered"
                     );
                     assert!(
-                        !near(color, super::KEYCAP.to_srgba().to_u8_array()),
+                        !near(color, super::LIGHT_KEYCAP.to_srgba().to_u8_array()),
                         "hidden {group:?} keycap rendered"
                     );
                     x += 1.0;
@@ -483,24 +486,14 @@ fn verify_pixels(
                 for x in -2..24 {
                     let color = pixel(origin + Vec2::new(x as f32, y as f32) * scale);
                     assert!(
-                        !near(color, PAPER.to_srgba().to_u8_array()),
-                        "hidden recording hint paper rendered"
-                    );
-                    assert!(
-                        !near(color, [0x42, 0x49, 0x40, 255]),
-                        "hidden recording hint text rendered"
+                        !near(color, background) && !near(color, foreground),
+                        "hidden recording hint rendered"
                     );
                 }
             }
         }
     }
     for &(group, slot) in rows {
-        let (background, foreground) = if group == Group::Counter {
-            let (bg, fg) = super::counter_colors(counter_draws_ink);
-            (bg.to_srgba().to_u8_array(), fg.to_srgba().to_u8_array())
-        } else {
-            (PAPER.to_srgba().to_u8_array(), [0x42, 0x49, 0x40, 255])
-        };
         if matches!(
             group,
             Group::Hold
@@ -513,13 +506,12 @@ fn verify_pixels(
             let scale = scene::ui_scale(size);
             let inside = pixel(Vec2::new(slot.min.x + 1.5 * scale, slot.center().y));
             let outside = pixel(Vec2::new(slot.min.x - 2.0 * scale, slot.center().y));
-            let paper = PAPER.to_srgba().to_u8_array();
             assert!(
-                near(inside, paper),
+                near(inside, background),
                 "{group:?}: left edge jumped right: {inside:?}"
             );
             assert!(
-                !near(outside, paper),
+                !near(outside, background),
                 "{group:?}: left edge jumped left: {outside:?}"
             );
         }
