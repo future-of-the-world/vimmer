@@ -34,6 +34,8 @@ Use the default build for [deployment](../deployment/README.md); options such as
 
 ## Development checks
 
+Prefer these checks for routine validation: they don't open windows or take desktop focus.
+
 ```sh
 ./bin/check
 python3 -m unittest discover -s bin -p 'test_web_*.py'
@@ -41,9 +43,25 @@ npm --prefix tools/browser ci
 npm --prefix tools/browser test
 ```
 
-The Rust check needs `rustfmt` and Clippy. The browser tooling needs Node 20+ and npm. To run a live regression against the locally served game with an installed Chrome:
+The Rust check needs `rustfmt` and Clippy. The browser tooling needs Node 20+ and npm.
+
+### Live browser checks (headless by default)
+
+With the web build served locally, use the headless checks for live regressions. Both default to installed Chrome, Playwright Firefox, and Playwright WebKit. Install the Playwright browsers once after `npm ci`, or pass `-- chrome` to either check if you only need Chrome.
 
 ```sh
-npm --prefix tools/browser run check -- chrome
-npm --prefix tools/browser run check:pen -- chrome
+./tools/browser/node_modules/.bin/playwright install firefox webkit
+npm --prefix tools/browser run check
+npm --prefix tools/browser run check:pen
 ```
+
+### Checks that need a visible window
+
+Only opt into a visible window when the test requires it. Playwright WebKit is not real Safari, and Playwright Firefox is not stock Firefox. Vimmer's WebDriver adapters for Safari and stock Firefox require a visible window, a configured driver, and an explicit `VIMMER_HEADLESS=0`:
+
+```sh
+VIMMER_HEADLESS=0 npm --prefix tools/browser run check -- safari
+# Use firefox-stock instead for stock Firefox.
+```
+
+Foreground benchmarks and native screenshot and `--smoke-*` runs can also take focus. Even `--smoke-ink-offscreen` creates a native window; it only changes the render target. Ask before launching a check that can take focus, or run it in a separate graphical session or on a dedicated test machine.

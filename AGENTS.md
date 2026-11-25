@@ -8,6 +8,11 @@
 
 - Never create or update project documentation unless the user explicitly requests it. This includes README files, guides, and other documentation files. A request to change code or tooling is not permission to write documentation.
 
+## Testing without interrupting desktop focus
+
+- Prefer background-safe checks for routine validation: `./bin/check` for desktop Rust, `npm --prefix tools/browser test` for browser tooling, and `npm --prefix tools/browser run check` or `npm --prefix tools/browser run check:pen` against the locally served web build. The live browser checks default to headless Chrome, Playwright Firefox, and Playwright WebKit; pass `-- chrome` to limit a run to Chrome.
+- Get explicit approval before launching anything that can take desktop focus, including headed browsers (`VIMMER_HEADLESS=0`), real Safari or stock Firefox WebDriver sessions, foreground benchmarks, and native app, screenshot, or `--smoke-*` runs. Native `--smoke-ink-offscreen` still creates a window. Approval to run tests in general is not approval to open windows. If a window is required and the user's desktop must stay undisturbed, use a separate graphical session or dedicated test machine.
+
 ## Git
 
 - `master` is the main branch. Keep its checkout clean and use it only to integrate completed work. Never edit files or make development commits directly on `master`.
