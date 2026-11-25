@@ -1,5 +1,9 @@
 # Project rules
 
+## Documentation
+
+- Never create or update project documentation unless the user explicitly requests it. This includes README files, guides, and other documentation files. A request to change code or tooling is not permission to write documentation.
+
 ## Git
 
 - `master` is the main branch. Keep its checkout clean and use it only to integrate completed work. Never edit files or make development commits directly on `master`.
