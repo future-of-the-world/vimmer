@@ -269,7 +269,7 @@ impl MapGrid {
         (value, point + value as f32 * self.pitch)
     }
 
-    /// Keep every cell line, but omit horizontal labels that would collide.
+    /// Use the tighter horizontal label spacing for both axes, without changing the grid.
     /// Phase to multiples of this stride so zero always remains available.
     /// Reserve the original signed width to keep the tick spacing unchanged.
     fn ruler_step(self, player: MapPoint) -> i64 {
@@ -710,6 +710,7 @@ pub fn paint(
     let pose = motion.pose(prefs.motion.reduced());
     let font_size = grid.ruler_font();
     let top_inset = ruler_top_inset(font_size);
+    let ruler_step = grid.ruler_step(player);
     for (node, mut transform, text, font) in &mut nodes {
         let Some(rectangle) = rectangle else {
             transform.scale = Vec3::ZERO;
@@ -726,7 +727,7 @@ pub fn paint(
                     label,
                     x >= grid.rectangle().min.x + half
                         && x <= grid.rectangle().max.x - half
-                        && value.rem_euclid(grid.ruler_step(player)) == 0,
+                        && value.rem_euclid(ruler_step) == 0,
                 )
             }
             Node::Y(i) => {
@@ -736,7 +737,9 @@ pub fn paint(
                 (
                     Vec2::new(grid.origin.x - ruler_side_inset(top_inset, font_size), y),
                     label,
-                    y >= grid.rectangle().min.y + half && y <= grid.rectangle().max.y - half,
+                    y >= grid.rectangle().min.y + half
+                        && y <= grid.rectangle().max.y - half
+                        && value.rem_euclid(ruler_step) == 0,
                 )
             }
             Node::Hint => (
@@ -2294,6 +2297,49 @@ mod tests {
         ));
         app.update();
         app
+    }
+
+    #[test]
+    fn square_minimap_shows_the_same_ruler_labels_on_both_axes_at_every_size() {
+        let mut app = paint_app();
+        app.world_mut().resource_mut::<Game>().mode = Mode::Palette;
+        crate::tests::window_mut(&mut app)
+            .resolution
+            .set(1440.0, 960.0);
+        for setting in -1..=3 {
+            app.world_mut().resource_mut::<Preferences>().minimap_size = setting;
+            app.update();
+            let grid = cached_grid(app.world().resource::<Canvas>());
+            let step = grid.ruler_step(public_player(app.world().resource::<Motion>()));
+            if setting == -1 {
+                assert_eq!(step, 2);
+            }
+            let expected: Vec<_> = (-9_i64..=9)
+                .filter(|value| value.rem_euclid(step) == 0)
+                .map(i64::unsigned_abs)
+                .collect();
+            let mut ticks = [Vec::new(), Vec::new()];
+            let mut query = app.world_mut().query::<(&Node, &Text2d, &Transform)>();
+            for (node, label, transform) in query.iter(app.world()) {
+                if transform.scale != Vec3::ZERO {
+                    let axis = match node {
+                        Node::X(_) => 0,
+                        Node::Y(_) => 1,
+                        _ => continue,
+                    };
+                    ticks[axis]
+                        .push((transform.translation[axis], label.0.parse::<u64>().unwrap()));
+                }
+            }
+            ticks[0].sort_by(|a, b| a.0.total_cmp(&b.0));
+            ticks[1].sort_by(|a, b| b.0.total_cmp(&a.0));
+            for axis in ticks {
+                assert_eq!(
+                    axis.into_iter().map(|(_, label)| label).collect::<Vec<_>>(),
+                    expected
+                );
+            }
+        }
     }
 
     fn assert_public_minimap_frame(app: &mut App) {
