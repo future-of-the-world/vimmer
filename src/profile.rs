@@ -565,7 +565,7 @@ mod enabled {
                 moves: motion.moves(),
                 transitioning: game.transitioning(),
                 ink_revision: motion.ink.revision(),
-                pen_down: motion.pen_down(),
+                pen_down: motion.counter_draws_ink(),
                 minimap_size: prefs.minimap_size,
             };
         });

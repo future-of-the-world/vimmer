@@ -19,12 +19,8 @@ await mkdir(output, { recursive: true });
 const wasmSha256 = await servedBuild(url);
 const reports = [];
 
-// At 960x640, the approved fullmap default is 16 logical px/cell. Follow puts
-// the player at the Palette content center (490,335). The example ends at (6,1),
-// so its uninked horizontal midpoint is (442,351), and vertical ink is (489,345).
-// Compare ink below the player with the bare crosshair above it: the
-// translucent axis overlays the ink, so its absolute color is not the ink color.
-// These are independent visible landmarks, not engine state/mutation hooks.
+// At 960x640, Palette's fullmap Follow center is (490,335) and the
+// default zoom is 16 logical px/cell. The fixture lands at (6,1).
 async function inkLandmarks({ png, world = false }) {
   const bytes = Uint8Array.from(atob(png), c => c.charCodeAt(0));
   const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
@@ -33,22 +29,19 @@ async function inkLandmarks({ png, world = false }) {
   const ctx = canvas.getContext('2d'); ctx.drawImage(bitmap, 0, 0); bitmap.close();
   const pixel = (x, y) => Array.from(ctx.getImageData(
     Math.floor(x * canvas.width / 960), Math.floor(y * canvas.height / 640), 1, 1).data);
-  // Normal Follow keeps the body at (484,240). Sample below the face;
-  // after uninked right travel the stamped point is one cell (80px) left.
-  if (world) return { vesselInterior: pixel(484, 255), blankReference: pixel(519, 255),
-    halfInk: pixel(464, 240), halfClear: pixel(504, 240), mouthOpening: pixel(484, 248),
-    mouthOutline: pixel(481, 248), permanentDot: pixel(404, 240), stampGap: pixel(444, 240),
-    image: [canvas.width, canvas.height] };
+  if (world) {
+    // Count dark scene pixels separately from the HUD. An idle blink may
+    // change a few pixels, but draining the solid body would change hundreds.
+    const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    let bodyDark = 0;
+    for (let y = 140; y < 430; y += 2) for (let x = 300; x < 600; x += 2) {
+      const offset = (Math.floor(y * canvas.height / 640) * canvas.width + Math.floor(x * canvas.width / 960)) * 4;
+      if (data[offset] < 100 && data[offset + 1] < 100 && data[offset + 2] < 100) bodyDark++;
+    }
+    return { counter: pixel(26, 585), bodyDark };
+  }
   return { horizontalGap: pixel(442, 351), verticalInk: pixel(489, 345), bareAxis: pixel(489, 325),
     image: [canvas.width, canvas.height] };
-}
-
-function assertMouthOpening(mode, { mouthOpening, mouthOutline, blankReference }) {
-  // At one backing pixel per CSS pixel, allow slight blending inside the tiny O.
-  assert(mouthOpening.slice(0, 3).every((channel, i) => Math.abs(channel - blankReference[i]) <= 8),
-    `${mode}: the O mouth must have a transparent opening`);
-  assert(mouthOutline.slice(0, 3).every(channel => channel < 100),
-    `${mode}: the transparent opening must still have a visible outline`);
 }
 
 for (const name of names) {
@@ -110,87 +103,54 @@ for (const name of names) {
         });
       });
       for (let i = 0; i < rCount; i++) await tap('r');
-      await paste('g;dl;kg');
-      assert.equal(await copied(), 'r'.repeat(rCount) + 'g;dl;kg', `${mode}: literal recorded script round-trip`);
+      const initial = 'r'.repeat(rCount) + ';gdl;kg';
+      await paste(';gdl;kg');
+      assert.equal(await copied(), initial, `${mode}: scoped script round-trip`);
       await shot(`${mode}-script-world`);
       for (let i = 0; i < 3; i++) await tap('i');
       await hold('i');
       const mapShot = await shot(`${mode}-script-fullmap`);
       const landmarks = await page.evaluate(inkLandmarks, { png: (await readFile(mapShot)).toString('base64') });
       assert(landmarks.horizontalGap.slice(0, 3).every(channel => channel > 120),
-        `${mode}: pen-up travel must leave a visible gap: ${JSON.stringify(landmarks)}`);
+        `${mode}: inkless travel must leave a visible gap: ${JSON.stringify(landmarks)}`);
       assert(landmarks.verticalInk.slice(0, 3).every((channel, i) => channel + 30 < landmarks.bareAxis[i]),
-        `${mode}: the vertical leg must be drawn (also rejects blank captures): ${JSON.stringify(landmarks)}`);
+        `${mode}: the reversed vertical leg must draw: ${JSON.stringify(landmarks)}`);
       await hold('o');
-      await page.keyboard.down(';'); await page.waitForTimeout(80);
-      await shot(`${mode}-draining`);
-      await page.keyboard.up(';'); await page.waitForTimeout(350);
-      assert.equal(await copied(), ';', 'Standalone physical semicolon is copyable');
-      await tap('l'); assert.equal(await copied(), 'l', 'Live pen-up move has no synthetic toggle prefix');
-      const emptyShot = await shot(`${mode}-inkless-vessel`);
-      const empty = await page.evaluate(inkLandmarks, { world: true,
-        png: (await readFile(emptyShot)).toString('base64') });
-      assert.deepEqual(empty.vesselInterior, empty.blankReference,
-        `${mode}: hollow interior must show the unmodified canvas, with no disk or tint`);
-      assertMouthOpening(mode, empty);
-      await page.keyboard.down(';'); await page.waitForTimeout(80);
-      await shot(`${mode}-refilling`);
-      await page.keyboard.up(';'); await page.waitForTimeout(350);
-      const fullShot = await shot(`${mode}-idle-body`);
-      const full = await page.evaluate(inkLandmarks, { world: true,
-        png: (await readFile(fullShot)).toString('base64') });
-      assert(full.vesselInterior.slice(0, 3).every(channel => channel < 100),
-        `${mode}: enabling ink must refill the vessel: ${JSON.stringify(full)}`);
-      // Leave the stamp behind via pen-up travel: no invisible connector may
-      // appear, and the emptied vessel remains separate from the permanent dot.
-      await paste(';l');
-      const stampShot = await shot(`${mode}-stamp-left-behind`);
-      const stamp = await page.evaluate(inkLandmarks, { world: true,
-        png: (await readFile(stampShot)).toString('base64') });
-      assert(stamp.permanentDot.slice(0, 3).every(channel => channel < 100),
-        `${mode}: enabling ink must leave a permanent dot: ${JSON.stringify(stamp)}`);
-      assert(stamp.stampGap.slice(0, 3).every(channel => channel > 120),
-        `${mode}: the dot must not bridge uninked travel: ${JSON.stringify(stamp)}`);
+      const worldShot = async stem => page.evaluate(inkLandmarks, { world: true,
+        png: (await readFile(await shot(`${mode}-${stem}`))).toString('base64') });
+      const base = await worldShot('ink-default');
+      assert(base.counter.slice(0, 3).every(channel => channel < 100), `${mode}: default counter is dark`);
+      await tap(';');
+      assert.equal(await copied(), initial, 'Arming ink alone cannot replace the last copied picture');
+      const armed = await worldShot('ink-armed');
+      assert(armed.counter.slice(0, 3).every(channel => channel > 180), `${mode}: armed counter is light`);
+      assert(base.bodyDark > 200 && Math.abs(base.bodyDark - armed.bodyDark) < 40,
+        `${mode}: Vimmy stays solid when ink is armed: ${JSON.stringify({ base, armed })}`);
+      await tap('l');
+      assert.equal(await copied(), ';l', 'Copy retains the one-shot ink modifier');
+      const consumed = await worldShot('ink-consumed');
+      assert.deepEqual(consumed.counter, base.counter, 'Counter returns to the default after the move');
+
+      for (const program of [';g;ll;lg', ';glll;glllgg']) {
+        await paste(program);
+        assert.equal(await copied(), program, 'Copy retains leg and nested-cycle ink modifiers');
+      }
+      await page.waitForTimeout(300);
+      await page.setViewportSize({ width: 440, height: 320 });
+      await page.waitForTimeout(350); await shot(`${mode}-small-note`);
+      await tap('g'); await tap(';'); await tap('g');
+      await shot(`${mode}-small-recording-note`);
+      await tap('c');
+      await tap('Tab'); await shot(`${mode}-small-hidden`); await tap('Tab');
       const keys = await page.evaluate(() => window.__penKeys);
       assert.equal(keys.filter(event => event.type === 'keydown' && event.trusted).length, 2);
       assert.equal(keys.filter(event => event.type === 'keyup' && event.trusted).length, 2);
-      // Stamp under the body, then turn ink off in place. The hollow interior
-      // must reveal that dark ink unchanged, rather than cover it with glass.
-      await paste(';;');
-      const darkShot = await shot(`${mode}-hollow-over-ink`);
-      const dark = await page.evaluate(inkLandmarks, { world: true,
-        png: (await readFile(darkShot)).toString('base64') });
-      assert.deepEqual(dark.vesselInterior, full.vesselInterior,
-        `${mode}: dark ink must remain visible through hollow Vimmy`);
-      // Half-cell ink endpoint lies 40px left of the final player. Its 30px
-      // round cap enters the left side of the hollow body, but not the right.
-      await paste(';fl;fl');
-      const halfShot = await shot(`${mode}-hollow-over-half-ink`);
-      const half = await page.evaluate(inkLandmarks, { world: true,
-        png: (await readFile(halfShot)).toString('base64') });
-      assert(half.halfInk.slice(0, 3).every(channel => channel < 100),
-        `${mode}: partial ink must show through the left side: ${JSON.stringify(half)}`);
-      assert.deepEqual(half.halfClear, half.blankReference,
-        `${mode}: the uninked half must remain completely transparent`);
-      assertMouthOpening(mode, half);
-      await paste(';'); // Restore pen down for the next relative program.
-      // Nested even repeats and a preceding toggle retain relative parity when
-      // G automatically closes both cycles; control-only playback moves nothing.
-      await paste('g;au;su;g');
-      assert.equal(await copied(), 'g;au;su;ppg', 'Automatic cycle closes preserve literal pen commands');
-      await paste(';'); // Restore pen down for the small-window note fixtures.
-      await page.setViewportSize({ width: 440, height: 320 });
-      await page.waitForTimeout(350); await shot(`${mode}-small-note`);
-      await tap('g'); await tap('u'); await tap('u'); await tap(';');
-      await shot(`${mode}-small-recording-note`);
-      await tap('c'); // Discard the preview without committing it.
-      await tap('Tab'); await shot(`${mode}-small-hidden`); await tap('Tab');
       assert.deepEqual(await page.evaluate(() => window.__vimmerProbe.runtimeErrors), []);
-      report.cases.push({ mode, admission, landmarks, empty, full, stamp, dark, half, trustedSemicolonEdges: keys });
+      report.cases.push({ mode, admission, landmarks, base, armed, consumed, trustedSemicolonEdges: keys });
     }
     assert.deepEqual(report.errors, []);
     report.passed = true;
-    console.log(`${name}: PASS (Full/Reduced/None, literal clipboard, transparent hollow/O mouth, half-cell ink visibility, permanent dots without bridges, small HUD)`);
+    console.log(`${name}: PASS (Full/Reduced/None, scoped ink, literal clipboard, fixed Vimmy, inverted counter, small HUD)`);
   } catch (error) {
     report.passed = false; report.error = error.stack || String(error);
     console.error(`${name}: FAIL`, report.error);

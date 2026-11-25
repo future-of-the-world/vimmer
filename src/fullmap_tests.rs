@@ -538,10 +538,12 @@ fn pen_up_fullmap_follow_uses_public_animated_endpoint_without_ink_tip() {
         let mut app = if finite { app(true) } else { journey_app(true) };
         let mut motion = Motion::new(Terrain::empty());
         motion.cell = [1, 0];
-        let input = command::Command::TogglePen.input(&mut motion);
+        let input = command::Command::ReverseInk.input(&mut motion);
         motion.handle_input(input, 0.0, true, MotionMode::Full, Vec2::new(960.0, 640.0));
         let input = command::Command::Move(vec![Direction::Right]).input(&mut motion);
         motion.handle_input(input, 0.0, true, MotionMode::Full, Vec2::new(960.0, 640.0));
+        let revision_with_start_dot = motion.ink.revision();
+        assert_eq!(revision_with_start_dot, 1);
         app.insert_resource(motion);
         for _ in 0..3 {
             advance(&mut app, 0.03);
@@ -564,7 +566,7 @@ fn pen_up_fullmap_follow_uses_public_animated_endpoint_without_ink_tip() {
             if !finite {
                 assert!(point.distance(p.content.center()) < 0.001);
             }
-            assert_eq!(m.ink.revision(), 0);
+            assert_eq!(m.ink.revision(), revision_with_start_dot);
         }
     }
 }

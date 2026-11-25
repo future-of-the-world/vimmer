@@ -887,12 +887,9 @@ fn physical_and_text_commands_share_counter_cycle_and_half_distance_semantics() 
                     command::Command::Charge(_) => unreachable!(),
                     command::Command::Interrupt => vec![KeyCode::KeyC],
                     command::Command::MinusHalf => vec![KeyCode::KeyF],
-                    command::Command::TogglePen => vec![KeyCode::Semicolon],
+                    command::Command::ReverseInk => vec![KeyCode::Semicolon],
                     command::Command::ChangeMotion => vec![KeyCode::KeyR],
                     command::Command::Cycle => vec![KeyCode::KeyG],
-                    command::Command::Record | command::Command::Open | command::Command::Close => {
-                        unreachable!()
-                    }
 
                     command::Command::Move(directions) => directions
                         .into_iter()
@@ -1113,94 +1110,68 @@ fn native_clipboard_transport_round_trip() {
 }
 
 #[test]
-fn palette_physical_and_pasted_semicolon_program_copies_literal_and_repeats_relative() {
+fn palette_physical_and_pasted_scoped_ink_copy_and_replay_the_same_picture() {
+    let program = ";g;ll;lg";
     for mode in [MotionMode::Full, MotionMode::Reduced, MotionMode::None] {
         for physical in [true, false] {
             let mut app = with_clipboard(mode_app(Mode::Palette));
             app.world_mut().resource_mut::<Preferences>().motion = mode;
             advance(&mut app, 0.0);
             if physical {
-                for key in [
-                    KeyCode::KeyG,
-                    KeyCode::Semicolon,
-                    KeyCode::KeyD,
-                    KeyCode::KeyL,
-                    KeyCode::Semicolon,
-                    KeyCode::KeyK,
-                    KeyCode::KeyG,
+                for keys in [
+                    &[KeyCode::Semicolon, KeyCode::KeyG][..],
+                    &[KeyCode::Semicolon, KeyCode::KeyL],
+                    &[KeyCode::KeyL],
+                    &[KeyCode::Semicolon, KeyCode::KeyL],
+                    &[KeyCode::KeyG],
                 ] {
-                    tap(&mut app, &[key]);
+                    tap(&mut app, keys);
                 }
             } else {
-                paste(&mut app, "g;dl;kg");
+                paste(&mut app, program);
             }
             settle(&mut app);
             let m = app.world().resource::<Motion>();
-            assert_eq!(m.cell, [6, 1]);
-            assert!(m.pen_down());
+            assert_eq!(m.cell, [3, 0]);
+            assert!(m.counter_draws_ink());
             assert_eq!(m.moves(), 1);
-            assert_eq!(m.last_move_text(), Some("g;dl;kg"));
-            let ink = m.ink.segments([0, 0], [-10, 10, -10, 10]);
-            assert_eq!(ink.len(), 3); // spawn, pen-on dot, vertical leg
-            assert!(ink.contains(&(Vec2::new(6.0, 0.0), Vec2::new(6.0, 0.0))));
+            assert_eq!(m.last_move_text(), Some(program));
+            let segments = m.ink.segments([0, 0], [-10, 10, -10, 10]);
+            assert!(segments.contains(&(Vec2::ZERO, Vec2::X)));
+            assert!(!segments.contains(&(Vec2::X, Vec2::X * 2.0)));
+            assert!(segments.contains(&(Vec2::X * 2.0, Vec2::X * 3.0)));
             tap(&mut app, &[KeyCode::SuperLeft, KeyCode::KeyC]);
-            assert_eq!(app.world().resource::<MemoryClipboard>().text, "g;dl;kg");
+            assert_eq!(app.world().resource::<MemoryClipboard>().text, program);
             tap(&mut app, &[KeyCode::SuperLeft, KeyCode::KeyV]);
             settle(&mut app);
-            assert_eq!(app.world().resource::<Motion>().cell, [12, 2]);
+            assert_eq!(app.world().resource::<Motion>().cell, [6, 0]);
             assert_eq!(app.world().resource::<Motion>().moves(), 2);
         }
     }
 }
 
 #[test]
-fn physical_semicolon_preserves_pending_live_direction_and_recording_boundary_order() {
+fn a_same_frame_semicolon_opens_a_nested_cycle_before_its_direction() {
     let mut app = app(MotionMode::Full);
-    // A live unresolved chord is admitted with the pen at movement admission.
-    app.world_mut()
-        .resource_mut::<ButtonInput<KeyCode>>()
-        .press(KeyCode::KeyL);
-    advance(&mut app, 0.0);
-    tap(&mut app, &[KeyCode::Semicolon]);
-    advance(&mut app, 0.06);
-    app.world_mut()
-        .resource_mut::<ButtonInput<KeyCode>>()
-        .release(KeyCode::KeyL);
-    settle(&mut app);
-    assert_eq!(app.world().resource::<Motion>().cell, [1, 0]);
-    assert!(!app.world().resource::<Motion>().pen_down());
-    assert_eq!(
-        app.world()
-            .resource::<Motion>()
-            .ink
-            .segments([0, 0], [-5, 5, -5, 5])
-            .len(),
-        1
-    );
-    // G opens before the toggle and fresh direction; preview must not toggle public state.
     tap(
         &mut app,
-        &[KeyCode::KeyG, KeyCode::Semicolon, KeyCode::KeyK],
+        &[KeyCode::Semicolon, KeyCode::KeyG, KeyCode::KeyL],
     );
-    assert!(!app.world().resource::<Motion>().pen_down());
     tap(
         &mut app,
-        &[
-            KeyCode::KeyF,
-            KeyCode::KeyG,
-            KeyCode::Semicolon,
-            KeyCode::KeyH,
-        ],
+        &[KeyCode::Semicolon, KeyCode::KeyG, KeyCode::KeyK],
     );
+    assert_eq!(app.world().resource::<Motion>().nested_cycle_depth(), 1);
     tap(&mut app, &[KeyCode::KeyG]);
     tap(&mut app, &[KeyCode::KeyG]);
     settle(&mut app);
-    assert_eq!(
-        app.world().resource::<Motion>().last_move_text(),
-        Some("g;kfg;hgg")
-    );
-    assert_eq!(app.world().resource::<Motion>().cell, [0, 1]);
-    assert!(!app.world().resource::<Motion>().pen_down());
+    let m = app.world().resource::<Motion>();
+    assert_eq!(m.last_move_text(), Some(";gl;gkgg"));
+    assert_eq!(m.cell, [1, 1]);
+    assert!(m.counter_draws_ink());
+    let marks = m.ink.segments([0, 0], [-3, 3, -3, 3]);
+    assert!(!marks.contains(&(Vec2::ZERO, Vec2::X)));
+    assert!(marks.contains(&(Vec2::X, Vec2::ONE)));
 }
 
 #[test]
@@ -1208,11 +1179,13 @@ fn queued_text_owns_semicolon_and_invalid_paste_never_applies_valid_prefix() {
     let mut app = app(MotionMode::Full);
     paste(&mut app, ";l!");
     settle(&mut app);
-    assert!(app.world().resource::<Motion>().pen_down());
+    assert!(app.world().resource::<Motion>().counter_draws_ink());
     paste(&mut app, "ldl");
     assert!(app.world().resource::<TextBuffer>().pending());
     tap(&mut app, &[KeyCode::Semicolon]);
     settle(&mut app);
-    assert!(app.world().resource::<Motion>().pen_down());
-    assert_eq!(app.world().resource::<Motion>().cell, [7, 0]);
+    let m = app.world().resource::<Motion>();
+    assert!(m.counter_draws_ink());
+    assert_eq!(m.last_move_text(), Some("dl"));
+    assert_eq!(m.cell, [7, 0]);
 }

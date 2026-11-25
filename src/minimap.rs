@@ -3091,7 +3091,7 @@ mod tests {
                 app.world_mut().resource_mut::<Game>().mode = Mode::Level(0);
             }
             let mut motion = Motion::new(Terrain::empty());
-            let input = Command::TogglePen.input(&mut motion);
+            let input = Command::ReverseInk.input(&mut motion);
             motion.handle_input(input, 0.0, true, MotionMode::Full, Vec2::new(960.0, 640.0));
             motion.handle_input(
                 CommandInput {

@@ -351,15 +351,7 @@ pub fn paint(
     }
     let tip = motion
         .trace_tip(pose.origin)
-        .map(|(from, to)| (from * CELL + Vec2::Y * 30.0, to * CELL + Vec2::Y * 30.0))
-        .or_else(|| {
-            // A hollow vessel must not hide a synthetic ink disk underneath.
-            // Actual latched drawing above remains visible through its interior.
-            motion.pen_down().then(|| {
-                let center = pose.ground + Vec2::Y * 30.0;
-                (center, center)
-            })
-        });
+        .map(|(from, to)| (from * CELL + Vec2::Y * 30.0, to * CELL + Vec2::Y * 30.0));
     if canvas.tip != tip {
         *strokes.get_mut(canvas.entities[1]).expect("growing stroke") = if let Some(segment) = tip {
             *meshes.get_mut(&canvas.growing).expect("growing ink mesh") =
@@ -445,7 +437,7 @@ mod tests {
     }
 
     #[test]
-    fn explicit_clear_keeps_a_transient_body_without_old_ink_empty_uploads_or_spawn_seed() {
+    fn explicit_clear_hides_both_strokes_without_empty_uploads_or_spawn_seed() {
         let mut app = paint_app();
         {
             let mut motion = app.world_mut().resource_mut::<Motion>();
@@ -462,21 +454,15 @@ mod tests {
         let canvas = app.world().resource::<Canvas>();
         assert_eq!(canvas.cached.unwrap().0, scene);
         assert!(canvas.cached.unwrap().1 > ink);
-        let center = app.world().resource::<Motion>().pose(false).ground + Vec2::Y * 30.0;
-        assert_eq!(canvas.tip, Some((center, center)));
-        for (i, (entity, mesh)) in canvas
+        assert!(canvas.tip.is_none());
+        for (entity, mesh) in canvas
             .entities
             .iter()
             .zip([&canvas.settled, &canvas.growing])
-            .enumerate()
         {
             assert_eq!(
                 *app.world().get::<Visibility>(*entity).unwrap(),
-                if i == 0 {
-                    Visibility::Hidden
-                } else {
-                    Visibility::Inherited
-                }
+                Visibility::Hidden
             );
             assert!(
                 app.world()
@@ -495,7 +481,7 @@ mod tests {
                 .is_empty()
         );
         app.update();
-        assert_eq!(app.world().resource::<Canvas>().tip, Some((center, center)));
+        assert!(app.world().resource::<Canvas>().tip.is_none());
     }
 
     #[test]
@@ -541,10 +527,10 @@ mod tests {
                 canvas.cached.as_ref().unwrap().0,
                 app.world().resource::<Game>().revision
             );
-            assert!(canvas.tip.is_some());
+            assert!(canvas.tip.is_none());
             assert_eq!(
                 app.world().get::<Visibility>(canvas.entities[1]),
-                Some(&Visibility::Inherited)
+                Some(&Visibility::Hidden)
             );
             assert_eq!(
                 snapshot(&app),
@@ -565,7 +551,7 @@ mod tests {
         );
         assert_eq!(
             *app.world().get::<Visibility>(entities[1]).unwrap(),
-            Visibility::Inherited
+            Visibility::Hidden
         );
         for direction in [
             Direction::Up,
@@ -598,7 +584,7 @@ mod tests {
             app.update();
             assert_eq!(
                 *app.world().get::<Visibility>(entities[1]).unwrap(),
-                Visibility::Inherited
+                Visibility::Hidden
             );
         }
         // A whole move from a half-cell start must not ink a diagonal from
@@ -932,57 +918,26 @@ mod tests {
         assert_eq!(ink.visible([50_000, 0], [-2, 2, -2, 2]).len(), 5);
     }
     #[test]
-    fn hollow_body_has_no_synthetic_disk_and_idle_toggle_down_stamps_one_local_dot() {
+    fn canvas_has_no_synthetic_idle_or_inkless_tip() {
         use crate::{command::Command, motion::MotionMode};
         let mut app = paint_app();
-        {
-            let mut m = app.world_mut().resource_mut::<Motion>();
-            m.ink.record([-3, -3], [1, 0]);
-            let input = Command::TogglePen.input(&mut m);
-            m.handle_input(input, 0.0, true, MotionMode::None, VIEW);
-            m.add_speed(5);
-            let input = Command::Move(vec![Direction::Right]).input(&mut m);
+        let mut m = app.world_mut().resource_mut::<Motion>();
+        for command in [Command::ReverseInk, Command::Move(vec![Direction::Right])] {
+            let input = command.input(&mut m);
             m.handle_input(input, 0.0, true, MotionMode::None, VIEW);
         }
         app.update();
-        let before = app.world().resource::<Motion>().ink.revision();
-        for toggle_down in [false, true] {
-            if toggle_down {
-                let mut m = app.world_mut().resource_mut::<Motion>();
-                let input = Command::TogglePen.input(&mut m);
-                m.handle_input(input, 0.0, true, MotionMode::None, VIEW);
-            }
-            app.update();
-            let m = app.world().resource::<Motion>();
-            assert_eq!(m.ink.revision(), before + u64::from(toggle_down));
-            assert_eq!(m.cell, [6, 0]);
-            let center = m.pose(false).ground + Vec2::Y * 30.0;
-            let canvas = app.world().resource::<Canvas>();
-            assert_eq!(canvas.tip, toggle_down.then_some((center, center)));
-            assert_eq!(
-                app.world().get::<Visibility>(canvas.entities[1]),
-                Some(if toggle_down {
-                    &Visibility::Inherited
-                } else {
-                    &Visibility::Hidden
-                })
-            );
-            let segments = m.ink.segments([0, 0], [-10, 10, -10, 10]);
-            assert_eq!(segments.len(), 2 + usize::from(toggle_down));
-            assert_eq!(
-                segments.contains(&(Vec2::new(6.0, 0.0), Vec2::new(6.0, 0.0))),
-                toggle_down
-            );
-        }
-        app.world_mut().resource_mut::<Motion>().clear_ink();
-        app.update();
-        assert!(
-            app.world()
-                .resource::<Motion>()
-                .ink
-                .segments([0, 0], [-10, 10, -10, 10])
-                .is_empty()
+        let m = app.world().resource::<Motion>();
+        assert_eq!(m.cell, [1, 0]);
+        assert_eq!(
+            m.ink.segments([0, 0], [-2, 2, -2, 2]),
+            vec![(Vec2::ZERO, Vec2::ZERO), (Vec2::X, Vec2::X)]
         );
-        assert!(app.world().resource::<Canvas>().tip.is_some());
+        let canvas = app.world().resource::<Canvas>();
+        assert_eq!(canvas.tip, None);
+        assert_eq!(
+            app.world().get::<Visibility>(canvas.entities[1]),
+            Some(&Visibility::Hidden)
+        );
     }
 }

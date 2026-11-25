@@ -643,7 +643,7 @@ fn palette_only_closes_the_escape_gap_and_keeps_tab_clickable() {
 }
 
 #[test]
-fn palette_pen_note_has_aligned_slash_private_preview_row_island_and_visibility() {
+fn palette_ink_note_stays_static_while_only_the_counter_inverts() {
     for size in [Vec2::new(440.0, 320.0), Vec2::new(960.0, 640.0)] {
         for state in [0, 1] {
             let mut app = app(Mode::Palette, size, state);
@@ -653,10 +653,40 @@ fn palette_pen_note_has_aligned_slash_private_preview_row_island_and_visibility(
                 .find(|(_, n)| matches!(n, SceneNode::PenLabel))
                 .unwrap()
                 .0;
-            assert_eq!(app.world().get::<Text2d>(pen).unwrap().0, "; / ink on");
+            let counter = query
+                .iter(app.world())
+                .find(|(_, n)| matches!(n, SceneNode::Counter))
+                .unwrap()
+                .0;
+            let mut cards = app
+                .world_mut()
+                .query::<(&Island, &MeshMaterial2d<ColorMaterial>)>();
+            let mut card = |app: &App, group| {
+                let handle = cards
+                    .iter(app.world())
+                    .find(|(island, _)| island.group == group)
+                    .unwrap()
+                    .1;
+                app.world()
+                    .resource::<Assets<ColorMaterial>>()
+                    .get(&handle.0)
+                    .unwrap()
+                    .color
+            };
+            for draw in [true, false, true] {
+                assert_eq!(app.world().get::<Text2d>(pen).unwrap().0, "; / reverse ink");
+                assert_eq!(app.world().get::<Text2d>(counter).unwrap().0, "1");
+                let (background, digit) = if draw {
+                    (art::BODY_INK, PAPER)
+                } else {
+                    (PAPER, art::BODY_INK)
+                };
+                assert_eq!(card(&app, Group::Counter), background);
+                assert_eq!(card(&app, Group::Charging), PAPER);
+                assert_eq!(app.world().get::<TextColor>(counter).unwrap().0, digit);
+                crate::tests::tap(&mut app, &[KeyCode::Semicolon]);
+            }
             crate::tests::tap(&mut app, &[KeyCode::Semicolon]);
-            advance(&mut app, 0.0);
-            assert_eq!(app.world().get::<Text2d>(pen).unwrap().0, "; / ink off");
             for fullmap in [false, true] {
                 for hidden in [false, true] {
                     app.world_mut().resource_mut::<MapState>().active = fullmap;

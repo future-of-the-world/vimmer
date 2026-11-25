@@ -229,70 +229,19 @@ pub fn spawn(
             ChildOf(face),
         ))
         .id();
-    crate::pen_visual::spawn(commands, meshes, materials, body);
-    let parents = [body, body, face, left_eye, right_eye, face];
+    let parents = [body, body, face, left_eye, right_eye];
     for (index, shape) in shapes().into_iter().enumerate() {
-        if shape.part == 1 {
-            // The pen vessel owns the transient body now; the ink canvas
-            // independently keeps the settled path and the active movement latch.
+        // Use the original solid body and grin regardless of the ink setting.
+        if shape.part == 5 {
             continue;
         }
-        let hollow_mouth = shape.part == 5;
-        let color = if hollow_mouth {
-            shape.color.with_alpha(0.0)
-        } else {
-            shape.color
-        };
-        let material = if shape.part == 2 || hollow_mouth {
-            // These materials crossfade after spawning. Opaque materials ignore
-            // later alpha changes, so both mouth variants must start in Blend.
-            ColorMaterial {
-                color,
-                alpha_mode: bevy::sprite_render::AlphaMode2d::Blend,
-                ..default()
-            }
-        } else {
-            ColorMaterial::from(color)
-        };
-        let mut entity = commands.spawn((
+        commands.spawn((
             Mesh2d(meshes.add(shape.mesh)),
-            MeshMaterial2d(materials.add(material)),
+            MeshMaterial2d(materials.add(shape.color)),
             Transform::from_xyz(0.0, 0.0, index as f32 * 0.001),
             ChildOf(parents[shape.part]),
         ));
-        if shape.part == 2 || hollow_mouth {
-            entity.insert(crate::pen_visual::Mouth {
-                hollow: hollow_mouth,
-                color: shape.color,
-            });
-        }
     }
-}
-
-/// A circular vessel filled from the bottom. The waterline is a flat chord;
-/// the outside silhouette stays round throughout the drain/refill animation.
-pub fn vessel_fill(level: f32) -> Mesh {
-    let angle = (level.clamp(0.0001, 1.0) * 2.0 - 1.0).asin();
-    let start = std::f32::consts::PI - angle;
-    let end = std::f32::consts::TAU + angle;
-    let mut builder = Path::builder();
-    for i in 0..=96 {
-        let a = start + (end - start) * i as f32 / 96.0;
-        let p = point(a.cos() * INK_RADIUS, a.sin() * INK_RADIUS);
-        if i == 0 {
-            builder.begin(p);
-        } else {
-            builder.line_to(p);
-        }
-    }
-    builder.close();
-    mesh(&builder.build(), Vec2::ZERO, false, None)
-}
-
-pub fn vessel_rim(width: f32) -> Mesh {
-    let mut builder = Path::builder();
-    builder.add_circle(point(0.0, 0.0), INK_RADIUS - 0.7, Winding::Positive);
-    mesh(&builder.build(), Vec2::ZERO, false, Some(width))
 }
 
 /// Opaque, full-width ink capsules. Overlaps form one solid silhouette, including

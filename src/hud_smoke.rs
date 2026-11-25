@@ -22,7 +22,14 @@ mod tests {
             TextureFormat::Rgba8UnormSrgb,
             RenderAssetUsages::default(),
         );
-        verify_pixels(&image, Vec2::splat(4.0), &[], false, true, Mode::Hub, false);
+        verify_pixels(
+            &image,
+            Vec2::splat(4.0),
+            &[],
+            false,
+            true,
+            (Mode::Hub, false, true),
+        );
     }
 }
 
@@ -248,6 +255,7 @@ pub fn capture(
     let hidden = prefs.controls_hidden;
     let mode = game.mode;
     let return_visible = game.can_return_to_hub();
+    let counter_draws_ink = motion.counter_draws_ink();
     let cycle_visible = !hidden && motion.recording();
     let end_visible = cycle_visible && motion.has_nested_cycle();
     let map = (game.mode != Mode::Hub)
@@ -282,8 +290,7 @@ pub fn capture(
                     &smoke.expected_rows,
                     cycle_visible,
                     hidden,
-                    mode,
-                    return_visible,
+                    (mode, return_visible, counter_draws_ink),
                 );
                 if let Some(map) = map {
                     verify_minimap_footer(&event.image, size, map, hidden);
@@ -424,8 +431,7 @@ fn verify_pixels(
     rows: &[(Group, Rect)],
     cycle_visible: bool,
     hidden: bool,
-    mode: Mode,
-    return_visible: bool,
+    (mode, return_visible, counter_draws_ink): (Mode, bool, bool),
 ) {
     let utility = scene::UtilityLayout::new(size, mode, return_visible);
     let pixel = |point| sample(image, size, point);
@@ -489,6 +495,12 @@ fn verify_pixels(
         }
     }
     for &(group, slot) in rows {
+        let (background, foreground) = if group == Group::Counter {
+            let (bg, fg) = super::counter_colors(counter_draws_ink);
+            (bg.to_srgba().to_u8_array(), fg.to_srgba().to_u8_array())
+        } else {
+            (PAPER.to_srgba().to_u8_array(), [0x42, 0x49, 0x40, 255])
+        };
         if matches!(
             group,
             Group::Hold
@@ -516,8 +528,8 @@ fn verify_pixels(
             slot.max.y - scene::ui_scale(size),
         ));
         assert!(
-            near(paper, PAPER.to_srgba().to_u8_array()),
-            "{group:?}: missing opaque paper, got {paper:?}"
+            near(paper, background),
+            "{group:?}: wrong card color, got {paper:?}"
         );
         let mut ink = 0;
         let min = slot.min + Vec2::splat(2.0 * scene::ui_scale(size));
@@ -526,16 +538,13 @@ fn verify_pixels(
         while y < max.y {
             let mut x = min.x;
             while x < max.x {
-                if near(pixel(Vec2::new(x, y)), [0x42, 0x49, 0x40, 255]) {
+                if near(pixel(Vec2::new(x, y)), foreground) {
                     ink += 1;
                 }
                 x += 0.5;
             }
             y += 0.5;
         }
-        assert!(
-            ink > 5,
-            "{group:?}: dark text/icons did not render on paper"
-        );
+        assert!(ink > 5, "{group:?}: text/icons did not render on the card");
     }
 }

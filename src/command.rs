@@ -9,7 +9,7 @@ pub struct CommandInput {
     pub charge: u32,
     pub interrupt: bool,
     pub minus_half: bool,
-    pub toggle_pen: bool,
+    pub reverse_ink: bool,
     pub motion_presses: u8,
     pub cycle: bool,
     pub g_root: bool,
@@ -32,7 +32,7 @@ impl Motion {
         viewport: Vec2,
     ) -> bool {
         if focused {
-            if input.cycle && !input.interrupt {
+            if (input.cycle || input.reverse_ink) && !input.interrupt {
                 self.record_prior(std::mem::take(&mut input.prior));
             }
             self.add_speed(input.charge);
@@ -42,6 +42,9 @@ impl Motion {
             }
             if input.minus_half {
                 self.subtract_half();
+            }
+            if input.reverse_ink {
+                self.reverse_next_ink();
             }
             if input.cycle {
                 self.resolve_g(&mut input);
@@ -53,7 +56,6 @@ impl Motion {
             self.mark_g_root();
         }
         self.motion_input(if focused { input.motion_presses } else { 0 });
-        self.pen_input(focused && input.toggle_pen);
         self.tick_mode(dt, &input.presses, input.down, focused, mode, viewport)
     }
 }
@@ -63,15 +65,9 @@ pub enum Command {
     Charge(u32),
     Interrupt,
     MinusHalf,
-    TogglePen,
+    ReverseInk,
     ChangeMotion,
     Cycle,
-    #[cfg(test)]
-    Record,
-    #[cfg(test)]
-    Open,
-    #[cfg(test)]
-    Close,
     Move(Vec<Direction>),
 }
 
@@ -85,18 +81,9 @@ impl Command {
             Self::Charge(amount) => input.charge = amount,
             Self::Interrupt => input.interrupt = true,
             Self::MinusHalf => input.minus_half = true,
-            Self::TogglePen => input.toggle_pen = true,
+            Self::ReverseInk => input.reverse_ink = true,
             Self::ChangeMotion => input.motion_presses = 1,
             Self::Cycle => input.cycle = true,
-            #[cfg(test)]
-            Self::Record => {
-                input.recording_started = !motion.recording();
-                input.recording = input.recording_started;
-            }
-            #[cfg(test)]
-            Self::Open => input.cycle_start = motion.recording(),
-            #[cfg(test)]
-            Self::Close => input.cycle_end = motion.recording(),
             Self::Move(directions) => input.presses = directions,
         }
         input
@@ -132,7 +119,7 @@ pub fn parse(text: &str) -> Option<Vec<Command>> {
             'd' => Command::Charge(5),
             'c' => Command::Interrupt,
             'f' => Command::MinusHalf,
-            ';' => Command::TogglePen,
+            ';' => Command::ReverseInk,
             'r' => Command::ChangeMotion,
             'g' => Command::Cycle,
             '(' => {
