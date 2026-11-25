@@ -643,7 +643,7 @@ fn palette_only_closes_the_escape_gap_and_keeps_tab_clickable() {
 }
 
 #[test]
-fn palette_ink_note_stays_static_while_only_the_counter_inverts() {
+fn counter_keeps_its_colors_and_shows_a_centered_dot_only_with_ink() {
     for size in [Vec2::new(440.0, 320.0), Vec2::new(960.0, 640.0)] {
         for state in [0, 1] {
             let mut app = app(Mode::Palette, size, state);
@@ -658,6 +658,11 @@ fn palette_ink_note_stays_static_while_only_the_counter_inverts() {
                 .find(|(_, n)| matches!(n, SceneNode::Counter))
                 .unwrap()
                 .0;
+            let dot = app
+                .world_mut()
+                .query_filtered::<Entity, With<CounterInkDot>>()
+                .single(app.world())
+                .unwrap();
             let mut cards = app
                 .world_mut()
                 .query::<(&Island, &MeshMaterial2d<ColorMaterial>)>();
@@ -676,14 +681,38 @@ fn palette_ink_note_stays_static_while_only_the_counter_inverts() {
             for draw in [true, false, true] {
                 assert_eq!(app.world().get::<Text2d>(pen).unwrap().0, "; / reverse ink");
                 assert_eq!(app.world().get::<Text2d>(counter).unwrap().0, "1");
-                let (background, digit) = if draw {
-                    (art::BODY_INK, PAPER)
-                } else {
-                    (PAPER, art::BODY_INK)
-                };
-                assert_eq!(card(&app, Group::Counter), background);
-                assert_eq!(card(&app, Group::Charging), PAPER);
-                assert_eq!(app.world().get::<TextColor>(counter).unwrap().0, digit);
+                assert_eq!(card(&app, Group::Counter), PAPER);
+                assert_eq!(app.world().get::<TextColor>(counter).unwrap().0, crate::INK);
+                assert_eq!(
+                    *app.world().get::<Visibility>(dot).unwrap(),
+                    if draw {
+                        Visibility::Inherited
+                    } else {
+                        Visibility::Hidden
+                    }
+                );
+                let dot_transform = app.world().get::<Transform>(dot).unwrap();
+                let counter_center = app.world().get::<Transform>(counter).unwrap().translation;
+                let expected_offset = (counter_box_size().y * 0.5 + INK_DOT_RADIUS + INK_DOT_GAP)
+                    * scene::ui_scale(size);
+                assert!((dot_transform.translation.x - counter_center.x).abs() < 0.001);
+                assert!(
+                    (dot_transform.translation.y - counter_center.y - expected_offset).abs()
+                        < 0.001
+                );
+                assert_eq!(dot_transform.scale, Vec3::splat(scene::ui_scale(size)));
+                let material = app
+                    .world()
+                    .get::<MeshMaterial2d<ColorMaterial>>(dot)
+                    .unwrap();
+                assert_eq!(
+                    app.world()
+                        .resource::<Assets<ColorMaterial>>()
+                        .get(&material.0)
+                        .unwrap()
+                        .color,
+                    art::BODY_INK
+                );
                 crate::tests::tap(&mut app, &[KeyCode::Semicolon]);
             }
             crate::tests::tap(&mut app, &[KeyCode::Semicolon]);
@@ -694,14 +723,13 @@ fn palette_ink_note_stays_static_while_only_the_counter_inverts() {
                         .resource_mut::<Preferences>()
                         .controls_hidden = hidden;
                     advance(&mut app, 0.0);
-                    assert_eq!(
-                        *app.world().get::<Visibility>(pen).unwrap(),
-                        if hidden || fullmap {
-                            Visibility::Hidden
-                        } else {
-                            Visibility::Inherited
-                        }
-                    );
+                    let expected = if hidden || fullmap {
+                        Visibility::Hidden
+                    } else {
+                        Visibility::Inherited
+                    };
+                    assert_eq!(*app.world().get::<Visibility>(pen).unwrap(), expected);
+                    assert_eq!(*app.world().get::<Visibility>(dot).unwrap(), expected);
                 }
             }
             app.world_mut().resource_mut::<MapState>().active = false;

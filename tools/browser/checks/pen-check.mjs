@@ -38,7 +38,7 @@ async function inkLandmarks({ png, world = false }) {
       const offset = (Math.floor(y * canvas.height / 640) * canvas.width + Math.floor(x * canvas.width / 960)) * 4;
       if (data[offset] < 100 && data[offset + 1] < 100 && data[offset + 2] < 100) bodyDark++;
     }
-    return { counter: pixel(26, 585), bodyDark };
+    return { counter: pixel(26, 585), inkDot: pixel(37, 569), bodyDark };
   }
   return { horizontalGap: pixel(442, 351), verticalInk: pixel(489, 345), bareAxis: pixel(489, 325),
     image: [canvas.width, canvas.height] };
@@ -119,17 +119,20 @@ for (const name of names) {
       const worldShot = async stem => page.evaluate(inkLandmarks, { world: true,
         png: (await readFile(await shot(`${mode}-${stem}`))).toString('base64') });
       const base = await worldShot('ink-default');
-      assert(base.counter.slice(0, 3).every(channel => channel < 100), `${mode}: default counter is dark`);
+      assert(base.counter.slice(0, 3).every(channel => channel > 180), `${mode}: counter card is light`);
+      assert(base.inkDot.slice(0, 3).every(channel => channel < 100), `${mode}: ink dot appears above the counter`);
       await tap(';');
       assert.equal(await copied(), initial, 'Arming ink alone cannot replace the last copied picture');
       const armed = await worldShot('ink-armed');
-      assert(armed.counter.slice(0, 3).every(channel => channel > 180), `${mode}: armed counter is light`);
+      assert.deepEqual(armed.counter, base.counter, 'Counter card does not change color');
+      assert(armed.inkDot.slice(0, 3).every(channel => channel > 120), `${mode}: ink dot hides when ink is off`);
       assert(base.bodyDark > 200 && Math.abs(base.bodyDark - armed.bodyDark) < 40,
         `${mode}: Vimmy stays solid when ink is armed: ${JSON.stringify({ base, armed })}`);
       await tap('l');
       assert.equal(await copied(), ';l', 'Copy retains the one-shot ink modifier');
       const consumed = await worldShot('ink-consumed');
-      assert.deepEqual(consumed.counter, base.counter, 'Counter returns to the default after the move');
+      assert.deepEqual(consumed.counter, base.counter, 'Counter card stays the same after the move');
+      assert.deepEqual(consumed.inkDot, base.inkDot, 'Ink dot returns after the move');
 
       for (const program of [';g;ll;lg', ';glll;glllgg']) {
         await paste(program);
@@ -150,7 +153,7 @@ for (const name of names) {
     }
     assert.deepEqual(report.errors, []);
     report.passed = true;
-    console.log(`${name}: PASS (Full/Reduced/None, scoped ink, literal clipboard, fixed Vimmy, inverted counter, small HUD)`);
+    console.log(`${name}: PASS (Full/Reduced/None, scoped ink, literal clipboard, fixed Vimmy, centered ink dot, small HUD)`);
   } catch (error) {
     report.passed = false; report.error = error.stack || String(error);
     console.error(`${name}: FAIL`, report.error);

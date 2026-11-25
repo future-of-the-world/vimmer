@@ -18,14 +18,11 @@ pub const KEYCAP: Color = Color::srgb_u8(0xF5, 0xF6, 0xF1);
 const PADDING: Vec2 = Vec2::new(4.0, 2.0);
 const BACKGROUND_Z: f32 = 90.0;
 
-/// Background, then digit. Only the counter uses this pair of colors.
-fn counter_colors(draw: bool) -> (Color, Color) {
-    if draw {
-        (art::BODY_INK, PAPER)
-    } else {
-        (PAPER, art::BODY_INK)
-    }
-}
+const INK_DOT_RADIUS: f32 = 2.5;
+const INK_DOT_GAP: f32 = 3.5;
+
+#[derive(Component)]
+pub(crate) struct CounterInkDot;
 
 pub fn plugin(app: &mut App) {
     app.add_systems(
@@ -196,7 +193,13 @@ pub fn spawn(
     materials: &mut Assets<ColorMaterial>,
 ) {
     let paper = materials.add(PAPER);
-    let counter = materials.add(counter_colors(true).0);
+    commands.spawn((
+        CounterInkDot,
+        Mesh2d(meshes.add(Circle::new(INK_DOT_RADIUS))),
+        MeshMaterial2d(materials.add(art::BODY_INK)),
+        Transform::default(),
+        Visibility::Hidden,
+    ));
     for group in Group::ALL {
         commands.spawn((
             Island {
@@ -205,11 +208,7 @@ pub fn spawn(
                 rectangle: None,
             },
             Mesh2d(meshes.add(art::rounded_panel_mesh(Vec2::ONE, 0.5))),
-            MeshMaterial2d(if group == Group::Counter {
-                counter.clone()
-            } else {
-                paper.clone()
-            }),
+            MeshMaterial2d(paper.clone()),
             Transform::default(),
         ));
     }
@@ -220,6 +219,12 @@ fn counter_slot(size: Vec2) -> Rect {
     let half = counter_box_size() * scene::ui_scale(size) * 0.5;
     let center = counter_position(size);
     Rect::from_corners(center - half, center + half)
+}
+
+fn counter_ink_dot_position(size: Vec2) -> Vec2 {
+    let slot = counter_slot(size);
+    let offset = (INK_DOT_RADIUS + INK_DOT_GAP) * scene::ui_scale(size);
+    Vec2::new(slot.center().x, slot.max.y + offset)
 }
 
 fn text_group(node: Option<&SceneNode>, world: Option<&WorldNode>) -> Option<Group> {
@@ -343,15 +348,10 @@ pub fn paint(
     map: Option<Res<crate::map_view::MapState>>,
     window: Single<&Window, With<PrimaryWindow>>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<ColorMaterial>>,
-    mut islands: Query<
-        (
-            &mut Island,
-            &Mesh2d,
-            &MeshMaterial2d<ColorMaterial>,
-            &mut Transform,
-        ),
-        Without<Text2d>,
+    mut islands: Query<(&mut Island, &Mesh2d, &mut Transform), Without<Text2d>>,
+    mut ink_dot: Query<
+        (&mut Transform, &mut Visibility),
+        (With<CounterInkDot>, Without<Island>, Without<Text2d>),
     >,
     mut texts: Query<
         (
@@ -360,7 +360,6 @@ pub fn paint(
             &TextLayoutInfo,
             &Anchor,
             &mut Transform,
-            &mut TextColor,
         ),
         With<Text2d>,
     >,
@@ -373,11 +372,19 @@ pub fn paint(
     let camera = motion.pose(prefs.motion.reduced()).camera;
     let padding = PADDING * scale;
     let fullmap = map.as_ref().is_some_and(|m| m.active);
-    let (counter_card, counter_digit) = counter_colors(motion.counter_draws_ink());
+    for (mut transform, mut visibility) in &mut ink_dot {
+        transform.translation = (camera + counter_ink_dot_position(size)).extend(101.0);
+        transform.scale = Vec3::splat(scale);
+        *visibility = if !prefs.controls_hidden && !fullmap && motion.counter_draws_ink() {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+    }
     let coordinate_fit = texts
         .iter()
         .filter(|(node, world, ..)| is_coordinate(*node, *world))
-        .map(|(node, world, layout, anchor, transform, _)| {
+        .map(|(node, world, layout, anchor, transform)| {
             let slot = text_group(node, world)
                 .unwrap()
                 .slot(size, mode, &utility_layout);
@@ -394,13 +401,10 @@ pub fn paint(
             .then(|| group.geometry(size))
             .flatten()
     });
-    for (node, world, layout, anchor, mut transform, mut color) in &mut texts {
+    for (node, world, layout, anchor, mut transform) in &mut texts {
         let Some(group) = text_group(node, world) else {
             continue;
         };
-        if group == Group::Counter && color.0 != counter_digit {
-            color.0 = counter_digit;
-        }
         if group.read_only_header() {
             transform.translation.z = if fullmap { 123.0 } else { 101.0 };
         }
@@ -455,17 +459,7 @@ pub fn paint(
             );
         }
     }
-    for (mut island, mesh, material, mut transform) in &mut islands {
-        if island.group == Group::Counter
-            && materials
-                .get(&material.0)
-                .is_some_and(|m| m.color != counter_card)
-        {
-            materials
-                .get_mut(&material.0)
-                .expect("counter card material")
-                .color = counter_card;
-        }
+    for (mut island, mesh, mut transform) in &mut islands {
         let z = if fullmap && island.group.read_only_header() {
             122.0
         } else {

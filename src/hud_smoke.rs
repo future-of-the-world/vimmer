@@ -437,6 +437,14 @@ fn verify_pixels(
     let pixel = |point| sample(image, size, point);
     assert_eq!(pixel(Vec2::ZERO)[3], 255, "blank/incomplete GPU readback");
     let near = |a: [u8; 4], b: [u8; 4]| (0..3).all(|i| a[i].abs_diff(b[i]) <= 3);
+    assert_eq!(
+        near(
+            pixel(super::counter_ink_dot_position(size)),
+            crate::art::BODY_INK.to_srgba().to_u8_array()
+        ),
+        !hidden && counter_draws_ink,
+        "ink dot must match the visible counter ink state"
+    );
     if hidden {
         // Paper is exclusive to controls, so any surviving keycap/backing in a
         // reserved HUD slot is a failure. Check every row, not only utility text.
@@ -494,13 +502,9 @@ fn verify_pixels(
             }
         }
     }
+    let background = PAPER.to_srgba().to_u8_array();
+    let foreground = crate::INK.to_srgba().to_u8_array();
     for &(group, slot) in rows {
-        let (background, foreground) = if group == Group::Counter {
-            let (bg, fg) = super::counter_colors(counter_draws_ink);
-            (bg.to_srgba().to_u8_array(), fg.to_srgba().to_u8_array())
-        } else {
-            (PAPER.to_srgba().to_u8_array(), [0x42, 0x49, 0x40, 255])
-        };
         if matches!(
             group,
             Group::Hold
