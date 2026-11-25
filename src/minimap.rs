@@ -40,7 +40,8 @@ const AXIS: Color = Color::srgb_u8(0x9B, 0xA5, 0x8F);
 const TRACE_BORDER: f32 = 1.5;
 const RULER_GRID_GAP: f32 = 6.0;
 const RULER_DIGIT_DEPTH: f32 = 0.30;
-const RULER_DIGIT_RIGHT_BEARING: f32 = 0.15;
+// Optical allowance for the digit's right bearing and rasterized edge.
+const RULER_DIGIT_RIGHT_BEARING: f32 = 0.10;
 
 fn ruler_top_inset(font_size: f32) -> f32 {
     RULER_GRID_GAP + RULER_DIGIT_DEPTH * font_size
