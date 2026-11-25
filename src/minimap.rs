@@ -23,6 +23,8 @@ use bevy::{
 const LOCAL_CELLS: usize = 19;
 const MIN_PANEL_SIDE: f32 = 260.0;
 const GRID_PADDING: f32 = 68.0;
+const PANEL_LEFT_TRIM: f32 = 12.0;
+const GRID_LEFT_INSET: f32 = 34.0 - PANEL_LEFT_TRIM;
 const PANEL_RIGHT_TRIM: f32 = 22.0;
 const PANEL_BOTTOM_TRIM: f32 = 26.0;
 const PANEL_BOTTOM_TRIM_WITH_TARGET: f32 = 14.0;
@@ -75,11 +77,14 @@ fn panel_extent(side: f32, has_target: bool) -> Vec2 {
     } else {
         PANEL_BOTTOM_TRIM
     };
-    Vec2::new(side - PANEL_RIGHT_TRIM, side - bottom_trim)
+    Vec2::new(
+        side - PANEL_LEFT_TRIM - PANEL_RIGHT_TRIM,
+        side - bottom_trim,
+    )
 }
 
 fn grid_reference_side(panel: Rect) -> f32 {
-    panel.width() + PANEL_RIGHT_TRIM
+    panel.width() + PANEL_LEFT_TRIM + PANEL_RIGHT_TRIM
 }
 
 /// World-camera-relative rectangle, with Y up. Small windows retain their HUD
@@ -191,7 +196,7 @@ impl MapGrid {
             view,
             pitch,
             origin: Vec2::new(
-                34.0 + ((side - GRID_PADDING) - pitch * view.width as f32) * 0.5,
+                GRID_LEFT_INSET + ((side - GRID_PADDING) - pitch * view.width as f32) * 0.5,
                 -24.0 - ((side - GRID_PADDING) - pitch * view.height as f32) * 0.5,
             ),
             scroll: Vec2::ZERO,
@@ -1371,7 +1376,7 @@ mod tests {
                     let grid = MapGrid {
                         view,
                         pitch,
-                        origin: Vec2::new(34.0, -24.0),
+                        origin: Vec2::new(GRID_LEFT_INSET, -24.0),
                         scroll,
                     };
                     let side = pitch * columns.max(rows) as f32 + GRID_PADDING;
@@ -1766,7 +1771,7 @@ mod tests {
                     height: rows,
                 },
                 pitch,
-                origin: Vec2::new(34.0, -24.0),
+                origin: Vec2::new(GRID_LEFT_INSET, -24.0),
                 scroll,
             };
             fixtures.push((name, width, height, kind, paths, terrain, grid));
@@ -2183,6 +2188,10 @@ mod tests {
                 let grid = MapGrid::new(view, grid_reference_side(panel));
                 assert_eq!(grid.pitch, MapGrid::new(view, side).pitch);
                 let content = grid.rectangle();
+                // Moving the left panel edge in must not move the grid or its rulers.
+                let old_grid_x = panel.max.x - (side - PANEL_RIGHT_TRIM) + 34.0;
+                assert!((panel.min.x + content.min.x - old_grid_x).abs() < 0.001);
+                assert!((content.min.x - 22.0).abs() < 0.001);
                 assert!((panel.width() - content.max.x - 12.0).abs() < 0.001);
                 assert!(
                     (content.min.y + panel.height() - last_footer_row - footer_gap).abs() < 0.001
