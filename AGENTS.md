@@ -3,7 +3,9 @@
 ## Approval
 
 - Read screenshots the user provides before explaining what you understand they want; no approval is needed to read those screenshots. Then explain your understanding and wait for explicit approval. Do not inspect other files, run commands, or make changes for the request until approved. If the approval also changes the scope, confirm the revised scope before proceeding.
-- If the request is only to rebuild and restart or relaunch Vimmer, the request itself is explicit approval to build and relaunch the app, including taking desktop focus. Proceed without asking again. If the request includes any other work, follow the normal approval rule.
+- A standalone request to rebuild and restart or relaunch Vimmer is explicit approval to build and relaunch the app, including taking desktop focus.
+- A standalone “Launch the web” request is explicit approval to start the local web build and open it in a browser, including taking desktop focus.
+- Proceed without asking again for these standalone requests. If the request includes any other work, follow the normal approval rule.
 
 ## Documentation
 
@@ -12,7 +14,7 @@
 ## Testing without interrupting desktop focus
 
 - Prefer background-safe checks for routine validation: `./bin/check` for desktop Rust, `npm --prefix tools/browser test` for browser tooling, and `npm --prefix tools/browser run check` or `npm --prefix tools/browser run check:pen` against the locally served web build. The live browser checks default to headless Chrome, Playwright Firefox, and Playwright WebKit; pass `-- chrome` to limit a run to Chrome.
-- Except for a standalone rebuild-and-restart request as described above, get explicit approval before launching anything that can take desktop focus, including headed browsers (`VIMMER_HEADLESS=0`), real Safari or stock Firefox WebDriver sessions, foreground benchmarks, and native app, screenshot, or `--smoke-*` runs. Native `--smoke-ink-offscreen` still creates a window. Approval to run tests in general is not approval to open windows. If a window is required and the user's desktop must stay undisturbed, use a separate graphical session or dedicated test machine.
+- Except for the standalone launch requests described under Approval, get explicit approval before launching anything that can take desktop focus, including headed browsers (`VIMMER_HEADLESS=0`), real Safari or stock Firefox WebDriver sessions, foreground benchmarks, and native app, screenshot, or `--smoke-*` runs. Native `--smoke-ink-offscreen` still creates a window. Approval to run tests in general is not approval to open windows. If a window is required and the user's desktop must stay undisturbed, use a separate graphical session or dedicated test machine.
 
 ## Git
 
