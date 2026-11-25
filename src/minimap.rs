@@ -35,6 +35,13 @@ const PAPER: Color = Color::srgb_u8(0xD4, 0xD6, 0xD1);
 const GRID: Color = Color::srgb_u8(0xB8, 0xBE, 0xB3);
 const AXIS: Color = Color::srgb_u8(0x9B, 0xA5, 0x8F);
 const TRACE_BORDER: f32 = 1.5;
+const RULER_TOP_INSET: f32 = 9.0;
+
+fn ruler_side_inset(top_inset: f32, font_size: f32) -> f32 {
+    // Top labels are center-anchored; left labels are right-anchored.
+    // Compensate for the digits' vertical extent and right side bearing in Fira Mono.
+    top_inset - 0.45 * font_size
+}
 
 /// Session-only preference below the five visible size stops. Only a held O
 /// enters this stop; a fresh I restores the smallest panel without enlarging it.
@@ -685,7 +692,7 @@ pub fn paint(
                 let label = value.unsigned_abs().to_string();
                 let half = (label.len() + usize::from(value < 0)) as f32 * grid.ruler_font() * 0.3;
                 (
-                    Vec2::new(x, grid.origin.y + 9.0),
+                    Vec2::new(x, grid.origin.y + RULER_TOP_INSET),
                     label,
                     x >= grid.rectangle().min.x + half
                         && x <= grid.rectangle().max.x - half
@@ -697,7 +704,10 @@ pub fn paint(
                 let label = value.unsigned_abs().to_string();
                 let half = grid.ruler_font() * 0.5;
                 (
-                    Vec2::new(grid.origin.x - 13.0 + grid.ruler_font() * 0.3, y),
+                    Vec2::new(
+                        grid.origin.x - ruler_side_inset(RULER_TOP_INSET, grid.ruler_font()),
+                        y,
+                    ),
                     label,
                     y >= grid.rectangle().min.y + half && y <= grid.rectangle().max.y - half,
                 )
@@ -2290,11 +2300,16 @@ mod tests {
             let axis = match node {
                 Node::X(_) => {
                     assert_eq!(*anchor, Anchor::CENTER);
+                    assert!(
+                        (t.translation.y - origin.y - (grid.origin.y + RULER_TOP_INSET)).abs()
+                            < 0.01
+                    );
                     0
                 }
                 Node::Y(_) => {
                     assert_eq!(*anchor, Anchor::CENTER_RIGHT);
-                    let right = grid.origin.x - 13.0 + grid.ruler_font() * 0.3;
+                    let right =
+                        grid.origin.x - ruler_side_inset(RULER_TOP_INSET, grid.ruler_font());
                     assert!((t.translation.x - origin.x - right).abs() < 0.01);
                     1
                 }

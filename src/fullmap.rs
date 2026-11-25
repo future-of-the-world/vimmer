@@ -74,6 +74,8 @@ pub fn reconcile(
 const PAN_ARROW_SCALE: f32 = 1.25;
 const GRID_LINE_WIDTH: f32 = 0.45;
 const RULER_MIN_SPACING: f32 = 40.0;
+const RULER_TOP_INSET: f32 = 11.0;
+const FULLMAP_FONT_SIZE: f32 = 12.0;
 const BASE_RULER_SLOTS: usize = 64;
 const FIRST_RULER: usize = 5;
 const EXTRA_RULERS: usize = FIRST_RULER + 2 * BASE_RULER_SLOTS;
@@ -189,7 +191,7 @@ fn spawn_text(commands: &mut Commands, root: Entity, node: FullNode) {
         ChildOf(root),
         Text2d::new(""),
         TextFont {
-            font_size: FontSize::Px(12.0),
+            font_size: FontSize::Px(FULLMAP_FONT_SIZE),
             ..default()
         },
         TextColor(INK),
@@ -802,10 +804,13 @@ pub fn paint(
                             };
                         (
                             if axis == 0 {
-                                Vec2::new(q.x, p.content.max.y + 11.0)
+                                Vec2::new(q.x, p.content.max.y + RULER_TOP_INSET)
                             } else {
-                                // Right-align in the gutter, leaving room for wider offsets.
-                                Vec2::new(p.content.min.x - 8.0, q.y)
+                                Vec2::new(
+                                    p.content.min.x
+                                        - ruler_side_inset(RULER_TOP_INSET, FULLMAP_FONT_SIZE),
+                                    q.y,
+                                )
                             },
                             origin_offset.wrapping_add(value).unsigned_abs().to_string(),
                         )

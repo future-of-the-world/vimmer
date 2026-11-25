@@ -1433,8 +1433,11 @@ fn assert_public_ruler_frame(app: &mut App) {
             let screen = t.translation.truncate() - camera;
             let value = ruler_offset_at(p, player, screen, axis);
             assert_eq!(text.0, value.unsigned_abs().to_string());
-            if axis == 1 {
-                assert!((screen.x - (p.content.min.x - 8.0)).abs() < 0.001);
+            if axis == 0 {
+                assert!((screen.y - (p.content.max.y + RULER_TOP_INSET)).abs() < 0.001);
+            } else {
+                let right = p.content.min.x - ruler_side_inset(RULER_TOP_INSET, FULLMAP_FONT_SIZE);
+                assert!((screen.x - right).abs() < 0.001);
             }
             values[axis].push((value, screen));
             let tick = player.cell[axis]
