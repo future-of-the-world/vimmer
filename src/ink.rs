@@ -172,31 +172,68 @@ impl Paths {
     pub fn segments(&self, origin: Cell, bounds: [i32; 4]) -> Vec<(Vec2, Vec2)> {
         let [left, right, bottom, top] = bounds;
         let mut segments = Vec::new();
-        for x in left..=right {
-            for y in bottom..=top {
-                let a = offset(origin, [i64::from(x), i64::from(y)]);
-                let point = Vec2::new(x as f32, y as f32);
-                if a == [0, 0] && !self.hide_spawn {
-                    segments.push((point, point));
+        let mut sample = |[x, y]: Cell| {
+            let a = offset(origin, [x, y]);
+            let point = Vec2::new(x as f32, y as f32);
+            if a == [0, 0] && !self.hide_spawn {
+                segments.push((point, point));
+            }
+            if let Some(dots) = self.dots.get(&a) {
+                for fraction in dots {
+                    let dot = point + Vec2::from_array(fraction.map(f32::from_bits));
+                    segments.push((dot, dot));
                 }
-                if let Some(dots) = self.dots.get(&a) {
-                    for fraction in dots {
-                        let dot = point + Vec2::from_array(fraction.map(f32::from_bits));
-                        segments.push((dot, dot));
+            }
+            for direction in DIRECTIONS {
+                let b = offset(a, direction);
+                let delta = Vec2::new(direction[0] as f32, direction[1] as f32);
+                if self.edges.contains(&(a, b)) {
+                    segments.push((point, point + delta));
+                } else if let Some(tips) = self.tips.get(&(a, b)) {
+                    if tips[0] > 0.0 {
+                        segments.push((point, point + delta * tips[0]));
+                    }
+                    if tips[1] > 0.0 {
+                        segments.push((point + delta * (1.0 - tips[1]), point + delta));
                     }
                 }
-                for direction in DIRECTIONS {
-                    let b = offset(a, direction);
-                    let delta = Vec2::new(direction[0] as f32, direction[1] as f32);
-                    if self.edges.contains(&(a, b)) {
-                        segments.push((point, point + delta));
-                    } else if let Some(tips) = self.tips.get(&(a, b)) {
-                        if tips[0] > 0.0 {
-                            segments.push((point, point + delta * tips[0]));
-                        }
-                        if tips[1] > 0.0 {
-                            segments.push((point + delta * (1.0 - tips[1]), point + delta));
-                        }
+            }
+        };
+        let [left, right, bottom, top] = [left, right, bottom, top].map(i64::from);
+        if left <= right && bottom <= top {
+            let area = ((right - left + 1) as u64).saturating_mul((top - bottom + 1) as u64);
+            let slots = self.edges.capacity() + self.tips.capacity() + self.dots.capacity();
+            // At wide zoom stops, prefer sparse anchors when even scanning the
+            // allocated buckets is cheaper than sampling all the empty cells.
+            if area
+                > (crate::map_view::JOURNEY_SAMPLE_COLUMNS * crate::map_view::JOURNEY_SAMPLE_ROWS)
+                    as u64
+                && slots as u64 <= area / 8
+            {
+                let mut anchors = Vec::new();
+                for cell in self
+                    .edges
+                    .iter()
+                    .map(|&(a, _)| a)
+                    .chain(self.tips.keys().map(|&(a, _)| a))
+                    .chain(self.dots.keys().copied())
+                    .chain((!self.hide_spawn).then_some([0, 0]))
+                {
+                    let [x, y] = [
+                        cell[0].wrapping_sub(origin[0]),
+                        cell[1].wrapping_sub(origin[1]),
+                    ];
+                    if (left..=right).contains(&x) && (bottom..=top).contains(&y) {
+                        anchors.push([x, y]);
+                    }
+                }
+                anchors.sort_unstable();
+                anchors.dedup();
+                anchors.into_iter().for_each(&mut sample);
+            } else {
+                for x in left..=right {
+                    for y in bottom..=top {
+                        sample([x, y]);
                     }
                 }
             }
@@ -756,6 +793,35 @@ mod tests {
         let revision = ink.revision;
         ink.record_progress([0, 0], [1, 0], 0.5);
         assert_eq!(ink.revision, revision);
+    }
+
+    #[test]
+    fn large_sparse_sampling_matches_local_scan_for_wrapped_edges_tips_dots_and_phases() {
+        for origin in [[0, 0], [i64::MAX - 1, i64::MIN + 1]] {
+            let mut ink = Paths::default();
+            ink.record(offset(origin, [-8, -8]), [4, 4]);
+            ink.record_progress(offset(origin, [3, 4]), [1, 0], 0.75);
+            ink.dot(offset(origin, [-2, 15]), Vec2::new(0.375, 0.625));
+            ink.record_exact(
+                Position {
+                    cell: offset(origin, [15, 15]),
+                    half: [1, 1],
+                },
+                [7, 0],
+                1.0,
+            );
+            ink.record(offset(origin, [-220, 4]), [10, 0]);
+            let window = [-180, 180, -120, 120];
+            let sparse = ink.segments(origin, window);
+            assert!(sparse.len() > 5);
+            // Force the local-scan path without changing any drawing data.
+            for path in std::iter::once(&mut ink.edges)
+                .chain(ink.shifted.values_mut().map(|path| &mut path.edges))
+            {
+                path.reserve(20_000);
+            }
+            assert_eq!(sparse, ink.segments(origin, window));
+        }
     }
 
     #[test]
