@@ -713,8 +713,8 @@ fn rulers(app: &mut App) -> Vec<(usize, Vec3, String)> {
     result
 }
 #[test]
-fn tab_preserves_projection_meshes_keys_and_rulers_in_both_modes_all_framings_and_sizes() {
-    for mode in [Mode::Journey, Mode::Level(0)] {
+fn tab_preserves_projection_meshes_keys_and_rulers_in_all_modes_framings_and_sizes() {
+    for mode in [Mode::Journey, Mode::Level(0), Mode::Palette] {
         for size in [
             Vec2::new(440.0, 320.0),
             Vec2::new(639.0, 640.0),
@@ -1055,7 +1055,7 @@ fn ascii_footer_and_drawn_arrows_fit_without_overlap_and_return_stays_fixed_duri
                         assert!(a.min.x >= -size.x * 0.5 && a.max.x <= size.x * 0.5);
                         assert!(
                             a.min.y >= -size.y * 0.5
-                                && a.max.y < crate::map_view::layout(size).min.y
+                                && a.max.y < -size.y * 0.5 + footer.reserved_height
                         );
                         for (b, other_return) in &rectangles[i + 1..] {
                             let overlap = a.intersect(*b).size();
@@ -1713,19 +1713,14 @@ fn fresh_i_hold_enters_follow_tracks_public_motion_first_backslash_freezes_and_r
             app.world().resource::<MapState>().follow_hint(),
             "\\ unfollow"
         );
-        let default = app
-            .world()
-            .resource::<Layers>()
-            .terrain_key
-            .unwrap()
-            .1
-            .pitch;
+        let projection = app.world().resource::<Layers>().terrain_key.unwrap().1;
+        let default = projection.pitch;
         if mode == Mode::Journey {
             assert_eq!(default, 16.0);
         } else {
             assert_eq!(
                 default,
-                (map_view::layout(Vec2::new(960.0, 640.0)).size() / Vec2::new(84.0, 60.0))
+                (projection.content.size() / Vec2::new(84.0, 60.0))
                     .min_element()
                     .min(80.0)
             );
@@ -1959,7 +1954,7 @@ fn compact_grid_is_bounded_clipped_and_keeps_the_exact_pitch_cutoff() {
                 center,
                 pitch,
                 origin: [i64::MIN, i64::MAX],
-                content: map_view::layout(size),
+                content: map_view::layout(size, Some(MapScene::Palette { revision: 0 })),
                 dimensions: None,
             };
             let g = grid_trial::terrain(p, size);

@@ -13,11 +13,12 @@ use crate::{
 use bevy::prelude::*;
 
 fn context(seconds: f32) -> Context {
+    let scene = Some(MapScene::Palette { revision: 1 });
     Context {
-        scene: Some(MapScene::Palette { revision: 1 }),
+        scene,
         allowed: true,
         seconds,
-        content: map_view::layout(Vec2::new(960.0, 640.0)),
+        content: map_view::layout(Vec2::new(960.0, 640.0), scene),
         player: MapPoint::default(),
     }
 }

@@ -172,17 +172,20 @@ pub fn footer_layout(size: Vec2) -> FooterLayout {
     }
 }
 
-/// Always reserve overlay rows. Tab never changes map geometry or projection.
-pub fn layout(size: Vec2) -> Rect {
+/// Reserve the scene's header and footer even when Tab hides the overlays.
+pub fn layout(size: Vec2, scene: Option<MapScene>) -> Rect {
+    let top_inset = if matches!(scene, Some(MapScene::Palette { .. })) {
+        // Palette has only the title and mode row (down to 40 design pixels).
+        40.0 * crate::scene::ui_scale(size) + 24.0 // Includes the X ruler and its clearance.
+    } else {
+        crate::scene::header_height(size) + 20.0
+    };
     Rect {
         min: Vec2::new(
             -size.x * 0.5 + 38.0,
             -size.y * 0.5 + footer_layout(size).reserved_height,
         ),
-        max: Vec2::new(
-            size.x * 0.5 - 18.0,
-            size.y * 0.5 - crate::scene::header_height(size) - 20.0,
-        ),
+        max: Vec2::new(size.x * 0.5 - 18.0, size.y * 0.5 - top_inset),
     }
 }
 impl MapState {
@@ -496,15 +499,16 @@ impl MapState {
 mod tests {
     use super::*;
     fn context() -> Context {
+        let scene = Some(MapScene::Level {
+            revision: 1,
+            index: 0,
+            bounds: [[0, 0], [83, 59]],
+        });
         Context {
-            scene: Some(MapScene::Level {
-                revision: 1,
-                index: 0,
-                bounds: [[0, 0], [83, 59]],
-            }),
+            scene,
             allowed: true,
             seconds: 0.1,
-            content: layout(Vec2::new(960.0, 640.0)),
+            content: layout(Vec2::new(960.0, 640.0), scene),
             player: MapPoint::new([40, 30], Vec2::new(0.5, 0.0)),
         }
     }
@@ -566,7 +570,7 @@ mod tests {
         assert_eq!(s.framing, Framing::Inspect);
         let pitch = s.pitch;
         let mut c = context();
-        c.content = layout(Vec2::new(440.0, 320.0));
+        c.content = layout(Vec2::new(440.0, 320.0), c.scene);
         assert_eq!(s.projection(c).unwrap().pitch, pitch);
         c.scene = Some(MapScene::Level {
             revision: 2,
@@ -622,7 +626,7 @@ mod tests {
         }
         assert!(!s.active);
         c = context();
-        c.content = layout(Vec2::ZERO);
+        c.content = layout(Vec2::ZERO, c.scene);
         s.active = true;
         assert!(s.projection(c).is_none());
     }
@@ -872,7 +876,7 @@ mod tests {
         ] {
             for fraction in [Vec2::ZERO, Vec2::splat(0.5), Vec2::new(0.375, 0.625)] {
                 let mut c = journey(MapPoint::new([-(1_i64 << 58), 1_i64 << 60], fraction));
-                c.content = layout(size);
+                c.content = layout(size, c.scene);
                 let mut s = enter_fullmap(c);
                 for _ in 0..40 {
                     s.advance(press(2), c, 3);
@@ -925,7 +929,7 @@ mod tests {
             let old_map_height =
                 size.y - crate::scene::header_height(size) - 20.0 - old_reservation;
             assert_eq!(
-                layout(size).height(),
+                layout(size, context().scene).height(),
                 old_map_height + if wide { 31.0 } else { 36.0 }
             );
             assert_eq!(
@@ -1061,7 +1065,7 @@ mod tests {
                 ] {
                     let mut c = context();
                     c.scene = scene;
-                    c.content = layout(size);
+                    c.content = layout(size, scene);
                     if matches!(scene, Some(MapScene::Journey { .. })) {
                         c.player =
                             MapPoint::new([-(1_i64 << 59), 1_i64 << 58], Vec2::new(0.375, 0.625));
@@ -1171,7 +1175,7 @@ mod tests {
                 ]
             } {
                 let mut resized = original;
-                resized.content = layout(size);
+                resized.content = layout(size, resized.scene);
                 let old = initial.zoom_range(resized.content).unwrap().0;
                 let floor = old / 2.0_f32.powf(0.25);
                 let removed_floor = old / std::f32::consts::SQRT_2;

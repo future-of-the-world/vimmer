@@ -52,11 +52,12 @@ pub fn context(
     allowed: bool,
     seconds: f32,
 ) -> Context {
+    let scene = game.zip(levels).and_then(|(g, l)| scene(g, l));
     Context {
-        scene: game.zip(levels).and_then(|(g, l)| scene(g, l)),
+        scene,
         allowed,
         seconds,
-        content: map_view::layout(size),
+        content: map_view::layout(size, scene),
         player: public_player(motion),
     }
 }

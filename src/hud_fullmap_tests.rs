@@ -54,7 +54,7 @@ fn app(mode: Mode, size: Vec2, state: usize) -> App {
             m.cycle_input(true, false, Vec::new());
             m.tick(0.0, &[], [false; 4], true, true, size);
         }
-        2 => {
+        2 if matches!(mode, Mode::Level(_)) => {
             app.world_mut().resource_mut::<Game>().notice = "Move limit - restarting".into();
         }
         3 => {
@@ -558,8 +558,21 @@ fn fullmap_reuses_normal_header_content_fonts_alignment_and_hugging_paper_rows()
                         );
                     }
                 }
-                let content = crate::map_view::layout(size);
-                assert!(content.max.y + 17.0 < size.y * 0.5 - scene::header_height(size));
+                let ctx = crate::minimap::fullmap::context(
+                    Some(app.world().resource::<Game>()),
+                    Some(app.world().resource::<Levels>()),
+                    app.world().resource::<Motion>(),
+                    size,
+                    true,
+                    0.0,
+                );
+                let content = ctx.content;
+                let original_top = size.y * 0.5 - scene::header_height(size) - 20.0;
+                if mode == Mode::Palette {
+                    assert!(content.max.y >= original_top + 50.0);
+                } else {
+                    assert_eq!(content.max.y, original_top);
+                }
                 for (_, rectangle, _, _) in &full_paper {
                     if let Some(rectangle) = rectangle {
                         assert!(rectangle.min.y > content.max.y + 17.0);
