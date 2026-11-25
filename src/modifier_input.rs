@@ -1,8 +1,9 @@
-//! Repair stale macOS modifier releases from native aggregate flags.
+//! Repair stale modifier releases from the window backend's aggregate flags.
 //!
-//! Winit refreshes modifier flags on ordinary key/mouse events after system UI
-//! (such as the screenshot selector) even when no physical modifier key-up was
-//! delivered. Bevy 0.19 updates ButtonInput from key events, not those flags.
+//! System UI such as the macOS Screenshot panel can swallow modifier key-up
+//! without a focus change. Winit refreshes the flags on ordinary input, from
+//! the OS on macOS and DOM events on the web. Bevy's ButtonInput tracks key
+//! events, not those flags.
 //! Use the last flags event of the frame AFTER InputSystems and BEFORE gameplay.
 //! Never synthesize presses, reset gameplay keys, poll global input or add hooks.
 

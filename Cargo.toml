@@ -46,8 +46,8 @@ bevy = { version = "=0.19.1", default-features = false, features = ["multi_threa
 bevy = { version = "=0.19.1", default-features = false, features = ["webgl2"] }
 wasm-bindgen = "=0.2.130"
 
-[target.'cfg(target_os = "macos")'.dependencies]
-# Match Bevy's existing backend; no native polling, hooks or unsafe code.
+[target.'cfg(any(target_os = "macos", target_arch = "wasm32"))'.dependencies]
+# Read modifier snapshots from Bevy's existing backend.
 winit = { version = "=0.30.13", default-features = false }
 
 [lints.rust]

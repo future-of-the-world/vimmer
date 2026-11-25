@@ -20,9 +20,9 @@ mod minimap;
 #[cfg(test)]
 mod minimap_visibility_tests;
 mod mission;
+#[cfg(any(target_os = "macos", target_arch = "wasm32"))]
+mod modifier_input;
 mod motion;
-#[cfg(target_os = "macos")]
-mod native_input;
 #[cfg(test)]
 mod palette_tests;
 mod pen_visual;
@@ -389,8 +389,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         )
         .add_plugins(hud::plugin)
         .add_systems(PostUpdate, hud::smoke::measure.after(hud::apply_visibility));
-    #[cfg(target_os = "macos")]
-    app.add_plugins(native_input::plugin);
+    #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
+    app.add_plugins(modifier_input::plugin);
     #[cfg(feature = "perf")]
     app.add_systems(First, profile::begin_frame)
         .add_systems(Last, (profile::view, profile::end_frame).chain());
