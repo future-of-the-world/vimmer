@@ -102,10 +102,35 @@ fn held_clear_replaces_fullmap_ink_without_changing_terrain_projection_or_scene(
         .resource_mut::<ButtonInput<KeyCode>>()
         .press(KeyCode::Backspace);
     advance(&mut app, 0.0);
-    for _ in 0..4 {
+    for _ in 0..2 {
+        advance(&mut app, 0.25);
+    }
+    let size = crate::tests::window_mut(&mut app).size();
+    let mut nodes = app
+        .world_mut()
+        .query::<(&FullNode, &Text2d, &Transform, &Anchor)>();
+    let (_, text, transform, anchor) = nodes
+        .iter(app.world())
+        .find(|(node, ..)| matches!(node, FullNode::Text(4)))
+        .unwrap();
+    let camera = app.world().resource::<Motion>().pose(false).camera;
+    assert_eq!(text.0, "del / hold to clear 50%");
+    assert_eq!(*anchor, Anchor::CENTER_RIGHT);
+    assert_eq!(
+        transform.translation.truncate(),
+        camera + map_view::footer_layout(size).exit
+    );
+    assert!(transform.scale.x > 0.0);
+
+    for _ in 0..2 {
         advance(&mut app, 0.25);
     }
     assert_eq!(app.world().resource::<Game>().mode, Mode::Palette);
+    let (_, text, ..) = nodes
+        .iter(app.world())
+        .find(|(node, ..)| matches!(node, FullNode::Text(4)))
+        .unwrap();
+    assert_eq!(text.0, "hold o / return to minimap");
     let layers = app.world().resource::<Layers>();
     assert_eq!(layers.terrain_key, terrain);
     assert_eq!(layers.terrain_rebuilds, rebuilds);

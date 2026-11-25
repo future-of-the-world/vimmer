@@ -187,13 +187,6 @@ impl Game {
         self.action_holds[action.index()].elapsed.is_some()
     }
 
-    /// Esc owns one hint, never a duplicate status-header indicator. Keep the
-    /// existing Palette-only clear feedback here, including during fullmap.
-    fn action_status(&self) -> Option<String> {
-        self.action_active(HeldAction::Clear)
-            .then(|| self.action_hint(HeldAction::Clear))
-    }
-
     pub fn enter(
         &mut self,
         mode: Mode,
@@ -346,9 +339,6 @@ impl Game {
     }
 
     pub fn status(&self, levels: &Levels, motion: &Motion) -> Option<String> {
-        if let Some(progress) = self.action_status() {
-            return Some(progress);
-        }
         if !self.notice.is_empty() {
             return Some(self.notice.clone());
         }

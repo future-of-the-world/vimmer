@@ -317,9 +317,8 @@ pub fn utility_text_scale(size: Vec2) -> f32 {
     if size.y < 360.0 { 0.8 } else { 1.0 }
 }
 
-/// Levels add Esc below Tab; Palette adds Del below and pen above Tab. The footer fits
-/// these seven/nine rows, including 320px windows. Hidden recording/nesting
-/// rows do not shift persistent controls or change map reservations.
+/// Esc and Del occupy footer rows only in modes that support them. Palette
+/// inserts the pen row above Tab. Hidden recording/nesting rows stay reserved.
 pub struct UtilityLayout {
     origin: Vec2,
     step: f32,
@@ -329,7 +328,15 @@ pub struct UtilityLayout {
 }
 
 impl UtilityLayout {
-    pub fn new(size: Vec2, mode: Mode) -> Self {
+    pub fn for_game(size: Vec2, game: Option<&Game>) -> Self {
+        Self::new(
+            size,
+            game.map_or(Mode::Hub, |game| game.mode),
+            game.is_some_and(Game::can_return_to_hub),
+        )
+    }
+
+    pub fn new(size: Vec2, mode: Mode, can_return_to_hub: bool) -> Self {
         let text_scale = if mode.holds_to_hub() {
             if size.y < 360.0 { 0.7 } else { 0.85 }
         } else {
@@ -344,21 +351,21 @@ impl UtilityLayout {
         Self {
             origin: footer_position(size, size.x / ui_scale(size) - 176.0, 12.0),
             step: 20.0 * ui_scale(size) * spacing_scale,
-            tab_row: match mode {
-                Mode::Palette => 2,
-                Mode::Level(_) => 1,
-                _ => 0,
-            },
+            tab_row: i32::from(mode == Mode::Palette) + i32::from(can_return_to_hub),
             has_pen: mode == Mode::Palette,
             text_scale,
         }
     }
 
-    /// Logical rows: Esc -1, Del -2, R 1, M 2, G 3, P 4, U 4/5.
+    /// Rows relative to Tab: Esc -1 (when available), R 1, M 2, G 3, P 4, U 4/5.
     /// Palette inserts its single-symbol pen row between R and Tab.
     pub fn row(&self, relative_to_tab: i32) -> Vec2 {
         let inserted = i32::from(self.has_pen && relative_to_tab > 0);
         self.origin + Vec2::Y * self.step * (self.tab_row + relative_to_tab + inserted) as f32
+    }
+
+    pub fn clear(&self) -> Vec2 {
+        self.origin
     }
 
     pub fn pen(&self) -> Vec2 {

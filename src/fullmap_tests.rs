@@ -233,16 +233,17 @@ fn exit_hold_threshold_rejects_hidden_mouse_targets_until_a_new_normal_view_clic
             advance(&mut app, 0.1);
         }
         assert!(app.world().resource::<map_view::MapState>().active);
+        let utility = scene::UtilityLayout::for_game(size, Some(app.world().resource::<Game>()));
         let point = match hit {
             Hit::Key(direction) => key_position(direction, size),
             Hit::Speed(index) => speed_key_position(index, size),
             Hit::MinusHalf => scene::minus_half_position(size),
-            Hit::Sound => scene::UtilityLayout::new(size, Mode::Level(0)).row(2) + Vec2::X,
-            Hit::Motion => scene::UtilityLayout::new(size, Mode::Level(0)).row(1) + Vec2::X,
-            Hit::Controls => scene::UtilityLayout::new(size, Mode::Level(0)).row(0) + Vec2::X,
+            Hit::Sound => utility.row(2) + Vec2::X,
+            Hit::Motion => utility.row(1) + Vec2::X,
+            Hit::Controls => utility.row(0) + Vec2::X,
         };
         let cursor = Vec2::new(point.x + size.x * 0.5, size.y * 0.5 - point.y);
-        assert_eq!(hit_at_layout(cursor, size, Mode::Level(0)), Some(hit));
+        assert_eq!(hit_at_layout(cursor, size, &utility), Some(hit));
         tests::window_mut(&mut app).set_cursor_position(Some(cursor));
         app.world_mut()
             .resource_mut::<ButtonInput<MouseButton>>()

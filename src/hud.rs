@@ -94,7 +94,7 @@ impl Group {
     }
 
     /// Maximum safe row bounds; the painted background hugs actual content.
-    fn slot(self, size: Vec2, mode: Mode) -> Rect {
+    fn slot(self, size: Vec2, mode: Mode, utility: &scene::UtilityLayout) -> Rect {
         let scale = scene::ui_scale(size);
         let width = size.x / scale;
         let (a, b) = match self {
@@ -113,11 +113,7 @@ impl Group {
                 scene::header_position(size, width - 136.0, 40.0),
                 scene::header_position(size, width - 20.0, 18.0),
             ),
-            Self::Counter => {
-                let center = counter_position(size);
-                let half = counter_box_size() * scale * 0.5;
-                (center - half, center + half)
-            }
+            Self::Counter => return counter_slot(size),
             Self::Charging => (
                 charging_row_min(size),
                 scene::minus_half_position(size) + Vec2::new(44.0, CHARGING_ROW_PADDING) * scale,
@@ -135,21 +131,17 @@ impl Group {
             | Self::HubReturn
             | Self::ClearInk
             | Self::Pen => {
-                let utility = scene::UtilityLayout::new(size, mode);
-                let point = if self == Self::Pen {
-                    utility.pen()
-                } else {
-                    utility.row(match self {
-                        Self::Hold => 3,
-                        Self::Cycle => 5,
-                        Self::EndCycle => 4,
-                        Self::Controls => 0,
-                        Self::Sound => 2,
-                        Self::Motion => 1,
-                        Self::HubReturn => -1,
-                        Self::ClearInk => -2,
-                        _ => unreachable!(),
-                    })
+                let point = match self {
+                    Self::Pen => utility.pen(),
+                    Self::ClearInk => utility.clear(),
+                    Self::Hold => utility.row(3),
+                    Self::Cycle => utility.row(5),
+                    Self::EndCycle => utility.row(4),
+                    Self::Controls => utility.row(0),
+                    Self::Sound => utility.row(2),
+                    Self::Motion => utility.row(1),
+                    Self::HubReturn => utility.row(-1),
+                    _ => unreachable!(),
                 };
                 let half_height = if mode == Mode::Palette {
                     (utility.row(0).y - utility.row(-1).y) * 0.5 / scale - 0.1
@@ -168,7 +160,7 @@ impl Group {
     fn geometry(self, size: Vec2) -> Option<Rect> {
         let scale = scene::ui_scale(size);
         match self {
-            Self::Counter => Some(self.slot(size, Mode::Hub)), // Fixed three-digit width for 1..=999.
+            Self::Counter => Some(counter_slot(size)),
             Self::Charging => Some(Rect::from_corners(
                 charging_row_min(size),
                 scene::minus_half_position(size) + Vec2::splat(CHARGING_ROW_PADDING) * scale,
@@ -207,6 +199,13 @@ pub fn spawn(
             Transform::default(),
         ));
     }
+}
+
+// Fixed three-digit width for 1..=999.
+fn counter_slot(size: Vec2) -> Rect {
+    let half = counter_box_size() * scene::ui_scale(size) * 0.5;
+    let center = counter_position(size);
+    Rect::from_corners(center - half, center + half)
 }
 
 fn text_group(node: Option<&SceneNode>, world: Option<&WorldNode>) -> Option<Group> {
@@ -346,7 +345,7 @@ pub fn paint(
     let size = Vec2::new(window.width(), window.height());
     let scale = scene::ui_scale(size);
     let mode = game.as_ref().map_or(Mode::Hub, |game| game.mode);
-    let utility_layout = scene::UtilityLayout::new(size, mode);
+    let utility_layout = scene::UtilityLayout::for_game(size, game.as_deref());
     let camera = motion.pose(prefs.motion.reduced()).camera;
     let padding = PADDING * scale;
     let fullmap = map.as_ref().is_some_and(|m| m.active);
@@ -354,7 +353,9 @@ pub fn paint(
         .iter()
         .filter(|(node, world, ..)| is_coordinate(*node, *world))
         .map(|(node, world, layout, anchor, transform)| {
-            let slot = text_group(node, world).unwrap().slot(size, mode);
+            let slot = text_group(node, world)
+                .unwrap()
+                .slot(size, mode, &utility_layout);
             fitting_scale(
                 Rect::from_corners(slot.min + padding, slot.max - padding),
                 transform.translation.truncate() - camera,
@@ -381,7 +382,7 @@ pub fn paint(
         {
             continue; // No text bounds means no paper island either.
         }
-        let slot = group.slot(size, mode);
+        let slot = group.slot(size, mode, &utility_layout);
         let position = transform.translation.truncate() - camera;
         let utility = matches!(
             group,
@@ -471,17 +472,23 @@ mod tests {
     fn row_slots_stay_separate_inside_the_header_and_footer() {
         assert_eq!(PAPER.alpha(), 1.0);
         assert_ne!(PAPER, KEYCAP);
-        for (size, mode) in SIZES
-            .into_iter()
-            .flat_map(|size| [Mode::Hub, Mode::Level(0), Mode::Palette].map(|mode| (size, mode)))
-        {
+        for (size, (mode, can_return_to_hub)) in SIZES.into_iter().flat_map(|size| {
+            [
+                (Mode::Hub, false),
+                (Mode::Level(0), true),
+                (Mode::Palette, true),
+                (Mode::Palette, false),
+            ]
+            .map(|mode| (size, mode))
+        }) {
+            let utility = scene::UtilityLayout::new(size, mode, can_return_to_hub);
             let slots: Vec<_> = Group::ALL
                 .into_iter()
                 .filter(|group| {
-                    (!matches!(group, Group::HubReturn) || mode.holds_to_hub())
+                    (!matches!(group, Group::HubReturn) || can_return_to_hub)
                         && (!matches!(group, Group::ClearInk | Group::Pen) || mode == Mode::Palette)
                 })
-                .map(|group| group.slot(size, mode))
+                .map(|group| group.slot(size, mode, &utility))
                 .collect();
             for (index, slot) in slots.iter().enumerate() {
                 assert!(slot.min.cmpgt(-size * 0.5).all());
@@ -805,7 +812,7 @@ mod tests {
                     .find(|i| i.group == Group::Counter)
                     .unwrap()
                     .rectangle,
-                Some(Group::Counter.slot(size, Mode::Hub))
+                Some(counter_slot(size))
             );
             for (down, pressed, start, end, focused) in [
                 (true, true, false, false, true),   // G reveals U.

@@ -687,6 +687,8 @@ pub fn paint(
                         footer.exit,
                         if game.action_active(HeldAction::Hub) {
                             game.action_hint(HeldAction::Hub)
+                        } else if game.action_active(HeldAction::Clear) {
+                            game.action_hint(HeldAction::Clear)
                         } else {
                             map.exit_hint()
                         },

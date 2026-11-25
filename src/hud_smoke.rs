@@ -425,7 +425,11 @@ fn verify_pixels(
             .into_iter()
             .filter(|g| !matches!(g, Group::HubReturn | Group::ClearInk))
         {
-            let slot = group.slot(size, Mode::Journey);
+            let slot = group.slot(
+                size,
+                Mode::Journey,
+                &scene::UtilityLayout::new(size, Mode::Journey, false),
+            );
             let mut y = slot.min.y + 2.0 * scale;
             while y < slot.max.y - 2.0 * scale {
                 let mut x = slot.min.x + 2.0 * scale;

@@ -706,11 +706,10 @@ enum Hit {
 /// Hit testing uses the same logical-pixel layout as rendering, independent of DPI.
 #[cfg(test)]
 fn hit_at(cursor: Vec2, size: Vec2) -> Option<Hit> {
-    hit_at_layout(cursor, size, Mode::Hub)
+    hit_at_layout(cursor, size, &scene::UtilityLayout::for_game(size, None))
 }
 
-fn hit_at_layout(cursor: Vec2, size: Vec2, mode: Mode) -> Option<Hit> {
-    let utility = scene::UtilityLayout::new(size, mode);
+fn hit_at_layout(cursor: Vec2, size: Vec2, utility: &scene::UtilityLayout) -> Option<Hit> {
     let p = Vec2::new(cursor.x - size.x * 0.5, size.y * 0.5 - cursor.y);
     let scale = scene::ui_scale(size);
     for d in Direction::ALL {
@@ -768,7 +767,6 @@ fn drive(
 ) {
     let size = Vec2::new(window.width(), window.height());
     let input_allowed = !game.as_ref().is_some_and(|game| game.transitioning());
-    let mode = game.as_ref().map_or(Mode::Hub, |game| game.mode);
     let focused = capture.smoke || window.focused;
     let keyboard = !buffer::modified(&keys);
     let was_active = map.active;
@@ -835,9 +833,13 @@ fn drive(
             && !map.active
             && !was_active
             && mouse.just_pressed(MouseButton::Left)
-            && let Some(hit) = window
-                .cursor_position()
-                .and_then(|p| hit_at_layout(p, size, mode))
+            && let Some(hit) = window.cursor_position().and_then(|p| {
+                hit_at_layout(
+                    p,
+                    size,
+                    &scene::UtilityLayout::for_game(size, game.as_deref()),
+                )
+            })
         {
             match hit {
                 Hit::Key(d) => {
@@ -1075,8 +1077,7 @@ fn paint(
     let _span = profile::span(profile::Stage::MainPaint);
     let size = Vec2::new(window.width(), window.height());
     let fullmap = map.as_ref().is_some_and(|m| m.active);
-    let utility =
-        scene::UtilityLayout::new(size, game.as_ref().map_or(Mode::Hub, |game| game.mode));
+    let utility = scene::UtilityLayout::for_game(size, game.as_deref());
     let pose = motion.pose(prefs.motion.reduced());
     camera.translation.x = pose.camera.x;
     camera.translation.y = pose.camera.y;
@@ -1183,11 +1184,11 @@ fn paint(
                         text.0 = label;
                     }
                 }
-                utility.row(if action == game::HeldAction::Hub {
-                    -1
+                if action == game::HeldAction::Hub {
+                    utility.row(-1)
                 } else {
-                    -2
-                })
+                    utility.clear()
+                }
             }
             SceneNode::SpeedKey(_) | SceneNode::MinusHalfKey => {
                 let (key, position) = match node {

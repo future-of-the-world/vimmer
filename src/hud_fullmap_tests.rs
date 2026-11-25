@@ -132,7 +132,7 @@ fn hub_omits_prompt_and_status_rows_without_hiding_mode_portals() {
 }
 
 #[test]
-fn palette_omits_mission_and_idle_status_text_and_their_paper_islands() {
+fn palette_omits_mission_and_status_text_even_during_holds() {
     for size in [Vec2::new(440.0, 320.0), Vec2::new(960.0, 640.0)] {
         for fullmap in [false, true] {
             let mut app = app(Mode::Palette, size, 0);
@@ -169,9 +169,25 @@ fn palette_omits_mission_and_idle_status_text_and_their_paper_islands() {
                     .find(|i| i.group == Group::Clock)
                     .unwrap();
                 assert!(
-                    clock.rectangle.is_some() == (key == KeyCode::Backspace),
-                    "only clear feedback uses a status island; Esc stays beside its hint"
+                    clock.rectangle.is_none(),
+                    "hold progress belongs in the footer"
                 );
+                let clear = islands
+                    .iter(app.world())
+                    .find(|i| i.group == Group::ClearInk)
+                    .unwrap();
+                assert_eq!(clear.rectangle.is_some(), !fullmap);
+                if !fullmap && key == KeyCode::Backspace {
+                    let mut notes = app
+                        .world_mut()
+                        .query::<(&SceneNode, &Text2d, &Visibility)>();
+                    let (_, text, visible) = notes
+                        .iter(app.world())
+                        .find(|(node, ..)| matches!(node, SceneNode::ClearInkLabel))
+                        .unwrap();
+                    assert_eq!(text.0, "del / hold to clear 25%");
+                    assert_eq!(*visible, Visibility::Inherited);
+                }
                 app.world_mut()
                     .resource_mut::<ButtonInput<KeyCode>>()
                     .release(key);
@@ -252,19 +268,16 @@ fn palette_notes_stay_below_tab_with_aligned_slashes_and_matching_hold_progress(
                 assert_eq!(pair[0].2.scale, pair[1].2.scale);
                 assert!((pair[0].3 - pair[1].3).abs() < 0.001);
             }
-            let utility = scene::UtilityLayout::new(size, Mode::Palette);
+            let utility =
+                scene::UtilityLayout::for_game(size, Some(app.world().resource::<Game>()));
             let cursor = |point: Vec2| Vec2::new(point.x + size.x * 0.5, size.y * 0.5 - point.y);
             assert_eq!(
-                crate::hit_at_layout(cursor(utility.row(0) + Vec2::X * 30.0), size, Mode::Palette),
+                crate::hit_at_layout(cursor(utility.row(0) + Vec2::X * 30.0), size, &utility),
                 Some(crate::Hit::Controls)
             );
-            for row in [-1, -2] {
+            for point in [utility.row(-1), utility.clear()] {
                 assert_eq!(
-                    crate::hit_at_layout(
-                        cursor(utility.row(row) + Vec2::X * 30.0),
-                        size,
-                        Mode::Palette
-                    ),
+                    crate::hit_at_layout(cursor(point + Vec2::X * 30.0), size, &utility),
                     None,
                     "hold notes are keyboard-only, not instant mouse actions"
                 );
@@ -305,7 +318,8 @@ fn levels_show_only_the_held_escape_note_and_share_fullmap_progress_without_a_do
             let mut texts = app
                 .world_mut()
                 .query::<(&SceneNode, &Text2d, &Transform, &Visibility)>();
-            let utility = scene::UtilityLayout::new(size, Mode::Level(0));
+            let utility =
+                scene::UtilityLayout::for_game(size, Some(app.world().resource::<Game>()));
             let camera = app.world().resource::<Motion>().pose(false).camera;
             for (node, text, transform, visibility) in texts.iter(app.world()) {
                 match node {
@@ -354,11 +368,7 @@ fn levels_show_only_the_held_escape_note_and_share_fullmap_progress_without_a_do
                 (2, crate::Hit::Sound),
             ] {
                 assert_eq!(
-                    crate::hit_at_layout(
-                        cursor(utility.row(row) + Vec2::X * 30.0),
-                        size,
-                        Mode::Level(0)
-                    ),
+                    crate::hit_at_layout(cursor(utility.row(row) + Vec2::X * 30.0), size, &utility),
                     Some(hit)
                 );
             }
@@ -578,35 +588,45 @@ fn fullmap_reuses_normal_header_content_fonts_alignment_and_hugging_paper_rows()
 }
 
 #[test]
-fn palette_only_hides_escape_note_but_keeps_clear_note() {
+fn palette_only_closes_the_escape_gap_and_keeps_tab_clickable() {
     let mut app = app(Mode::Palette, Vec2::new(440.0, 320.0), 0);
     app.insert_resource(Game::palette_only(crate::world::DEFAULT_SEED));
     advance(&mut app, 0.0);
 
     let mut q = app
         .world_mut()
-        .query::<(&SceneNode, &Text2d, &Visibility)>();
-    let mut found = [false; 2];
-    for (node, text, visibility) in q.iter(app.world()) {
-        match node {
-            SceneNode::HubReturnLabel => {
-                assert!(text.0.is_empty());
-                assert_eq!(*visibility, Visibility::Hidden);
-                found[0] = true;
-            }
-            SceneNode::ClearInkLabel => {
-                assert_eq!(*visibility, Visibility::Inherited);
-                found[1] = true;
-            }
-            _ => {}
-        }
-    }
-    assert_eq!(found, [true; 2]);
+        .query::<(&SceneNode, &Text2d, &Visibility, &Transform)>();
+    let mut find = |predicate: fn(&SceneNode) -> bool| {
+        q.iter(app.world())
+            .find(|(node, ..)| predicate(node))
+            .unwrap()
+    };
+    let (_, esc, visibility, _) = find(|node| matches!(node, SceneNode::HubReturnLabel));
+    assert!(esc.0.is_empty());
+    assert_eq!(*visibility, Visibility::Hidden);
+    let (_, _, visibility, clear) = find(|node| matches!(node, SceneNode::ClearInkLabel));
+    assert_eq!(*visibility, Visibility::Inherited);
+    let (_, _, _, tab) = find(|node| matches!(node, SceneNode::ControlsLabel));
+    let (_, _, _, pen) = find(|node| matches!(node, SceneNode::PenLabel));
+    assert_eq!(clear.translation.x, tab.translation.x);
+    let step = pen.translation.y - tab.translation.y;
+    assert!(step > 0.0);
+    assert!((tab.translation.y - clear.translation.y - step).abs() < 0.001);
+    let camera = app.world().resource::<Motion>().pose(false).camera;
+    let tab = tab.translation.truncate() - camera;
     let mut q = app.world_mut().query::<&Island>();
     assert!(
         q.iter(app.world())
             .any(|island| { island.group == Group::HubReturn && island.rectangle.is_none() })
     );
+
+    crate::tests::window_mut(&mut app)
+        .set_cursor_position(Some(Vec2::new(tab.x + 220.0 + 30.0, 160.0 - tab.y)));
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .press(MouseButton::Left);
+    advance(&mut app, 0.0);
+    assert!(app.world().resource::<Preferences>().controls_hidden);
 }
 
 #[test]
@@ -646,7 +666,7 @@ fn palette_pen_note_has_aligned_slash_private_preview_row_island_and_visibility(
                 .resource_mut::<Preferences>()
                 .controls_hidden = false;
             advance(&mut app, 0.0);
-            let layout = scene::UtilityLayout::new(size, Mode::Palette);
+            let layout = scene::UtilityLayout::for_game(size, Some(app.world().resource::<Game>()));
             let pen_transform = *app.world().get::<Transform>(pen).unwrap();
             let camera = app.world().resource::<Motion>().pose(false).camera;
             assert!(
