@@ -46,7 +46,7 @@ fn esc_progress_uses_only_the_existing_bottom_right_return_hint_in_both_modes() 
             for (node, text, transform, anchor) in nodes.iter(app.world()) {
                 if text.0.starts_with("esc /") {
                     assert!(matches!(node, FullNode::Text(4)));
-                    assert_eq!(text.0, "esc / hold to hub 50%");
+                    assert_eq!(text.0, "esc / hold to hub  50%");
                     assert_eq!(*anchor, Anchor::CENTER_RIGHT);
                     assert_eq!(
                         transform.translation.truncate(),
@@ -114,7 +114,7 @@ fn held_clear_replaces_fullmap_ink_without_changing_terrain_projection_or_scene(
         .find(|(node, ..)| matches!(node, FullNode::Text(4)))
         .unwrap();
     let camera = app.world().resource::<Motion>().pose(false).camera;
-    assert_eq!(text.0, "del / hold to clear 50%");
+    assert_eq!(text.0, "del / hold to clear  50%");
     assert_eq!(*anchor, Anchor::CENTER_RIGHT);
     assert_eq!(
         transform.translation.truncate(),

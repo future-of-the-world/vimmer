@@ -179,7 +179,7 @@ impl Game {
         }
         self.action_holds[action.index()].elapsed.map_or_else(
             || action.label().into(),
-            |elapsed| format!("{} {:.0}%", action.label(), elapsed * 100.0),
+            |elapsed| crate::scene::hold_progress_label(action.label(), elapsed * 100.0),
         )
     }
 

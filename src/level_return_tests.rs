@@ -119,7 +119,7 @@ fn fresh_escape_returns_from_normal_and_fullmap_cancelling_recording_playback_an
                 assert_eq!(app.world().resource::<Game>().mode, Mode::Level(0));
                 assert_eq!(
                     app.world().resource::<Game>().action_hint(HeldAction::Hub),
-                    "esc / hold to hub 75%"
+                    "esc / hold to hub  75%"
                 );
                 advance(&mut app, 0.25);
                 assert_eq!(app.world().resource::<Game>().mode, Mode::Hub);

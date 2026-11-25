@@ -206,7 +206,7 @@ fn palette_omits_mission_and_status_text_even_during_holds() {
                         .iter(app.world())
                         .find(|(node, ..)| matches!(node, SceneNode::ClearInkLabel))
                         .unwrap();
-                    assert_eq!(text.0, "del / hold to clear 25%");
+                    assert_eq!(text.0, "del / hold to clear  25%");
                     assert_eq!(*visible, Visibility::Inherited);
                 }
                 app.world_mut()
@@ -348,7 +348,7 @@ fn levels_show_only_the_held_escape_note_and_share_fullmap_progress_without_a_do
                         // Covered controls are intentionally not prepared; only
                         // the fullmap return hint owns visible progress there.
                         if !fullmap {
-                            assert_eq!(text.0, "esc / hold to hub 50%");
+                            assert_eq!(text.0, "esc / hold to hub  50%");
                         }
                         assert_eq!(
                             *visibility,
@@ -399,7 +399,7 @@ fn levels_show_only_the_held_escape_note_and_share_fullmap_progress_without_a_do
                     .iter(app.world())
                     .find(|(node, ..)| matches!(node, SceneNode::HubReturnLabel))
                     .unwrap();
-                assert_eq!(text.0, "esc / hold to hub 50%");
+                assert_eq!(text.0, "esc / hold to hub  50%");
                 assert_eq!(*visibility, Visibility::Inherited);
             }
             app.world_mut()

@@ -310,6 +310,11 @@ pub fn coordinate_position(size: Vec2, row: f32) -> Vec2 {
     header_position(size, 108.0, row)
 }
 
+pub(crate) fn hold_progress_label(label: &str, percent: f64) -> String {
+    // The HUD uses a monospaced font. Reserve the same three digit columns at every step.
+    format!("{label} {percent:>3.0}%")
+}
+
 /// The cycle notes and the G, M, and Tab controls share a footer column.
 /// The nesting note moves up to make room for the depth; persistent rows never shift.
 pub fn utility_text_scale(size: Vec2) -> f32 {
@@ -681,6 +686,16 @@ pub fn paint(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hold_progress_reserves_three_digit_columns() {
+        for (percent, field) in [(0.0, "  0%"), (10.0, " 10%"), (99.6, "100%")] {
+            assert_eq!(
+                hold_progress_label("hold", percent),
+                format!("hold {field}")
+            );
+        }
+    }
 
     #[test]
     fn mission_text_matches_vimmer_font_size_without_changing_the_clock() {

@@ -145,7 +145,7 @@ fn return_requires_a_continuous_fresh_second_and_shows_progress() {
     }
     let game = app.world().resource::<Game>();
     assert_eq!(game.mode, Mode::Palette);
-    assert_eq!(game.action_hint(HeldAction::Hub), "esc / hold to hub 75%");
+    assert_eq!(game.action_hint(HeldAction::Hub), "esc / hold to hub  75%");
     release_escape(&mut app);
     hold_second(&mut app);
     assert_eq!(app.world().resource::<Game>().mode, Mode::Palette);

@@ -329,7 +329,9 @@ impl MapState {
     }
     pub fn entry_hint(&self) -> String {
         match self.hold {
-            Hold::Enter(t) => format!("hold i / full map {:.0}%", t * 100.0),
+            Hold::Enter(t) => {
+                crate::scene::hold_progress_label("hold i / full map", f64::from(t * 100.0))
+            }
             _ => "hold i / full map   o / smaller".into(),
         }
     }
@@ -337,7 +339,9 @@ impl MapState {
         match preference {
             3 => self.entry_hint(),
             -1 => match self.hold {
-                Hold::Hide(t) => format!("hold o / hide map {:.0}%", t * 100.0),
+                Hold::Hide(t) => {
+                    crate::scene::hold_progress_label("hold o / hide map", f64::from(t * 100.0))
+                }
                 _ => "i / larger   hold o / hide map".into(),
             },
             _ => "i / larger   o / smaller".into(),
@@ -355,7 +359,9 @@ impl MapState {
     }
     pub fn exit_hint(&self) -> String {
         match self.hold {
-            Hold::Exit(t) => format!("hold o / return {:.0}%", t * 100.0),
+            Hold::Exit(t) => {
+                crate::scene::hold_progress_label("hold o / return", f64::from(t * 100.0))
+            }
             _ => "hold o / return to minimap".into(),
         }
     }

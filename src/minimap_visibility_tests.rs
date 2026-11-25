@@ -47,7 +47,7 @@ fn smallest_o_hold_hides_once_and_a_fresh_i_restores_without_enlarging() {
         preference = map.advance(key(1, false), context(0.25), preference);
     }
     assert_eq!(preference, -1);
-    assert_eq!(map.normal_hint(preference), "hold o / hide map 75%");
+    assert_eq!(map.normal_hint(preference), "hold o / hide map  75%");
     preference = map.advance(key(1, false), context(0.25), preference);
     assert_eq!(preference, HIDDEN_SIZE);
     assert!(!map.active);

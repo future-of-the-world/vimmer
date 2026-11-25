@@ -63,7 +63,7 @@ fn held_backspace_clears_in_place_once_without_resetting_preferences_counter_or_
         app.world()
             .resource::<Game>()
             .action_hint(HeldAction::Clear),
-        "del / hold to clear 75%"
+        "del / hold to clear  75%"
     );
     assert!(
         !app.world()
@@ -205,7 +205,7 @@ fn forward_delete_clears_in_place_and_overlapping_aliases_never_rearm() {
         app.world()
             .resource::<Game>()
             .action_hint(HeldAction::Clear),
-        "del / hold to clear 75%"
+        "del / hold to clear  75%"
     );
     advance(&mut app, 0.25);
     assert_erased(&app);
