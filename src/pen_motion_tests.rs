@@ -125,7 +125,7 @@ fn toggle_only_recording_commits_once_without_count_landing_or_sound() {
 #[test]
 fn recording_preview_cancel_capacity_and_cycle_parity_are_not_public_state() {
     let mut m = Motion::default();
-    script(&mut m, "gau;", MotionMode::Full); // two repetitions
+    script(&mut m, "gag;", MotionMode::Full); // two repetitions
     assert_eq!(m.pen_state_label(), "; / ink off");
     command(&mut m, Command::Close, MotionMode::Full);
     assert_eq!(m.pen_state_label(), "; / ink on");
@@ -154,7 +154,7 @@ fn nested_preview_entry_parity_survives_prefixes_and_explicit_or_automatic_close
                     command(&mut m, Command::TogglePen, mode);
                 }
                 // Prefix toggle, then two passes of [toggle + four inner toggles].
-                script(&mut m, "g;au;su;", mode);
+                script(&mut m, "g;ag;sg;", mode);
                 assert_eq!(m.pen_down(), entry);
                 if !automatic {
                     command(&mut m, Command::Close, mode);
@@ -166,7 +166,7 @@ fn nested_preview_entry_parity_survives_prefixes_and_explicit_or_automatic_close
                 assert_eq!(settle(&mut m, mode), (0, vec![]));
                 assert_eq!(m.pen_down(), !entry);
                 assert_eq!(m.moves(), 0);
-                assert_eq!(m.last_move_text(), Some("g;au;su;ppg"));
+                assert_eq!(m.last_move_text(), Some("g;ag;sg;ggg"));
             }
         }
     }
@@ -176,11 +176,11 @@ fn nested_preview_entry_parity_survives_prefixes_and_explicit_or_automatic_close
 fn nested_odd_even_and_huge_blocked_cycles_apply_net_toggle_parity() {
     for mode in modes() {
         for (text, down) in [
-            ("gau;pg", true),
-            ("gsu;pg", true),
-            ("gdu;pg", true),
-            ("gadu;pg", false),
-            ("gaduau;ppg", true),
+            ("gag;gg", true),
+            ("gsg;gg", true),
+            ("gdg;gg", true),
+            ("gadg;gg", false),
+            ("gadgag;ggg", true),
         ] {
             let mut m = Motion::default();
             script(&mut m, text, mode);
@@ -368,7 +368,7 @@ fn same_update_record_prior_cycle_toggle_fresh_direction_close_and_stop_order() 
         MotionMode::Full,
         VIEW,
     );
-    assert_eq!(m.last_move_text(), Some("g;lku;hpg"));
+    assert_eq!(m.last_move_text(), Some("g;lkfg;hgg"));
     settle(&mut m, MotionMode::Full);
     assert_eq!(m.cell, [0, 1]);
     assert!(m.pen_down());
@@ -545,7 +545,7 @@ fn recorded_stamps_publish_at_execution_not_at_lookahead_or_preview() {
 
 #[test]
 fn terminal_and_stationary_cycle_stamps_match_in_all_motion_modes() {
-    for program in ["g;l;;g", "g;l;au;pg", "g;l;au;au;ppg"] {
+    for program in ["g;l;;g", "g;l;ag;gg", "g;l;ag;ag;ggg"] {
         let mut reference = None;
         for mode in modes() {
             let mut m = Motion::new(Terrain::blocks([[2, 0]]));
@@ -581,7 +581,7 @@ fn public_live_on_stamp_survives_private_none_commit_or_cancel_at_public_point()
         // Odd repeated toggle/move program, long enough to yield privately.
         script(&mut m, "g", MotionMode::None);
         m.add_speed(998);
-        script(&mut m, "u;lg", MotionMode::None);
+        script(&mut m, "g;lgg", MotionMode::None);
         assert!(m.teleport.is_some());
         assert_eq!(m.cell, [1, 0]);
         assert!(!m.pen_down());
@@ -606,7 +606,7 @@ fn blocked_non_pen_batches_and_cancelled_control_scan_preserve_previous_copy_uni
     let mut m = Motion::new(Terrain::blocks([[1, 0]]));
     command(&mut m, Command::TogglePen, MotionMode::Full);
     assert_eq!(m.last_move_text(), Some(";"));
-    script(&mut m, "gulpg", MotionMode::Full);
+    script(&mut m, "gfglgg", MotionMode::Full);
     settle(&mut m, MotionMode::Full);
     assert_eq!(m.last_move_text(), Some(";"));
     command(&mut m, Command::Record, MotionMode::Full);

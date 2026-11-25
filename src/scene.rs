@@ -310,8 +310,8 @@ pub fn coordinate_position(size: Vec2, row: f32) -> Vec2 {
     header_position(size, 108.0, row)
 }
 
-/// U, optional P, G, M, R, Tab share a left-aligned footer column.
-/// Only U moves up to make room for P; persistent rows never shift.
+/// The cycle notes and the G, M, R, and Tab controls share a footer column.
+/// The nesting note moves up to make room for the depth; persistent rows never shift.
 pub fn utility_text_scale(size: Vec2) -> f32 {
     // Six rows must still leave room for Vimmy at the 320px minimum height.
     if size.y < 360.0 { 0.8 } else { 1.0 }
@@ -357,7 +357,7 @@ impl UtilityLayout {
         }
     }
 
-    /// Rows relative to Tab: Esc -1 (when available), R 1, M 2, G 3, P 4, U 4/5.
+    /// Rows relative to Tab: Esc -1, R 1, M 2, G 3, depth 4, nesting note 4/5.
     /// Palette inserts its single-symbol pen row between R and Tab.
     pub fn row(&self, relative_to_tab: i32) -> Vec2 {
         let inserted = i32::from(self.has_pen && relative_to_tab > 0);
@@ -373,14 +373,17 @@ impl UtilityLayout {
     }
 }
 
+#[cfg(test)]
 fn utility_step(size: Vec2) -> f32 {
     20.0 * ui_scale(size) * utility_text_scale(size)
 }
 
+#[cfg(test)]
 pub fn cycle_start_position(size: Vec2, nested: bool) -> Vec2 {
     cycle_position(size) + Vec2::Y * if nested { utility_step(size) } else { 0.0 }
 }
 
+#[cfg(test)]
 pub fn cycle_position(size: Vec2) -> Vec2 {
     controls_position(size) + Vec2::Y * utility_step(size) * 4.0
 }
@@ -395,6 +398,7 @@ pub fn hold_position(size: Vec2) -> Vec2 {
     cycle_position(size) - Vec2::Y * utility_step(size)
 }
 
+#[cfg(test)]
 pub fn controls_position(size: Vec2) -> Vec2 {
     footer_position(size, size.x / ui_scale(size) - 176.0, 12.0)
 }

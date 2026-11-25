@@ -325,7 +325,7 @@ fn return_remains_live_during_huge_private_none_work_and_queued_clipboard_input(
     app.world_mut().resource_mut::<Preferences>().motion = MotionMode::None;
     app.world_mut()
         .resource_mut::<TextBuffer>()
-        .paste("gddudduulpgllllllllllllllll");
+        .paste("gddgddgfglggggllllllllllllllll");
     // Build genuinely huge nested work directly, preserving the real queue to
     // exercise the early clipboard-input return in drive on every hold frame.
     {

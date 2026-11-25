@@ -107,29 +107,20 @@ pub fn drive(
         capture.route_cursor = motion.cell;
         capture.level_batch_sent = false;
     }
-    if matches!(game.mode, Mode::Level(_)) {
-        if capture.level_batch_sent {
-            return;
-        }
-        // One fresh edge starts recording; subsequent updates release G but
-        // keep the recording latched, just like normal keyboard taps.
-        if !motion.recording() {
-            keys.press(KeyCode::KeyG);
-        }
+    if matches!(game.mode, Mode::Level(_)) && capture.level_batch_sent {
+        return;
     }
     if chords.pending() {
         return;
     }
     if game.mode == Mode::Level(0) {
         // The first straight level is four cells: solve it via nested 2x2
-        // cycles through real charging/U/P admission, leaving the outer open
-        // to exercise automatic closure at the second G tap in the rendered app.
+        // cycles through the same charged G presses used in play.
         assert_eq!(target, [4, 0]);
         let command = match capture.cycle_stage {
             0 | 2 => KeyCode::KeyA,
-            1 | 3 => KeyCode::KeyU,
+            1 | 3 | 5 => KeyCode::KeyG,
             4 => KeyCode::KeyL,
-            5 => KeyCode::KeyP,
             6 => {
                 keys.press(KeyCode::KeyG);
                 capture.level_batch_sent = true;
@@ -142,6 +133,9 @@ pub fn drive(
         keys.press(command);
         capture.cycle_stage += 1;
         return;
+    }
+    if matches!(game.mode, Mode::Level(_)) && !motion.recording() {
+        keys.press(KeyCode::KeyG);
     }
     if let Some(next) = capture.route.pop_front() {
         let delta = relative(next, capture.route_cursor);

@@ -22,7 +22,7 @@ mod tests {
             TextureFormat::Rgba8UnormSrgb,
             RenderAssetUsages::default(),
         );
-        verify_pixels(&image, Vec2::splat(4.0), &[], false, true);
+        verify_pixels(&image, Vec2::splat(4.0), &[], false, true, Mode::Hub, false);
     }
 }
 
@@ -167,7 +167,7 @@ pub fn drive(
             }
             assert_eq!(motion.cycle_depth(), 12);
             assert_eq!(motion.hold_label(), "g / recording");
-            assert_eq!(motion.cycle_label(), "u / nest cycle");
+            assert_eq!(motion.g_hint(), "g / close cycle");
         }
         if (8..STATIC_CASES).contains(&smoke.case) {
             // The origin's horizontal lane is always clear in Journey. Keep the
@@ -246,8 +246,10 @@ pub fn capture(
     smoke.expected_rows.clear();
     let frame = smoke.frame;
     let hidden = prefs.controls_hidden;
+    let mode = game.mode;
+    let return_visible = game.can_return_to_hub();
     let cycle_visible = !hidden && motion.recording();
-    let end_visible = cycle_visible && motion.cycle_depth() > 0;
+    let end_visible = cycle_visible && motion.has_nested_cycle();
     let map = (game.mode != Mode::Hub)
         .then(|| minimap::panel(size, prefs.minimap_size))
         .flatten();
@@ -267,7 +269,9 @@ pub fn capture(
                         0
                     } else {
                         Group::ALL.len()
-                            - 2
+                            - 2 // Palette-only ink and clear notes.
+                            - usize::from(!return_visible)
+                            - 2 * usize::from(mode == Mode::Hub)
                             - usize::from(!cycle_visible)
                             - usize::from(!end_visible)
                     }
@@ -278,6 +282,8 @@ pub fn capture(
                     &smoke.expected_rows,
                     cycle_visible,
                     hidden,
+                    mode,
+                    return_visible,
                 );
                 if let Some(map) = map {
                     verify_minimap_footer(&event.image, size, map, hidden);
@@ -323,6 +329,7 @@ pub fn measure(
     mut smoke: ResMut<Smoke>,
     motion: Res<Motion>,
     prefs: Res<Preferences>,
+    game: Res<Game>,
     islands: Query<&Island>,
 ) {
     if !smoke.pending {
@@ -336,23 +343,27 @@ pub fn measure(
     smoke.expected_rows = islands
         .iter()
         .filter_map(|island| {
-            if matches!(island.group, Group::HubReturn | Group::ClearInk) {
+            if matches!(island.group, Group::ClearInk | Group::Pen)
+                || (island.group == Group::HubReturn && !game.can_return_to_hub())
+                || (matches!(island.group, Group::Mission | Group::Clock) && game.mode == Mode::Hub)
+            {
                 assert!(
                     island.rectangle.is_none(),
-                    "Palette notes must be absent in other modes"
+                    "unavailable {:?} HUD row must not have paper",
+                    island.group
                 );
                 None
             } else if matches!(island.group, Group::Cycle | Group::EndCycle) {
                 let visible = motion.recording()
-                    && (island.group != Group::EndCycle || motion.cycle_depth() > 0);
+                    && (island.group != Group::EndCycle || motion.has_nested_cycle());
                 assert_eq!(island.rectangle.is_some(), visible);
                 island.rectangle.map(|rectangle| (island.group, rectangle))
             } else {
                 Some((
                     island.group,
-                    island
-                        .rectangle
-                        .expect("every visible HUD row must have paper"),
+                    island.rectangle.unwrap_or_else(|| {
+                        panic!("visible {:?} HUD row must have paper", island.group)
+                    }),
                 ))
             }
         })
@@ -413,7 +424,10 @@ fn verify_pixels(
     rows: &[(Group, Rect)],
     cycle_visible: bool,
     hidden: bool,
+    mode: Mode,
+    return_visible: bool,
 ) {
+    let utility = scene::UtilityLayout::new(size, mode, return_visible);
     let pixel = |point| sample(image, size, point);
     assert_eq!(pixel(Vec2::ZERO)[3], 255, "blank/incomplete GPU readback");
     let near = |a: [u8; 4], b: [u8; 4]| (0..3).all(|i| a[i].abs_diff(b[i]) <= 3);
@@ -423,13 +437,10 @@ fn verify_pixels(
         let scale = scene::ui_scale(size);
         for group in Group::ALL
             .into_iter()
-            .filter(|g| !matches!(g, Group::HubReturn | Group::ClearInk))
+            .filter(|g| !matches!(g, Group::ClearInk | Group::Pen))
+            .filter(|g| *g != Group::HubReturn || return_visible)
         {
-            let slot = group.slot(
-                size,
-                Mode::Journey,
-                &scene::UtilityLayout::new(size, Mode::Journey, false),
-            );
+            let slot = group.slot(size, mode, &utility);
             let mut y = slot.min.y + 2.0 * scale;
             while y < slot.max.y - 2.0 * scale {
                 let mut x = slot.min.x + 2.0 * scale;
@@ -451,14 +462,11 @@ fn verify_pixels(
     }
     let end_visible = rows.iter().any(|(group, _)| *group == Group::EndCycle);
     let unused = if !cycle_visible {
-        vec![
-            scene::cycle_start_position(size, true),
-            scene::cycle_position(size),
-        ]
+        vec![utility.row(5), utility.row(4)]
     } else if !end_visible {
-        // U returns to the lower row after closing the last cycle; no stale
-        // upper U backing or text may remain in its former nested position.
-        vec![scene::cycle_start_position(size, true)]
+        // The nesting note returns to the lower row after closing the last
+        // nested cycle; its old backing and text must disappear.
+        vec![utility.row(5)]
     } else {
         Vec::new()
     };

@@ -243,7 +243,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             "--help" | "-h" => {
                 println!(
-                    "vimmer — a quiet place between thoughts\n\n  h j k l  move left / down / up / right\n  a s d    add +1 / +3 / +5 to the counter\n  g        toggle recording; tap again to play as one counted move\n  u / p    start / end a cycle; u rounds the counter up for repeats\n  c        interrupt movement / playback / recording\n  f        subtract half from the counter (minimum 0.5)\n  ;        toggle ink for subsequent moves (recordable command)\n  Cmd/Ctrl+C  copy last movement as command text\n  Cmd/Ctrl+V  execute clipboard command text (diagonal: (kl))\n  Tab      hide / restore control overlays (keep minimap)\n  m        mute / unmute\n  r        next move, recording or cycle: 1 normal / 2 partly / 3 none\n  i / o    enlarge / shrink minimap; i restores a hidden panel\n  hold o   at minimum normal size, hide minimap (one second)\n  hold i   open the full map at maximum minimap size\n  hold o   return from full map\n  hold Backspace/Delete  stop drawing and clear Palette ink (one second; Backspace is Mac Delete)\n  - / =    zoom full map; arrows pan; \\ toggle follow / free pan\n\nDirection tiles and sound/motion/Tab labels are clickable.\nHold notes are keyboard-only.\n\nOptions:\n  --seed <number>          reproducible procedural world\n  --mute\n  --reduced-motion\n  --no-motion              teleport moves / whole batches\n  --screenshot <path.png>   capture first launch, then exit\n  --smoke-test              scripted Journey input + screenshot, then exit\n  --smoke-levels            select Levels, batch-solve the pack, return to spawn\n  --smoke-hud <directory>   resize and verify solid HUD islands, then exit\n  --smoke-ink <directory>   verify rendered K/J ink retracing, then exit\n  --smoke-ink-offscreen <directory>  same GPU poses using a matched image target\n  --smoke-fullmap <directory>  injected-key full map observations, then exit\n  --smoke-palette <directory>  focused Palette drawing / map / return observations, then exit\n  --smoke-minimap <directory>  focused minimap hide / restore observations, then exit\n  --smoke-level-return <directory>  verify Levels / Palette single Esc indicators and return, then exit"
+                    "vimmer — a quiet place between thoughts\n\n  h j k l  move left / down / up / right\n  a s d    add +1 / +3 / +5 to the counter\n  g        open a cycle; enter a counter then g to nest; g alone closes\n           repeat count rounds up; closing the outer cycle plays it\n  c        interrupt movement / playback / recording\n  f        subtract half from the counter (minimum 0.5)\n  ;        toggle ink for subsequent moves (recordable command)\n  Cmd/Ctrl+C  copy last movement as command text\n  Cmd/Ctrl+V  execute clipboard command text (diagonal: (kl))\n  Tab      hide / restore control overlays (keep minimap)\n  m        mute / unmute\n  r        next move, recording or cycle: 1 normal / 2 partly / 3 none\n  i / o    enlarge / shrink minimap; i restores a hidden panel\n  hold o   at minimum normal size, hide minimap (one second)\n  hold i   open the full map at maximum minimap size\n  hold o   return from full map\n  hold Backspace/Delete  stop drawing and clear Palette ink (one second; Backspace is Mac Delete)\n  - / =    zoom full map; arrows pan; \\ toggle follow / free pan\n\nDirection tiles and sound/motion/Tab labels are clickable.\nHold notes are keyboard-only.\n\nOptions:\n  --seed <number>          reproducible procedural world\n  --mute\n  --reduced-motion\n  --no-motion              teleport moves / whole batches\n  --screenshot <path.png>   capture first launch, then exit\n  --smoke-test              scripted Journey input + screenshot, then exit\n  --smoke-levels            select Levels, batch-solve the pack, return to spawn\n  --smoke-hud <directory>   resize and verify solid HUD islands, then exit\n  --smoke-ink <directory>   verify rendered K/J ink retracing, then exit\n  --smoke-ink-offscreen <directory>  same GPU poses using a matched image target\n  --smoke-fullmap <directory>  injected-key full map observations, then exit\n  --smoke-palette <directory>  focused Palette drawing / map / return observations, then exit\n  --smoke-minimap <directory>  focused minimap hide / restore observations, then exit\n  --smoke-level-return <directory>  verify Levels / Palette single Esc indicators and return, then exit"
                 );
                 return Ok(());
             }
@@ -497,21 +497,21 @@ fn setup(
     spawn_text(
         &mut commands,
         SceneNode::HoldLabel,
-        "g / record",
+        "g / open ×1",
         12.0,
         Anchor::CENTER_LEFT,
     );
     spawn_text(
         &mut commands,
         SceneNode::CycleLabel,
-        "u / start cycle",
+        "counter + g / nest",
         12.0,
         Anchor::CENTER_LEFT,
     );
     spawn_text(
         &mut commands,
         SceneNode::EndCycleLabel,
-        "p / end cycle",
+        "",
         12.0,
         Anchor::CENTER_LEFT,
     );
@@ -898,19 +898,10 @@ fn drive(
         && input_allowed
         && (!capture.smoke || capture.levels)
         && keys.just_pressed(KeyCode::KeyG)
-        && !motion.replaying()
-        && !motion.recording_stopping();
-    let recording_started = g_pressed && !motion.recording();
-    let recording_stopped = g_pressed && motion.recording();
-    if recording_stopped {
-        motion.request_recording_stop();
-    }
-    let recording_active =
-        (motion.recording() || recording_started) && !motion.recording_stopping();
+        && !motion.replaying();
     let c = focused && keyboard && input_allowed && keys.just_pressed(KeyCode::KeyC);
     if c {
-        // C alone wins over same-update movement and cycle input. Clipboard
-        // modifiers never reach this branch.
+        // C wins over same-update movement and cycle input.
         pointer.captured = None;
         chords.clear();
         arrival.0 = motion.handle_input(
@@ -926,30 +917,14 @@ fn drive(
         );
         return;
     }
-    if recording_started || motion.replaying() {
+    if (g_pressed && !motion.recording()) || motion.replaying() {
         chords.clear();
     }
-    let stopping = motion.recording_stopping();
-    let cycle_allowed = focused
-        && keyboard
-        && input_allowed
-        && !motion.replaying()
-        && (recording_active || recording_stopped);
-    let cycle_start = cycle_allowed && keys.just_pressed(KeyCode::KeyU);
-    let cycle_end = cycle_allowed
-        && keys.just_pressed(KeyCode::KeyP)
-        && (motion.cycle_depth() > 0 || cycle_start);
-    let toggle_pen = focused
-        && keyboard
-        && input_allowed
-        && keys.just_pressed(KeyCode::Semicolon)
-        && (!stopping || recording_stopped);
-    let cycle_boundary = cycle_start
-        || cycle_end
-        || ((toggle_pen || motion_presses != 0) && (motion.recording() || recording_started));
-    // Finish an older direction before the boundary. Fresh same-update taps
-    // belong inside U/P, and must not merge with that older pending chord.
-    let prior = if cycle_boundary {
+    let toggle_pen = focused && keyboard && input_allowed && keys.just_pressed(KeyCode::Semicolon);
+    let boundary = (g_pressed || toggle_pen || motion_presses != 0) && motion.recording();
+    // Commit an older tap before G, and keep fresh same-frame taps on the
+    // inside of the boundary: after an open, or before a close.
+    let prior = if boundary {
         let prior = chords.resolve(0.0, &[], down, focused, true);
         chords.clear();
         prior
@@ -959,30 +934,15 @@ fn drive(
     let presses = if motion.replaying() {
         Vec::new()
     } else {
-        // Only the stop-toggle update may add a final tap to recording.
-        // Later input cannot extend a batch while its deferred chord drains.
-        let incoming = if stopping && !recording_stopped {
-            &[][..]
-        } else {
-            presses.as_slice()
-        };
-        chords.resolve(dt, incoming, down, focused, stopping || cycle_boundary)
+        chords.resolve(dt, &presses, down, focused, boundary)
     };
-    // A stop toggle drains both an older expired chord and a fresh final tap
-    // before playback. Releasing G itself has no effect on recording.
     let input = CommandInput {
         charge,
         minus_half: input_allowed && minus_half,
         toggle_pen,
-        motion_presses: if input_allowed && (!stopping || recording_stopped) {
-            motion_presses
-        } else {
-            0
-        },
-        recording: recording_active || (stopping && chords.pending()),
-        recording_started,
-        cycle_start,
-        cycle_end,
+        motion_presses: if input_allowed { motion_presses } else { 0 },
+        recording: motion.recording(),
+        cycle: g_pressed,
         prior,
         presses,
         // Do not repeat the old direction while a new chord is collecting.
@@ -1147,23 +1107,24 @@ fn paint(
             }
             SceneNode::HoldLabel => {
                 if let Some(mut text) = text {
-                    let label = motion.hold_label();
+                    let label = motion.g_hint();
                     if text.0 != label {
                         text.0 = label;
                     }
                 }
                 utility.row(3)
             }
-            SceneNode::CycleLabel => {
+            SceneNode::CycleLabel => utility.row(if motion.has_nested_cycle() { 5 } else { 4 }),
+            SceneNode::EndCycleLabel => {
                 if let Some(mut text) = text {
-                    let label = motion.cycle_label();
+                    let nested = motion.nested_cycle_depth();
+                    let label = format!("cycle depth / {}", nested + 1);
                     if text.0 != label {
-                        text.0 = label.into();
+                        text.0 = label;
                     }
                 }
-                utility.row(if motion.cycle_depth() > 0 { 5 } else { 4 })
+                utility.row(4)
             }
-            SceneNode::EndCycleLabel => utility.row(4),
             SceneNode::MinusHalfLabel => {
                 scene::minus_half_position(size) + Vec2::X * 16.0 * scene::ui_scale(size)
             }
@@ -1454,7 +1415,7 @@ fn capture_screen(
     if capture.levels {
         let name = if capture.cycle_stage == 4 && motion.recording() {
             assert_eq!(motion.hold_label(), "g / recording");
-            assert_eq!(motion.cycle_label(), "u / nest cycle");
+            assert_eq!(motion.g_hint(), "g / close cycle");
             assert_eq!(motion.cycle_depth(), 2);
             Some("cycles-recording.png")
         } else if capture.cycle_stage == 7
@@ -1719,8 +1680,6 @@ mod tests {
             assert_g(&app, "g / record");
             start_recording(&mut app);
             assert_g(&app, "g / recording");
-            tap(&mut app, &[KeyCode::KeyU]);
-            assert_g(&app, "g / recording");
             tap(&mut app, &[KeyCode::KeyL]);
             assert_g(&app, "g / recorded 1");
             tap(&mut app, &[KeyCode::KeyH, KeyCode::KeyK]);
@@ -1738,43 +1697,31 @@ mod tests {
     }
 
     #[test]
-    fn ecs_cycle_start_hint_keeps_nesting_discoverable_without_showing_depth() {
+    fn ecs_g_hint_shows_the_next_cycle_action() {
         let mut app = input_app();
-        let assert_hints = |app: &App, cycle: &str| {
-            let motion = app.world().resource::<Motion>();
-            assert_eq!(motion.cycle_label(), cycle);
-        };
-        assert_hints(&app, "u / start cycle");
-        tap(&mut app, &[KeyCode::KeyU]); // Outside G, no cycle opens.
-        assert_hints(&app, "u / start cycle");
+        let hint = |app: &App| app.world().resource::<Motion>().g_hint();
+        assert_eq!(hint(&app), "g / open ×1");
+        tap(&mut app, &[KeyCode::KeyD]);
+        assert_eq!(hint(&app), "g / open ×6");
         start_recording(&mut app);
-        assert_hints(&app, "u / start cycle");
-        tap(&mut app, &[KeyCode::KeyU]);
-        assert_hints(&app, "u / nest cycle");
-        tap(&mut app, &[KeyCode::KeyU]); // Nesting does not add a depth label.
-        assert_hints(&app, "u / nest cycle");
-        tap(&mut app, &[KeyCode::KeyP]);
-        assert_hints(&app, "u / nest cycle");
-        tap(&mut app, &[KeyCode::KeyP]);
-        assert_hints(&app, "u / start cycle");
-        tap(&mut app, &[KeyCode::KeyU]);
+        assert_eq!(hint(&app), "g / play");
+        tap(&mut app, &[KeyCode::KeyD]);
+        assert_eq!(hint(&app), "g / nest ×6");
+        tap(&mut app, &[KeyCode::KeyG]);
+        assert_eq!(hint(&app), "g / close cycle");
         tap(&mut app, &[KeyCode::KeyL]);
-        finish_recording(&mut app); // Automatic closure restores U during playback.
-        assert!(app.world().resource::<Motion>().replaying());
-        assert_hints(&app, "u / start cycle");
-        advance(&mut app, motion::STEP_SECONDS);
-        assert_hints(&app, "u / start cycle");
-        start_recording(&mut app);
-        tap(&mut app, &[KeyCode::KeyU]);
-        tap(&mut app, &[KeyCode::KeyF]);
-        assert_hints(&app, "u / nest cycle"); // G+F preserves the open cycle.
-        assert_eq!(app.world().resource::<Motion>().distance_label(), "0.5");
+        tap(&mut app, &[KeyCode::KeyG]);
+        assert_eq!(hint(&app), "g / play");
         finish_recording(&mut app);
-        start_recording(&mut app);
-        tap(&mut app, &[KeyCode::KeyU]);
-        window_mut(&mut app).focused = false;
-        advance(&mut app, 0.0);
-        assert_hints(&app, "u / start cycle");
+        assert_eq!(hint(&app), "g / playing 36");
+        for _ in 0..40 {
+            advance(&mut app, motion::STEP_SECONDS);
+        }
+        let motion = app.world().resource::<Motion>();
+        assert_eq!(motion.cell, [36, 0]);
+        assert_eq!(motion.moves(), 1);
+        assert_eq!(motion.last_move_text(), Some("dgdglgg"));
+        assert_eq!(hint(&app), "g / open ×1");
     }
 
     #[test]
@@ -1800,14 +1747,14 @@ mod tests {
                     .resource::<ButtonInput<KeyCode>>()
                     .pressed(KeyCode::KeyG)
             );
-            tap(&mut app, &[KeyCode::KeyU]);
+            tap(&mut app, &[KeyCode::KeyF, KeyCode::KeyG]);
             assert_eq!(app.world().resource::<Motion>().cycle_depth(), 1);
             for _ in 0..2 {
                 tap(&mut app, &[KeyCode::KeyF]);
                 assert_eq!(app.world().resource::<Motion>().distance_label(), "0.5");
                 tap(&mut app, &[KeyCode::KeyL]);
             }
-            tap(&mut app, &[KeyCode::KeyP]);
+            tap(&mut app, &[KeyCode::KeyG]);
             assert_eq!(app.world().resource::<Motion>().cell, [0, 0]);
             assert_eq!(app.world().resource::<Motion>().moves(), 0);
             // The second key-down stops; keeping G physically held afterward
@@ -1861,7 +1808,7 @@ mod tests {
                     })
                 );
             }
-            tap(&mut app, &[KeyCode::KeyU]);
+            tap(&mut app, &[KeyCode::KeyF, KeyCode::KeyG]);
             for entity in hints {
                 assert_eq!(
                     app.world().get::<Visibility>(entity),
@@ -1877,6 +1824,7 @@ mod tests {
             }
             tap(&mut app, &[KeyCode::Tab]);
             tap(&mut app, &[KeyCode::KeyL]);
+            tap(&mut app, &[KeyCode::KeyG]);
             finish_recording(&mut app);
             for (entity, visible) in hints.into_iter().zip([false, false, true]) {
                 assert_eq!(
@@ -1918,14 +1866,13 @@ mod tests {
     fn ecs_c_interrupts_cycle_playback_and_requires_fresh_movement() {
         for reduced in [false, true] {
             let mut app = mission_app(Terrain::empty(), [1, 0], reduced);
-            start_recording(&mut app);
-            for key in [KeyCode::KeyS, KeyCode::KeyU, KeyCode::KeyL, KeyCode::KeyK] {
+            for key in [KeyCode::KeyS, KeyCode::KeyG, KeyCode::KeyL, KeyCode::KeyK] {
                 tap(&mut app, &[key]);
             }
             finish_recording(&mut app);
             {
                 let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
-                for key in [KeyCode::KeyC, KeyCode::KeyL, KeyCode::KeyU] {
+                for key in [KeyCode::KeyC, KeyCode::KeyL, KeyCode::KeyG] {
                     keys.press(key);
                 }
             }
@@ -1940,7 +1887,7 @@ mod tests {
             assert_eq!(m.moves(), 1);
             assert!(!m.moving() && !m.recording() && !m.replaying());
             assert_eq!(app.world().resource::<Mission>().completed, 0);
-            for key in [KeyCode::KeyL, KeyCode::KeyG, KeyCode::KeyU] {
+            for key in [KeyCode::KeyL, KeyCode::KeyG] {
                 app.world_mut()
                     .resource_mut::<ButtonInput<KeyCode>>()
                     .release(key);
@@ -2100,9 +2047,8 @@ mod tests {
     fn ecs_c_cancels_pending_chords_on_the_recording_stop_toggle() {
         {
             let mut app = input_app();
-            start_recording(&mut app);
             tap(&mut app, &[KeyCode::KeyS]);
-            tap(&mut app, &[KeyCode::KeyU]);
+            tap(&mut app, &[KeyCode::KeyG]);
             {
                 let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
                 keys.press(KeyCode::KeyL);
@@ -2130,7 +2076,6 @@ mod tests {
     fn ecs_c_is_ignored_without_focus_and_clears_pointer_capture_when_admitted() {
         let mut app = input_app();
         start_recording(&mut app);
-        tap(&mut app, &[KeyCode::KeyU]);
         tap(&mut app, &[KeyCode::KeyL]);
         tap(&mut app, &[KeyCode::KeyK]);
         finish_recording(&mut app);
@@ -2205,10 +2150,11 @@ mod tests {
     }
 
     #[test]
-    fn ecs_same_update_g_f_direction_records_half_and_c_alone_still_interrupts() {
+    fn ecs_g_then_f_direction_records_half_and_c_alone_still_interrupts() {
         for reduced in [false, true] {
             let mut app = mission_app(Terrain::empty(), [1, 0], reduced);
-            tap(&mut app, &[KeyCode::KeyG, KeyCode::KeyF, KeyCode::KeyL]);
+            start_recording(&mut app);
+            tap(&mut app, &[KeyCode::KeyF, KeyCode::KeyL]);
             assert!(app.world().resource::<Motion>().recording());
             finish_recording(&mut app);
             advance(&mut app, motion::STEP_SECONDS);
@@ -2267,7 +2213,7 @@ mod tests {
         advance(&mut app, 0.0);
         assert!(app.world().resource::<Motion>().moving());
         assert!(app.world().resource::<Motion>().recording());
-        assert_eq!(app.world().resource::<Motion>().distance_label(), "0.5");
+        assert_eq!(app.world().resource::<Motion>().distance_label(), "1");
     }
 
     #[test]
@@ -2288,8 +2234,7 @@ mod tests {
             app.world_mut().resource_mut::<Preferences>().motion =
                 MotionMode::from_reduced(reduced);
             advance(&mut app, 0.0);
-            start_recording(&mut app);
-            for key in [KeyCode::KeyS, KeyCode::KeyU, KeyCode::KeyL] {
+            for key in [KeyCode::KeyS, KeyCode::KeyG, KeyCode::KeyL] {
                 tap(&mut app, &[key]);
             }
             finish_recording(&mut app);
@@ -2309,13 +2254,13 @@ mod tests {
             start_recording(&mut app);
             tap(&mut app, &[KeyCode::KeyA, KeyCode::KeyS, KeyCode::KeyD]);
             assert_eq!(app.world().resource::<Motion>().cycle_repeats(), 10);
-            tap(&mut app, &[KeyCode::KeyU]);
+            tap(&mut app, &[KeyCode::KeyG]);
             assert_eq!(app.world().resource::<Motion>().cycle_repeats(), 1);
             for key in [KeyCode::KeyH, KeyCode::KeyJ, KeyCode::KeyK, KeyCode::KeyL] {
                 tap(&mut app, &[KeyCode::KeyD]);
                 tap(&mut app, &[key]);
             }
-            tap(&mut app, &[KeyCode::KeyP]);
+            tap(&mut app, &[KeyCode::KeyG]);
             assert_eq!(app.world().resource::<Motion>().moves(), 0);
             finish_recording(&mut app);
             for _ in 0..42 {
@@ -2335,14 +2280,13 @@ mod tests {
             app.world_mut().resource_mut::<Preferences>().motion =
                 MotionMode::from_reduced(reduced);
             advance(&mut app, 0.0);
-            start_recording(&mut app);
             for key in [
                 KeyCode::KeyA,
-                KeyCode::KeyU,
+                KeyCode::KeyG,
                 KeyCode::KeyA,
-                KeyCode::KeyU,
+                KeyCode::KeyG,
                 KeyCode::KeyL,
-                KeyCode::KeyP,
+                KeyCode::KeyG,
             ] {
                 tap(&mut app, &[key]);
             }
@@ -2370,9 +2314,9 @@ mod tests {
                 start_recording(&mut app);
                 for key in [
                     KeyCode::KeyA,
-                    KeyCode::KeyU,
+                    KeyCode::KeyG,
                     KeyCode::KeyL,
-                    KeyCode::KeyP,
+                    KeyCode::KeyG,
                     KeyCode::KeyJ,
                 ] {
                     tap(&mut app, &[key]);
@@ -2393,14 +2337,13 @@ mod tests {
 
     #[test]
     fn ecs_cycle_boundaries_flush_older_chords_without_losing_body_or_suffix_taps() {
-        for boundary in [KeyCode::KeyU, KeyCode::KeyP] {
+        for closing in [false, true] {
             let mut app = input_app();
             start_recording(&mut app);
-            tap(&mut app, &[KeyCode::KeyA]); // Repeat count 2, or outer count 2.
-            if boundary == KeyCode::KeyP {
-                tap(&mut app, &[KeyCode::KeyU]);
+            if closing {
+                tap(&mut app, &[KeyCode::KeyA, KeyCode::KeyG]);
             }
-            // Leave an older right chord pending just before U or P.
+            // Leave an older right chord pending just before G.
             app.world_mut()
                 .resource_mut::<ButtonInput<KeyCode>>()
                 .press(KeyCode::KeyL);
@@ -2409,18 +2352,17 @@ mod tests {
             app.world_mut()
                 .resource_mut::<ButtonInput<KeyCode>>()
                 .release(KeyCode::KeyL);
-            tap(&mut app, &[boundary, KeyCode::KeyK]);
+            if closing {
+                tap(&mut app, &[KeyCode::KeyG, KeyCode::KeyK]);
+            } else {
+                tap(&mut app, &[KeyCode::KeyA, KeyCode::KeyG, KeyCode::KeyK]);
+                tap(&mut app, &[KeyCode::KeyG]);
+            }
             finish_recording(&mut app);
             for _ in 0..8 {
                 advance(&mut app, motion::STEP_SECONDS);
             }
-            // U: the older right uses speed 2, then a default one-repeat up.
-            // P: the older right and same-frame up are BOTH in the two-repeat body.
-            let expected = if boundary == KeyCode::KeyU {
-                [2, 1]
-            } else {
-                [2, 2]
-            };
+            let expected = if closing { [2, 2] } else { [1, 2] };
             let m = app.world().resource::<Motion>();
             assert_eq!(m.cell, expected);
             assert_eq!(m.moves(), 1);
@@ -2429,7 +2371,7 @@ mod tests {
     }
 
     #[test]
-    fn ecs_unmatched_cycle_end_is_a_true_no_op_for_a_pending_diagonal_chord() {
+    fn ecs_old_cycle_keys_do_not_interfere_with_pending_diagonal_chords() {
         let mut app = input_app();
         start_recording(&mut app);
         app.world_mut()
@@ -2438,12 +2380,13 @@ mod tests {
         advance(&mut app, 0.0);
         {
             let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.press(KeyCode::KeyU);
             keys.press(KeyCode::KeyP);
             keys.press(KeyCode::KeyK);
         }
         advance(&mut app, 0.02);
         assert!(app.world().resource::<DirectionChords>().pending());
-        for key in [KeyCode::KeyL, KeyCode::KeyK, KeyCode::KeyP] {
+        for key in [KeyCode::KeyL, KeyCode::KeyK, KeyCode::KeyU, KeyCode::KeyP] {
             app.world_mut()
                 .resource_mut::<ButtonInput<KeyCode>>()
                 .release(key);
@@ -2457,17 +2400,11 @@ mod tests {
     }
 
     #[test]
-    fn ecs_same_update_g_u_direction_p_records_one_cycle_until_the_second_g_tap() {
+    fn ecs_same_update_charge_g_direction_records_until_the_second_g_tap() {
         let mut app = input_app();
         {
             let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
-            for key in [
-                KeyCode::KeyG,
-                KeyCode::KeyS,
-                KeyCode::KeyU,
-                KeyCode::KeyL,
-                KeyCode::KeyP,
-            ] {
+            for key in [KeyCode::KeyG, KeyCode::KeyS, KeyCode::KeyL] {
                 keys.press(key);
                 keys.release(key);
             }
@@ -2486,14 +2423,13 @@ mod tests {
     }
 
     #[test]
-    fn ecs_cycle_keys_are_edge_only_and_ignored_outside_recording_or_during_replay() {
+    fn ecs_g_is_edge_only_and_ignored_during_replay() {
         let mut app = input_app();
-        tap(&mut app, &[KeyCode::KeyS, KeyCode::KeyU, KeyCode::KeyP]);
+        tap(&mut app, &[KeyCode::KeyS]);
         assert_eq!(app.world().resource::<Motion>().cycle_repeats(), 4);
-        start_recording(&mut app);
         app.world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::KeyU);
+            .press(KeyCode::KeyG);
         advance(&mut app, 0.0);
         for _ in 0..5 {
             advance(&mut app, motion::STEP_SECONDS);
@@ -2504,13 +2440,10 @@ mod tests {
         );
         app.world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()
-            .release(KeyCode::KeyU);
+            .release(KeyCode::KeyG);
         tap(&mut app, &[KeyCode::KeyL]);
         finish_recording(&mut app);
-        tap(
-            &mut app,
-            &[KeyCode::KeyD, KeyCode::KeyU, KeyCode::KeyP, KeyCode::KeyG],
-        );
+        tap(&mut app, &[KeyCode::KeyD, KeyCode::KeyG]);
         for _ in 0..6 {
             advance(&mut app, motion::STEP_SECONDS);
         }
@@ -2854,9 +2787,7 @@ mod tests {
                 ] {
                     let mut app = mission_app(Terrain::empty(), target, reduced);
                     if recording {
-                        app.world_mut()
-                            .resource_mut::<ButtonInput<KeyCode>>()
-                            .press(KeyCode::KeyG);
+                        start_recording(&mut app);
                     }
                     app.world_mut().resource_mut::<Motion>().add_speed(2);
                     app.world_mut()
@@ -2938,8 +2869,8 @@ mod tests {
             keys.press(KeyCode::KeyG); // Second press, on the final tap update.
         }
         advance(&mut app, 0.06);
-        assert!(app.world().resource::<Motion>().recording());
-        // Input after the stop toggle must not sneak into the deferred final chord.
+        assert!(!app.world().resource::<Motion>().recording());
+        // Input after the closing edge must not sneak into the last chord.
         app.world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()
             .press(KeyCode::KeyH);

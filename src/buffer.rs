@@ -56,15 +56,16 @@ impl TextBuffer {
             };
             // Let the game's normal lifecycle inspect each live move or whole
             // batch endpoint before admitting another, even with motion=None.
-            let boundary = matches!(command, Command::Move(_)) && !motion.recording()
-                || matches!(command, Command::Record) && motion.recording()
+            let was_recording = motion.recording();
+            let cycle = matches!(command, Command::Cycle);
+            let boundary = matches!(command, Command::Move(_)) && !was_recording
                 || matches!(command, Command::Interrupt);
             if matches!(command, Command::Interrupt) {
                 self.clear();
             }
             let input = command.input(motion);
             let arrival = motion.handle_input(input, 0.0, true, mode, viewport);
-            if boundary {
+            if boundary || (cycle && was_recording && !motion.recording()) {
                 return arrival;
             }
         }
@@ -119,12 +120,11 @@ pub fn shortcuts(
     } else if modified(keys)
         && keys.just_pressed(KeyCode::KeyV)
         && !motion.replaying()
-        && !motion.recording_stopping()
         && buffer.clipboard_read.is_none()
     {
         buffer.clipboard_read = Some(clipboard.read_text());
     }
-    if motion.replaying() || motion.recording_stopping() {
+    if motion.replaying() {
         buffer.clipboard_read = None;
         return;
     }

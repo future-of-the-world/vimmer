@@ -231,14 +231,14 @@ fn covered_none_work_stays_private_and_completion_reveals_only_current_ink_on_ex
     app.world_mut().resource_mut::<Preferences>().motion = MotionMode::None;
     start_recording(&mut app);
     app.world_mut().resource_mut::<Motion>().add_speed(2);
-    tap(&mut app, &[KeyCode::KeyU]);
+    tap(&mut app, &[KeyCode::KeyG]);
     app.world_mut().resource_mut::<Motion>().add_speed(998);
-    tap(&mut app, &[KeyCode::KeyU]);
+    tap(&mut app, &[KeyCode::KeyG]);
     for key in [
         KeyCode::KeyL,
         KeyCode::KeyH,
-        KeyCode::KeyP,
-        KeyCode::KeyP,
+        KeyCode::KeyG,
+        KeyCode::KeyG,
         KeyCode::KeyL,
     ] {
         tap(&mut app, &[key]);

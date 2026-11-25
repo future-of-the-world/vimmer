@@ -491,13 +491,13 @@ fn none_private_work_does_not_change_public_projection_or_ink_key_then_commits_t
         app.world_mut().resource_mut::<Preferences>().motion = crate::motion::MotionMode::None;
         start_recording(&mut app);
         app.world_mut().resource_mut::<Motion>().add_speed(2);
-        tap(&mut app, &[KeyCode::KeyU]);
+        tap(&mut app, &[KeyCode::KeyG]);
         app.world_mut().resource_mut::<Motion>().add_speed(998);
-        tap(&mut app, &[KeyCode::KeyU]);
+        tap(&mut app, &[KeyCode::KeyG]);
         tap(&mut app, &[KeyCode::KeyL]);
         tap(&mut app, &[KeyCode::KeyH]);
-        tap(&mut app, &[KeyCode::KeyP]);
-        tap(&mut app, &[KeyCode::KeyP]);
+        tap(&mut app, &[KeyCode::KeyG]);
+        tap(&mut app, &[KeyCode::KeyG]);
         tap(&mut app, &[KeyCode::KeyL]);
         let revision = app.world().resource::<Motion>().ink.revision();
         let rebuilds = app.world().resource::<Layers>().ink_rebuilds;
@@ -1087,7 +1087,7 @@ fn fullmap_state_line_is_absent_in_live_half_recording_and_playback_states() {
                 }
                 2 => {
                     crate::tests::start_recording(&mut app);
-                    crate::tests::tap(&mut app, &[KeyCode::KeyU]);
+                    crate::tests::tap(&mut app, &[KeyCode::KeyF, KeyCode::KeyG]);
                 }
                 3 => {
                     crate::tests::start_recording(&mut app);
@@ -2191,13 +2191,13 @@ fn live_sampler_none_pen_on_stamps_stay_private_until_public_commit() {
         let revision = app.world().resource::<Motion>().ink.revision();
         start_recording(&mut app);
         app.world_mut().resource_mut::<Motion>().add_speed(4);
-        tap(&mut app, &[KeyCode::KeyU]);
+        tap(&mut app, &[KeyCode::KeyG]);
         app.world_mut().resource_mut::<Motion>().add_speed(998);
-        tap(&mut app, &[KeyCode::KeyU]);
+        tap(&mut app, &[KeyCode::KeyG]);
         tap(&mut app, &[KeyCode::Semicolon]);
         tap(&mut app, &[KeyCode::KeyJ]);
-        tap(&mut app, &[KeyCode::KeyP]);
-        tap(&mut app, &[KeyCode::KeyP]);
+        tap(&mut app, &[KeyCode::KeyG]);
+        tap(&mut app, &[KeyCode::KeyG]);
         finish_recording(&mut app);
         assert!(app.world().resource::<Motion>().replaying());
         assert_eq!(app.world().resource::<Motion>().ink.revision(), revision);
@@ -2326,12 +2326,12 @@ fn live_sampler_none_work_is_private_until_commit_and_cancel_keeps_public_ink() 
     for cancel in [true, false] {
         start_recording(&mut app);
         app.world_mut().resource_mut::<Motion>().add_speed(4);
-        tap(&mut app, &[KeyCode::KeyU]);
+        tap(&mut app, &[KeyCode::KeyG]);
         app.world_mut().resource_mut::<Motion>().add_speed(998);
-        tap(&mut app, &[KeyCode::KeyU]);
+        tap(&mut app, &[KeyCode::KeyG]);
         tap(&mut app, &[KeyCode::KeyJ]);
-        tap(&mut app, &[KeyCode::KeyP]);
-        tap(&mut app, &[KeyCode::KeyP]);
+        tap(&mut app, &[KeyCode::KeyG]);
+        tap(&mut app, &[KeyCode::KeyG]);
         finish_recording(&mut app);
         assert!(app.world().resource::<Motion>().replaying());
         assert!(app.world().resource::<Layers>().ink_key == Some(key));
@@ -2683,12 +2683,12 @@ mod settled_payload {
         for cancel in [true, false] {
             start_recording(&mut app);
             app.world_mut().resource_mut::<Motion>().add_speed(4);
-            tap(&mut app, &[KeyCode::KeyU]);
+            tap(&mut app, &[KeyCode::KeyG]);
             app.world_mut().resource_mut::<Motion>().add_speed(998);
-            tap(&mut app, &[KeyCode::KeyU]);
+            tap(&mut app, &[KeyCode::KeyG]);
             tap(&mut app, &[KeyCode::KeyJ]);
-            tap(&mut app, &[KeyCode::KeyP]);
-            tap(&mut app, &[KeyCode::KeyP]);
+            tap(&mut app, &[KeyCode::KeyG]);
+            tap(&mut app, &[KeyCode::KeyG]);
             finish_recording(&mut app);
             assert!(app.world().resource::<Motion>().replaying());
             assert!(app.world().resource::<Layers>().ink_key == public);

@@ -11,6 +11,8 @@ pub struct CommandInput {
     pub minus_half: bool,
     pub toggle_pen: bool,
     pub motion_presses: u8,
+    pub cycle: bool,
+    pub g_root: bool,
     pub recording: bool,
     pub recording_started: bool,
     pub cycle_start: bool,
@@ -23,13 +25,16 @@ pub struct CommandInput {
 impl Motion {
     pub fn handle_input(
         &mut self,
-        input: CommandInput,
+        mut input: CommandInput,
         dt: f32,
         focused: bool,
         mode: MotionMode,
         viewport: Vec2,
     ) -> bool {
         if focused {
+            if input.cycle && !input.interrupt {
+                self.record_prior(std::mem::take(&mut input.prior));
+            }
             self.add_speed(input.charge);
             if input.interrupt {
                 self.interrupt();
@@ -38,9 +43,15 @@ impl Motion {
             if input.minus_half {
                 self.subtract_half();
             }
+            if input.cycle {
+                self.resolve_g(&mut input);
+            }
         }
         self.hold_input(input.recording, input.recording_started);
         self.cycle_input(input.cycle_start, input.cycle_end, input.prior);
+        if input.g_root {
+            self.mark_g_root();
+        }
         self.motion_input(if focused { input.motion_presses } else { 0 });
         self.pen_input(focused && input.toggle_pen);
         self.tick_mode(dt, &input.presses, input.down, focused, mode, viewport)
@@ -54,8 +65,12 @@ pub enum Command {
     MinusHalf,
     TogglePen,
     ChangeMotion,
+    Cycle,
+    #[cfg(test)]
     Record,
+    #[cfg(test)]
     Open,
+    #[cfg(test)]
     Close,
     Move(Vec<Direction>),
 }
@@ -72,14 +87,15 @@ impl Command {
             Self::MinusHalf => input.minus_half = true,
             Self::TogglePen => input.toggle_pen = true,
             Self::ChangeMotion => input.motion_presses = 1,
+            Self::Cycle => input.cycle = true,
+            #[cfg(test)]
             Self::Record => {
                 input.recording_started = !motion.recording();
                 input.recording = input.recording_started;
-                if !input.recording {
-                    motion.request_recording_stop();
-                }
             }
+            #[cfg(test)]
             Self::Open => input.cycle_start = motion.recording(),
+            #[cfg(test)]
             Self::Close => input.cycle_end = motion.recording(),
             Self::Move(directions) => input.presses = directions,
         }
@@ -118,9 +134,7 @@ pub fn parse(text: &str) -> Option<Vec<Command>> {
             'f' => Command::MinusHalf,
             ';' => Command::TogglePen,
             'r' => Command::ChangeMotion,
-            'g' => Command::Record,
-            'u' => Command::Open,
-            'p' => Command::Close,
+            'g' => Command::Cycle,
             '(' => {
                 let mut directions = Vec::new();
                 loop {
@@ -184,7 +198,7 @@ mod tests {
 
     #[test]
     fn whitespace_is_removed_before_parsing_and_diagonals_remain_one_command() {
-        assert_eq!(parse(" g\t d\r u\n ( k l ) p g "), parse("gdu(kl)pg"));
+        assert_eq!(parse(" g\t d\r g\n ( k l ) g g "), parse("gdg(kl)gg"));
         assert_eq!(
             parse("(kl)kl"),
             Some(vec![
@@ -198,8 +212,8 @@ mod tests {
     #[test]
     fn invalid_suffixes_unicode_and_malformed_groups_reject_the_whole_input() {
         for text in [
-            "j!", "gjlgx", "J", "G", "j\u{a0}", "j\u{b}", "j\u{c}", "j🦀", "(kl", "kl)", "()",
-            "(k)", "(kk)", "(hl)", "(jk)", "((kl))", "(kcl)", "(hjk)",
+            "j!", "gjlgx", "u", "p", "J", "G", "j\u{a0}", "j\u{b}", "j\u{c}", "j🦀", "(kl", "kl)",
+            "()", "(k)", "(kk)", "(hl)", "(jk)", "((kl))", "(kcl)", "(hjk)",
         ] {
             assert_eq!(parse(text), None, "{text:?}");
         }
@@ -211,11 +225,7 @@ mod tests {
     fn recording_minus_half_and_interruption_have_distinct_text_commands() {
         assert_eq!(
             parse("gfc"),
-            Some(vec![
-                Command::Record,
-                Command::MinusHalf,
-                Command::Interrupt
-            ])
+            Some(vec![Command::Cycle, Command::MinusHalf, Command::Interrupt])
         );
     }
 

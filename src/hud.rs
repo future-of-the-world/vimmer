@@ -81,7 +81,7 @@ impl Group {
             Self::HubReturn => mode.holds_to_hub(),
             Self::ClearInk | Self::Pen => mode == Mode::Palette,
             Self::Cycle => motion.recording(),
-            Self::EndCycle => motion.recording() && motion.cycle_depth() > 0,
+            Self::EndCycle => motion.recording() && motion.has_nested_cycle(),
             _ => true,
         }
     }
@@ -684,7 +684,7 @@ mod tests {
             .world_mut()
             .spawn((
                 SceneNode::CycleLabel,
-                Text2d::new("u / start cycle"),
+                Text2d::new("counter + g / nest"),
                 Anchor::CENTER_LEFT,
                 TextLayoutInfo {
                     size: Vec2::new(108.0, 14.4),
@@ -697,7 +697,7 @@ mod tests {
             .world_mut()
             .spawn((
                 SceneNode::EndCycleLabel,
-                Text2d::new("p / end cycle"),
+                Text2d::new("cycle depth / 2"),
                 Anchor::CENTER_LEFT,
                 TextLayoutInfo {
                     size: Vec2::new(93.6, 14.4),

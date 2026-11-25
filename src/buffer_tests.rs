@@ -204,6 +204,7 @@ fn invalid_text_never_executes_a_valid_prefix_or_changes_recording_and_counter()
         assert!(!app.world().resource::<TextBuffer>().pending());
     }
     start_recording(&mut app);
+    tap(&mut app, &[KeyCode::KeyD]);
     paste(&mut app, "lfx");
     let motion = app.world().resource::<Motion>();
     assert!(motion.recording());
@@ -218,13 +219,13 @@ fn example_draws_six_six_cell_squares_and_copy_keeps_the_entire_batch() {
         // One update is enough to admit the complete recorded program.
         app.world_mut()
             .resource_mut::<TextBuffer>()
-            .paste(" g\n d\t u\r d j d h d k d l g ");
+            .paste(" d\n g\t d j\r d h d k d l g ");
         advance(&mut app, 0.0);
         let motion = app.world().resource::<Motion>();
         if mode != MotionMode::None {
             assert_eq!(motion.hold_label(), "g / playing 24");
         }
-        assert_eq!(motion.last_move_text(), Some("gdudjdhdkdlpg"));
+        assert_eq!(motion.last_move_text(), Some("dgdjdhdkdlg"));
         settle(&mut app);
         let motion = app.world().resource::<Motion>();
         assert_eq!(motion.cell, [0, 0]);
@@ -234,7 +235,7 @@ fn example_draws_six_six_cell_squares_and_copy_keeps_the_entire_batch() {
         tap(&mut app, &[KeyCode::SuperLeft, KeyCode::KeyC]);
         assert_eq!(
             app.world().resource::<MemoryClipboard>().text,
-            "gdudjdhdkdlpg"
+            "dgdjdhdkdlg"
         );
         tap(&mut app, &[KeyCode::ControlLeft, KeyCode::KeyV]);
         settle(&mut app);
@@ -267,12 +268,12 @@ fn copied_nested_half_distance_batches_round_trip_in_all_motion_modes() {
     for mode in [MotionMode::Full, MotionMode::Reduced, MotionMode::None] {
         let mut app = app(mode);
         // Outer 2x, inner 2x, with a 1.5-cell diagonal and a half-left suffix.
-        paste(&mut app, "gauauaf(kl)pjpfhg");
+        paste(&mut app, "gagagaf(kl)gjgfhg");
         settle(&mut app);
         let before = app.world().resource::<Motion>().exact_position();
         tap(&mut app, &[KeyCode::SuperLeft, KeyCode::KeyC]);
         let text = app.world().resource::<MemoryClipboard>().text.clone();
-        assert_eq!(text, "gauauaf(kl)pjpfhg");
+        assert_eq!(text, "gagagaf(kl)gjgfhg");
         tap(&mut app, &[KeyCode::SuperLeft, KeyCode::KeyV]);
         settle(&mut app);
         let motion = app.world().resource::<Motion>();
@@ -377,7 +378,7 @@ fn focus_loss_and_c_cancel_queued_text_and_huge_private_none_playback() {
     advance(&mut app, 0.0);
     assert_eq!(app.world().resource::<Motion>().cell, [0, -1]);
 
-    let program = format!("g{}u{}ulhpgj", "d".repeat(200), "d".repeat(200));
+    let program = format!("g{}g{}glhgggj", "d".repeat(200), "d".repeat(200));
     app.world_mut().resource_mut::<TextBuffer>().paste(&program);
     for _ in 0..5 {
         advance(&mut app, 0.0);
@@ -707,7 +708,7 @@ fn minus_half_key_uses_asd_styling_and_has_a_stable_label() {
             start_recording(&mut app);
             tap(&mut app, &[KeyCode::KeyF]);
             assert_eq!(app.world().get::<Text2d>(f_note).unwrap().0, "−S");
-            tap(&mut app, &[KeyCode::KeyU]);
+            tap(&mut app, &[KeyCode::KeyG]);
             assert_eq!(app.world().get::<Text2d>(f_note).unwrap().0, "−S");
             tap(&mut app, &[KeyCode::Tab]);
             tap(&mut app, &[KeyCode::KeyF]);
@@ -737,7 +738,7 @@ fn c_cancels_recording_and_wins_over_same_update_g_f_cycle_and_direction_input()
             let mut app = app(mode);
             if recording {
                 start_recording(&mut app);
-                tap(&mut app, &[KeyCode::KeyU]);
+                tap(&mut app, &[KeyCode::KeyF, KeyCode::KeyG]);
                 tap(&mut app, &[KeyCode::KeyL]);
                 tap(&mut app, &[KeyCode::KeyF]);
                 app.world_mut()
@@ -749,14 +750,7 @@ fn c_cancels_recording_and_wins_over_same_update_g_f_cycle_and_direction_input()
             let distance = app.world().resource::<Motion>().distance_label();
             {
                 let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
-                for key in [
-                    KeyCode::KeyC,
-                    KeyCode::KeyG,
-                    KeyCode::KeyF,
-                    KeyCode::KeyU,
-                    KeyCode::KeyP,
-                    KeyCode::KeyL,
-                ] {
+                for key in [KeyCode::KeyC, KeyCode::KeyG, KeyCode::KeyF, KeyCode::KeyL] {
                     keys.press(key);
                 }
             }
@@ -810,7 +804,7 @@ fn pasted_g_records_f_halves_and_c_cancels_instead_of_halving() {
         assert_eq!(app.world().resource::<Motion>().cell, [0, -1]);
         assert_eq!(app.world().resource::<Motion>().moves(), 2);
 
-        paste(&mut app, "gfulcglg");
+        paste(&mut app, "gfglcglg");
         settle(&mut app);
         let motion = app.world().resource::<Motion>();
         assert!(!motion.recording() && !motion.replaying());
@@ -840,17 +834,49 @@ fn pasted_g_records_f_halves_and_c_cancels_instead_of_halving() {
 }
 
 #[test]
+fn pasted_g_cycles_repeat_the_body_and_round_trip_through_copy() {
+    for (program, canonical, cell) in [
+        ("dglg", "dglg", [6, 0]),
+        ("dgdglgg", "dgdglgg", [36, 0]),
+        ("gagllgg", "gagllgg", [4, 0]),
+        ("gasdgkkgg", "gdsagkkgg", [0, 20]),
+        // A half-cell counter rounds up to one nested pass.
+        ("gfglgg", "gfglgg", [1, 0]),
+    ] {
+        let mut app = app(MotionMode::None);
+        paste(&mut app, program);
+        settle(&mut app);
+        let motion = app.world().resource::<Motion>();
+        assert_eq!(motion.cell, cell, "{program}");
+        assert_eq!(motion.moves(), 1, "{program}");
+        assert_eq!(motion.last_move_text(), Some(canonical));
+        assert_eq!(motion.distance_label(), "1");
+        assert!(!motion.recording() && !motion.replaying());
+
+        paste(&mut app, canonical);
+        settle(&mut app);
+        let motion = app.world().resource::<Motion>();
+        assert_eq!(motion.cell, [cell[0] * 2, cell[1] * 2]);
+        assert_eq!(motion.moves(), 2);
+    }
+}
+
+#[test]
 fn physical_and_text_commands_share_counter_cycle_and_half_distance_semantics() {
     for mode in [MotionMode::Full, MotionMode::Reduced, MotionMode::None] {
         for program in [
-            "gdudjdhdkdlg",
-            "gauauaf(kl)pjpfhg",
+            "dglg",
+            "dgdglgg",
+            "gagllgg",
+            "gasdgkkgg",
+            "dgdjdhdkdlg",
+            "gagagaf(kl)gjgfhg",
             "gfjfkg",
             "asdg",
             "affff",
             "gaffflg",
-            "rglrrrjrruaulpkpkg",
-            "rrgraulfprrklg",
+            "rglrrrjrrfgaglgkgkg",
+            "rrgraglgfrrklg",
         ] {
             let mut physical = app(mode);
             for command in command::parse(program).unwrap() {
@@ -863,9 +889,11 @@ fn physical_and_text_commands_share_counter_cycle_and_half_distance_semantics() 
                     command::Command::MinusHalf => vec![KeyCode::KeyF],
                     command::Command::TogglePen => vec![KeyCode::Semicolon],
                     command::Command::ChangeMotion => vec![KeyCode::KeyR],
-                    command::Command::Record => vec![KeyCode::KeyG],
-                    command::Command::Open => vec![KeyCode::KeyU],
-                    command::Command::Close => vec![KeyCode::KeyP],
+                    command::Command::Cycle => vec![KeyCode::KeyG],
+                    command::Command::Record | command::Command::Open | command::Command::Close => {
+                        unreachable!()
+                    }
+
                     command::Command::Move(directions) => directions
                         .into_iter()
                         .map(|direction| KEY_CODES[direction.index()])
@@ -918,7 +946,7 @@ fn private_batch_started_behind_a_live_animation_is_immediately_copyable() {
     let input = command::Command::Move(vec![Direction::Down]).input(&mut motion);
     motion.handle_input(input, 0.0, true, MotionMode::Full, viewport);
     assert_eq!(motion.last_move_text(), Some("j"));
-    let program = format!("g{}u{}ulhpg", "d".repeat(200), "d".repeat(200));
+    let program = format!("g{}g{}glhggg", "d".repeat(200), "d".repeat(200));
     let commands = command::parse(&program).unwrap();
     let last = commands.len() - 1;
     for (index, command) in commands.into_iter().enumerate() {
@@ -1081,7 +1109,7 @@ fn native_clipboard_transport_round_trip() {
     buffer.advance(&mut motion, 0.0, MotionMode::None, viewport);
     assert_eq!(motion.cell, [0, -1]);
     assert_eq!(motion.moves(), 2);
-    assert_eq!(motion.last_move_text(), Some("gdudjdhdkdlpg"));
+    assert_eq!(motion.last_move_text(), Some("dgdjdhdkdlg"));
 }
 
 #[test]
@@ -1158,17 +1186,18 @@ fn physical_semicolon_preserves_pending_live_direction_and_recording_boundary_or
     tap(
         &mut app,
         &[
-            KeyCode::KeyU,
+            KeyCode::KeyF,
+            KeyCode::KeyG,
             KeyCode::Semicolon,
             KeyCode::KeyH,
-            KeyCode::KeyP,
-            KeyCode::KeyG,
         ],
     );
+    tap(&mut app, &[KeyCode::KeyG]);
+    tap(&mut app, &[KeyCode::KeyG]);
     settle(&mut app);
     assert_eq!(
         app.world().resource::<Motion>().last_move_text(),
-        Some("g;ku;hpg")
+        Some("g;kfg;hgg")
     );
     assert_eq!(app.world().resource::<Motion>().cell, [0, 1]);
     assert!(!app.world().resource::<Motion>().pen_down());

@@ -195,6 +195,7 @@ struct ReplayCycle {
 
 #[derive(Clone, Debug, Default)]
 struct CycleInput {
+    root: bool,
     start: bool,
     end: bool,
     toggle_pen: bool,
@@ -207,6 +208,8 @@ struct Batch {
     // A bounded program, not an expanded queue: nested repeat counts never multiply memory.
     queue: VecDeque<RecordedAction>,
     authored: usize,
+    // A repeated root occupies the first cycle slot; a one-pass root is implicit.
+    repeated_root: bool,
     // Instruction index and preview at entry; closing never rescans the tape.
     open_cycles: Vec<(usize, bool)>,
     motion: MotionPrefix,
@@ -229,7 +232,6 @@ struct Batch {
     // Expanded move counts within each action's enclosing cycle, never expanded commands.
     move_suffixes: Vec<BigUint>,
     recording: bool,
-    stopping: bool,
     replaying: bool,
     counted: bool,
     cursor: Position,
@@ -348,6 +350,7 @@ pub struct Motion {
     limit_exceeded: bool,
     stop_at: Option<Cell>,
     charge_halves: u32,
+    counter_pending: bool,
     motion_prefix: MotionPrefix,
     instant_presentation: bool,
     pen_down: bool,
@@ -381,6 +384,7 @@ impl Default for Motion {
             limit_exceeded: false,
             stop_at: None,
             charge_halves: BASE_CHARGE_HALVES,
+            counter_pending: false,
             motion_prefix: MotionPrefix::default(),
             instant_presentation: false,
             pen_down: true,
@@ -627,6 +631,7 @@ impl Motion {
     }
 
     pub fn subtract_half(&mut self) {
+        self.counter_pending = true;
         self.charge_halves = self.charge_halves.saturating_sub(1).max(MIN_CHARGE_HALVES);
         if let Some(Teleport { work, .. }) = &mut self.teleport {
             work.subtract_half();
@@ -719,6 +724,7 @@ impl Motion {
 
     fn reset_counter(&mut self) {
         self.charge_halves = BASE_CHARGE_HALVES;
+        self.counter_pending = false;
     }
 
     pub fn next_motion(&self) -> MotionMode {
@@ -760,6 +766,7 @@ impl Motion {
     }
 
     pub fn add_speed(&mut self, amount: u32) {
+        self.counter_pending |= amount != 0;
         if let Some(Teleport { work, .. }) = &mut self.teleport {
             work.add_speed(amount);
         }
@@ -769,22 +776,11 @@ impl Motion {
             .min(MAX_CHARGE_HALVES);
     }
 
-    /// Adapter admission: desired recording state and a deliberate start edge.
-    /// Physical G release is not a stop; the adapter requests stop on its next
-    /// press and may keep recording admitted while the final chord drains.
+    /// Resolved recording state and a deliberate start edge. Physical key
+    /// release does not close the active cycle.
     pub fn hold_input(&mut self, down: bool, pressed: bool) {
         self.batch.hold_down = down;
         self.batch.hold_pressed = pressed;
-    }
-
-    pub fn request_recording_stop(&mut self) {
-        if self.recording() && !self.replaying() {
-            self.batch.stopping = true;
-        }
-    }
-
-    pub fn recording_stopping(&self) -> bool {
-        self.batch.stopping
     }
 
     pub fn recording(&self) -> bool {
@@ -804,7 +800,7 @@ impl Motion {
     }
 
     /// Cycle boundaries are ordered after an older pending chord, but around
-    /// directions pressed in the boundary's own update (U before, P after).
+    /// directions pressed in the boundary's own update (open before, close after).
     pub fn cycle_input(&mut self, start: bool, end: bool, prior: Vec<Direction>) {
         self.batch.cycle_input = CycleInput {
             start,
@@ -812,6 +808,10 @@ impl Motion {
             prior,
             ..default()
         };
+    }
+
+    pub fn mark_g_root(&mut self) {
+        self.batch.cycle_input.root = true;
     }
 
     pub fn pen_input(&mut self, toggle: bool) {
@@ -882,11 +882,59 @@ impl Motion {
         self.batch.move_suffixes = suffixes;
     }
 
-    pub fn cycle_label(&self) -> &'static str {
-        if self.batch.open_cycles.is_empty() {
-            "u / start cycle"
+    pub fn nested_cycle_depth(&self) -> usize {
+        self.batch
+            .open_cycles
+            .len()
+            .saturating_sub(usize::from(self.batch.repeated_root))
+    }
+
+    pub fn has_nested_cycle(&self) -> bool {
+        self.nested_cycle_depth() != 0
+    }
+
+    fn can_open_nested_cycle(&self) -> bool {
+        // Leave a way to close and play a full cycle even with unused charge.
+        self.counter_pending && self.batch.authored < MAX_BATCH_MOVES
+    }
+
+    pub fn g_hint(&self) -> String {
+        if self.replaying() {
+            self.hold_label()
+        } else if !self.recording() {
+            format!("g / open ×{}", self.cycle_repeats())
+        } else if self.can_open_nested_cycle() {
+            format!("g / nest ×{}", self.cycle_repeats())
+        } else if self.has_nested_cycle() {
+            "g / close cycle".into()
         } else {
-            "u / nest cycle"
+            "g / play".into()
+        }
+    }
+
+    /// Resolve the shared G edge after an older direction and this frame's
+    /// counter input, but before admitting this frame's fresh direction.
+    pub fn resolve_g(&mut self, input: &mut crate::command::CommandInput) {
+        input.recording = self.recording();
+        if self.replaying() {
+            return;
+        }
+        if !self.recording() {
+            input.recording = true;
+            input.recording_started = true;
+            input.g_root = true;
+        } else if self.can_open_nested_cycle() {
+            input.cycle_start = true;
+        } else if self.has_nested_cycle() {
+            input.cycle_end = true;
+        } else {
+            input.recording = false;
+        }
+    }
+
+    pub fn record_prior(&mut self, prior: Vec<Direction>) {
+        if self.batch.recording && !prior.is_empty() {
+            self.record(axes(Direction::ALL.map(|d| prior.contains(&d))));
         }
     }
 
@@ -900,10 +948,10 @@ impl Motion {
         self.batch.scan_end = false;
         self.batch.scan_stamps = [false; 2];
         self.batch.recording = true;
-        self.batch.stopping = false;
         self.batch.cursor = self.step.as_ref().map_or(self.position(), Step::endpoint);
         self.batch.queue.clear();
         self.batch.authored = 0;
+        self.batch.repeated_root = false;
         self.batch.open_cycles.clear();
         self.batch.deferred_collisions = false;
         self.batch.pc = 0;
@@ -1078,20 +1126,29 @@ impl Motion {
     fn batch_text(&self) -> String {
         let mut text = String::new();
         self.batch.motion.write_text(&mut text);
-        text.push('g');
+        if !self.batch.repeated_root {
+            text.push('g');
+        }
         for action in &self.batch.queue {
             match action {
                 RecordedAction::Move(movement) => movement.write_text(&mut text),
                 RecordedAction::TogglePen => text.push(';'),
                 RecordedAction::Open { times, motion, .. } => {
                     motion.write_text(&mut text);
-                    write_charge(&mut text, *times);
-                    text.push('u');
+                    if *times == 1 {
+                        // An explicit half-cell prefix opens a one-pass nested cycle.
+                        text.push('f');
+                    } else {
+                        write_charge(&mut text, *times);
+                    }
+                    text.push('g');
                 }
-                RecordedAction::Close { .. } => text.push('p'),
+                RecordedAction::Close { .. } => text.push('g'),
             }
         }
-        text.push('g');
+        if !self.batch.repeated_root {
+            text.push('g');
+        }
         text
     }
 
@@ -1472,13 +1529,18 @@ impl Motion {
             return false;
         }
         let cycle_input = std::mem::take(&mut self.batch.cycle_input);
-        if self.batch.recording && !cycle_input.prior.is_empty() {
-            let buttons = Direction::ALL.map(|d| cycle_input.prior.contains(&d));
-            self.record(axes(buttons));
-        }
+        self.record_prior(cycle_input.prior);
         self.motion_prefix.advance(cycle_input.motion_presses);
         if std::mem::take(&mut self.batch.hold_pressed) && !self.batch.replaying {
             self.begin_recording();
+            if cycle_input.root {
+                if self.cycle_repeats() > 1 {
+                    self.batch.repeated_root = true;
+                    self.open_cycle();
+                } else {
+                    self.reset_counter();
+                }
+            }
         }
         if self.batch.recording && cycle_input.start {
             self.open_cycle();
@@ -1537,7 +1599,6 @@ impl Motion {
                 }
                 self.motion_prefix = MotionPrefix::default();
                 self.batch.recording = false;
-                self.batch.stopping = false;
                 self.count_batch_moves();
                 self.batch.cycle_parities = cycle_parities(&self.batch.queue);
                 self.batch.scan_pen = self.batch.entry_pen;
@@ -1899,7 +1960,7 @@ mod tests {
     #[test]
     fn scripted_motion_scopes_apply_to_batch_nested_cycles_and_individual_legs() {
         let mut m = Motion::default();
-        let script = "rglrrrjrruaulpkpkg";
+        let script = "rglrrrjrrfgaglgkgkg";
         assert!(run_script(&mut m, script)); // The G prefix makes L partly.
         assert_eq!(m.position_cell(), [1, 0]);
         assert!(m.moving());
@@ -1940,7 +2001,7 @@ mod tests {
     #[test]
     fn scripted_instant_cycles_publish_separately_in_repeated_parent() {
         let mut m = Motion::default();
-        assert!(run_script(&mut m, "gaurrullppg"));
+        assert!(run_script(&mut m, "gagrrfgllggg"));
         assert_eq!(m.cell, [2, 0]);
         assert!(m.replaying());
         assert!(m.landings().is_empty());
@@ -1954,12 +2015,12 @@ mod tests {
     #[test]
     fn scripted_instant_cycle_or_batch_stays_private_until_commit_or_cancel() {
         let repeat = "d".repeat(6); // 31×31 nested repetitions exceed a frame's work budget.
-        let cycle_body = format!("u{repeat}ulhpk");
+        let cycle_body = format!("g{repeat}glhgk");
         for whole_batch in [false, true] {
             let script = if whole_batch {
-                format!("rrg{repeat}{cycle_body}p;kg")
+                format!("rrg{repeat}{cycle_body}g;kg")
             } else {
-                format!("grr{repeat}{cycle_body};pkg")
+                format!("grr{repeat}{cycle_body};gkg")
             };
             for cancel in [false, true] {
                 let mut m = Motion::default();
@@ -2013,8 +2074,8 @@ mod tests {
     #[test]
     fn unused_motion_prefixes_do_not_leak_from_a_closed_scope() {
         let mut m = Motion::default();
-        assert!(!run_script(&mut m, "gulrrpkrrg"));
-        assert_eq!(m.last_move_text(), Some("gulpkg"));
+        assert!(!run_script(&mut m, "gfglrrgkrrg"));
+        assert_eq!(m.last_move_text(), Some("gfglgkg"));
         assert!(m.moving());
         assert_eq!(m.next_motion(), MotionMode::Full);
     }
