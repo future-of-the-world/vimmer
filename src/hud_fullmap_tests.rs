@@ -6,16 +6,37 @@ use crate::{
     mission::Mission,
     tests::advance,
 };
-use bevy::{audio::AudioSource, text::FontSize};
+use bevy::{
+    audio::AudioSource,
+    text::{FontSize, GlyphAtlasInfo, PositionedGlyph},
+};
 
 // Supply deterministic measured extents without a GPU/font loader. Label/font/position
 // comparisons still run the actual normal painters and the shared island fitter.
-fn measured_layout(mut texts: Query<(&Text2d, &TextFont, &mut TextLayoutInfo)>) {
-    for (text, font, mut layout) in &mut texts {
+fn measured_layout(
+    mut texts: Query<(&Text2d, &TextFont, Option<&SceneNode>, &mut TextLayoutInfo)>,
+) {
+    for (text, font, node, mut layout) in &mut texts {
         let FontSize::Px(px) = font.font_size else {
             panic!("pixel font")
         };
         layout.size = Vec2::new(text.chars().count() as f32 * px * 0.6, px * 1.2);
+        if matches!(node, Some(SceneNode::Counter)) {
+            layout.scale_factor = 2.0;
+            if layout.glyphs.is_empty() {
+                layout.glyphs.push(PositionedGlyph {
+                    position: Vec2::new(8.0, 14.0),
+                    atlas_info: GlyphAtlasInfo {
+                        texture: default(),
+                        rect: Rect::from_corners(Vec2::new(30.0, 20.0), Vec2::new(38.0, 36.0)),
+                        offset: Vec2::ZERO,
+                        is_alpha_mask: true,
+                    },
+                    section_index: 0,
+                    line_index: 0,
+                });
+            }
+        }
     }
 }
 fn app(mode: Mode, size: Vec2, state: usize) -> App {
@@ -639,8 +660,12 @@ fn palette_only_closes_the_escape_gap_and_keeps_tab_clickable() {
 }
 
 #[test]
-fn counter_keeps_its_colors_and_shows_a_centered_dot_only_with_ink() {
-    for size in [Vec2::new(440.0, 320.0), Vec2::new(960.0, 640.0)] {
+fn counter_dot_mirrors_the_digit_gap_and_only_shows_with_ink() {
+    for size in [
+        Vec2::new(440.0, 320.0),
+        Vec2::new(960.0, 640.0),
+        Vec2::new(1280.0, 960.0),
+    ] {
         for state in [0, 1] {
             let mut app = app(Mode::Palette, size, state);
             let mut query = app.world_mut().query::<(Entity, &SceneNode)>();
@@ -689,12 +714,14 @@ fn counter_keeps_its_colors_and_shows_a_centered_dot_only_with_ink() {
                 );
                 let dot_transform = app.world().get::<Transform>(dot).unwrap();
                 let counter_center = app.world().get::<Transform>(counter).unwrap().translation;
-                let expected_offset = (counter_box_size().y * 0.5 + INK_DOT_RADIUS + INK_DOT_GAP)
-                    * scene::ui_scale(size);
+                let scale = scene::ui_scale(size);
+                // The fake glyph's top is (14 - 16 / 2) / 2 = 3 logical px
+                // from the top of its text box, regardless of the atlas origin.
+                let glyph_top = counter_center.y + (12.0 * 1.2 / 2.0 - 3.0) * scale;
+                let card_top = counter_center.y + counter_box_size().y * scale / 2.0;
                 assert!((dot_transform.translation.x - counter_center.x).abs() < 0.001);
                 assert!(
-                    (dot_transform.translation.y - counter_center.y - expected_offset).abs()
-                        < 0.001
+                    (dot_transform.translation.y - card_top - (card_top - glyph_top)).abs() < 0.001
                 );
                 assert_eq!(dot_transform.scale, Vec3::splat(scene::ui_scale(size)));
                 let material = app

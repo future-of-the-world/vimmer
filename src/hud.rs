@@ -19,7 +19,6 @@ const PADDING: Vec2 = Vec2::new(4.0, 2.0);
 const BACKGROUND_Z: f32 = 90.0;
 
 const INK_DOT_RADIUS: f32 = 2.5;
-const INK_DOT_GAP: f32 = 3.5;
 
 #[derive(Component)]
 pub(crate) struct CounterInkDot;
@@ -217,10 +216,18 @@ fn counter_slot(size: Vec2) -> Rect {
     Rect::from_corners(center - half, center + half)
 }
 
-fn counter_ink_dot_position(size: Vec2) -> Vec2 {
-    let slot = counter_slot(size);
-    let offset = (INK_DOT_RADIUS + INK_DOT_GAP) * scene::ui_scale(size);
-    Vec2::new(slot.center().x, slot.max.y + offset)
+fn glyph_top_offset(layout: &TextLayoutInfo) -> Option<f32> {
+    if !layout.scale_factor.is_finite() || layout.scale_factor <= 0.0 {
+        return None;
+    }
+    // Bevy positions glyphs by their centers in physical pixels, with y down
+    // from the top of the text box. Use their rendered bounds, not line height.
+    layout
+        .glyphs
+        .iter()
+        .map(|glyph| glyph.position.y - glyph.atlas_info.rect.height() * 0.5)
+        .reduce(f32::min)
+        .map(|top| top / layout.scale_factor)
 }
 
 fn text_group(node: Option<&SceneNode>, world: Option<&WorldNode>) -> Option<Group> {
@@ -367,15 +374,6 @@ pub fn paint(
     let camera = motion.pose(prefs.motion.reduced()).camera;
     let padding = PADDING * scale;
     let fullmap = map.as_ref().is_some_and(|m| m.active);
-    for (mut transform, mut visibility) in &mut ink_dot {
-        transform.translation = (camera + counter_ink_dot_position(size)).extend(101.0);
-        transform.scale = Vec3::splat(scale);
-        *visibility = if !prefs.controls_hidden && !fullmap && motion.counter_draws_ink() {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        };
-    }
     let coordinate_fit = texts
         .iter()
         .filter(|(node, world, ..)| is_coordinate(*node, *world))
@@ -396,6 +394,7 @@ pub fn paint(
             .then(|| group.geometry(size))
             .flatten()
     });
+    let mut counter_glyph_top = None;
     for (node, world, layout, anchor, mut transform) in &mut texts {
         let Some(group) = text_group(node, world) else {
             continue;
@@ -447,11 +446,32 @@ pub fn paint(
         transform.scale = Vec3::splat(text_scale);
         if layout.size.cmpgt(Vec2::ZERO).all() {
             let text = text_rectangle(position, anchor, layout.size * text_scale);
+            if group == Group::Counter {
+                counter_glyph_top = glyph_top_offset(layout).map(|y| text.max.y - y * text_scale);
+            }
             include(
                 &mut bounds[group as usize],
                 Rect::from_corners(text.min - padding, text.max + padding),
             );
         }
+    }
+    let dot_position =
+        bounds[Group::Counter as usize]
+            .zip(counter_glyph_top)
+            .map(|(card, glyph_top)| {
+                let gap = card.max.y - glyph_top;
+                Vec2::new(counter_position(size).x, card.max.y + gap)
+            });
+    for (mut transform, mut visibility) in &mut ink_dot {
+        if let Some(position) = dot_position {
+            transform.translation = (camera + position).extend(101.0);
+            transform.scale = Vec3::splat(scale);
+        }
+        visibility.set_if_neq(if dot_position.is_some() && motion.counter_draws_ink() {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
     }
     for (mut island, mesh, mut transform) in &mut islands {
         let z = if fullmap && island.group.read_only_header() {

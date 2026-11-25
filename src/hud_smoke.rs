@@ -28,12 +28,13 @@ mod tests {
             &[],
             false,
             true,
-            (Mode::Hub, false, true),
+            (Mode::Hub, false),
+            None,
         );
     }
 }
 
-use super::{Group, Island, PAPER};
+use super::{CounterInkDot, Group, Island, PAPER};
 use crate::{
     Preferences,
     game::{Game, Mode},
@@ -62,6 +63,7 @@ pub struct Smoke {
     rapid_captures: u32,
     last_capture_frame: Option<u32>,
     expected_rows: Vec<(Group, Rect)>,
+    ink_dot_position: Option<Vec2>,
     hidden_map: Option<Vec<[u8; 4]>>,
 }
 
@@ -290,7 +292,10 @@ pub fn capture(
                     &smoke.expected_rows,
                     cycle_visible,
                     hidden,
-                    (mode, return_visible, counter_draws_ink),
+                    (mode, return_visible),
+                    smoke
+                        .ink_dot_position
+                        .map(|point| (point, counter_draws_ink)),
                 );
                 if let Some(map) = map {
                     verify_minimap_footer(&event.image, size, map, hidden);
@@ -338,10 +343,22 @@ pub fn measure(
     prefs: Res<Preferences>,
     game: Res<Game>,
     islands: Query<&Island>,
+    ink_dot: Single<(&Transform, &Visibility), With<CounterInkDot>>,
 ) {
     if !smoke.pending {
         return;
     }
+    let (dot_transform, dot_visibility) = *ink_dot;
+    assert_eq!(
+        *dot_visibility,
+        if !prefs.controls_hidden && motion.counter_draws_ink() {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        }
+    );
+    smoke.ink_dot_position = (!prefs.controls_hidden)
+        .then(|| dot_transform.translation.truncate() - motion.pose(prefs.motion.reduced()).camera);
     if prefs.controls_hidden {
         assert!(islands.iter().all(|island| island.rectangle.is_none()));
         smoke.expected_rows.clear();
@@ -431,20 +448,23 @@ fn verify_pixels(
     rows: &[(Group, Rect)],
     cycle_visible: bool,
     hidden: bool,
-    (mode, return_visible, counter_draws_ink): (Mode, bool, bool),
+    (mode, return_visible): (Mode, bool),
+    ink_dot: Option<(Vec2, bool)>,
 ) {
     let utility = scene::UtilityLayout::new(size, mode, return_visible);
     let pixel = |point| sample(image, size, point);
     assert_eq!(pixel(Vec2::ZERO)[3], 255, "blank/incomplete GPU readback");
     let near = |a: [u8; 4], b: [u8; 4]| (0..3).all(|i| a[i].abs_diff(b[i]) <= 3);
-    assert_eq!(
-        near(
-            pixel(super::counter_ink_dot_position(size)),
-            crate::art::BODY_INK.to_srgba().to_u8_array()
-        ),
-        !hidden && counter_draws_ink,
-        "ink dot must match the visible counter ink state"
-    );
+    if let Some((position, draws_ink)) = ink_dot {
+        assert_eq!(
+            near(
+                pixel(position),
+                crate::art::BODY_INK.to_srgba().to_u8_array()
+            ),
+            draws_ink,
+            "ink dot must match the visible counter ink state"
+        );
+    }
     if hidden {
         // Paper is exclusive to controls, so any surviving keycap/backing in a
         // reserved HUD slot is a failure. Check every row, not only utility text.
