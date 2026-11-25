@@ -7,21 +7,23 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, firefox, webkit } from 'playwright';
 import { installProbe } from '../lib/browser-probe.mjs';
+import { resolveCheckBrowsers } from '../lib/check-browsers.mjs';
 import { servedBuild } from '../lib/build-identity.mjs';
 import { launchSafari } from '../lib/safari-driver.mjs';
 
 process.chdir(fileURLToPath(new URL('../../../', import.meta.url)));
 const url = process.env.VIMMER_URL || 'http://127.0.0.1:8000/';
 const output = path.resolve(process.env.VIMMER_RESULTS || 'target/pen-browser-checks');
+const { headless, names } = resolveCheckBrowsers(process.argv.slice(2), process.env.VIMMER_HEADLESS, ['safari']);
 await mkdir(output, { recursive: true });
 const wasmSha256 = await servedBuild(url);
-const names = process.argv.slice(2);
 const reports = [];
 
 // At 960x640, the approved fullmap default is 16 logical px/cell. Follow puts
-// the player at the content center (490,360). The example ends at (6,1), so
-// its uninked horizontal midpoint is (442,376), and vertical ink is (489,370).
-// Sample ink just off the center axis: the translucent crosshair overlays x=490.
+// the player at the Palette content center (490,335). The example ends at (6,1),
+// so its uninked horizontal midpoint is (442,351), and vertical ink is (489,345).
+// Compare ink below the player with the bare crosshair above it: the
+// translucent axis overlays the ink, so its absolute color is not the ink color.
 // These are independent visible landmarks, not engine state/mutation hooks.
 async function inkLandmarks({ png, world = false }) {
   const bytes = Uint8Array.from(atob(png), c => c.charCodeAt(0));
@@ -35,23 +37,32 @@ async function inkLandmarks({ png, world = false }) {
   // after uninked right travel the stamped point is one cell (80px) left.
   if (world) return { vesselInterior: pixel(484, 255), blankReference: pixel(519, 255),
     halfInk: pixel(464, 240), halfClear: pixel(504, 240), mouthOpening: pixel(484, 248),
-    permanentDot: pixel(404, 240), stampGap: pixel(444, 240), image: [canvas.width, canvas.height] };
-  return { horizontalGap: pixel(442, 376), verticalInk: pixel(489, 370),
+    mouthOutline: pixel(481, 248), permanentDot: pixel(404, 240), stampGap: pixel(444, 240),
+    image: [canvas.width, canvas.height] };
+  return { horizontalGap: pixel(442, 351), verticalInk: pixel(489, 345), bareAxis: pixel(489, 325),
     image: [canvas.width, canvas.height] };
 }
 
-for (const name of names.length ? names : ['chrome', 'firefox', 'webkit']) {
-  const report = { name, wasmSha256, cases: [], errors: [] };
+function assertMouthOpening(mode, { mouthOpening, mouthOutline, blankReference }) {
+  // At one backing pixel per CSS pixel, allow slight blending inside the tiny O.
+  assert(mouthOpening.slice(0, 3).every((channel, i) => Math.abs(channel - blankReference[i]) <= 8),
+    `${mode}: the O mouth must have a transparent opening`);
+  assert(mouthOutline.slice(0, 3).every(channel => channel < 100),
+    `${mode}: the transparent opening must still have a visible outline`);
+}
+
+for (const name of names) {
+  const report = { name, headless, wasmSha256, cases: [], errors: [] };
   reports.push(report);
   let browser;
   try {
     const engine = { chrome: chromium, firefox, webkit, safari: { launch: launchSafari } }[name];
-    assert(engine, `Unknown browser ${name}`);
-    browser = await engine.launch({ headless: false,
+    browser = await engine.launch({ headless,
       ...(name === 'chrome' ? { channel: 'chrome' } : {}),
       ...(name === 'safari' ? { output, run: 0 } : {}) });
     report.version = browser.version();
-    const context = await browser.newContext({ viewport: { width: 960, height: 640 }, deviceScaleFactor: 2 });
+    // Sample a fixed layout: browser canvas sizing under DPR emulation varies by engine.
+    const context = await browser.newContext({ viewport: { width: 960, height: 640 }, deviceScaleFactor: 1 });
     await context.addInitScript(installProbe);
     const page = await context.newPage();
     page.on('pageerror', error => report.errors.push(error.message));
@@ -108,7 +119,7 @@ for (const name of names.length ? names : ['chrome', 'firefox', 'webkit']) {
       const landmarks = await page.evaluate(inkLandmarks, { png: (await readFile(mapShot)).toString('base64') });
       assert(landmarks.horizontalGap.slice(0, 3).every(channel => channel > 120),
         `${mode}: pen-up travel must leave a visible gap: ${JSON.stringify(landmarks)}`);
-      assert(landmarks.verticalInk.slice(0, 3).every(channel => channel < 100),
+      assert(landmarks.verticalInk.slice(0, 3).every((channel, i) => channel + 30 < landmarks.bareAxis[i]),
         `${mode}: the vertical leg must be drawn (also rejects blank captures): ${JSON.stringify(landmarks)}`);
       await hold('o');
       await page.keyboard.down(';'); await page.waitForTimeout(80);
@@ -121,8 +132,7 @@ for (const name of names.length ? names : ['chrome', 'firefox', 'webkit']) {
         png: (await readFile(emptyShot)).toString('base64') });
       assert.deepEqual(empty.vesselInterior, empty.blankReference,
         `${mode}: hollow interior must show the unmodified canvas, with no disk or tint`);
-      assert.deepEqual(empty.mouthOpening, empty.blankReference,
-        `${mode}: the O mouth must have a transparent opening`);
+      assertMouthOpening(mode, empty);
       await page.keyboard.down(';'); await page.waitForTimeout(80);
       await shot(`${mode}-refilling`);
       await page.keyboard.up(';'); await page.waitForTimeout(350);
@@ -162,8 +172,7 @@ for (const name of names.length ? names : ['chrome', 'firefox', 'webkit']) {
         `${mode}: partial ink must show through the left side: ${JSON.stringify(half)}`);
       assert.deepEqual(half.halfClear, half.blankReference,
         `${mode}: the uninked half must remain completely transparent`);
-      assert.deepEqual(half.mouthOpening, half.blankReference,
-        `${mode}: O mouth opening must not obscure the canvas`);
+      assertMouthOpening(mode, half);
       await paste(';'); // Restore pen down for the next relative program.
       // Nested even repeats and a preceding toggle retain relative parity when
       // G automatically closes both cycles; control-only playback moves nothing.

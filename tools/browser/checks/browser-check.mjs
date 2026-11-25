@@ -10,6 +10,7 @@ import path from 'node:path';
 import { chromium, firefox, webkit } from 'playwright';
 import { installProbe } from '../lib/browser-probe.mjs';
 import { charge, denseCrosshatch } from '../lib/browser-fixtures.mjs';
+import { resolveCheckBrowsers } from '../lib/check-browsers.mjs';
 import { launchSafari } from '../lib/safari-driver.mjs';
 import { launchFirefoxStock } from '../lib/firefox-driver.mjs';
 import { fileURLToPath } from 'node:url';
@@ -21,9 +22,8 @@ const runs = Number(process.env.VIMMER_RUNS || 3);
 const sampleMs = Number(process.env.VIMMER_SAMPLE_MS || 8000);
 const idleMs = Number(process.env.VIMMER_IDLE_MS || sampleMs);
 const journeyWide = process.env.VIMMER_JOURNEY_WIDE === '1';
-const headless = process.env.VIMMER_HEADLESS === '1';
-const requested = process.argv.slice(2);
-const names = requested.length ? requested : ['chrome', 'firefox', 'safari'];
+const { headless, names } = resolveCheckBrowsers(process.argv.slice(2), process.env.VIMMER_HEADLESS,
+  ['safari', 'firefox-stock']);
 const navigatingPages = new WeakSet();
 let currentTrial = 0;
 const requirePerf = process.env.VIMMER_REQUIRE_PERF === '1';
@@ -237,7 +237,6 @@ for (const name of names) {
   if (interrupted) break;
   const engine = { chrome: chromium, firefox, 'firefox-stock': { launch: launchFirefoxStock },
     webkit, safari: { launch: launchSafari } }[name];
-  assert(engine, `Unknown browser ${name}`);
   const report = { name, headless, viewport: [960, 640], buildSha256, assets, sampleMs, idleMs, requirePerf, journeyWide,
     anchorOverlap, host: { platform: os.platform(), release: os.release(), arch: os.arch(), cpu: os.cpus()[0]?.model },
     runs: [], errors: [], teardownDiagnostics: [] };
@@ -316,10 +315,11 @@ for (const name of names) {
     phase.nonzeroAudioBuffers > 0 && phase.audio.includes('running')) || false;
   if (!report.audioSchedulingObserved) (report.limitations ||= []).push('Audio scheduling not observed; this is not an audio pass.');
   report.passed = report.errors.length === 0 && report.runs.length === runs;
-  report.performanceAdmitted = report.passed && Boolean(report.phases?.length) &&
+  report.performanceAdmitted = !headless && report.passed && Boolean(report.phases?.length) &&
     report.phases.every(phase => phase.admissionVerified);
-  if (!report.performanceAdmitted) (report.limitations ||= []).push(
-    'No fully diagnostic, admitted performance result; production smoke is not comparable attribution.');
+  if (!report.performanceAdmitted) (report.limitations ||= []).push(headless
+    ? 'Headless smoke only; use VIMMER_HEADLESS=0 for foreground performance measurements.'
+    : 'No fully diagnostic, admitted performance result; production smoke is not comparable attribution.');
   console.log(name, report.passed ? 'PASS (screenshots still need visual review)' : 'FAILED', report.errors);
 }
 await writeFile(path.join(output, 'results.json'), JSON.stringify(reports, null, 2) + '\n');
