@@ -19,7 +19,7 @@ const PADDING: Vec2 = Vec2::new(4.0, 2.0);
 const BACKGROUND_Z: f32 = 90.0;
 
 const INK_DOT_RADIUS: f32 = 2.5;
-const INK_INDICATOR_RADIUS: f32 = 5.0;
+const INK_INDICATOR_RADIUS: f32 = 10.0;
 
 #[derive(Component)]
 pub(crate) struct CounterInkIndicator;
