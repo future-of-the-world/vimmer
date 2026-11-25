@@ -2,7 +2,7 @@
 
 ## Approval
 
-- Before starting a user request, explain what you understand the user wants and wait for their explicit approval. Do not inspect files, run commands, or make changes for the request until approved. If the approval also changes the scope, confirm the revised scope before proceeding.
+- Read screenshots the user provides before explaining what you understand they want; no approval is needed to read those screenshots. Then explain your understanding and wait for explicit approval. Do not inspect other files, run commands, or make changes for the request until approved. If the approval also changes the scope, confirm the revised scope before proceeding.
 
 ## Documentation
 
