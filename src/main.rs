@@ -478,7 +478,7 @@ fn setup(
     spawn_text(
         &mut commands,
         SceneNode::Wordmark,
-        "vimmer",
+        "vimmy",
         scene::PANEL_FONT_SIZE,
         Anchor::CENTER_LEFT,
     );
