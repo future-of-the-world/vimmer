@@ -57,63 +57,17 @@ impl MotionMode {
     pub fn reduced(self) -> bool {
         self != Self::Full
     }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Full => "normal",
-            Self::Reduced => "partly",
-            Self::None => "none",
-        }
-    }
-}
-
-// Zero means inherit the enclosing operation's mode. Three presses explicitly
-// select normal, even inside a partly animated scope.
-#[derive(Clone, Copy, Debug, Default)]
-struct MotionPrefix(u8);
-
-impl MotionPrefix {
-    fn advance(&mut self, presses: u8) {
-        for _ in 0..presses {
-            self.0 = self.0 % 3 + 1;
-        }
-    }
-
-    fn mode(self) -> Option<MotionMode> {
-        match self.0 {
-            1 => Some(MotionMode::Reduced),
-            2 => Some(MotionMode::None),
-            3 => Some(MotionMode::Full),
-            _ => None,
-        }
-    }
-
-    fn resolve(self, inherited: Option<MotionMode>) -> Option<MotionMode> {
-        if inherited == Some(MotionMode::None) {
-            inherited
-        } else {
-            self.mode().or(inherited)
-        }
-    }
-
-    fn write_text(self, text: &mut String) {
-        for _ in 0..self.0 {
-            text.push('r');
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug)]
 struct RecordedMove {
     direction: Vec2,
     halves: u32,
-    motion: MotionPrefix,
     reverse_ink: bool,
 }
 
 impl RecordedMove {
     fn write_text(self, text: &mut String) {
-        self.motion.write_text(text);
         if self.reverse_ink {
             text.push(';');
         }
@@ -131,7 +85,6 @@ enum RecordedAction {
     Open {
         times: u32,
         end: usize,
-        motion: MotionPrefix,
         reverse_ink: bool,
     },
     Close {
@@ -142,8 +95,6 @@ enum RecordedAction {
 #[derive(Clone, Copy, Debug)]
 struct PreparedMove {
     movement: RecordedMove,
-    mode: Option<MotionMode>,
-    atomic_scope: Option<u64>,
     ink: StepInk,
 }
 
@@ -173,9 +124,6 @@ enum Scan {
 #[derive(Clone, Debug)]
 struct Teleport {
     work: Box<Motion>,
-    // None denotes a whole G operation. A cycle owns one ID across its repeats.
-    scope: Option<u64>,
-    arrived: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -186,8 +134,6 @@ struct ReplayCycle {
     ever_moved: bool,
     draw: bool,
     mark_edges: bool,
-    mode: Option<MotionMode>,
-    atomic_scope: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -195,7 +141,6 @@ struct CycleInput {
     root: bool,
     start: bool,
     end: bool,
-    motion_presses: u8,
     prior: Vec<Direction>,
 }
 
@@ -210,8 +155,6 @@ struct Batch {
     root_moved: bool,
     // Instruction index and inherited ink at entry; closing never rescans the tape.
     open_cycles: Vec<(usize, bool)>,
-    motion: MotionPrefix,
-    next_scope: u64,
     deferred_collisions: bool,
     cycle_input: CycleInput,
     pc: usize,
@@ -291,7 +234,6 @@ struct Step {
     camera_end: Vec2,
     draw: bool,
     mark_end: bool,
-    scripted_motion: bool,
     snapped: bool,
     sounded: bool,
     mission_landing: bool,
@@ -345,7 +287,6 @@ pub struct Motion {
     stop_at: Option<Cell>,
     charge_halves: u32,
     counter_pending: bool,
-    motion_prefix: MotionPrefix,
     instant_presentation: bool,
     ink_pending: bool,
     work_left: usize,
@@ -379,7 +320,6 @@ impl Default for Motion {
             stop_at: None,
             charge_halves: BASE_CHARGE_HALVES,
             counter_pending: false,
-            motion_prefix: MotionPrefix::default(),
             instant_presentation: false,
             ink_pending: false,
             work_left: TELEPORT_STEPS_PER_UPDATE,
@@ -455,9 +395,6 @@ impl Motion {
     }
 
     pub fn cancel_input(&mut self) {
-        if self.batch.recording {
-            self.motion_prefix = MotionPrefix::default();
-        }
         self.teleport = None;
         self.ink_pending = false;
         self.batch = Batch::default();
@@ -665,7 +602,6 @@ impl Motion {
         RecordedMove {
             direction,
             halves: self.charge_halves,
-            motion: self.motion_prefix,
             reverse_ink: self.ink_pending,
         }
     }
@@ -675,42 +611,8 @@ impl Motion {
         self.counter_pending = false;
     }
 
-    pub fn next_motion(&self) -> MotionMode {
-        self.motion_prefix.mode().unwrap_or_default()
-    }
-
-    pub fn motion_label(&self) -> String {
-        let count = self.motion_prefix.0 % 3 + 1;
-        format!("r / motion {count} {}", self.next_motion().label())
-    }
-
-    #[cfg(feature = "perf")]
-    pub fn current_motion(&self, baseline: MotionMode) -> MotionMode {
-        if self.teleport.is_some() {
-            MotionMode::None
-        } else if let Some(step) = self.step.as_ref().filter(|step| step.scripted_motion) {
-            MotionMode::from_reduced(step.snapped)
-        } else {
-            baseline
-        }
-    }
-
-    pub fn presentation_reduced(&self, baseline: MotionMode) -> bool {
-        self.instant_presentation
-            || self
-                .step
-                .as_ref()
-                .filter(|step| step.scripted_motion)
-                .map_or(baseline.reduced(), |step| step.snapped)
-    }
-
-    pub fn motion_input(&mut self, presses: u8) {
-        if let Some(Teleport { work, .. }) = &mut self.teleport {
-            self.motion_prefix.advance(presses);
-            work.motion_prefix.advance(presses);
-        } else {
-            self.batch.cycle_input.motion_presses = presses;
-        }
+    fn presentation_reduced(&self, baseline: MotionMode) -> bool {
+        self.instant_presentation || baseline.reduced()
     }
 
     pub fn add_speed(&mut self, amount: u32) {
@@ -876,8 +778,6 @@ impl Motion {
     }
 
     fn begin_recording(&mut self) {
-        self.batch.motion = std::mem::take(&mut self.motion_prefix);
-        self.batch.next_scope = 0;
         self.batch.author_draw = true;
         self.batch.reverse_root_ink = false;
         self.batch.root_moved = false;
@@ -908,7 +808,6 @@ impl Motion {
         self.batch.queue.push_back(RecordedAction::Open {
             times: self.cycle_repeats(),
             end: start, // Patched when G closes this cycle.
-            motion: std::mem::take(&mut self.motion_prefix),
             reverse_ink,
         });
         self.batch.open_cycles.push((start, self.batch.author_draw));
@@ -921,7 +820,6 @@ impl Motion {
 
     fn close_cycle(&mut self) {
         if let Some((start, parent_draw)) = self.batch.open_cycles.pop() {
-            self.motion_prefix = MotionPrefix::default();
             let end = self.batch.queue.len();
             let RecordedAction::Open { end: target, .. } = &mut self.batch.queue[start] else {
                 unreachable!("cycle starts always refer to Open instructions");
@@ -956,7 +854,6 @@ impl Motion {
             self.batch.authored += 1;
             self.batch.cursor = self.batch.cursor.advance(allowed);
             self.ink_pending = false;
-            self.motion_prefix = MotionPrefix::default();
             self.reset_counter();
         }
     }
@@ -988,15 +885,11 @@ impl Motion {
                             cycle.moved = true;
                         }
                         let cycle = self.batch.replay_cycles.last();
-                        let inherited = cycle.map_or(self.batch.motion.mode(), |cycle| cycle.mode);
-                        let mode = recorded.motion.resolve(inherited);
                         let draw =
                             cycle.map_or(root_draw, |cycle| cycle.draw) ^ recorded.reverse_ink;
                         let mark_edges = recorded.reverse_ink && !draw;
                         return Scan::Move(PreparedMove {
                             movement: recorded,
-                            mode,
-                            atomic_scope: cycle.and_then(|cycle| cycle.atomic_scope),
                             ink: StepInk {
                                 draw,
                                 mark_start: mark_start || mark_edges,
@@ -1008,20 +901,12 @@ impl Motion {
                 RecordedAction::Open {
                     times,
                     end,
-                    motion,
                     reverse_ink,
                 } => {
                     if end == self.batch.pc {
                         self.batch.pc = end + 1;
                     } else {
                         let parent = self.batch.replay_cycles.last();
-                        let inherited = parent.map_or(self.batch.motion.mode(), |cycle| cycle.mode);
-                        let mut atomic_scope = parent.and_then(|cycle| cycle.atomic_scope);
-                        let mode = motion.resolve(inherited);
-                        if mode == Some(MotionMode::None) && inherited != mode {
-                            self.batch.next_scope = self.batch.next_scope.wrapping_add(1);
-                            atomic_scope = Some(self.batch.next_scope);
-                        }
                         let draw = parent.map_or(root_draw, |cycle| cycle.draw) ^ reverse_ink;
                         self.batch.replay_cycles.push(ReplayCycle {
                             start: self.batch.pc - 1,
@@ -1030,8 +915,6 @@ impl Motion {
                             ever_moved: false,
                             draw,
                             mark_edges: reverse_ink && !draw,
-                            mode,
-                            atomic_scope,
                         });
                     }
                 }
@@ -1055,7 +938,6 @@ impl Motion {
 
     fn batch_text(&self) -> String {
         let mut text = String::new();
-        self.batch.motion.write_text(&mut text);
         if !self.batch.repeated_root {
             if self.batch.reverse_root_ink {
                 text.push(';');
@@ -1066,12 +948,8 @@ impl Motion {
             match action {
                 RecordedAction::Move(movement) => movement.write_text(&mut text),
                 RecordedAction::Open {
-                    times,
-                    motion,
-                    reverse_ink,
-                    ..
+                    times, reverse_ink, ..
                 } => {
-                    motion.write_text(&mut text);
                     if *reverse_ink {
                         text.push(';');
                     }
@@ -1092,21 +970,13 @@ impl Motion {
         text
     }
 
-    fn begin_teleport(&mut self, scope: Option<u64>) {
+    fn begin_teleport(&mut self) {
         let work =
             crate::profile::timed(crate::profile::Stage::NoneClone, || Box::new(self.clone()));
-        self.teleport = Some(Teleport {
-            work,
-            scope,
-            arrived: false,
-        });
+        self.teleport = Some(Teleport { work });
     }
 
-    fn replay_next(&mut self, baseline: MotionMode, viewport: Vec2, private: bool) -> bool {
-        if !private && self.batch.motion.mode() == Some(MotionMode::None) {
-            self.begin_teleport(None);
-            return false;
-        }
+    fn replay_next(&mut self, mode: MotionMode, viewport: Vec2) -> bool {
         if self.work_left == 0 {
             return false;
         }
@@ -1120,10 +990,6 @@ impl Motion {
             }
         }
         if let Some(prepared) = self.batch.next_move {
-            if !private && prepared.atomic_scope.is_some() {
-                self.begin_teleport(prepared.atomic_scope);
-                return false;
-            }
             let recorded = prepared.movement;
             let delta = self.terrain.travel_halves(
                 self.position(),
@@ -1147,7 +1013,6 @@ impl Motion {
             self.batch.next_move = successor;
             let mut ink = prepared.ink;
             ink.mark_end |= std::mem::take(&mut self.batch.scan_end_dot);
-            let mode = prepared.mode.unwrap_or(baseline);
             let sound = self.start_distance(
                 recorded.direction,
                 recorded.halves,
@@ -1157,8 +1022,7 @@ impl Motion {
                 !self.batch.counted,
                 ink,
             );
-            if let Some(step) = &mut self.step {
-                step.scripted_motion = prepared.mode.is_some();
+            if self.step.is_some() {
                 if !self.batch.counted {
                     self.last_move = self.batch_text();
                 }
@@ -1183,9 +1047,8 @@ impl Motion {
         self.repeat_left = FIRST_REPEAT;
     }
 
-    fn start(&mut self, direction: Vec2, baseline: MotionMode, viewport: Vec2) -> bool {
+    fn start(&mut self, direction: Vec2, mode: MotionMode, viewport: Vec2) -> bool {
         let movement = self.charged_move(direction);
-        let mode = movement.motion.mode().unwrap_or(baseline);
         let sound = self.start_distance(
             direction,
             movement.halves,
@@ -1195,12 +1058,10 @@ impl Motion {
             true,
             StepInk::live(movement.reverse_ink),
         );
-        if let Some(step) = &mut self.step {
+        if self.step.is_some() {
             self.ink_pending = false;
-            step.scripted_motion = movement.motion.mode().is_some();
             self.last_move.clear();
             movement.write_text(&mut self.last_move);
-            self.motion_prefix = MotionPrefix::default();
             self.reset_counter();
             if mode == MotionMode::None {
                 self.finish();
@@ -1286,7 +1147,6 @@ impl Motion {
             camera_end,
             draw: ink.draw,
             mark_end: ink.mark_end,
-            scripted_motion: false,
             snapped: reduced,
             sounded: reduced,
             mission_landing,
@@ -1338,7 +1198,7 @@ impl Motion {
         self.instant_presentation = false;
         if !focused {
             self.teleport = None;
-            return self.tick_inner(dt, presses, down, false, mode, viewport, false);
+            return self.tick_inner(dt, presses, down, false, mode, viewport);
         }
         if let Some(mut teleport) = self.teleport.take() {
             self.landings.clear();
@@ -1347,31 +1207,22 @@ impl Motion {
             teleport.work.camera_bias = self.camera_bias;
             return self.advance_teleport(teleport, viewport);
         }
-        // Keep the process-wide diagnostics/accessibility flags as fallbacks for
-        // unprefixed scripts. Their existing None path also settles older steps.
-        if mode == MotionMode::None
-            && self.batch.motion.mode().is_none()
-            && self.step.as_ref().is_none_or(|step| !step.scripted_motion)
-        {
+        if mode == MotionMode::None {
             let releasing =
                 (self.batch.recording || self.batch.hold_pressed) && !self.batch.hold_down;
             if releasing || self.batch.replaying {
-                self.begin_teleport(None);
+                self.begin_teleport();
                 let mut teleport = self.teleport.take().expect("started above");
                 let arrival = teleport
                     .work
-                    .tick_inner(dt, presses, down, true, mode, viewport, true);
+                    .tick_inner(dt, presses, down, true, mode, viewport);
                 self.landings.clear();
                 let completed = self.advance_teleport(teleport, viewport);
                 return completed || (arrival && self.teleport.is_none());
             }
         }
-        let arrival = self.tick_inner(dt, presses, down, true, mode, viewport, false);
-        if let Some(teleport) = self.teleport.take() {
-            return self.advance_teleport(teleport, viewport) || arrival;
-        }
-        if mode == MotionMode::None && self.step.as_ref().is_some_and(|step| !step.scripted_motion)
-        {
+        let arrival = self.tick_inner(dt, presses, down, true, mode, viewport);
+        if mode == MotionMode::None && self.step.is_some() {
             self.finish();
         }
         arrival
@@ -1382,21 +1233,8 @@ impl Motion {
         let work = &mut teleport.work;
         loop {
             work.finish();
-            let scope_done = teleport.scope.is_some()
-                && (work.batch.scan_end
-                    || work
-                        .batch
-                        .next_move
-                        .is_some_and(|next| next.atomic_scope != teleport.scope));
-            if !work.batch.replaying || scope_done {
-                if work.batch.replaying && work.batch.scan_end {
-                    work.finish_replay();
-                }
-                let moved = if teleport.scope.is_some() {
-                    teleport.arrived
-                } else {
-                    work.moves > self.moves || work.batch.counted
-                };
+            if !work.batch.replaying {
+                let moved = work.moves > self.moves || work.batch.counted;
                 // Hidden detours must not pan the public camera.
                 let visible = self.pose(true);
                 let delta =
@@ -1414,7 +1252,7 @@ impl Motion {
             if work.work_left == 0 {
                 break;
             }
-            teleport.arrived |= work.replay_next(MotionMode::Reduced, viewport, true);
+            work.replay_next(MotionMode::Reduced, viewport);
         }
         // Copy exposes the admitted script while intermediate movement stays private.
         self.last_move.clone_from(&work.last_move);
@@ -1452,7 +1290,6 @@ impl Motion {
         focused: bool,
         mode: MotionMode,
         viewport: Vec2,
-        private: bool,
     ) -> bool {
         let reduced = mode.reduced();
         self.work_left = TELEPORT_STEPS_PER_UPDATE;
@@ -1465,7 +1302,6 @@ impl Motion {
         }
         let cycle_input = std::mem::take(&mut self.batch.cycle_input);
         self.record_prior(cycle_input.prior);
-        self.motion_prefix.advance(cycle_input.motion_presses);
         if std::mem::take(&mut self.batch.hold_pressed) && !self.batch.replaying {
             self.begin_recording();
             if cycle_input.root {
@@ -1531,7 +1367,6 @@ impl Motion {
                 while !self.batch.open_cycles.is_empty() {
                     self.close_cycle();
                 }
-                self.motion_prefix = MotionPrefix::default();
                 self.batch.recording = false;
                 self.ink_pending = false;
                 self.count_batch_moves();
@@ -1569,7 +1404,7 @@ impl Motion {
                 step.endpoint().fraction() * CELL - self.camera_bias,
                 viewport,
             );
-            if reduced && !step.scripted_motion && !step.snapped {
+            if reduced && !step.snapped {
                 step.snapped = true;
                 if step.draw {
                     self.ink.record_exact(step.from, step.halves, 1.0);
@@ -1594,7 +1429,7 @@ impl Motion {
         }
         if !self.moving() && !self.batch.recording {
             if self.batch.replaying {
-                arrival |= self.replay_next(mode, viewport, private);
+                arrival |= self.replay_next(mode, viewport);
             } else if let Some(pending) = self.pending.take() {
                 let delta = if pending.held {
                     axes(self.held)
@@ -1849,176 +1684,6 @@ mod tests {
         advance_frames(&mut m, STEP_SECONDS * 4.0, false, VIEW);
         assert_eq!(m.exact_position().axis_label(0), "1.5");
         assert_eq!(m.moves(), 1);
-    }
-
-    #[test]
-    fn motion_prefix_cycles_normal_partly_none_and_wraps() {
-        let mut motion = Motion::default();
-        for (expected, label) in [
-            (MotionMode::Full, "1 normal"),
-            (MotionMode::Reduced, "2 partly"),
-            (MotionMode::None, "3 none"),
-            (MotionMode::Full, "1 normal"),
-            (MotionMode::Reduced, "2 partly"),
-        ] {
-            assert_eq!(motion.next_motion(), expected);
-            assert_eq!(motion.motion_label(), format!("r / motion {label}"));
-            motion.motion_prefix.advance(1);
-        }
-    }
-
-    fn run_script(motion: &mut Motion, text: &str) -> bool {
-        let mut sound = false;
-        for command in crate::command::parse(text).expect("valid test script") {
-            let input = command.input(motion);
-            sound |= motion.handle_input(input, 0.0, true, MotionMode::Full, VIEW);
-        }
-        sound
-    }
-
-    #[test]
-    fn scripted_motion_latches_when_a_live_move_begins_and_resets_after_it() {
-        let mut m = Motion::default();
-        assert!(!run_script(&mut m, "lrr"));
-        assert_eq!(m.public_travel(m.cell).unwrap().1, Vec2::ZERO);
-        assert_eq!(m.next_motion(), MotionMode::None);
-        assert!(tick(&mut m, STEP_SECONDS, &[], NONE));
-        assert!(run_script(&mut m, "k"));
-        assert_eq!(m.cell, [1, 1]);
-        assert_eq!(m.landings(), &[[1, 1]]);
-        assert!(!m.moving());
-        assert_eq!(m.last_move_text(), Some("rrk"));
-        assert_eq!(m.next_motion(), MotionMode::Full);
-        assert!(!run_script(&mut m, "h"));
-        assert!(m.moving());
-        assert_eq!(m.public_travel(m.cell).unwrap().1, Vec2::ZERO);
-    }
-
-    #[test]
-    fn scripted_motion_scopes_apply_to_batch_nested_cycles_and_individual_legs() {
-        let mut m = Motion::default();
-        let script = "rglrrrjrrfgaglgkgkg";
-        assert!(run_script(&mut m, script)); // The G prefix makes L partly.
-        assert_eq!(m.position_cell(), [1, 0]);
-        assert!(m.moving());
-        assert!(m.landings().is_empty());
-        assert_eq!(m.last_move_text(), Some(script));
-
-        assert!(!tick(&mut m, STEP_SECONDS, &[], NONE)); // J is explicitly normal.
-        assert_eq!(m.position_cell(), [1, 0]);
-        assert!(m.moving());
-        assert!(m.landings().is_empty());
-
-        assert!(tick(&mut m, STEP_SECONDS, &[], NONE)); // Nested cycle publishes once.
-        assert_eq!(m.cell, [3, 0]);
-        assert!(!m.moving() && m.replaying());
-        assert!(m.landings().is_empty());
-        assert_eq!(m.moves(), 1);
-
-        assert!(tick(&mut m, 0.0, &[], NONE)); // G's partly mode resumes for K.
-        assert_eq!(m.position_cell(), [3, 1]);
-        assert!(m.moving());
-        assert_eq!(m.landings(), &[[3, 1]]);
-        assert!(!tick(&mut m, STEP_SECONDS, &[], NONE));
-        assert!(!m.replaying());
-        assert_eq!(m.next_motion(), MotionMode::Full);
-    }
-
-    #[test]
-    fn scripted_final_instant_inkless_leg_settles_and_stamps_in_one_update() {
-        let mut m = Motion::default();
-        assert!(run_script(&mut m, "grr;lg"));
-        assert_eq!(m.exact_position(), Position::whole([1, 0]));
-        assert_eq!(m.landings(), &[[1, 0]]);
-        assert_eq!(m.moves(), 1);
-        assert!(m.counter_draws_ink());
-        assert!(!m.moving() && !m.replaying());
-        assert_eq!(
-            m.ink.segments([0, 0], [-2, 2, -2, 2]),
-            vec![(Vec2::ZERO, Vec2::ZERO), (Vec2::X, Vec2::X)]
-        );
-    }
-
-    #[test]
-    fn scripted_instant_cycles_publish_separately_in_repeated_parent() {
-        let mut m = Motion::default();
-        assert!(run_script(&mut m, "gagrrfgllggg"));
-        assert_eq!(m.cell, [2, 0]);
-        assert!(m.replaying());
-        assert!(m.landings().is_empty());
-        assert!(tick(&mut m, 0.0, &[], NONE));
-        assert_eq!(m.cell, [4, 0]);
-        assert!(!m.replaying());
-        assert_eq!(m.landings(), &[[4, 0]]);
-        assert_eq!(m.moves(), 1);
-    }
-
-    #[test]
-    fn scripted_instant_cycle_or_batch_stays_private_until_commit_or_cancel() {
-        let repeat = "d".repeat(6); // 31×31 nested repetitions exceed a frame's work budget.
-        let cycle_body = format!("g{repeat}glhgk");
-        for whole_batch in [false, true] {
-            let script = if whole_batch {
-                format!("rrg{repeat}{cycle_body}g;kg")
-            } else {
-                format!("grr;{repeat}{cycle_body}gkg")
-            };
-            for cancel in [false, true] {
-                let mut m = Motion::default();
-                let revision = m.ink.revision();
-                assert!(!run_script(&mut m, &script));
-                assert!(m.teleport.is_some() && m.replaying());
-                assert_eq!(m.cell, [0, 0]);
-                assert_eq!(m.moves(), 0);
-                assert_eq!(m.ink.revision(), revision);
-                assert!(m.counter_draws_ink() && m.landings().is_empty());
-                assert_eq!(m.last_move_text(), Some(script.as_str()));
-                if cancel {
-                    m.interrupt();
-                    assert!(!tick(&mut m, 0.0, &[], NONE));
-                    assert!(!m.replaying());
-                    assert_eq!(m.cell, [0, 0]);
-                    assert_eq!(m.moves(), 0);
-                    assert_eq!(m.ink.revision(), revision);
-                    assert!(m.counter_draws_ink());
-                    continue;
-                }
-                let mut arrivals = 0;
-                for _ in 0..20 {
-                    arrivals += usize::from(tick(&mut m, 0.0, &[], NONE));
-                    if m.teleport.is_none() {
-                        break;
-                    }
-                    assert_eq!(m.cell, [0, 0]);
-                    assert_eq!(m.ink.revision(), revision);
-                    assert!(m.counter_draws_ink());
-                }
-                assert_eq!(arrivals, 1);
-                assert_eq!(m.moves(), 1);
-                assert!(m.counter_draws_ink());
-                assert!(m.ink.revision() > revision);
-                if whole_batch {
-                    assert!(!m.replaying());
-                    assert_eq!(m.landings(), &[[0, 32]]);
-                } else {
-                    assert!(m.replaying());
-                    assert_eq!(m.cell, [0, 31]);
-                    assert!(m.landings().is_empty());
-                    assert!(!tick(&mut m, 0.0, &[], NONE));
-                    assert!(tick(&mut m, STEP_SECONDS, &[], NONE));
-                    assert_eq!(m.landings(), &[[0, 32]]);
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn unused_motion_prefixes_do_not_leak_from_a_closed_scope() {
-        let mut m = Motion::default();
-        assert!(!run_script(&mut m, "gfglrrgkrrg"));
-        assert_eq!(m.last_move_text(), Some("gfglgkg"));
-        assert!(m.moving());
-        assert_eq!(m.next_motion(), MotionMode::Full);
     }
 
     #[test]

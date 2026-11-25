@@ -1,4 +1,5 @@
 // Headed Chrome admission with an optional timing window. No game-state injection.
+import { playbackTimeoutMs } from '../lib/browser-fixtures.mjs';
 import assert from 'node:assert/strict';
 import { assetDigest as hash, verifyPilotAssets } from '../lib/verified-pilot-assets.mjs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -82,7 +83,7 @@ export async function loadFixture() {
 export function validateCommit(cut, expected, visit) {
   const p = cut.public;
   validateVisit(cut, visit);
-  assert(p.motion === 'full' && p.minimap_size === 0 && !p.fullmap && idle(p), 'Expected a settled commit with the motion counter reset');
+  assert(p.minimap_size === 0 && !p.fullmap && idle(p), 'Expected a settled commit with the map closed');
   for (const key of ['cell', 'half', 'moves', 'ink_revision']) assert.deepEqual(p[key], expected[key], `Commit ${key}`);
   assert.deepEqual(inventory(cut.ink), expected.ink, 'Commit ink inventory');
 }
@@ -130,7 +131,7 @@ export function validateWide(cut) {
 function validateActive(cut, dense, framing) {
   validateVisit(cut, dense);
   const p = cut.public;
-  assert(p.fullmap && p.minimap_size === 3 && p.motion === 'full' && p.replaying && !p.recording &&
+  assert(p.fullmap && p.minimap_size === 3 && p.replaying && !p.recording &&
     cut.framing === framing && p.moves === dense.public.moves + 1, 'Expected the active Full retrace');
   assert(p.half.length === 2 && p.half.every(n => n === 0) &&
     ['40', '42'].includes(p.cell[0]) && p.cell[1] === '32', 'Public endpoint left the legal retrace');
@@ -320,26 +321,21 @@ async function runPilot(browser, report, fixture) {
   };
   baseline = save('hub', await read());
   validateFresh(baseline, 'hub', baseline.public.generation);
-  assert(baseline.public.motion === 'full' && baseline.public.minimap_size === 0 && !baseline.public.fullmap);
+  assert(baseline.public.minimap_size === 0 && !baseline.public.fullmap);
   report.step = 'journey/enter-paste';
   await paste(fixture.enter);
   const visit = await at('journey/spawn', s => s.public.mode === 'journey' && idle(s.public));
   validateFresh(visit, 'journey', baseline.public.generation + 1);
-  assert(visit.public.motion === 'full' && visit.public.minimap_size === 0 && !visit.public.fullmap);
+  assert(visit.public.minimap_size === 0 && !visit.public.fullmap);
   const commit = async (label, text, expected, before) => {
-    const script = 'rr' + text;
     report.step = `${label}/paste`;
-    await paste(script);
+    await paste(text);
     const cut = await at(label, s => {
       validateVisit(s, visit);
-      if (s.public.moves !== before.public.moves) return true;
-      assert.deepEqual(endpoint(s.public), endpoint(before.public), 'None published an intermediate endpoint');
-      assert.equal(s.public.ink_revision, before.public.ink_revision, 'None published intermediate ink revision');
-      assert.deepEqual(s.ink, before.ink, 'None published intermediate inventory');
-      return false;
-    }, 20_000);
+      return s.public.moves === before.public.moves + 1 && idle(s.public);
+    }, playbackTimeoutMs);
     validateCommit(cut, expected, visit);
-    await copy(label, script);
+    await copy(label, text);
     const checked = save(`${label}/after-copy`, await read());
     validateCommit(checked, expected, visit);
     assert.deepEqual(checked.ink, cut.ink, 'Copy changed full public ink inventory');
@@ -347,16 +343,16 @@ async function runPilot(browser, report, fixture) {
   };
   let filled = await commit('stage', fixture.stage, stageCheckpoint, visit);
   for (const row of fixture.commits) filled = await commit(`fill/${row.batch}`, row.script, row, filled);
-  const validateUnchanged = (cut, motion, size) => {
+  const validateUnchanged = (cut, size) => {
     validateVisit(cut, visit);
-    assert.deepEqual(cut.public, { ...filled.public, motion, minimap_size: size, fullmap: cut.map !== null },
+    assert.deepEqual(cut.public, { ...filled.public, minimap_size: size, fullmap: cut.map !== null },
       'Map setup changed gameplay state');
     assert.deepEqual(cut.ink, filled.ink, 'Map setup changed public ink');
   };
   for (let size = 1; size <= 3; size++) {
     await paced('i');
     const cut = await at(`minimap/${size}`, s => s.public.minimap_size === size);
-    validateUnchanged(cut, 'full', size);
+    validateUnchanged(cut, size);
     assert(!cut.public.fullmap, 'A short I press opened fullmap');
   }
   report.step = 'fullmap/hold-i';
@@ -366,14 +362,14 @@ async function runPilot(browser, report, fixture) {
   finally { await page.keyboard.up('i'); }
   const oldFloor = 904 / 84;
   for (const [i, pitch] of [16 / Math.SQRT2, oldFloor, floorPitch].entries()) {
-    validateUnchanged(wide, 'full', 3);
+    validateUnchanged(wide, 3);
     assert(wide.framing === 'follow');
     assert.deepEqual(point(wide.map), [40, 32]);
     if (i === 0) assert.equal(wide.map.pitch, 16);
     await paced('-');
     wide = await at(`fullmap/minus-${i + 1}`, s => closePitch(s.map?.pitch, pitch));
   }
-  validateUnchanged(wide, 'full', 3);
+  validateUnchanged(wide, 3);
   validateWide(wide);
   report.step = 'fullmap/minus-4-hold';
   await page.keyboard.down('-');
@@ -387,9 +383,9 @@ async function runPilot(browser, report, fixture) {
   assert.deepEqual(saturated.map, wide.map, 'Fourth minus changed the furthest projection on release');
   assert.equal(saturated.framing, 'follow');
   validateWork(wide, saturated, false);
-  validateUnchanged(saturated, 'full', 3);
+  validateUnchanged(saturated, 3);
   const dense = saturated;
-  validateUnchanged(dense, 'full', 3);
+  validateUnchanged(dense, 3);
   validateWide(dense);
   assert.equal(dense.framing, 'follow');
   assert.deepEqual(dense.map, saturated.map);

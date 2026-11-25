@@ -220,7 +220,6 @@ fn exit_hold_threshold_rejects_hidden_mouse_targets_until_a_new_normal_view_clic
         Hit::Speed(2),
         Hit::MinusHalf,
         Hit::Sound,
-        Hit::Motion,
         Hit::Controls,
     ] {
         let mut app = app(true);
@@ -238,8 +237,7 @@ fn exit_hold_threshold_rejects_hidden_mouse_targets_until_a_new_normal_view_clic
             Hit::Key(direction) => key_position(direction, size),
             Hit::Speed(index) => speed_key_position(index, size),
             Hit::MinusHalf => scene::minus_half_position(size),
-            Hit::Sound => utility.row(2) + Vec2::X,
-            Hit::Motion => utility.row(1) + Vec2::X,
+            Hit::Sound => utility.row(1) + Vec2::X,
             Hit::Controls => utility.row(0) + Vec2::X,
         };
         let cursor = Vec2::new(point.x + size.x * 0.5, size.y * 0.5 - point.y);
@@ -255,11 +253,6 @@ fn exit_hold_threshold_rejects_hidden_mouse_targets_until_a_new_normal_view_clic
         assert!(
             !motion.has_fractional_distance(),
             "exit-frame {hit:?} changed F"
-        );
-        assert_eq!(
-            motion.next_motion(),
-            MotionMode::Full,
-            "exit-frame {hit:?} changed R"
         );
         assert_eq!(motion.exact_position(), world::Position::whole([0, 0]));
         assert_eq!(motion.moves(), 0, "exit-frame {hit:?} moved");
@@ -295,7 +288,6 @@ fn exit_hold_threshold_rejects_hidden_mouse_targets_until_a_new_normal_view_clic
             Hit::Speed(_) => assert_eq!(motion.cycle_repeats(), 6),
             Hit::MinusHalf => assert!(motion.has_fractional_distance()),
             Hit::Sound => assert!(prefs.muted),
-            Hit::Motion => assert_eq!(motion.next_motion(), MotionMode::Reduced),
             Hit::Controls => assert!(prefs.controls_hidden),
         }
     }

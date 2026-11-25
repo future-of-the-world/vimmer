@@ -12,3 +12,17 @@ export function denseCrosshatch() {
   for (let column = 0; column < 169; column++) dense += charge(60) + (column % 2 ? 'j' : 'k') + (column < 168 ? 'fl' : '');
   return dense + charge(42) + 'h' + charge(30) + 'jg';
 }
+
+export const playbackTimeoutMs = 300_000;
+
+// Require a new move as well as an idle interpreter, so a callback that runs
+// before the clipboard read or during recording cannot admit a stale frame.
+export async function waitForPlayback(page, readPublic, previousMoves) {
+  const deadline = Date.now() + playbackTimeoutMs;
+  do {
+    const state = await readPublic();
+    if (state.moves > previousMoves && !state.recording && !state.replaying && !state.moving) return;
+    await page.waitForTimeout(250);
+  } while (Date.now() < deadline);
+  throw new Error('Timed out waiting for clipboard playback to settle');
+}

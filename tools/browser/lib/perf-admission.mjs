@@ -29,7 +29,6 @@ export function validatePhase(name, before, raw, requirePerf) {
     ? 'palette' : name === 'hub-idle' ? 'hub' : 'journey';
   assert.equal(state.mode, expectedMode, `${name}: unexpected scene admission`);
   if (name.includes('active')) {
-    assert.equal(state.motion, 'full', `${name}: wrong motion fixture`);
     assert(state.replaying && before.public.replaying, `${name}: playback must span the phase`);
   }
   assert.equal(state.fullmap, name.includes('fullmap-') && !name.endsWith('-exit'));

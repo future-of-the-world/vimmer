@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { chromium, firefox, webkit } from 'playwright';
 import { installProbe } from '../lib/browser-probe.mjs';
-import { charge, denseCrosshatch } from '../lib/browser-fixtures.mjs';
+import { charge, denseCrosshatch, waitForPlayback } from '../lib/browser-fixtures.mjs';
 import { resolveCheckBrowsers } from '../lib/check-browsers.mjs';
 import { launchSafari } from '../lib/safari-driver.mjs';
 import { launchFirefoxStock } from '../lib/firefox-driver.mjs';
@@ -190,9 +190,12 @@ async function exercise(page, browserName, report) {
   await screenshot('recording-half-paste');
   await hold('Backspace');
 
-  // Half-cell crosshatch over 84x60 cells, 579 segments in one atomic batch.
-  const dense = 'rr' + denseCrosshatch();
-  await paste(dense); await page.waitForTimeout(5000);
+  // Half-cell crosshatch over 84x60 cells, 579 segments in one recorded batch.
+  const dense = denseCrosshatch();
+  const beforeDense = await publicState();
+  await paste(dense);
+  if (beforeDense) await waitForPlayback(page, publicState, beforeDense.moves);
+  else await page.waitForTimeout(210_000); // Production has no diagnostics; the fixture takes about 170 seconds.
   await verifyCopy(page, tap, dense);
   for (let n = 0; n < 3; n++) await tap('i');
   await hold('i');
@@ -201,7 +204,7 @@ async function exercise(page, browserName, report) {
   record(await phase(page, 'dense-fullmap-settled'));
   // Keep playback alive through long Follow + Inspect windows, without changing
   // movement timing or the admitted scene. This is only a public script fixture.
-  const active = 'g' + charge(999) + 'u' + ['l', 'j', 'h', 'k'].map(key => charge(10) + key).join('') + 'pg';
+  const active = charge(999) + 'g' + ['l', 'j', 'h', 'k'].map(key => charge(10) + key).join('') + 'g';
   await paste(active);
   await verifyCopy(page, tap, active);
   record(await phase(page, 'dense-fullmap-active-follow'));

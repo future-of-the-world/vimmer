@@ -3,7 +3,7 @@ import test from 'node:test';
 import { checkPageErrors, validateAnchorOverlap, validatePhase, validateView, verifyCopy } from '../lib/perf-admission.mjs';
 
 function fixture(mode = 'palette', fullmap = true) {
-  const state = { mode, fullmap, motion: 'full', cell: ['0', '0'], half: [0, 0], replaying: true };
+  const state = { mode, fullmap, cell: ['0', '0'], half: [0, 0], replaying: true };
   const view = { origin: ['0', '0'], center: [0, 0], settled_segments: 20000 };
   const before = { public: structuredClone(state), map_view: structuredClone(view) };
   const raw = { rust: { public: state, map_view: view, map_framing: 'follow' },

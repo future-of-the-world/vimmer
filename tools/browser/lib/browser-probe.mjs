@@ -88,8 +88,8 @@ export function installProbe({ gpuTimers = false, admissionDiagnostic = false } 
         const entry = record('checkpoint', { label });
         if (readSnapshot) {
           try {
-            const { public: { mode, motion, cell, half, moving, recording, replaying, fullmap }, map_framing } = readSnapshot();
-            entry.public = { mode, motion, cell, half, moving, recording, replaying, fullmap, map_framing };
+            const { public: { mode, cell, half, moving, recording, replaying, fullmap }, map_framing } = readSnapshot();
+            entry.public = { mode, cell, half, moving, recording, replaying, fullmap, map_framing };
           } catch { entry.publicUnavailable = true; }
         }
       },

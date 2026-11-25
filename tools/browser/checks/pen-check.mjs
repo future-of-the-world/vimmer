@@ -77,83 +77,80 @@ for (const name of names) {
       const destination = path.join(output, `${name}-${stem}.png`);
       await page.screenshot({ path: destination }); return destination;
     };
-    for (const [mode, rCount] of [['full', 0], ['reduced', 1], ['none', 2]]) {
-      await page.setViewportSize({ width: 960, height: 640 });
-      await page.goto(url, { waitUntil: 'load' }); await page.bringToFront();
-      await page.waitForFunction(() => window.__vimmerProbe?.firstDrawMs != null, null, { timeout: 90000 });
-      await page.waitForTimeout(900);
-      await page.locator('canvas').click({ position: { x: 480, y: 320 } });
-      assert(await page.locator('#error').isHidden());
-      assert.equal(await page.locator('#welcome, button').count(), 0);
-      const admission = await page.evaluate(async () => {
-        const wasm = await import('./vimmer.js');
-        return { url: location.href, size: [innerWidth, innerHeight],
-          backing: [document.querySelector('canvas').width, document.querySelector('canvas').height],
-          dpr: devicePixelRatio, focused: document.hasFocus(), visibility: document.visibilityState,
-          diagnosticHooks: typeof wasm.perf_snapshot !== 'undefined' };
+    await page.setViewportSize({ width: 960, height: 640 });
+    await page.goto(url, { waitUntil: 'load' }); await page.bringToFront();
+    await page.waitForFunction(() => window.__vimmerProbe?.firstDrawMs != null, null, { timeout: 90000 });
+    await page.waitForTimeout(900);
+    await page.locator('canvas').click({ position: { x: 480, y: 320 } });
+    assert(await page.locator('#error').isHidden());
+    assert.equal(await page.locator('#welcome, button').count(), 0);
+    const admission = await page.evaluate(async () => {
+      const wasm = await import('./vimmer.js');
+      return { url: location.href, size: [innerWidth, innerHeight],
+        backing: [document.querySelector('canvas').width, document.querySelector('canvas').height],
+        dpr: devicePixelRatio, focused: document.hasFocus(), visibility: document.visibilityState,
+        diagnosticHooks: typeof wasm.perf_snapshot !== 'undefined' };
+    });
+    assert.equal(await servedBuild(admission.url), wasmSha256, 'Fixture must serve the production Wasm');
+    assert.deepEqual(admission.size, [960, 640]);
+    assert.equal(admission.visibility, 'visible'); assert(admission.focused);
+    assert.equal(admission.diagnosticHooks, false, 'Exercise the production build, not a diagnostic build');
+    await page.evaluate(() => {
+      window.__penKeys = [];
+      for (const type of ['keydown', 'keyup']) addEventListener(type, event => {
+        if (event.code === 'Semicolon') window.__penKeys.push({ type, key: event.key, trusted: event.isTrusted });
       });
-      assert.equal(await servedBuild(admission.url), wasmSha256, 'Fixture must serve the production Wasm');
-      assert.deepEqual(admission.size, [960, 640]);
-      assert.equal(admission.visibility, 'visible'); assert(admission.focused);
-      assert.equal(admission.diagnosticHooks, false, 'Exercise the production build, not a diagnostic build');
-      await page.evaluate(() => {
-        window.__penKeys = [];
-        for (const type of ['keydown', 'keyup']) addEventListener(type, event => {
-          if (event.code === 'Semicolon') window.__penKeys.push({ type, key: event.key, trusted: event.isTrusted });
-        });
-      });
-      for (let i = 0; i < rCount; i++) await tap('r');
-      const initial = 'r'.repeat(rCount) + ';gdl;kg';
-      await paste(';gdl;kg');
-      assert.equal(await copied(), initial, `${mode}: scoped script round-trip`);
-      await shot(`${mode}-script-world`);
-      for (let i = 0; i < 3; i++) await tap('i');
-      await hold('i');
-      const mapShot = await shot(`${mode}-script-fullmap`);
-      const landmarks = await page.evaluate(inkLandmarks, { png: (await readFile(mapShot)).toString('base64') });
-      assert(landmarks.horizontalGap.slice(0, 3).every(channel => channel > 120),
-        `${mode}: inkless travel must leave a visible gap: ${JSON.stringify(landmarks)}`);
-      assert(landmarks.verticalInk.slice(0, 3).every((channel, i) => channel + 30 < landmarks.bareAxis[i]),
-        `${mode}: the reversed vertical leg must draw: ${JSON.stringify(landmarks)}`);
-      await hold('o');
-      const worldShot = async stem => page.evaluate(inkLandmarks, { world: true,
-        png: (await readFile(await shot(`${mode}-${stem}`))).toString('base64') });
-      const base = await worldShot('ink-default');
-      assert(base.counter.slice(0, 3).every(channel => channel > 180), `${mode}: counter card is light`);
-      assert(base.inkDot.slice(0, 3).every(channel => channel < 100), `${mode}: ink dot appears above the counter`);
-      await tap(';');
-      assert.equal(await copied(), initial, 'Arming ink alone cannot replace the last copied picture');
-      const armed = await worldShot('ink-armed');
-      assert.deepEqual(armed.counter, base.counter, 'Counter card does not change color');
-      assert(armed.inkDot.slice(0, 3).every(channel => channel > 120), `${mode}: ink dot hides when ink is off`);
-      assert(base.bodyDark > 200 && Math.abs(base.bodyDark - armed.bodyDark) < 40,
-        `${mode}: Vimmy stays solid when ink is armed: ${JSON.stringify({ base, armed })}`);
-      await tap('l');
-      assert.equal(await copied(), ';l', 'Copy retains the one-shot ink modifier');
-      const consumed = await worldShot('ink-consumed');
-      assert.deepEqual(consumed.counter, base.counter, 'Counter card stays the same after the move');
-      assert.deepEqual(consumed.inkDot, base.inkDot, 'Ink dot returns after the move');
+    });
+    const initial = ';gdl;kg';
+    await paste(initial);
+    assert.equal(await copied(), initial, 'scoped script round-trip');
+    await shot('script-world');
+    for (let i = 0; i < 3; i++) await tap('i');
+    await hold('i');
+    const mapShot = await shot('script-fullmap');
+    const landmarks = await page.evaluate(inkLandmarks, { png: (await readFile(mapShot)).toString('base64') });
+    assert(landmarks.horizontalGap.slice(0, 3).every(channel => channel > 120),
+      `inkless travel must leave a visible gap: ${JSON.stringify(landmarks)}`);
+    assert(landmarks.verticalInk.slice(0, 3).every((channel, i) => channel + 30 < landmarks.bareAxis[i]),
+      `the reversed vertical leg must draw: ${JSON.stringify(landmarks)}`);
+    await hold('o');
+    const worldShot = async stem => page.evaluate(inkLandmarks, { world: true,
+      png: (await readFile(await shot(stem))).toString('base64') });
+    const base = await worldShot('ink-default');
+    assert(base.counter.slice(0, 3).every(channel => channel > 180), 'Counter card is light');
+    assert(base.inkDot.slice(0, 3).every(channel => channel < 100), 'Ink dot appears above the counter');
+    await tap(';');
+    assert.equal(await copied(), initial, 'Arming ink alone cannot replace the last copied picture');
+    const armed = await worldShot('ink-armed');
+    assert.deepEqual(armed.counter, base.counter, 'Counter card does not change color');
+    assert(armed.inkDot.slice(0, 3).every(channel => channel > 120), 'Ink dot hides when ink is off');
+    assert(base.bodyDark > 200 && Math.abs(base.bodyDark - armed.bodyDark) < 40,
+      `Vimmy stays solid when ink is armed: ${JSON.stringify({ base, armed })}`);
+    await tap('l');
+    assert.equal(await copied(), ';l', 'Copy retains the one-shot ink modifier');
+    const consumed = await worldShot('ink-consumed');
+    assert.deepEqual(consumed.counter, base.counter, 'Counter card stays the same after the move');
+    assert.deepEqual(consumed.inkDot, base.inkDot, 'Ink dot returns after the move');
 
-      for (const program of [';g;ll;lg', ';glll;glllgg']) {
-        await paste(program);
-        assert.equal(await copied(), program, 'Copy retains leg and nested-cycle ink modifiers');
-      }
-      await page.waitForTimeout(300);
-      await page.setViewportSize({ width: 440, height: 320 });
-      await page.waitForTimeout(350); await shot(`${mode}-small-note`);
-      await tap('g'); await tap(';'); await tap('g');
-      await shot(`${mode}-small-recording-note`);
-      await tap('c');
-      await tap('Tab'); await shot(`${mode}-small-hidden`); await tap('Tab');
-      const keys = await page.evaluate(() => window.__penKeys);
-      assert.equal(keys.filter(event => event.type === 'keydown' && event.trusted).length, 2);
-      assert.equal(keys.filter(event => event.type === 'keyup' && event.trusted).length, 2);
-      assert.deepEqual(await page.evaluate(() => window.__vimmerProbe.runtimeErrors), []);
-      report.cases.push({ mode, admission, landmarks, base, armed, consumed, trustedSemicolonEdges: keys });
+    for (const program of [';g;ll;lg', ';glll;glllgg']) {
+      await paste(program);
+      assert.equal(await copied(), program, 'Copy retains leg and nested-cycle ink modifiers');
     }
+    await page.waitForTimeout(300);
+    await page.setViewportSize({ width: 440, height: 320 });
+    await page.waitForTimeout(350); await shot('small-note');
+    await tap('g'); await tap(';'); await tap('g');
+    await shot('small-recording-note');
+    await tap('c');
+    await tap('Tab'); await shot('small-hidden'); await tap('Tab');
+    const keys = await page.evaluate(() => window.__penKeys);
+    assert.equal(keys.filter(event => event.type === 'keydown' && event.trusted).length, 2);
+    assert.equal(keys.filter(event => event.type === 'keyup' && event.trusted).length, 2);
+    assert.deepEqual(await page.evaluate(() => window.__vimmerProbe.runtimeErrors), []);
+    report.cases.push({ admission, landmarks, base, armed, consumed, trustedSemicolonEdges: keys });
     assert.deepEqual(report.errors, []);
     report.passed = true;
-    console.log(`${name}: PASS (Full/Reduced/None, scoped ink, literal clipboard, fixed Vimmy, centered ink dot, small HUD)`);
+    console.log(`${name}: PASS (scoped ink, literal clipboard, fixed Vimmy, centered ink dot, small HUD)`);
   } catch (error) {
     report.passed = false; report.error = error.stack || String(error);
     console.error(`${name}: FAIL`, report.error);

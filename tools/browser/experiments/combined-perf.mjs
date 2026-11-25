@@ -93,7 +93,6 @@ function admitRun({ report, captures }) {
       const { rust, live, compactGrid } = cut;
       assert.deepEqual(rust.view, rustView, 'Rendering view changed between cuts');
       assert.equal(rust.public.mode, 'palette');
-      assert.equal(rust.public.motion, 'full');
       assert.equal(rust.map_builder, 'split_lean');
       assert.equal(rust.map_view?.pitch, pitch, 'Projection pitch changed between cuts');
       assert(rust.map_view.settled_segments >= 10_000, 'Missing dense settled geometry');

@@ -33,7 +33,7 @@ mod enabled {
     use crate::{
         Preferences,
         game::{Game, Mode},
-        motion::{Motion, MotionMode},
+        motion::Motion,
     };
     use bevy::{mesh::Indices, platform::time::Instant, prelude::*};
     use serde::Serialize;
@@ -427,7 +427,6 @@ mod enabled {
     #[derive(Default, Serialize)]
     struct PublicState {
         mode: &'static str,
-        motion: &'static str,
         cell: [String; 2],
         half: [u8; 2],
         moving: bool,
@@ -539,11 +538,6 @@ mod enabled {
                     Mode::Journey => "journey",
                     Mode::Palette => "palette",
                     Mode::Level(_) => "level",
-                },
-                motion: match motion.current_motion(prefs.motion) {
-                    MotionMode::Full => "full",
-                    MotionMode::Reduced => "reduced",
-                    MotionMode::None => "none",
                 },
                 cell: position.cell.map(|n| n.to_string()),
                 half: position.half,

@@ -5,7 +5,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { combinedAdmissionDiagnostic, installProbe } from '../lib/browser-probe.mjs';
 import { servedAssets } from '../lib/build-identity.mjs';
-import { charge, denseCrosshatch } from '../lib/browser-fixtures.mjs';
+import { charge, denseCrosshatch, playbackTimeoutMs } from '../lib/browser-fixtures.mjs';
 import { combinedTrialSelection } from './combined-perf.mjs';
 import { validateView, verifyCopy } from '../lib/perf-admission.mjs';
 import { launchSafari } from '../lib/safari-driver.mjs';
@@ -152,7 +152,7 @@ async function runCloseout() {
   };
   const waitForInk = async () => {
     // Resolve the async Wasm lookup before testing the predicate on either driver.
-    const deadline = Date.now() + 20_000;
+    const deadline = Date.now() + playbackTimeoutMs;
     do {
       const s = (await snapshot()).rust;
       if (s.public_ink_inventory.edges >= 15_000 && !s.public.replaying) return;
@@ -194,7 +194,7 @@ async function runCloseout() {
   await tap('j', 90, firefoxSetup ? 'j2' : undefined);
   assert.equal((await snapshot(false, firefoxSetup ? 'j2:settled' : undefined)).rust.public.mode, 'palette');
   if (firefoxSetup) return; // Stop at the original Palette gate, before any timed phase.
-  const dense = 'rr' + denseCrosshatch();
+  const dense = denseCrosshatch();
   await paste(dense);
   await waitForInk();
   await verifyCopy(page, tap, dense);
@@ -280,7 +280,7 @@ async function runCloseout() {
     await zoomOut();
     const first = await snapshot();
     assert(first.rust.public.fullmap && first.rust.map_view.pitch < 10 && first.rust.map_view.settled_segments >= 10_000);
-    const square = 'g' + charge(999) + 'u' + ['l', 'j', 'h', 'k'].map(k => charge(10) + k).join('') + 'pg';
+    const square = charge(999) + 'g' + ['l', 'j', 'h', 'k'].map(k => charge(10) + k).join('') + 'g';
 
     if (!lifecycle) {
       await paste(square); await verifyCopy(page, tap, square);
@@ -293,7 +293,7 @@ async function runCloseout() {
       await capture('dense-active-follow', activeMs);
       const run = report.phases['dense-active-follow'];
       for (const cut of [run.before, run.after]) {
-        assert(cut.rust.public.fullmap && cut.rust.public.motion === 'full' && cut.rust.public.replaying);
+        assert(cut.rust.public.fullmap && cut.rust.public.replaying);
         assert(cut.rust.map_framing === 'follow' && cut.rust.map_view.settled_segments >= 10_000);
       }
       const sample = run.after.rust.stages.find(s => s.name === 'fullmap_sample');
@@ -345,13 +345,6 @@ async function runCloseout() {
       const expectedInk = first.rust.public_ink_inventory;
       assert(expectedInk.edges >= 15_000 && expectedInk.edge_slots >= expectedInk.edges);
       await snapshot(true);
-      const instantSquare = 'rr' + square;
-      await paste(instantSquare); await verifyCopy(page, tap, instantSquare);
-      const stressed = await snapshot();
-      assert.equal(stressed.rust.public.motion, 'full');
-      assert(!stressed.rust.public.replaying);
-      assert(stressed.rust.stages.find(s => s.name === 'none_clone').calls > 0);
-      report.denseNone = stressed;
       for (let i = 0; i < cycles; i++) {
         await tap('Backspace', 1250);
         const cleared = await snapshot();

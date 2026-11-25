@@ -84,12 +84,12 @@ enum SceneNode {
     KeyLabel(Direction),
     Arrow(Direction),
     SoundLabel,
-    MotionLabel,
 }
 
 #[derive(Resource, Default)]
 struct Preferences {
     muted: bool,
+    // Non-default animation is used only by native smoke fixtures and tests.
     motion: MotionMode,
     minimap_size: i8,
     controls_hidden: bool,
@@ -187,8 +187,6 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             #[cfg(all(feature = "settled-payload-trial", not(target_arch = "wasm32")))]
             "--perf-compact-settled-payload" => prefs.compact_settled_payload = true,
             "--mute" => prefs.muted = true,
-            "--reduced-motion" => prefs.motion = MotionMode::Reduced,
-            "--no-motion" => prefs.motion = MotionMode::None,
             "--smoke-test" => capture.smoke = true,
             "--smoke-fullmap" => {
                 fullmap_smoke.directory = Some(
@@ -242,7 +240,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             "--help" | "-h" => {
                 println!(
-                    "vimmer — a quiet place between thoughts\n\n  h j k l  move left / down / up / right\n  a s d    add +1 / +3 / +5 to the counter\n  g        open a cycle; a counter or ; before g opens a nested cycle\n           unprefixed g closes; closing the outer cycle plays it\n  c        interrupt movement / playback / recording\n  f        subtract half from the counter (minimum 0.5)\n  ;        reverse ink for the next move or cycle\n  Cmd/Ctrl+C  copy last movement as command text\n  Cmd/Ctrl+V  execute clipboard command text (diagonal: (kl))\n  Tab      hide / restore control overlays (keep minimap)\n  m        mute / unmute\n  r        next move, recording or cycle: 1 normal / 2 partly / 3 none\n  i / o    enlarge / shrink minimap; i restores a hidden panel\n  hold o   at minimum normal size, hide minimap (one second)\n  hold i   open the full map at maximum minimap size\n  hold o   return from full map\n  hold Backspace/Delete  stop drawing and clear Palette ink (one second; Backspace is Mac Delete)\n  - / =    zoom full map; arrows pan; \\ toggle follow / free pan\n\nDirection tiles and sound/motion/Tab labels are clickable.\nHold notes are keyboard-only.\n\nOptions:\n  --seed <number>          reproducible procedural world\n  --mute\n  --reduced-motion\n  --no-motion              teleport moves / whole batches\n  --screenshot <path.png>   capture first launch, then exit\n  --smoke-test              scripted Journey input + screenshot, then exit\n  --smoke-levels            select Levels, batch-solve the pack, return to spawn\n  --smoke-hud <directory>   resize and verify solid HUD islands, then exit\n  --smoke-ink <directory>   verify rendered K/J ink retracing, then exit\n  --smoke-ink-offscreen <directory>  same GPU poses using a matched image target\n  --smoke-fullmap <directory>  injected-key full map observations, then exit\n  --smoke-palette <directory>  focused Palette drawing / map / return observations, then exit\n  --smoke-minimap <directory>  focused minimap hide / restore observations, then exit\n  --smoke-level-return <directory>  verify Levels / Palette single Esc indicators and return, then exit"
+                    "vimmer — a quiet place between thoughts\n\n  h j k l  move left / down / up / right\n  a s d    add +1 / +3 / +5 to the counter\n  g        open a cycle; a counter or ; before g opens a nested cycle\n           unprefixed g closes; closing the outer cycle plays it\n  c        interrupt movement / playback / recording\n  f        subtract half from the counter (minimum 0.5)\n  ;        reverse ink for the next move or cycle\n  Cmd/Ctrl+C  copy last movement as command text\n  Cmd/Ctrl+V  execute clipboard command text (diagonal: (kl))\n  Tab      hide / restore control overlays (keep minimap)\n  m        mute / unmute\n  i / o    enlarge / shrink minimap; i restores a hidden panel\n  hold o   at minimum normal size, hide minimap (one second)\n  hold i   open the full map at maximum minimap size\n  hold o   return from full map\n  hold Backspace/Delete  stop drawing and clear Palette ink (one second; Backspace is Mac Delete)\n  - / =    zoom full map; arrows pan; \\ toggle follow / free pan\n\nDirection tiles and sound/Tab labels are clickable.\nHold notes are keyboard-only.\n\nOptions:\n  --seed <number>          reproducible procedural world\n  --mute\n  --screenshot <path.png>   capture first launch, then exit\n  --smoke-test              scripted Journey input + screenshot, then exit\n  --smoke-levels            select Levels, batch-solve the pack, return to spawn\n  --smoke-hud <directory>   resize and verify solid HUD islands, then exit\n  --smoke-ink <directory>   verify rendered K/J ink retracing, then exit\n  --smoke-ink-offscreen <directory>  same GPU poses using a matched image target\n  --smoke-fullmap <directory>  injected-key full map observations, then exit\n  --smoke-palette <directory>  focused Palette drawing / map / return observations, then exit\n  --smoke-minimap <directory>  focused minimap hide / restore observations, then exit\n  --smoke-level-return <directory>  verify Levels / Palette single Esc indicators and return, then exit"
                 );
                 return Ok(());
             }
@@ -537,13 +535,6 @@ fn setup(
         12.0,
         Anchor::CENTER_LEFT,
     );
-    spawn_text(
-        &mut commands,
-        SceneNode::MotionLabel,
-        "",
-        12.0,
-        Anchor::CENTER_LEFT,
-    );
     let grid_layer = scene::world_layer(&mut commands);
     let grid_mesh = meshes.add(art::grid_mesh([0, 1, 0, 1]));
     commands.spawn((
@@ -687,7 +678,7 @@ fn speed_key_position(index: usize, size: Vec2) -> Vec2 {
 
 fn key_position(direction: Direction, size: Vec2) -> Vec2 {
     let (left, spacing, row) = if scene::compact_footer(size) {
-        // Pack directions above the charging column, beside the five utility rows.
+        // Pack directions above the charging column, beside the utility rows.
         (34.0, 52.0, 89.0)
     } else {
         (
@@ -705,7 +696,6 @@ enum Hit {
     Speed(usize),
     MinusHalf,
     Sound,
-    Motion,
     Controls,
 }
 
@@ -741,8 +731,7 @@ fn hit_at_layout(cursor: Vec2, size: Vec2, utility: &scene::UtilityLayout) -> Op
         return Some(Hit::MinusHalf);
     }
     for (position, hit) in [
-        (utility.row(2), Hit::Sound),
-        (utility.row(1), Hit::Motion),
+        (utility.row(1), Hit::Sound),
         (utility.row(0), Hit::Controls),
     ] {
         let delta = (p - position) / scale;
@@ -800,8 +789,6 @@ fn drive(
     }
     let mut charge = 0;
     let mut minus_half = focused && keyboard && input_allowed && keys.just_pressed(KeyCode::KeyF);
-    let mut motion_presses =
-        u8::from(focused && keyboard && input_allowed && keys.just_pressed(KeyCode::KeyR));
     let mut presses = Vec::with_capacity(4);
     if !focused || !input_allowed {
         text_buffer.clear();
@@ -855,7 +842,6 @@ fn drive(
                 Hit::Speed(index) => charge += SPEED_KEYS[index].1,
                 Hit::MinusHalf => minus_half = true,
                 Hit::Sound => prefs.muted = !prefs.muted,
-                Hit::Motion => motion_presses += 1,
                 Hit::Controls => {
                     prefs.controls_hidden = true;
                     pointer.captured = None;
@@ -922,7 +908,7 @@ fn drive(
         chords.clear();
     }
     let reverse_ink = focused && keyboard && input_allowed && keys.just_pressed(KeyCode::Semicolon);
-    let boundary = (g_pressed || reverse_ink || motion_presses != 0) && motion.recording();
+    let boundary = (g_pressed || reverse_ink) && motion.recording();
     // Commit an older tap before G, and keep fresh same-frame taps on the
     // inside of the boundary: after an open, or before a close.
     let prior = if boundary {
@@ -941,7 +927,6 @@ fn drive(
         charge,
         minus_half: input_allowed && minus_half,
         reverse_ink,
-        motion_presses: if input_allowed { motion_presses } else { 0 },
         recording: motion.recording(),
         cycle: g_pressed,
         prior,
@@ -1113,9 +1098,9 @@ fn paint(
                         text.0 = label;
                     }
                 }
-                utility.row(3)
+                utility.row(2)
             }
-            SceneNode::CycleLabel => utility.row(if motion.has_nested_cycle() { 5 } else { 4 }),
+            SceneNode::CycleLabel => utility.row(if motion.has_nested_cycle() { 4 } else { 3 }),
             SceneNode::EndCycleLabel => {
                 if let Some(mut text) = text {
                     let nested = motion.nested_cycle_depth();
@@ -1124,7 +1109,7 @@ fn paint(
                         text.0 = label;
                     }
                 }
-                utility.row(4)
+                utility.row(3)
             }
             SceneNode::MinusHalfLabel => {
                 scene::minus_half_position(size) + Vec2::X * 16.0 * scene::ui_scale(size)
@@ -1176,15 +1161,6 @@ fn paint(
             SceneNode::SoundLabel => {
                 if let Some(mut text) = text {
                     let label = format!("m / sound {}", if prefs.muted { "off" } else { "on" });
-                    if text.0 != label {
-                        text.0 = label;
-                    }
-                }
-                utility.row(2)
-            }
-            SceneNode::MotionLabel => {
-                if let Some(mut text) = text {
-                    let label = motion.motion_label();
                     if text.0 != label {
                         text.0 = label;
                     }
@@ -1414,17 +1390,6 @@ fn capture_screen(
             assert_eq!(motion.g_hint(), "g / close cycle");
             assert_eq!(motion.cycle_depth(), 2);
             Some("cycles-recording.png")
-        } else if capture.cycle_stage == 7
-            && prefs.motion == MotionMode::None
-            && game.mode == Mode::Level(0)
-            && game.notice.starts_with("Complete")
-            && !capture.cycle_playback_captured
-        {
-            assert_eq!(motion.moves(), 1);
-            assert_eq!(motion.position_cell(), mission.target);
-            assert!(!motion.moving() && !motion.replaying());
-            capture.cycle_playback_captured = true;
-            Some("cycles-teleported.png")
         } else if capture.cycle_stage == 7
             && motion.replaying()
             && motion.moving()
@@ -3462,13 +3427,9 @@ mod tests {
             .resource_mut::<ButtonInput<KeyCode>>()
             .release(KeyCode::Tab);
         advance(&mut app, 0.0);
-        tap(&mut app, &[KeyCode::KeyM, KeyCode::KeyR, KeyCode::KeyI]);
+        tap(&mut app, &[KeyCode::KeyM, KeyCode::KeyI]);
         let prefs = app.world().resource::<Preferences>();
         assert!(prefs.muted && prefs.controls_hidden);
-        assert_eq!(
-            app.world().resource::<Motion>().next_motion(),
-            MotionMode::Reduced
-        );
         assert_eq!(prefs.minimap_size, 1);
         tap(&mut app, &[KeyCode::Tab]);
         assert!(!app.world().resource::<Preferences>().controls_hidden);
@@ -3489,8 +3450,7 @@ mod tests {
             scene::controls_position(size) + Vec2::X * 60.0,
             key_position(Direction::Right, size),
             speed_key_position(0, size),
-            scene::utility_position(size, false) + Vec2::X * 60.0,
-            scene::utility_position(size, true) + Vec2::X * 60.0,
+            scene::sound_position(size) + Vec2::X * 60.0,
             scene::controls_position(size) + Vec2::X * 60.0,
         ];
         for p in positions {
@@ -3520,65 +3480,46 @@ mod tests {
     fn ecs_utility_labels_are_clickable() {
         let mut app = input_app();
         let size = Vec2::new(960.0, 640.0);
-        for motion in [false, true] {
-            let p = scene::utility_position(size, motion) + Vec2::X * 60.0;
-            window_mut(&mut app).set_cursor_position(Some(Vec2::new(p.x + 480.0, 320.0 - p.y)));
-            app.world_mut()
-                .resource_mut::<ButtonInput<MouseButton>>()
-                .press(MouseButton::Left);
-            advance(&mut app, 0.0);
-            app.world_mut()
-                .resource_mut::<ButtonInput<MouseButton>>()
-                .release(MouseButton::Left);
-            advance(&mut app, 0.0);
-        }
+        let p = scene::sound_position(size) + Vec2::X * 60.0;
+        window_mut(&mut app).set_cursor_position(Some(Vec2::new(p.x + 480.0, 320.0 - p.y)));
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
+        advance(&mut app, 0.0);
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .release(MouseButton::Left);
+        advance(&mut app, 0.0);
         let prefs = app.world().resource::<Preferences>();
         assert!(prefs.muted);
-        assert_eq!(
-            app.world().resource::<Motion>().next_motion(),
-            MotionMode::Reduced
-        );
     }
 
     #[test]
-    fn ecs_r_and_click_cycle_normal_partly_none_once_per_press() {
+    fn pressing_r_leaves_pending_recorded_directions_unchanged() {
         let mut app = input_app();
-        for expected in [MotionMode::Reduced, MotionMode::None, MotionMode::Full] {
-            app.world_mut()
-                .resource_mut::<ButtonInput<KeyCode>>()
-                .press(KeyCode::KeyR);
-            advance(&mut app, 0.0);
-            assert_eq!(app.world().resource::<Motion>().next_motion(), expected);
-            advance(&mut app, 0.0);
-            assert_eq!(app.world().resource::<Motion>().next_motion(), expected);
-            app.world_mut()
-                .resource_mut::<ButtonInput<KeyCode>>()
-                .release(KeyCode::KeyR);
-            advance(&mut app, 0.0);
-        }
-        window_mut(&mut app).focused = false;
-        tap(&mut app, &[KeyCode::KeyR]);
-        assert_eq!(
-            app.world().resource::<Motion>().next_motion(),
-            MotionMode::Full
-        );
-        window_mut(&mut app).focused = true;
-        let size = Vec2::new(960.0, 640.0);
-        let point = scene::utility_position(size, true) + Vec2::X * 60.0;
-        window_mut(&mut app).set_cursor_position(Some(Vec2::new(point.x + 480.0, 320.0 - point.y)));
-        for expected in [MotionMode::Reduced, MotionMode::None, MotionMode::Full] {
-            app.world_mut()
-                .resource_mut::<ButtonInput<MouseButton>>()
-                .press(MouseButton::Left);
-            advance(&mut app, 0.0);
-            assert_eq!(app.world().resource::<Motion>().next_motion(), expected);
-            advance(&mut app, 0.0);
-            assert_eq!(app.world().resource::<Motion>().next_motion(), expected);
-            app.world_mut()
-                .resource_mut::<ButtonInput<MouseButton>>()
-                .release(MouseButton::Left);
-            advance(&mut app, 0.0);
-        }
+        start_recording(&mut app);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyL);
+        advance(&mut app, 0.0);
+        assert!(app.world().resource::<DirectionChords>().pending());
+
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyR);
+        advance(&mut app, 0.0);
+        assert!(app.world().resource::<DirectionChords>().pending());
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.release(KeyCode::KeyR);
+        keys.release(KeyCode::KeyL);
+        advance(&mut app, 0.0);
+        tap(&mut app, &[KeyCode::KeyK]);
+        finish_recording(&mut app);
+
+        let motion = app.world().resource::<Motion>();
+        assert_eq!(motion.last_move_text(), Some("glkg"));
+        assert_eq!(motion.position_cell(), [0, 0]);
+        assert!(motion.moving());
     }
 
     #[test]
@@ -3653,60 +3594,6 @@ mod tests {
                 u64::from(success)
             );
         }
-    }
-
-    #[test]
-    fn recording_applies_r_after_an_older_pending_direction() {
-        let mut app = input_app();
-        start_recording(&mut app);
-        app.world_mut()
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::KeyL);
-        advance(&mut app, 0.0);
-        assert!(app.world().resource::<DirectionChords>().pending());
-
-        tap(&mut app, &[KeyCode::KeyR]);
-        app.world_mut()
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .release(KeyCode::KeyL);
-        advance(&mut app, 0.0);
-        tap(&mut app, &[KeyCode::KeyK]);
-        finish_recording(&mut app);
-
-        let motion = app.world().resource::<Motion>();
-        assert_eq!(motion.last_move_text(), Some("glrkg"));
-        assert_eq!(motion.position_cell(), [0, 0]);
-        assert!(motion.moving());
-    }
-
-    #[test]
-    fn r_during_playback_charges_the_next_live_move() {
-        let mut app = mission_app(Terrain::empty(), [4, 0], false);
-        start_recording(&mut app);
-        for _ in 0..3 {
-            tap(&mut app, &[KeyCode::KeyL]);
-        }
-        finish_recording(&mut app);
-        assert!(app.world().resource::<Motion>().replaying());
-        tap(&mut app, &[KeyCode::KeyR]);
-        tap(&mut app, &[KeyCode::KeyR]);
-        let motion = app.world().resource::<Motion>();
-        assert!(motion.replaying());
-        assert_eq!(motion.next_motion(), MotionMode::None);
-        assert_ne!(motion.cell, [3, 0]);
-        for _ in 0..4 {
-            advance(&mut app, motion::STEP_SECONDS);
-        }
-        assert_eq!(app.world().resource::<Motion>().cell, [3, 0]);
-        assert!(!app.world().resource::<Motion>().replaying());
-        tap(&mut app, &[KeyCode::KeyL]);
-        let motion = app.world().resource::<Motion>();
-        assert_eq!(motion.cell, [4, 0]);
-        assert!(!motion.moving());
-        assert_eq!(motion.next_motion(), MotionMode::Full);
-        assert_eq!(motion.moves(), 2);
-        assert_eq!(motion.last_move_text(), Some("rrl"));
-        assert_eq!(app.world().resource::<Mission>().completed, 1);
     }
 
     #[test]
@@ -3805,8 +3692,7 @@ mod tests {
                 assert_eq!(hit_at(cursor + Vec2::X * 17.0 * scale, size), None);
             }
             for (position, hit) in [
-                (scene::utility_position(size, false), Hit::Sound),
-                (scene::utility_position(size, true), Hit::Motion),
+                (scene::sound_position(size), Hit::Sound),
                 (scene::controls_position(size), Hit::Controls),
             ] {
                 let p = position + Vec2::X * 60.0 * scene::ui_scale(size);

@@ -36,7 +36,7 @@ function block() {
         references: 10, candidates: 10, hits: 9, resident_bytes: movingMap && candidate ? 87_576 : 0,
         max_output_bytes: candidate ? 329_216 : 0 }, rust: {
         view: { logical: [960, 640], physical: [1920, 1280], camera_area: [960, 640], msaa_samples: 4, scale_factor: 2 },
-        public: { fullmap: true, replaying: true, mode: 'palette', motion: 'full' },
+        public: { fullmap: true, replaying: true, mode: 'palette' },
         map_framing: movingMap ? 'follow' : 'inspect', map_builder: 'split_lean',
         map_view: { pitch: 9.05, settled_segments: 18_000, center: [i / 10, 0], origin: ['42', '30'] },
         public_ink_inventory: { ...report.denseFixture.ink },

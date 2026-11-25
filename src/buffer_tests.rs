@@ -875,8 +875,8 @@ fn physical_and_text_commands_share_counter_cycle_and_half_distance_semantics() 
             "asdg",
             "affff",
             "gaffflg",
-            "rglrrrjrrfgaglgkgkg",
-            "rrgraglgfrrklg",
+            "gljfgaglgkgkg",
+            "gaglgfklg",
         ] {
             let mut physical = app(mode);
             for command in command::parse(program).unwrap() {
@@ -888,7 +888,6 @@ fn physical_and_text_commands_share_counter_cycle_and_half_distance_semantics() 
                     command::Command::Interrupt => vec![KeyCode::KeyC],
                     command::Command::MinusHalf => vec![KeyCode::KeyF],
                     command::Command::ReverseInk => vec![KeyCode::Semicolon],
-                    command::Command::ChangeMotion => vec![KeyCode::KeyR],
                     command::Command::Cycle => vec![KeyCode::KeyG],
 
                     command::Command::Move(directions) => directions

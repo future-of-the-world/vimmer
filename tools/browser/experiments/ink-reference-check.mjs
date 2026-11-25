@@ -7,7 +7,7 @@ import { chromium, firefox, webkit } from 'playwright';
 import { installProbe } from '../lib/browser-probe.mjs';
 import { servedBuild, requireDistinct } from '../lib/build-identity.mjs';
 import { pixelDifference } from '../lib/pixel-diff.mjs';
-import { charge, denseCrosshatch } from '../lib/browser-fixtures.mjs';
+import { charge, denseCrosshatch, waitForPlayback } from '../lib/browser-fixtures.mjs';
 
 const name = process.argv[2] || 'chrome';
 const engine = { chrome: chromium, firefox, webkit }[name];
@@ -28,6 +28,10 @@ const page = await context.newPage();
 const errors = [];
 page.on('pageerror', error => errors.push(error.message));
 const tap = async key => { await page.keyboard.press(key, { delay: 80 }); await page.waitForTimeout(250); };
+const snapshot = () => page.evaluate(async () => {
+  const wasm = await import('./vimmer.js');
+  return JSON.parse(wasm.perf_snapshot());
+});
 const fixtures = [
   ['spawn', ''],
   ['caps-crossings', 'g' + charge(3) + 'l' + charge(3) + 'h' + charge(3) + 'k' + charge(6) + 'j' + charge(3) + 'k' + 'g'],
@@ -37,8 +41,7 @@ const fixtures = [
 ];
 const results = [];
 try {
-  for (const [fixture, body] of fixtures) {
-    const program = body && 'rr' + body;
+  for (const [fixture, program] of fixtures) {
     const shots = [];
     const views = [];
     for (const [build, url] of endpoints) {
@@ -54,18 +57,16 @@ try {
         return JSON.parse(wasm.perf_snapshot()).public.mode === 'palette';
       }, null, { timeout: 5000 });
       if (program) {
+        const beforeMoves = (await snapshot()).public.moves;
         await page.evaluate(program => { window.__vimmerClipboard = program; }, program);
         await tap('Control+v');
-        await page.waitForTimeout(fixture === 'dense' ? 5000 : 1000);
+        await waitForPlayback(page, async () => (await snapshot()).public, beforeMoves);
         await tap('Control+c');
         assert.equal(await page.evaluate(() => window.__vimmerClipboard), program);
       }
       await tap('Tab');
       assert(await page.locator('#error').isHidden());
-      views.push(await page.evaluate(async () => {
-        const wasm = await import('./vimmer.js');
-        return JSON.parse(wasm.perf_snapshot());
-      }));
+      views.push(await snapshot());
       assert.deepEqual(await page.evaluate(() => window.__vimmerProbe.runtimeErrors), []);
       shots.push(await page.screenshot({ path: path.join(output, `${name}-${fixture}-${build}.png`) }));
     }
@@ -74,7 +75,6 @@ try {
     assert.deepEqual(views[0].public, views[1].public, 'Both builds must admit the same public state');
     for (const snapshot of views) {
       assert.equal(snapshot.public.mode, 'palette');
-      assert.equal(snapshot.public.motion, 'full');
       assert.equal(snapshot.public.moving || snapshot.public.recording || snapshot.public.replaying, false);
       assert.deepEqual(snapshot.view.logical, [960, 640]);
       assert.deepEqual(snapshot.view.physical, [1920, 1280]);

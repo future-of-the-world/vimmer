@@ -18,7 +18,7 @@ The apostrophe (`'`) is reserved and has no assigned meaning.
 
 ## Language versus interpreter
 
-Vimmerscript describes movement and drawing, not how the interpreter presents them. In Vimmer, `c` interrupts movement and `r` switches animation. Interruption and animation settings are interpreter controls, not part of the picture. Animation controls belong in applications with a UI.
+Vimmerscript describes movement and drawing, not how the interpreter presents them. In Vimmer, `c` interrupts movement. Interruption is an interpreter control, not part of the picture.
 
 Vimmer already serves as its own guide: each control is shown in the interface, so players can discover what it does there.
 

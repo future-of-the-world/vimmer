@@ -19,7 +19,6 @@ This is a snapshot of the Vimmer prototype, separate from the [language design n
 | Text | Implemented meaning |
 | --- | --- |
 | `c` | Interrupt when dispatched and discard any remaining pasted commands. Live interruption can also cancel in-flight input. |
-| `r` | Select an animation mode for the next move, batch, or cycle. |
 
 These controls are not part of the Vimmerscript language design, even though the prototype accepts them in pasted text.
 

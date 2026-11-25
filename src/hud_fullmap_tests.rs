@@ -362,11 +362,7 @@ fn levels_show_only_the_held_escape_note_and_share_fullmap_progress_without_a_do
                 }
             }
             let cursor = |p: Vec2| Vec2::new(p.x + size.x * 0.5, size.y * 0.5 - p.y);
-            for (row, hit) in [
-                (0, crate::Hit::Controls),
-                (1, crate::Hit::Motion),
-                (2, crate::Hit::Sound),
-            ] {
+            for (row, hit) in [(0, crate::Hit::Controls), (1, crate::Hit::Sound)] {
                 assert_eq!(
                     crate::hit_at_layout(cursor(utility.row(row) + Vec2::X * 30.0), size, &utility),
                     Some(hit)
@@ -743,10 +739,13 @@ fn counter_keeps_its_colors_and_shows_a_centered_dot_only_with_ink() {
             assert!(
                 (pen_transform.translation.truncate() - camera - layout.pen()).length() < 0.001
             );
-            assert!(layout.row(1).y > layout.pen().y && layout.pen().y > layout.row(0).y);
+            let pen_to_tab = layout.pen().y - layout.row(0).y;
+            let sound_to_pen = layout.row(1).y - layout.pen().y;
+            assert!(pen_to_tab > 0.0);
+            assert!((sound_to_pen - pen_to_tab).abs() < 0.001);
             let mut query = app.world_mut().query::<(&SceneNode, &Text2d, &Transform)>();
             for (node, text, transform) in query.iter(app.world()) {
-                if matches!(node, SceneNode::MotionLabel | SceneNode::SoundLabel) {
+                if matches!(node, SceneNode::SoundLabel) {
                     assert_eq!(text.0.find('/'), Some(2));
                     assert!((transform.translation.x - pen_transform.translation.x).abs() < 0.001);
                 }
@@ -790,7 +789,6 @@ fn counter_keeps_its_colors_and_shows_a_centered_dot_only_with_ink() {
                             | Group::ClearInk
                             | Group::HubReturn
                             | Group::Controls
-                            | Group::Motion
                             | Group::Sound
                             | Group::Hold
                             | Group::Cycle

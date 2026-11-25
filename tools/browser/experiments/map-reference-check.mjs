@@ -7,7 +7,7 @@ import { chromium, firefox, webkit } from 'playwright';
 import { installProbe } from '../lib/browser-probe.mjs';
 import { servedBuild, requireDistinct } from '../lib/build-identity.mjs';
 import { pixelDifference } from '../lib/pixel-diff.mjs';
-import { charge, denseCrosshatch } from '../lib/browser-fixtures.mjs';
+import { charge, denseCrosshatch, waitForPlayback } from '../lib/browser-fixtures.mjs';
 
 const name = process.argv[2] || 'chrome';
 const engine = { chrome: chromium, firefox, webkit }[name];
@@ -26,6 +26,10 @@ const page = await context.newPage();
 const errors = [];
 page.on('pageerror', error => errors.push(error.message));
 const tap = async key => { await page.keyboard.press(key, { delay: 80 }); await page.waitForTimeout(250); };
+const snapshot = () => page.evaluate(async () => {
+  const wasm = await import('./vimmer.js');
+  return JSON.parse(wasm.perf_snapshot());
+});
 const hold = async key => { await page.keyboard.down(key); await page.waitForTimeout(1400);
   await page.keyboard.up(key); await page.waitForTimeout(350); };
 const paste = async text => {
@@ -47,14 +51,10 @@ try {
       return JSON.parse(wasm.perf_snapshot()).public.mode === 'palette';
     }, null, { timeout: 5000 });
     const capture = async fixture => {
-      const state = await page.evaluate(async () => {
-        const wasm = await import('./vimmer.js');
-        return JSON.parse(wasm.perf_snapshot());
-      });
+      const state = await snapshot();
       assert.equal(state.map_builder, build ? 'split_lean' : 'shared_packed');
       assert.equal(state.ink_builder, 'primitives');
       assert.equal(state.public.mode, 'palette');
-      assert.equal(state.public.motion, 'full');
       assert.equal(state.public.moving || state.public.recording || state.public.replaying, false);
       assert.deepEqual(state.view.logical, [960, 640]);
       assert.deepEqual(state.view.physical, [1920, 1280]);
@@ -63,10 +63,15 @@ try {
       const png = await page.screenshot({ path: path.join(output, `${name}-${fixture}-${label}.png`) });
       snapshots[build].push({ fixture, view: state.view, public: state.public, framing: state.map_framing, png });
     };
+    const pasteAndSettle = async text => {
+      const beforeMoves = (await snapshot()).public.moves;
+      await paste(text);
+      await waitForPlayback(page, async () => (await snapshot()).public, beforeMoves);
+    };
     // Closed cardinal/diagonal/half-phase crossings leave the same public pose.
-    const sparse = 'rrg' + charge(3) + 'l' + charge(3) + 'h' + charge(3) + 'k' + charge(6) + 'j' + charge(3) + 'k'
+    const sparse = 'g' + charge(3) + 'l' + charge(3) + 'h' + charge(3) + 'k' + charge(6) + 'j' + charge(3) + 'k'
       + charge(3) + '(kl)' + charge(3) + '(hj)' + 'f(hk)f(jl)f(kl)f(hj)g';
-    await paste(sparse); await page.waitForTimeout(1000);
+    await pasteAndSettle(sparse);
     await tap('Control+c'); assert.equal(await page.evaluate(() => window.__vimmerClipboard), sparse);
     await capture('normal-sparse');
     for (let i = 0; i < 3; i++) await tap('i');
@@ -75,8 +80,8 @@ try {
     await capture('fullmap-sparse-wide');
     await tap('\\'); await tap('ArrowLeft'); await capture('fullmap-sparse-inspect');
     await hold('Backspace'); await capture('fullmap-cleared');
-    const dense = 'rr' + denseCrosshatch();
-    await paste(dense); await page.waitForTimeout(5000);
+    const dense = denseCrosshatch();
+    await pasteAndSettle(dense);
     await tap('Control+c'); assert.equal(await page.evaluate(() => window.__vimmerClipboard), dense);
     await capture('fullmap-dense-boundary-inspect');
     await tap('\\'); await capture('fullmap-dense-follow');

@@ -52,7 +52,7 @@ function commitFiles() {
 }
 
 function cuts() {
-  const dense = { public: { mode: 'journey', motion: 'full', moves: 29, cell: ['40', '32'], half: [0, 0],
+  const dense = { public: { mode: 'journey', moves: 29, cell: ['40', '32'], half: [0, 0],
     generation: 2, attempt: 1, level: null, fullmap: true, minimap_size: 3, ink_revision: 28_048,
     moving: false, recording: false, replaying: false, transitioning: false, pen_down: true },
   ink: { edges: 12854, tips: 2340, shifted_phases: 3, spawn: true, edge_slots: 17_920, tip_slots: 3334 } };
@@ -62,7 +62,7 @@ function cuts() {
     sample: { requested_window_anchors_q: { max: 6136 } },
     stages: { fullmap_sample: { calls: 5 }, fullmap_terrain: { calls: 5, meshes: 5 },
       fullmap_ink: { calls: 5, meshes: 10 }, fullmap_dynamic: { calls: 5, meshes: 5 } } };
-  Object.assign(before.public, { motion: 'full', moves: 30, moving: true, replaying: true });
+  Object.assign(before.public, { moves: 30, moving: true, replaying: true });
   const after = structuredClone(before);
   after.map.center[0] = 0.5;
   after.frames++;
@@ -97,7 +97,7 @@ test('parseCommits rejects malformed, mismatched, reordered or merged fixture da
   }
 });
 
-test('validateCommit checks same-visit idle result after instant playback and exact manifest publication', () => {
+test('validateCommit checks same-visit idle result after playback and exact manifest publication', () => {
   const expected = commitFiles().parse()[0];
   const { dense: visit } = cuts();
   const cut = structuredClone(visit);
@@ -107,7 +107,7 @@ test('validateCommit checks same-visit idle result after instant playback and ex
   validateCommit(cut, expected, visit);
   for (const [section, key, value, message] of [
     ['public', 'generation', 3, /visit/], ['public', 'pen_down', false, /visit/],
-    ['public', 'replaying', true, /motion counter reset/], ['public', 'motion', 'none', /motion counter reset/],
+    ['public', 'replaying', true, /map closed/],
     ['public', 'cell', ['39', '32'], /cell/], ['public', 'half', [0, 0], /half/],
     ['public', 'moves', 3, /moves/], ['public', 'ink_revision', 51, /ink_revision/],
     ['ink', 'spawn', false, /inventory/], ['ink', 'tips', 5, /inventory/], ['ink', 'shifted_phases', 2, /inventory/],

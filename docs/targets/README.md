@@ -12,7 +12,7 @@ The same Rust gameplay and level validation code runs on desktop and in the brow
 
 ## Desktop
 
-The native build enables Bevy's multithreaded runtime and X11 support, and adds a macOS-specific input plugin on macOS. The repository does not define installers or a supported-OS matrix. Run from the checkout: the current level loader resolves `assets/levels/` relative to the checkout path used at compile time, so the binary alone is not a portable distribution. Native command-line options include `--mute`, `--reduced-motion`, and `--no-motion`.
+The native build enables Bevy's multithreaded runtime and X11 support, and adds a macOS-specific input plugin on macOS. The repository does not define installers or a supported-OS matrix. Run from the checkout: the current level loader resolves `assets/levels/` relative to the checkout path used at compile time, so the binary alone is not a portable distribution. Native command-line options include `--mute`.
 
 ## Browser
 

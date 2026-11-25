@@ -310,10 +310,10 @@ pub fn coordinate_position(size: Vec2, row: f32) -> Vec2 {
     header_position(size, 108.0, row)
 }
 
-/// The cycle notes and the G, M, R, and Tab controls share a footer column.
+/// The cycle notes and the G, M, and Tab controls share a footer column.
 /// The nesting note moves up to make room for the depth; persistent rows never shift.
 pub fn utility_text_scale(size: Vec2) -> f32 {
-    // Six rows must still leave room for Vimmy at the 320px minimum height.
+    // Utility rows must still leave room for Vimmy at the 320px minimum height.
     if size.y < 360.0 { 0.8 } else { 1.0 }
 }
 
@@ -357,8 +357,8 @@ impl UtilityLayout {
         }
     }
 
-    /// Rows relative to Tab: Esc -1, R 1, M 2, G 3, depth 4, nesting note 4/5.
-    /// Palette inserts its single-symbol pen row between R and Tab.
+    /// Rows relative to Tab: Esc -1, sound 1, G 2, depth 3, nesting note 3/4.
+    /// Palette inserts its single-symbol pen row between sound and Tab.
     pub fn row(&self, relative_to_tab: i32) -> Vec2 {
         let inserted = i32::from(self.has_pen && relative_to_tab > 0);
         self.origin + Vec2::Y * self.step * (self.tab_row + relative_to_tab + inserted) as f32
@@ -385,7 +385,7 @@ pub fn cycle_start_position(size: Vec2, nested: bool) -> Vec2 {
 
 #[cfg(test)]
 pub fn cycle_position(size: Vec2) -> Vec2 {
-    controls_position(size) + Vec2::Y * utility_step(size) * 4.0
+    controls_position(size) + Vec2::Y * utility_step(size) * 3.0
 }
 
 /// The persistent half-distance control sits beside the A/S/D charging row.
@@ -404,8 +404,8 @@ pub fn controls_position(size: Vec2) -> Vec2 {
 }
 
 #[cfg(test)]
-pub fn utility_position(size: Vec2, motion: bool) -> Vec2 {
-    controls_position(size) + Vec2::Y * utility_step(size) * if motion { 1.0 } else { 2.0 }
+pub fn sound_position(size: Vec2) -> Vec2 {
+    controls_position(size) + Vec2::Y * utility_step(size)
 }
 
 fn clock_position(size: Vec2) -> Vec2 {
@@ -782,26 +782,23 @@ mod tests {
             let cycle = cycle_position(size);
             let half_distance = minus_half_position(size);
             let controls = controls_position(size);
-            let sound = utility_position(size, false);
-            let motion = utility_position(size, true);
+            let sound = sound_position(size);
             assert_eq!(hold.x, cycle.x);
             assert_eq!(half_distance, footer_position(size, 208.0, 28.0));
             assert!(half_distance.x + 44.0 * scale < cycle.x - 4.0 * scale);
             assert_eq!(hold.x, controls.x);
             assert_eq!(controls.x, sound.x);
-            assert_eq!(sound.x, motion.x);
             let step = if size.y < 360.0 { 16.0 } else { 20.0 } * scale;
             assert_eq!(cycle.y - hold.y, step);
             assert_eq!(hold.y - sound.y, step);
-            assert_eq!(sound.y - motion.y, step);
-            assert_eq!(motion.y - controls.y, step);
+            assert_eq!(sound.y - controls.y, step);
             let nested = cycle_start_position(size, true);
             assert_eq!(cycle_start_position(size, false), cycle);
             assert_eq!(nested.x, cycle.x);
             assert_eq!(nested.y - cycle.y, step);
             assert!(nested.y + 8.0 * scale <= -size.y * 0.5 + footer_height(size));
             assert!(controls.y - 8.0 * scale >= -size.y * 0.5);
-            assert!(motion.x + 152.0 * scale <= size.x * 0.5 - 12.0 * scale);
+            assert!(sound.x + 152.0 * scale <= size.x * 0.5 - 12.0 * scale);
         }
     }
 

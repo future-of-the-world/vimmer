@@ -52,14 +52,13 @@ enum Group {
     EndCycle,
     Controls,
     Sound,
-    Motion,
     HubReturn,
     ClearInk,
     Pen,
 }
 
 impl Group {
-    const ALL: [Self; 16] = [
+    const ALL: [Self; 15] = [
         Self::Title,
         Self::Mission,
         Self::Clock,
@@ -72,7 +71,6 @@ impl Group {
         Self::EndCycle,
         Self::Controls,
         Self::Sound,
-        Self::Motion,
         Self::HubReturn,
         Self::ClearInk,
         Self::Pen,
@@ -133,19 +131,17 @@ impl Group {
             | Self::EndCycle
             | Self::Controls
             | Self::Sound
-            | Self::Motion
             | Self::HubReturn
             | Self::ClearInk
             | Self::Pen => {
                 let point = match self {
                     Self::Pen => utility.pen(),
                     Self::ClearInk => utility.clear(),
-                    Self::Hold => utility.row(3),
-                    Self::Cycle => utility.row(5),
-                    Self::EndCycle => utility.row(4),
+                    Self::Hold => utility.row(2),
+                    Self::Cycle => utility.row(4),
+                    Self::EndCycle => utility.row(3),
                     Self::Controls => utility.row(0),
-                    Self::Sound => utility.row(2),
-                    Self::Motion => utility.row(1),
+                    Self::Sound => utility.row(1),
                     Self::HubReturn => utility.row(-1),
                     _ => unreachable!(),
                 };
@@ -247,7 +243,6 @@ fn text_group(node: Option<&SceneNode>, world: Option<&WorldNode>) -> Option<Gro
         (Some(SceneNode::ClearInkLabel), _) => Some(Group::ClearInk),
         (Some(SceneNode::PenLabel), _) => Some(Group::Pen),
         (Some(SceneNode::SoundLabel), _) => Some(Group::Sound),
-        (Some(SceneNode::MotionLabel), _) => Some(Group::Motion),
         _ => None,
     }
 }
@@ -423,7 +418,6 @@ pub fn paint(
                 | Group::Hold
                 | Group::Controls
                 | Group::Sound
-                | Group::Motion
                 | Group::HubReturn
                 | Group::ClearInk
                 | Group::Pen
@@ -558,15 +552,15 @@ mod tests {
         ] {
             assert_eq!(text_group(Some(&node), None), Some(Group::Charging));
         }
-        assert_eq!(count(&motion), 11);
+        assert_eq!(count(&motion), 10);
         motion.hold_input(true, true);
         motion.tick(0.0, &[], [false; 4], true, true, Vec2::new(960.0, 640.0));
-        assert_eq!(count(&motion), 12);
+        assert_eq!(count(&motion), 11);
         motion.cycle_input(true, false, Vec::new());
         motion.tick(0.0, &[], [false; 4], true, true, Vec2::new(960.0, 640.0));
-        assert_eq!(count(&motion), 13);
+        assert_eq!(count(&motion), 12);
         motion.interrupt();
-        assert_eq!(count(&motion), 11);
+        assert_eq!(count(&motion), 10);
         assert!(Group::Charging.available(&motion, Mode::Hub));
     }
 
@@ -955,7 +949,6 @@ mod tests {
             SceneNode::ClearInkLabel,
             SceneNode::PenLabel,
             SceneNode::SoundLabel,
-            SceneNode::MotionLabel,
             SceneNode::SpeedKey(0),
             SceneNode::SpeedKeyLabel(0),
             SceneNode::SpeedAmount(0),

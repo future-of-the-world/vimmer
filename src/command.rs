@@ -10,7 +10,6 @@ pub struct CommandInput {
     pub interrupt: bool,
     pub minus_half: bool,
     pub reverse_ink: bool,
-    pub motion_presses: u8,
     pub cycle: bool,
     pub g_root: bool,
     pub recording: bool,
@@ -55,7 +54,6 @@ impl Motion {
         if input.g_root {
             self.mark_g_root();
         }
-        self.motion_input(if focused { input.motion_presses } else { 0 });
         self.tick_mode(dt, &input.presses, input.down, focused, mode, viewport)
     }
 }
@@ -66,7 +64,6 @@ pub enum Command {
     Interrupt,
     MinusHalf,
     ReverseInk,
-    ChangeMotion,
     Cycle,
     Move(Vec<Direction>),
 }
@@ -82,7 +79,6 @@ impl Command {
             Self::Interrupt => input.interrupt = true,
             Self::MinusHalf => input.minus_half = true,
             Self::ReverseInk => input.reverse_ink = true,
-            Self::ChangeMotion => input.motion_presses = 1,
             Self::Cycle => input.cycle = true,
             Self::Move(directions) => input.presses = directions,
         }
@@ -120,7 +116,6 @@ pub fn parse(text: &str) -> Option<Vec<Command>> {
             'c' => Command::Interrupt,
             'f' => Command::MinusHalf,
             ';' => Command::ReverseInk,
-            'r' => Command::ChangeMotion,
             'g' => Command::Cycle,
             '(' => {
                 let mut directions = Vec::new();
@@ -199,8 +194,8 @@ mod tests {
     #[test]
     fn invalid_suffixes_unicode_and_malformed_groups_reject_the_whole_input() {
         for text in [
-            "j!", "gjlgx", "u", "p", "J", "G", "j\u{a0}", "j\u{b}", "j\u{c}", "j🦀", "(kl", "kl)",
-            "()", "(k)", "(kk)", "(hl)", "(jk)", "((kl))", "(kcl)", "(hjk)",
+            "j!", "gjlgx", "r", "rrglg", "u", "p", "J", "G", "j\u{a0}", "j\u{b}", "j\u{c}", "j🦀",
+            "(kl", "kl)", "()", "(k)", "(kk)", "(hl)", "(jk)", "((kl))", "(kcl)", "(hjk)",
         ] {
             assert_eq!(parse(text), None, "{text:?}");
         }

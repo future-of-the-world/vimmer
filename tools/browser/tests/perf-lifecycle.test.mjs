@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { lifecycleOptions, validateCheckpoint, validateClear, validateDense, validateFresh, validatePrivateNone, validateRetry } from '../experiments/perf-lifecycle.mjs';
+import { lifecycleOptions, validateCheckpoint, validateClear, validateDense, validateFresh, validateRetry } from '../experiments/perf-lifecycle.mjs';
 
 const url = 'http://127.0.0.1:8765/';
 const stage = (calls = 0, meshes = 0, payload_bytes = 0) => ({ calls, meshes, payload_bytes });
@@ -12,7 +12,7 @@ const ink = (spawn = true) => ({ edges: 0, tips: 0, edge_slots: 0, tip_slots: 0,
 const fresh = (mode = 'level', generation = 1, attempt = 1) => ({
   public: { mode, generation, attempt, level: mode === 'level' ? level : null, moves: 0, transitioning: false,
     moving: false, recording: false, replaying: false, cell: ['0', '0'], half: [0, 0],
-    fullmap: mode === 'level', motion: 'full', ink_revision: 0, pen_down: true, minimap_size: 3 },
+    fullmap: mode === 'level', ink_revision: 0, pen_down: true, minimap_size: 3 },
   ink: ink(), framing: 'follow', map: mode === 'level' ? map() : null,
   stages: { fullmap_sample: stage(1), fullmap_terrain: stage(1, 1), fullmap_ink: stage(1, 2, 600) },
 });
@@ -31,7 +31,7 @@ const retry = () => {
 
 const palette = () => {
   const before = fresh('palette', 4), drawn = structuredClone(before);
-  for (const s of [before, drawn]) Object.assign(s.public, { motion: 'full', fullmap: true });
+  for (const s of [before, drawn]) Object.assign(s.public, { fullmap: true });
   Object.assign(drawn.public, { moves: 1, cell: ['42', '30'], ink_revision: 100 });
   Object.assign(drawn.ink, { edges: 20_321, tips: 127, edge_slots: 28_672, tip_slots: 400, shifted_phases: 2 });
   drawn.map = map(9.05, 19_941);
@@ -56,58 +56,6 @@ test('lifecycleOptions accepts only bounded repeat counts and a lane-local direc
     { VIMMER_PALETTE_LIFECYCLES: '0' }, { VIMMER_PALETTE_LIFECYCLES: '6' }, { VIMMER_LIFECYCLE_RUN: '../bad' },
     { VIMMER_URL: 'http://example.com/' }, { VIMMER_URL: 'http://localhost/app?stale=1' }]) {
     assert.throws(() => lifecycleOptions({ ...env, ...invalid }));
-  }
-});
-
-test('Phase B selects its own lane and does not accept Phase A repetition counts', () => {
-  const env = { VIMMER_URL: url };
-  assert.equal(lifecycleOptions(env).phase, 'a');
-  assert.equal(lifecycleOptions({ ...env, VIMMER_LIFECYCLE_PHASE: 'b' }).phase, 'b');
-  assert.throws(() => lifecycleOptions({ ...env, VIMMER_LIFECYCLE_PHASE: 'c' }));
-  assert.throws(() => lifecycleOptions({ ...env, VIMMER_LIFECYCLE_PHASE: 'b', VIMMER_LEVEL_RETRIES: '20' }));
-});
-
-test('validatePrivateNone needs pending work and rejects intermediate public changes', () => {
-  const [before] = palette();
-  before.map = map(9.05);
-  before.frames = 9;
-  before.stages.none_work = stage(3);
-  const pending = structuredClone(before);
-  pending.frames++;
-  pending.public.replaying = true;
-  pending.public.motion = 'none';
-  pending.stages.none_work.calls++;
-  const canceled = structuredClone(pending);
-  canceled.frames++;
-  canceled.public.replaying = false;
-  canceled.public.motion = 'full';
-  const recording = structuredClone(before);
-  recording.frames++;
-  recording.public.recording = true;
-  validatePrivateNone(before, recording, 'recording');
-  assert.throws(() => validatePrivateNone(before, recording, 'pending'));
-  const earlyInk = structuredClone(recording);
-  earlyInk.public.ink_revision++;
-  assert.throws(() => validatePrivateNone(before, earlyInk, 'recording'));
-  validatePrivateNone(before, pending, 'pending');
-  validatePrivateNone(before, canceled, 'idle');
-  for (const mutate of [
-    cut => { cut.public.replaying = false; },
-    cut => { cut.public.motion = 'full'; },
-    cut => { cut.public.moves++; },
-    cut => { cut.public.cell[0] = '42'; },
-    cut => { cut.public.pen_down = false; },
-    cut => { cut.public.ink_revision++; },
-    cut => { cut.ink.edges++; },
-    cut => { cut.ink.dots++; },
-    cut => { cut.map.settled_segments++; },
-    cut => { cut.stages.fullmap_sample.calls++; },
-    cut => { cut.stages.none_work.calls = before.stages.none_work.calls; },
-    cut => { cut.frames = before.frames; },
-  ]) {
-    const cut = structuredClone(pending);
-    mutate(cut);
-    assert.throws(() => validatePrivateNone(before, cut, 'pending'));
   }
 });
 

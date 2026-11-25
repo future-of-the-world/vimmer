@@ -476,11 +476,11 @@ fn verify_pixels(
     }
     let end_visible = rows.iter().any(|(group, _)| *group == Group::EndCycle);
     let unused = if !cycle_visible {
-        vec![utility.row(5), utility.row(4)]
+        vec![utility.row(4), utility.row(3)]
     } else if !end_visible {
         // The nesting note returns to the lower row after closing the last
         // nested cycle; its old backing and text must disappear.
-        vec![utility.row(5)]
+        vec![utility.row(4)]
     } else {
         Vec::new()
     };
@@ -507,12 +507,7 @@ fn verify_pixels(
     for &(group, slot) in rows {
         if matches!(
             group,
-            Group::Hold
-                | Group::Cycle
-                | Group::EndCycle
-                | Group::Controls
-                | Group::Sound
-                | Group::Motion
+            Group::Hold | Group::Cycle | Group::EndCycle | Group::Controls | Group::Sound
         ) {
             let scale = scene::ui_scale(size);
             let inside = pixel(Vec2::new(slot.min.x + 1.5 * scale, slot.center().y));

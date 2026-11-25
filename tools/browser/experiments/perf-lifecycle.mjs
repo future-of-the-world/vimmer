@@ -1,9 +1,9 @@
-// Same-page lifecycle and None cancellation admission, not a timing benchmark.
+// Same-page lifecycle admission, not a timing benchmark.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
-import { charge, denseCrosshatch } from '../lib/browser-fixtures.mjs';
+import { charge, denseCrosshatch, playbackTimeoutMs } from '../lib/browser-fixtures.mjs';
 import { installProbe } from '../lib/browser-probe.mjs';
 import { servedAssets } from '../lib/build-identity.mjs';
 import { validateView, verifyCopy } from '../lib/perf-admission.mjs';
@@ -17,10 +17,7 @@ const pollMs = 40;
 const firstStep = { index: 0, id: 'first-step', max_moves: 1, target: ['4', '0'] };
 const emptyInk = { edges: 0, tips: 0, edge_slots: 0, tip_slots: 0, dots: 0, dot_slots: 0,
   dot_cells: 0, dot_cell_slots: 0, shifted_phases: 0, spawn: false };
-const dense = 'rr' + denseCrosshatch();
-// Keep the final endpoint and ink of the dense fixture. The pen-up round trips
-// extend private execution across multiple frames without adding public ink.
-const denseNone = `${dense.slice(0, -1)};${charge(999)}u${charge(32)}ulhpp;g`;
+const dense = denseCrosshatch();
 const rebase = `;${charge(42)}h${charge(30)}j;`;
 const hash = data => createHash('sha256').update(data).digest('hex');
 const position = (p, cell) => p.cell[0] === String(cell[0]) && p.cell[1] === String(cell[1]) &&
@@ -44,11 +41,8 @@ export function lifecycleOptions(env) {
     'VIMMER_URL must be a loopback HTTP directory URL ending in /');
   const run = env.VIMMER_LIFECYCLE_RUN ?? 'pilot';
   assert(/^[a-zA-Z0-9_-]{1,64}$/.test(run), 'Use a fresh simple VIMMER_LIFECYCLE_RUN name');
-  const phase = env.VIMMER_LIFECYCLE_PHASE ?? 'a';
-  assert(phase === 'a' || phase === 'b', 'VIMMER_LIFECYCLE_PHASE must be a or b');
   const retries = bounded('VIMMER_LEVEL_RETRIES', 20), cycles = bounded('VIMMER_PALETTE_LIFECYCLES', 5);
-  assert(phase === 'a' || (retries === 1 && cycles === 1), 'Phase B does not repeat Phase A trials');
-  return { url: url.href, run, phase, retries, cycles, quietMs, pollMs, viewport, dpr };
+  return { url: url.href, run, retries, cycles, quietMs, pollMs, viewport, dpr };
 }
 
 export function validateCheckpoint(cut, baseline) {
@@ -102,7 +96,7 @@ export function validateRetry(fit, before, landing, reset) {
   for (const cut of [fit, before, landing, reset]) {
     assert.equal(cut.public.mode, 'level');
     assert.deepEqual(cut.public.level, firstStep, 'Not the shipped first level');
-    assert(cut.public.fullmap && cut.public.motion === 'full' && cut.public.minimap_size === 3);
+    assert(cut.public.fullmap && cut.public.minimap_size === 3);
   }
   validateFresh(fit, 'level', fit.public.generation, fit.public.attempt);
   validateFresh(before, 'level', before.public.generation, before.public.attempt);
@@ -131,7 +125,7 @@ export function validateClear(before, after) {
   assert(p.mode === 'palette' && p.fullmap && idle(p) && !p.transitioning, 'Clear left the Palette view');
   assert.equal(p.generation, before.public.generation, 'Clear changed scene');
   assert.equal(p.ink_revision, before.public.ink_revision + 1, 'Expected exactly one clear');
-  for (const key of ['attempt', 'cell', 'half', 'moves', 'motion', 'pen_down', 'minimap_size']) {
+  for (const key of ['attempt', 'cell', 'half', 'moves', 'pen_down', 'minimap_size']) {
     assert.deepEqual(p[key], before.public[key], `Clear changed ${key}`);
   }
   assert.equal(after.framing, before.framing);
@@ -145,7 +139,7 @@ export function validateClear(before, after) {
 
 export function validateDense(before, after, reference) {
   const p = after.public;
-  assert(p.mode === 'palette' && p.motion === 'full' && p.fullmap && p.pen_down && idle(p));
+  assert(p.mode === 'palette' && p.fullmap && p.pen_down && idle(p));
   assert(position(p, [42, 30]), 'Dense program did not reach its expected endpoint');
   assert.equal(p.moves, before.public.moves + 1, 'Expected one committed recorded batch');
   assert.equal(p.generation, before.public.generation);
@@ -162,25 +156,6 @@ export function validateDense(before, after, reference) {
   assert(work(before, after, 'fullmap_sample', 'calls') > 0 &&
     work(before, after, 'fullmap_ink', 'meshes') > 0 &&
     work(before, after, 'fullmap_ink', 'payload_bytes') > 0, 'Dense build lacked sampled mesh work');
-}
-
-export function validatePrivateNone(before, cut, state) {
-  assert(['idle', 'recording', 'pending'].includes(state), 'Unknown None checkpoint state');
-  assert(before.public.mode === 'palette' && before.public.motion === 'full' && idle(before.public));
-  assert(before.public.fullmap && before.framing === 'follow');
-  assert.deepEqual(cut.public, { ...before.public, motion: state === 'pending' ? 'none' : 'full',
-    recording: state === 'recording',
-    replaying: state === 'pending' }, 'Private work changed public state');
-  for (const key of ['ink', 'map', 'framing']) {
-    assert.deepEqual(cut[key], before[key], `Private work changed public ${key}`);
-  }
-  for (const name of ['fullmap_sample', 'fullmap_terrain', 'fullmap_ink']) {
-    assert.deepEqual(stage(cut, name), stage(before, name), `Private work rebuilt ${name}`);
-  }
-  if (state === 'pending') {
-    assert(cut.frames > before.frames && work(before, cut, 'none_work', 'calls') > 0,
-      'No proof of pending None work');
-  }
 }
 
 function installAdmission() {
@@ -201,7 +176,7 @@ async function htmlHash(url) {
 }
 
 async function runPilot(browser, report) {
-  const { url, phase, retries, cycles } = report.options;
+  const { url, retries, cycles } = report.options;
   const context = await browser.newContext({ viewport, deviceScaleFactor: dpr, serviceWorkers: 'block' });
   await context.addInitScript(installProbe);
   await context.addInitScript(installAdmission);
@@ -321,14 +296,14 @@ async function runPilot(browser, report) {
     const cut = await hold('Escape', label, s => scene(s) === 'hub' && idle(s.public));
     validateFresh(cut, 'hub', from.public.generation + 1);
     assert(!cut.public.fullmap && cut.map === null);
-    for (const key of ['motion', 'minimap_size']) assert.equal(cut.public[key], from.public[key]);
+    assert.equal(cut.public.minimap_size, from.public.minimap_size);
     return quiet(label, cut);
   };
   const openMap = label => hold('i', label, s => s.public.fullmap && s.map !== null);
 
   baseline = save('hub/entry', await read());
   validateFresh(baseline, 'hub', baseline.public.generation);
-  assert(!baseline.public.fullmap && baseline.public.minimap_size === 0 && baseline.public.motion === 'full');
+  assert(!baseline.public.fullmap && baseline.public.minimap_size === 0);
   const hub = await quiet('hub/entry', baseline);
   await enter('level/entry', 'l', 'level', hub);
   for (let n = 0; n < 3; n++) await paced('i');
@@ -353,80 +328,39 @@ async function runPilot(browser, report) {
     await openMap(`${label}/map`);
     for (let n = 0; n < 8; n++) await paced('-');
     const wide = await at(`${label}/wide`, s => s.map?.pitch >= 9 && s.map.pitch < 10);
-    assert(wide.public.motion === 'full' && wide.framing === 'follow');
+    assert(wide.framing === 'follow');
     validateFresh(wide, 'palette', visit.public.generation);
     assert.equal(wide.map.settled_segments, 1, 'Expected just the Palette spawn sample');
     return quiet(`${label}/wide`, wide);
   };
   const build = async (label, from, reference) => {
     await paste(dense);
-    const drawn = await at(label, s => s.ink.edges >= 15_000 && idle(s.public), 20_000);
+    const drawn = await at(label, s => s.ink.edges >= 15_000 && idle(s.public), playbackTimeoutMs);
     validateDense(from, drawn, reference);
     const settled = await quiet(label, drawn);
     await verifyCopy(page, paced, dense);
     return settled;
   };
   const firstPalette = await preparePalette('palette/initial', await toHub('level/to-hub', level));
-  if (phase === 'b') {
-    const awaitPending = async (label, before) => {
-      let recordingSeen = false;
-      await paste(denseNone);
-      return at(`${label}/pending`, cut => {
-        // The clipboard drains a long script across updates. The authored
-        // batch may still be recording before private playback starts.
-        const state = cut.public.replaying ? 'pending' : cut.public.recording ? 'recording' : 'idle';
-        validatePrivateNone(before, cut, state);
-        if (state === 'recording' && !recordingSeen) {
-          save(`${label}/recording`, cut);
-          recordingSeen = true;
-        }
-        return state === 'pending';
-      }, 20_000);
-    };
-    const pending = await awaitPending('none/cancel', firstPalette);
-    await tap('c'); // Plain C, not the clipboard shortcut.
-    const canceled = await at('none/cancel/idle', cut => {
-      validatePrivateNone(firstPalette, cut, cut.public.replaying ? 'pending' : 'idle');
-      return cut.frames > pending.frames && idle(cut.public);
-    });
-    const unchanged = await quiet('none/cancel/idle', canceled);
-    validatePrivateNone(firstPalette, unchanged, 'idle');
-    assert.equal(work(canceled, unchanged, 'none_work', 'calls'), 0, 'None work continued after cancel');
-
-    const completing = await awaitPending('none/complete', unchanged);
-    const committed = await at('none/complete/commit', cut => {
-      if (cut.public.replaying) {
-        validatePrivateNone(unchanged, cut, 'pending');
-        return false;
-      }
-      assert(cut.frames > completing.frames, 'Completion did not follow pending work');
-      validateDense(unchanged, cut);
-      assert.equal(cut.public.attempt, unchanged.public.attempt);
-      assert(cut.public.ink_revision > unchanged.public.ink_revision && !cut.public.transitioning);
-      return true;
-    }, 20_000);
-    await quiet('none/complete/commit', committed);
-  } else {
-    const reference = await build('palette/dense', firstPalette);
-    let current = reference;
-    for (let n = 1; n <= cycles; n++) {
-      const label = `palette/${n}`;
-      const cleared = await hold('Backspace', `${label}/clear`, s => !s.ink.spawn && s.ink.edges === 0);
-      validateClear(current, cleared);
-      await quiet(`${label}/clear`, cleared);
-      // The fixture starts at (0,0). A public pen-up return makes the rebuild's
-      // geometry comparable with a fresh visit without teleporting or adding ink.
-      await paste(rebase);
-      const origin = await at(`${label}/rebase`, s => position(s.public, [0, 0]) && s.public.pen_down && idle(s.public));
-      assert.equal(origin.public.generation, cleared.public.generation);
-      assert.equal(origin.public.ink_revision, cleared.public.ink_revision);
-      assert.equal(origin.public.moves, cleared.public.moves + 2);
-      assert.deepEqual(origin.ink, emptyInk);
-      assert.equal(origin.map.settled_segments, 0);
-      const rebuilt = await build(`${label}/rebuild`, await quiet(`${label}/rebase`, origin), reference);
-      const newVisit = await preparePalette(`${label}/reentry`, await toHub(`${label}/to-hub`, rebuilt));
-      current = await build(`${label}/reentry/rebuild`, newVisit, reference);
-    }
+  const reference = await build('palette/dense', firstPalette);
+  let current = reference;
+  for (let n = 1; n <= cycles; n++) {
+    const label = `palette/${n}`;
+    const cleared = await hold('Backspace', `${label}/clear`, s => !s.ink.spawn && s.ink.edges === 0);
+    validateClear(current, cleared);
+    await quiet(`${label}/clear`, cleared);
+    // The fixture starts at (0,0). A public pen-up return makes the rebuild's
+    // geometry comparable with a fresh visit without teleporting or adding ink.
+    await paste(rebase);
+    const origin = await at(`${label}/rebase`, s => position(s.public, [0, 0]) && s.public.pen_down && idle(s.public));
+    assert.equal(origin.public.generation, cleared.public.generation);
+    assert.equal(origin.public.ink_revision, cleared.public.ink_revision);
+    assert.equal(origin.public.moves, cleared.public.moves + 2);
+    assert.deepEqual(origin.ink, emptyInk);
+    assert.equal(origin.map.settled_segments, 0);
+    const rebuilt = await build(`${label}/rebuild`, await quiet(`${label}/rebase`, origin), reference);
+    const newVisit = await preparePalette(`${label}/reentry`, await toHub(`${label}/to-hub`, rebuilt));
+    current = await build(`${label}/reentry/rebuild`, newVisit, reference);
   }
   verified.check();
   report.finalAssets = await assets(url);
@@ -441,10 +375,9 @@ async function main() {
   const output = `target/perf-lifecycle/${options.run}`;
   await mkdir('target/perf-lifecycle', { recursive: true });
   await mkdir(output); // Never overwrite a prior accepted or failed lane.
-  const report = { schema: 1, scenario: `chrome-same-page-lifecycle-phase-${options.phase}`, passed: false, options,
+  const report = { schema: 1, scenario: 'chrome-same-page-lifecycle', passed: false, options,
     launch: { headless: false, channel: 'chrome', serviceWorkers: 'block', backend: 'webgl2' },
-    fixture: options.phase === 'b' ? { denseNoneSha256: hash(denseNone), level: firstStep }
-      : { denseSha256: hash(dense), rebaseSha256: hash(rebase), level: firstStep },
+    fixture: { denseSha256: hash(dense), rebaseSha256: hash(rebase), level: firstStep },
     memory: { observedScope: 'page observed exported Wasm linear capacity', wasmPageBytes,
       unmeasured: ['Rust live allocator bytes', 'JS heap/backing stores', 'process RSS',
         'render extraction and staging ownership', 'GPU allocations'] }, checkpoints: [] };
