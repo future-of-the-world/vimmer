@@ -1,5 +1,9 @@
 # Project rules
 
+## Approval
+
+- Before starting a user request, explain what you understand the user wants and wait for their explicit approval. Do not inspect files, run commands, or make changes for the request until approved. If the approval also changes the scope, confirm the revised scope before proceeding.
+
 ## Documentation
 
 - Never create or update project documentation unless the user explicitly requests it. This includes README files, guides, and other documentation files. A request to change code or tooling is not permission to write documentation.
