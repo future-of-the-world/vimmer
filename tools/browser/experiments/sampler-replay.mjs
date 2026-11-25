@@ -2,11 +2,11 @@
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
-import { servedAssets } from './build-identity.mjs';
-import { launchFirefoxStock } from './firefox-driver.mjs';
-import { installProbe } from './browser-probe.mjs';
-import { charge, denseCrosshatch } from './browser-fixtures.mjs';
-import { validateView, verifyCopy } from './perf-admission.mjs';
+import { servedAssets } from '../lib/build-identity.mjs';
+import { launchFirefoxStock } from '../lib/firefox-driver.mjs';
+import { installProbe } from '../lib/browser-probe.mjs';
+import { charge, denseCrosshatch } from '../lib/browser-fixtures.mjs';
+import { validateView, verifyCopy } from '../lib/perf-admission.mjs';
 
 const url = process.env.VIMMER_URL;
 assert(url, 'Set VIMMER_URL to an isolated diagnostic server');

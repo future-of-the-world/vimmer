@@ -4,8 +4,8 @@ import { createServer } from 'node:http';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { launchSafari } from './safari-driver.mjs';
-import { launchFirefoxStock } from './firefox-driver.mjs';
+import { launchSafari } from '../lib/safari-driver.mjs';
+import { launchFirefoxStock } from '../lib/firefox-driver.mjs';
 
 async function withDriver(run, stock = false) {
   const requests = [];

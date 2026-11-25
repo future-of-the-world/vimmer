@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { lifecycleOptions, validateCheckpoint, validateClear, validateDense, validateFresh, validatePrivateNone, validateRetry } from './perf-lifecycle.mjs';
+import { lifecycleOptions, validateCheckpoint, validateClear, validateDense, validateFresh, validatePrivateNone, validateRetry } from '../experiments/perf-lifecycle.mjs';
 
 const url = 'http://127.0.0.1:8765/';
 const stage = (calls = 0, meshes = 0, payload_bytes = 0) => ({ calls, meshes, payload_bytes });

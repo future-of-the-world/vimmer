@@ -3,7 +3,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "check": "node browser-check.mjs"
+    "check": "node checks/browser-check.mjs",
+    "check:pen": "node checks/pen-check.mjs",
+    "test": "node --test"
   },
   "devDependencies": {
     "playwright": "1.65.1"

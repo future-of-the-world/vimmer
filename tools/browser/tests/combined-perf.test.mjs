@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { analyzeCombinedBlock, combinedTrialSelection } from './combined-perf.mjs';
+import { analyzeCombinedBlock, combinedTrialSelection } from '../experiments/combined-perf.mjs';
 
 const follow = 'dense-active-follow', inspect = 'dense-active-inspect';
 const phase = (run, name = follow) => run.report.phases[name];
@@ -169,7 +169,7 @@ test('analyzeCombinedBlock rejects incomplete or unmatched evidence and violatio
 });
 
 test('combined-perf CLI returns structured results and sets exit status for passed, failed and rejected blocks', async t => {
-  const cli = fileURLToPath(new URL('./combined-perf.mjs', import.meta.url));
+  const cli = fileURLToPath(new URL('../experiments/combined-perf.mjs', import.meta.url));
   const runCli = (dirs, expectedExit) => {
     const { status, stdout, stderr } = spawnSync(process.execPath, [cli, ...dirs], { encoding: 'utf8' });
     assert.equal(status, expectedExit, stderr || stdout);
@@ -180,7 +180,7 @@ test('combined-perf CLI returns structured results and sets exit status for pass
   assert.equal(rejected.status, 'rejected');
   assert.match(rejected.reason, /one engine\/block/);
 
-  const output = fileURLToPath(new URL('../target/perf-combined/', import.meta.url));
+  const output = fileURLToPath(new URL('../../../target/perf-combined/', import.meta.url));
   await mkdir(output, { recursive: true });
   const temp = await mkdtemp(path.join(output, 'cli-test-'));
   t.after(() => rm(temp, { recursive: true, force: true }));

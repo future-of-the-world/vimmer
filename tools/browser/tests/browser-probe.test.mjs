@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import vm from 'node:vm';
-import { combinedAdmissionDiagnostic, installProbe } from './browser-probe.mjs';
+import { combinedAdmissionDiagnostic, installProbe } from '../lib/browser-probe.mjs';
 
 function fixture(options) {
   let callback;

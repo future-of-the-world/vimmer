@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { checkPageErrors, validateAnchorOverlap, validatePhase, validateView, verifyCopy } from './perf-admission.mjs';
+import { checkPageErrors, validateAnchorOverlap, validatePhase, validateView, verifyCopy } from '../lib/perf-admission.mjs';
 
 function fixture(mode = 'palette', fullmap = true) {
   const state = { mode, fullmap, motion: 'full', cell: ['0', '0'], half: [0, 0], replaying: true };

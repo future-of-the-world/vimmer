@@ -63,7 +63,7 @@ export function attributeUploads(report, captures) {
 }
 
 async function main(directories) {
-  assert(directories.length > 0, 'Usage: node web/upload-attribution.mjs <closeout-directory> ...');
+  assert(directories.length > 0, 'Usage: node tools/browser/experiments/upload-attribution.mjs <closeout-directory> ...');
   const readJson = async file => JSON.parse(await readFile(file, 'utf8'));
   const results = [];
   for (const directory of directories) {

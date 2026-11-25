@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { servedBuild, servedAssets, requireDistinct } from './build-identity.mjs';
+import { servedBuild, servedAssets, requireDistinct } from '../lib/build-identity.mjs';
 
 test('two URLs serving the same build cannot establish image equivalence', async () => {
   const server = createServer((request, response) => response.end(request.url.startsWith('/different/') ? 'candidate' : 'reference'));

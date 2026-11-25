@@ -4,10 +4,10 @@ import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { chromium, firefox, webkit } from 'playwright';
-import { installProbe } from './browser-probe.mjs';
-import { servedBuild, requireDistinct } from './build-identity.mjs';
-import { pixelDifference } from './pixel-diff.mjs';
-import { charge, denseCrosshatch } from './browser-fixtures.mjs';
+import { installProbe } from '../lib/browser-probe.mjs';
+import { servedBuild, requireDistinct } from '../lib/build-identity.mjs';
+import { pixelDifference } from '../lib/pixel-diff.mjs';
+import { charge, denseCrosshatch } from '../lib/browser-fixtures.mjs';
 
 const name = process.argv[2] || 'chrome';
 const engine = { chrome: chromium, firefox, webkit }[name];

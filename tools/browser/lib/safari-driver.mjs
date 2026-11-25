@@ -8,6 +8,9 @@ import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { gzipSync } from 'node:zlib';
 import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+
+const serverScript = fileURLToPath(new URL('../../../scripts/serve-web.py', import.meta.url));
 
 const exec = promisify(execFile);
 
@@ -103,7 +106,7 @@ export async function launchWebDriver({ output, run, headless, browserName,
             }
           }
           origin = await new Promise((resolve, reject) => {
-            server = spawn('python3', ['scripts/serve-web.py', '--port', '0', '--directory', fixture],
+            server = spawn('python3', [serverScript, '--port', '0', '--directory', fixture],
               { stdio: ['ignore', 'pipe', 'ignore'] });
             const timeout = setTimeout(() => { server.kill(); reject(new Error(`${application} fixture server did not start`)); }, 10000);
             server.on('error', error => { clearTimeout(timeout); reject(error); });

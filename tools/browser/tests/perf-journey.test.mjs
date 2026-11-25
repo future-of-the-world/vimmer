@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { journeyTimingMs, parseCommits, summarizeJourneyTiming, validateCommit, validateCumulativeSample,
-  validateFollow, validateInspect, validateInspectDisplacement, validateWide } from './perf-journey.mjs';
+  validateFollow, validateInspect, validateInspectDisplacement, validateWide } from '../experiments/perf-journey.mjs';
 
 test('Journey timing is optional and uses a bounded window', () => {
   assert.equal(journeyTimingMs(), null);

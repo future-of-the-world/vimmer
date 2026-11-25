@@ -7,9 +7,9 @@ import { chromium } from 'playwright';
 import path from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { setTimeout as delay } from 'node:timers/promises';
-import { installProbe } from './browser-probe.mjs';
-import { launchSafari } from './safari-driver.mjs';
-import { servedBuild } from './build-identity.mjs';
+import { installProbe } from '../lib/browser-probe.mjs';
+import { launchSafari } from '../lib/safari-driver.mjs';
+import { servedBuild } from '../lib/build-identity.mjs';
 
 const engine = process.argv[2] || 'safari';
 assert(['safari', 'chrome'].includes(engine));

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { assetDigest, verifyPilotAssets } from './verified-pilot-assets.mjs';
+import { assetDigest, verifyPilotAssets } from '../lib/verified-pilot-assets.mjs';
 
 const base = 'http://127.0.0.1:8021/';
 const bytes = Buffer.from('deterministic reference bytes');

@@ -1,20 +1,20 @@
 // Browser observations use normal gameplay controls; optional Rust hooks only read or configure diagnostics.
-// npm --prefix web ci; ./web/node_modules/.bin/playwright install firefox webkit
-// npm --prefix web run check -- chrome firefox webkit
+// npm --prefix tools/browser ci; ./tools/browser/node_modules/.bin/playwright install firefox webkit
+// npm --prefix tools/browser run check -- chrome firefox webkit
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
-import { servedAssets } from './build-identity.mjs';
-import { checkPageErrors, validateAnchorOverlap, validatePhase, validateView, verifyCopy } from './perf-admission.mjs';
+import { servedAssets } from '../lib/build-identity.mjs';
+import { checkPageErrors, validateAnchorOverlap, validatePhase, validateView, verifyCopy } from '../lib/perf-admission.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import { chromium, firefox, webkit } from 'playwright';
-import { installProbe } from './browser-probe.mjs';
-import { charge, denseCrosshatch } from './browser-fixtures.mjs';
-import { launchSafari } from './safari-driver.mjs';
-import { launchFirefoxStock } from './firefox-driver.mjs';
+import { installProbe } from '../lib/browser-probe.mjs';
+import { charge, denseCrosshatch } from '../lib/browser-fixtures.mjs';
+import { launchSafari } from '../lib/safari-driver.mjs';
+import { launchFirefoxStock } from '../lib/firefox-driver.mjs';
 import { fileURLToPath } from 'node:url';
 
-process.chdir(fileURLToPath(new URL('..', import.meta.url)));
+process.chdir(fileURLToPath(new URL('../../../', import.meta.url)));
 const url = process.env.VIMMER_URL || 'http://127.0.0.1:8000/';
 const output = path.resolve(process.env.VIMMER_RESULTS || 'target/browser-checks');
 const runs = Number(process.env.VIMMER_RUNS || 3);

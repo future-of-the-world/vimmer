@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { attributeUploads } from './upload-attribution.mjs';
+import { attributeUploads } from '../experiments/upload-attribution.mjs';
 
 function fixture() {
   const report = { passed: true, assets: { wasmSha256: 'a'.repeat(64), jsSha256: 'b'.repeat(64) }, phases: {} };

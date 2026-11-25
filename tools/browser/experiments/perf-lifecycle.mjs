@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
-import { charge, denseCrosshatch } from './browser-fixtures.mjs';
-import { installProbe } from './browser-probe.mjs';
-import { servedAssets } from './build-identity.mjs';
-import { validateView, verifyCopy } from './perf-admission.mjs';
-import { verifyPilotAssets } from './verified-pilot-assets.mjs';
+import { charge, denseCrosshatch } from '../lib/browser-fixtures.mjs';
+import { installProbe } from '../lib/browser-probe.mjs';
+import { servedAssets } from '../lib/build-identity.mjs';
+import { validateView, verifyCopy } from '../lib/perf-admission.mjs';
+import { verifyPilotAssets } from '../lib/verified-pilot-assets.mjs';
 
 const viewport = { width: 960, height: 640 };
 const dpr = 2;

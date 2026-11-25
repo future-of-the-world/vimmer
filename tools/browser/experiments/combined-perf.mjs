@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { validateView } from './perf-admission.mjs';
+import { validateView } from '../lib/perf-admission.mjs';
 import { attributeUploads } from './upload-attribution.mjs';
 
 const samplerArms = ['R', 'C'];
@@ -199,7 +199,7 @@ async function main(directories) {
   let result;
   try {
     assert(directories.length === 4,
-      'Usage: node web/combined-perf.mjs <closeout-dir> <closeout-dir> <closeout-dir> <closeout-dir> (one engine/block)');
+      'Usage: node tools/browser/experiments/combined-perf.mjs <closeout-dir> <closeout-dir> <closeout-dir> <closeout-dir> (one engine/block)');
     const runs = [];
     for (const directory of directories) {
       const readJson = async file => JSON.parse(await readFile(path.join(directory, file), 'utf8'));

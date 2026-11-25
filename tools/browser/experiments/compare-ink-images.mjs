@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { chromium } from 'playwright';
-import { pixelDifference } from './pixel-diff.mjs';
+import { pixelDifference } from '../lib/pixel-diff.mjs';
 
 const [reference, candidate] = process.argv.slice(2).map(name => path.resolve(name));
 assert(reference && candidate && reference !== candidate, 'Supply distinct reference/candidate image directories');

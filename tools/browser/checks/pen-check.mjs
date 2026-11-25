@@ -1,16 +1,16 @@
 // Production-browser regression for executable semicolons (no Rust diagnostic hooks).
-// npm --prefix web ci; node web/pen-check.mjs chrome firefox webkit
+// npm --prefix tools/browser ci; node tools/browser/checks/pen-check.mjs chrome firefox webkit
 // Shipping Safari additionally needs an operator-enabled safaridriver on port 4445.
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, firefox, webkit } from 'playwright';
-import { installProbe } from './browser-probe.mjs';
-import { servedBuild } from './build-identity.mjs';
-import { launchSafari } from './safari-driver.mjs';
+import { installProbe } from '../lib/browser-probe.mjs';
+import { servedBuild } from '../lib/build-identity.mjs';
+import { launchSafari } from '../lib/safari-driver.mjs';
 
-process.chdir(fileURLToPath(new URL('..', import.meta.url)));
+process.chdir(fileURLToPath(new URL('../../../', import.meta.url)));
 const url = process.env.VIMMER_URL || 'http://127.0.0.1:8000/';
 const output = path.resolve(process.env.VIMMER_RESULTS || 'target/pen-browser-checks');
 await mkdir(output, { recursive: true });

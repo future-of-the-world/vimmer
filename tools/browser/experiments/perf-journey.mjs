@@ -1,15 +1,15 @@
 // Headed Chrome admission with an optional timing window. No game-state injection.
 import assert from 'node:assert/strict';
-import { assetDigest as hash, verifyPilotAssets } from './verified-pilot-assets.mjs';
+import { assetDigest as hash, verifyPilotAssets } from '../lib/verified-pilot-assets.mjs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
-import { installProbe } from './browser-probe.mjs';
-import { verifyCopy } from './perf-admission.mjs';
+import { installProbe } from '../lib/browser-probe.mjs';
+import { verifyCopy } from '../lib/perf-admission.mjs';
 import { validateCheckpoint, validateFresh } from './perf-lifecycle.mjs';
 
-const evidence = new URL('../target/perf-journey/fixture/evidence/', import.meta.url);
-const reference = new URL('../target/perf-journey/perf-web/', import.meta.url);
-const outputRoot = new URL('../target/perf-journey/browser/', import.meta.url);
+const evidence = new URL('../../../target/perf-journey/fixture/evidence/', import.meta.url);
+const reference = new URL('../../../target/perf-journey/perf-web/', import.meta.url);
+const outputRoot = new URL('../../../target/perf-journey/browser/', import.meta.url);
 const fixtureHashes = {
   'journey-enter.vimmerscript': '72b289ec78e0a928c565480a435453e30acb92eddb3b78ff168b28737cf6a849',
   'journey-stage.vimmerscript': 'a9754933bd96d7edc2402e5089132664823f6dbfe79fd329810b220e126fd378',
