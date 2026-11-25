@@ -1,0 +1,49 @@
+# Build and run Vimmer
+
+Run these commands from the repository root. Vimmer uses Rust 1.95 or newer and Bevy 0.19.1. Keep `Cargo.lock` in use so local builds match the project dependency versions.
+
+## Desktop
+
+```sh
+cargo run --locked
+cargo build --release --locked
+```
+
+The release binary is written to `target/release/` by default. Desktop builds read the levels from the checkout at runtime; see [targets](../targets/README.md#desktop) before moving the executable elsewhere.
+
+To see the native controls and command-line options:
+
+```sh
+cargo run --locked -- --help
+```
+
+## Browser
+
+Install the Wasm target and the `wasm-bindgen` CLI version pinned in `Cargo.lock` (currently `0.2.130`). The build script also requires Bash and Python 3. Install the `brotli` CLI if you want Brotli assets as well as gzip.
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.130 --locked
+./bin/build-web.sh
+python3 bin/serve-web.py
+```
+
+Open <http://127.0.0.1:8000/>. The build script checks the CLI version and prints the required version if it has changed. Output goes to `target/web/` unless `CARGO_TARGET_DIR` is set. If it is set, use the server command printed by the script so it serves the correct directory.
+
+Use the default build for [deployment](../deployment/README.md); options such as `--features perf` are for diagnostics.
+
+## Development checks
+
+```sh
+./bin/check
+python3 -m unittest discover -s bin -p 'test_web_*.py'
+npm --prefix tools/browser ci
+npm --prefix tools/browser test
+```
+
+The Rust check needs `rustfmt` and Clippy. The browser tooling needs Node 20+ and npm. To run a live regression against the locally served game with an installed Chrome:
+
+```sh
+npm --prefix tools/browser run check -- chrome
+npm --prefix tools/browser run check:pen -- chrome
+```
