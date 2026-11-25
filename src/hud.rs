@@ -4,12 +4,12 @@
 pub mod smoke;
 
 use crate::{
-    Preferences, SceneNode, art, counter_box_size, counter_position,
+    CHARGING_ROW_PADDING, Preferences, SceneNode, art, charging_row_min, counter_box_size,
+    counter_position,
     game::{Game, Mode},
     key_position,
     motion::{Direction, Motion},
     scene::{self, WorldNode},
-    speed_key_position,
 };
 use bevy::{prelude::*, sprite::Anchor, text::TextLayoutInfo, window::PrimaryWindow};
 
@@ -119,8 +119,8 @@ impl Group {
                 (center - half, center + half)
             }
             Self::Charging => (
-                speed_key_position(0, size) - Vec2::splat(13.75) * scale,
-                scene::minus_half_position(size) + Vec2::new(44.0, 13.75) * scale,
+                charging_row_min(size),
+                scene::minus_half_position(size) + Vec2::new(44.0, CHARGING_ROW_PADDING) * scale,
             ),
             Self::Directions => (
                 key_position(Direction::Left, size) - Vec2::splat(17.0) * scale,
@@ -170,8 +170,8 @@ impl Group {
         match self {
             Self::Counter => Some(self.slot(size, Mode::Hub)), // Fixed three-digit width for 1..=999.
             Self::Charging => Some(Rect::from_corners(
-                speed_key_position(0, size) - Vec2::splat(13.75) * scale,
-                scene::minus_half_position(size) + Vec2::splat(13.75) * scale,
+                charging_row_min(size),
+                scene::minus_half_position(size) + Vec2::splat(CHARGING_ROW_PADDING) * scale,
             )),
             Self::Directions => Some(Rect::from_corners(
                 key_position(Direction::Left, size) - Vec2::splat(17.0) * scale,
@@ -454,7 +454,7 @@ pub fn paint(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::motion::MAX_COUNTER;
+    use crate::{motion::MAX_COUNTER, speed_key_position};
 
     const SIZES: [Vec2; 8] = [
         Vec2::new(440.0, 320.0),
@@ -544,6 +544,7 @@ mod tests {
                     < 0.001
             );
             assert!(counter.size().x / scale < 34.0);
+            assert!((counter.min.x - charging.min.x).abs() < 0.001);
             assert!(counter.max.x < charging.max.x);
             assert!(counter.min.y > charging.max.y);
             let bounding_size = counter.max.max(charging.max) - counter.min.min(charging.min);
@@ -574,6 +575,17 @@ mod tests {
             assert!(charging.contains(half_key + Vec2::splat(12.0 * scale)));
             // The formerly separate backgrounds are now one continuous row.
             assert!(charging.contains((speed_key_position(2, size) + half_key) * 0.5));
+            let centers = [
+                speed_key_position(0, size),
+                speed_key_position(1, size),
+                speed_key_position(2, size),
+                half_key,
+            ];
+            let pitch = centers[1].x - centers[0].x;
+            for pair in centers.windows(2) {
+                assert!((pair[1].x - pair[0].x - pitch).abs() < 0.001);
+                assert_eq!(pair[0].y, pair[1].y);
+            }
             for index in 0..3 {
                 let key = speed_key_position(index, size);
                 assert!(charging.contains(key - Vec2::splat(12.0 * scale)));

@@ -380,7 +380,7 @@ pub fn cycle_position(size: Vec2) -> Vec2 {
 
 /// The persistent half-distance control sits beside the A/S/D charging row.
 pub fn minus_half_position(size: Vec2) -> Vec2 {
-    footer_position(size, 208.0, 28.0)
+    crate::speed_key_position(crate::SPEED_KEYS.len(), size)
 }
 
 #[cfg(test)]

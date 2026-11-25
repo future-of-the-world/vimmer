@@ -656,8 +656,17 @@ fn counter_label(value: u32) -> String {
     value.to_string()
 }
 
-fn speed_position(size: Vec2) -> Vec2 {
-    scene::footer_position(size, 24.0, 55.0)
+const CHARGING_ROW_PADDING: f32 = 13.75;
+
+fn charging_row_min(size: Vec2) -> Vec2 {
+    speed_key_position(0, size) - Vec2::splat(CHARGING_ROW_PADDING * scene::ui_scale(size))
+}
+
+fn counter_left(size: Vec2) -> Vec2 {
+    Vec2::new(
+        charging_row_min(size).x,
+        scene::footer_position(size, 0.0, 55.0).y,
+    )
 }
 
 fn counter_box_size() -> Vec2 {
@@ -667,7 +676,7 @@ fn counter_box_size() -> Vec2 {
 }
 
 fn counter_position(size: Vec2) -> Vec2 {
-    speed_position(size) + Vec2::X * counter_box_size().x * 0.5 * scene::ui_scale(size)
+    counter_left(size) + Vec2::X * counter_box_size().x * 0.5 * scene::ui_scale(size)
 }
 
 fn speed_key_position(index: usize, size: Vec2) -> Vec2 {
@@ -3806,9 +3815,9 @@ mod tests {
             Vec2::new(2560.0, 1440.0),
         ] {
             let scale = scene::ui_scale(size);
-            let speed = speed_position(size);
+            let speed = counter_left(size);
             let bottom = -size.y * 0.5;
-            assert!((speed.x + size.x * 0.5 - 24.0 * scale).abs() < 0.001);
+            assert!((speed.x - charging_row_min(size).x).abs() < 0.001);
             assert!(speed.y + 6.0 * scale <= bottom + scene::footer_height(size));
             let center = counter_position(size);
             let half = counter_box_size() * scale * 0.5;
