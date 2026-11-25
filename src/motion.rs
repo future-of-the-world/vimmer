@@ -902,9 +902,9 @@ impl Motion {
         if self.replaying() {
             self.hold_label()
         } else if !self.recording() {
-            format!("g / open ×{}", self.cycle_repeats())
+            format!("g / open {}x", self.cycle_repeats())
         } else if self.can_open_nested_cycle() {
-            format!("g / nest ×{}", self.cycle_repeats())
+            format!("g / nest {}x", self.cycle_repeats())
         } else if self.has_nested_cycle() {
             "g / close cycle".into()
         } else {

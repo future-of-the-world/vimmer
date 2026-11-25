@@ -497,7 +497,7 @@ fn setup(
     spawn_text(
         &mut commands,
         SceneNode::HoldLabel,
-        "g / open ×1",
+        "g / open 1x",
         12.0,
         Anchor::CENTER_LEFT,
     );
@@ -1700,13 +1700,13 @@ mod tests {
     fn ecs_g_hint_shows_the_next_cycle_action() {
         let mut app = input_app();
         let hint = |app: &App| app.world().resource::<Motion>().g_hint();
-        assert_eq!(hint(&app), "g / open ×1");
+        assert_eq!(hint(&app), "g / open 1x");
         tap(&mut app, &[KeyCode::KeyD]);
-        assert_eq!(hint(&app), "g / open ×6");
+        assert_eq!(hint(&app), "g / open 6x");
         start_recording(&mut app);
         assert_eq!(hint(&app), "g / play");
         tap(&mut app, &[KeyCode::KeyD]);
-        assert_eq!(hint(&app), "g / nest ×6");
+        assert_eq!(hint(&app), "g / nest 6x");
         tap(&mut app, &[KeyCode::KeyG]);
         assert_eq!(hint(&app), "g / close cycle");
         tap(&mut app, &[KeyCode::KeyL]);
@@ -1721,7 +1721,7 @@ mod tests {
         assert_eq!(motion.cell, [36, 0]);
         assert_eq!(motion.moves(), 1);
         assert_eq!(motion.last_move_text(), Some("dgdglgg"));
-        assert_eq!(hint(&app), "g / open ×1");
+        assert_eq!(hint(&app), "g / open 1x");
     }
 
     #[test]
