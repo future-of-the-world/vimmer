@@ -320,8 +320,8 @@ impl Game {
                             || (!motion.moving() && !motion.recording() && !motion.replaying())))
                 {
                     // Final eligible endpoints exhaust the attempt immediately.
-                    // Also retry a spent batch canceled by focus loss once idle;
-                    // active/intermediate F playback must never be interrupted.
+                    // Also retry a spent batch interrupted by C once idle;
+                    // active playback must not be cut short by the move limit.
                     self.schedule(Next::Retry, "Move limit - restarting".into(), motion);
                 }
             }

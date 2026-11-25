@@ -763,7 +763,7 @@ fn failed_last_batch_retries_only_at_its_complete_endpoint() {
 }
 
 #[test]
-fn a_spent_batch_canceled_by_focus_loss_retries_without_an_extra_move() {
+fn a_spent_batch_interrupted_by_c_retries_without_an_extra_move() {
     let levels = return_catalog(1);
     for reduced in [false, true] {
         let (mut game, mut motion, mut mission) = fixture(Mode::Level(0), &levels);
@@ -791,7 +791,7 @@ fn a_spent_batch_canceled_by_focus_loss_retries_without_an_extra_move() {
         );
         assert_eq!(motion.moves(), 1);
         assert!(!game.transitioning());
-        motion.tick(0.0, &[], NONE, false, reduced, VIEW);
+        motion.interrupt();
         assert!(
             motion.landings().is_empty(),
             "cancellation is not a complete batch endpoint"

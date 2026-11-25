@@ -33,6 +33,7 @@ fn travel_duration(distance: f32) -> f32 {
 }
 const FIRST_REPEAT: f32 = 0.280;
 const REPEAT: f32 = 0.200;
+const STALL_SECONDS: f32 = 0.25;
 const BASE_CHARGE_HALVES: u32 = 2;
 const MIN_CHARGE_HALVES: u32 = 1;
 pub const MAX_COUNTER: u32 = 999;
@@ -398,6 +399,10 @@ impl Motion {
         self.teleport = None;
         self.ink_pending = false;
         self.batch = Batch::default();
+        self.clear_held_input();
+    }
+
+    fn clear_held_input(&mut self) {
         self.pending = None;
         self.held = [false; 4];
         self.repeat_left = FIRST_REPEAT;
@@ -1196,16 +1201,33 @@ impl Motion {
     ) -> bool {
         let _span = crate::profile::span(crate::profile::Stage::Motion);
         self.instant_presentation = false;
-        if !focused {
-            self.teleport = None;
-            return self.tick_inner(dt, presses, down, false, mode, viewport);
-        }
+        let restored = focused && !self.focused;
+        self.focused = focused;
+        let (presses, down) = if focused {
+            (presses, down)
+        } else {
+            // Discard uncommitted input, not active travel or committed playback.
+            if !self.replaying() {
+                self.cancel_input();
+            } else {
+                self.clear_held_input();
+            }
+            (&[][..], [false; 4])
+        };
+        // A fresh edge on return starts at zero elapsed time. Keep the long-frame
+        // signal so suspended windows still discard stale input in tick_inner.
+        let dt = if restored && dt <= STALL_SECONDS {
+            0.0
+        } else {
+            dt
+        };
         if let Some(mut teleport) = self.teleport.take() {
             self.landings.clear();
+            teleport.work.focused = focused;
             // Distance changes are already forwarded to the private work.
             teleport.work.work_left = TELEPORT_STEPS_PER_UPDATE;
             teleport.work.camera_bias = self.camera_bias;
-            return self.advance_teleport(teleport, viewport);
+            return self.advance_teleport(teleport, viewport) && focused;
         }
         if mode == MotionMode::None {
             let releasing =
@@ -1213,19 +1235,17 @@ impl Motion {
             if releasing || self.batch.replaying {
                 self.begin_teleport();
                 let mut teleport = self.teleport.take().expect("started above");
-                let arrival = teleport
-                    .work
-                    .tick_inner(dt, presses, down, true, mode, viewport);
+                let arrival = teleport.work.tick_inner(dt, presses, down, mode, viewport);
                 self.landings.clear();
                 let completed = self.advance_teleport(teleport, viewport);
-                return completed || (arrival && self.teleport.is_none());
+                return focused && (completed || (arrival && self.teleport.is_none()));
             }
         }
-        let arrival = self.tick_inner(dt, presses, down, true, mode, viewport);
+        let arrival = self.tick_inner(dt, presses, down, mode, viewport);
         if mode == MotionMode::None && self.step.is_some() {
             self.finish();
         }
-        arrival
+        arrival && focused
     }
 
     fn advance_teleport(&mut self, mut teleport: Teleport, viewport: Vec2) -> bool {
@@ -1281,25 +1301,17 @@ impl Motion {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn tick_inner(
         &mut self,
         dt: f32,
         presses: &[Direction],
         down: [bool; 4],
-        focused: bool,
         mode: MotionMode,
         viewport: Vec2,
     ) -> bool {
         let reduced = mode.reduced();
         self.work_left = TELEPORT_STEPS_PER_UPDATE;
         self.landings.clear();
-        if !focused {
-            self.finish();
-            self.cancel_input();
-            self.focused = false;
-            return false;
-        }
         let cycle_input = std::mem::take(&mut self.batch.cycle_input);
         self.record_prior(cycle_input.prior);
         if std::mem::take(&mut self.batch.hold_pressed) && !self.batch.replaying {
@@ -1325,9 +1337,7 @@ impl Motion {
         } else {
             down
         };
-        let restored = !self.focused;
-        self.focused = true;
-        let stalled = dt > 0.25;
+        let stalled = dt > STALL_SECONDS;
         if stalled {
             self.finish();
             self.pending = None;
@@ -1335,11 +1345,7 @@ impl Motion {
         }
         // Discard elapsed suspension time, not fresh edges delivered in this update.
         // Old held state cannot restart movement: only an explicit edge populates `held`.
-        let dt = if stalled || restored {
-            0.0
-        } else {
-            dt.max(0.0)
-        };
+        let dt = if stalled { 0.0 } else { dt.max(0.0) };
         let previous = self.held;
         for (held, down) in self.held.iter_mut().zip(down) {
             *held &= down;
@@ -1793,22 +1799,44 @@ mod tests {
 
     #[test]
     fn pending_teleports_cancel_without_publishing_partial_results() {
-        for focus_loss in [false, true] {
-            let mut m = nested_teleport_fixture(Terrain::empty(), 999, 999);
-            m.tick_mode(0.0, &[], NONE, true, MotionMode::None, VIEW);
-            assert!(m.teleport.is_some());
-            if focus_loss {
-                m.tick_mode(0.0, &[], NONE, false, MotionMode::None, VIEW);
-            } else {
-                m.interrupt();
+        let mut m = nested_teleport_fixture(Terrain::empty(), 999, 999);
+        m.tick_mode(0.0, &[], NONE, true, MotionMode::None, VIEW);
+        assert!(m.teleport.is_some());
+        m.interrupt();
+        assert!(m.teleport.is_none());
+        assert_eq!(m.cell, [0, 0]);
+        assert_eq!(m.moves(), 0);
+        assert!(m.landings().is_empty());
+        assert_eq!(m.ink.revision(), 0);
+        assert!(!m.recording() && !m.replaying());
+    }
+
+    #[test]
+    fn private_replay_completes_silently_while_unfocused() {
+        let mut m = nested_teleport_fixture(Terrain::empty(), 3, 999);
+        m.tick_mode(0.0, &[], NONE, true, MotionMode::None, VIEW);
+        assert!(m.teleport.is_some());
+        for _ in 0..20 {
+            assert!(!m.tick_mode(
+                1.0,
+                &[Direction::Up],
+                [true; 4],
+                false,
+                MotionMode::None,
+                VIEW
+            ));
+            assert!(!m.focused);
+            if !m.replaying() {
+                break;
             }
-            assert!(m.teleport.is_none());
             assert_eq!(m.cell, [0, 0]);
             assert_eq!(m.moves(), 0);
             assert!(m.landings().is_empty());
-            assert_eq!(m.ink.revision(), 0);
-            assert!(!m.recording() && !m.replaying());
         }
+        assert!(!m.replaying());
+        assert_eq!(m.cell, [2997, 0]);
+        assert_eq!(m.moves(), 1);
+        assert_eq!(m.landings(), &[[2997, 0]]);
     }
 
     #[test]
@@ -2314,7 +2342,7 @@ mod tests {
     }
 
     #[test]
-    fn repeats_beyond_255_are_lazy_and_focus_loss_discards_the_remainder() {
+    fn repeats_beyond_255_are_lazy_and_can_be_interrupted() {
         for times in [301, u32::MAX] {
             let mut m = Motion::default();
             m.hold_input(true, true);
@@ -2329,7 +2357,8 @@ mod tests {
             } else {
                 m.hold_input(false, false);
                 tick(&mut m, 0.0, &[], NONE);
-                assert!(!m.tick(0.0, &[], NONE, false, false, VIEW));
+                tick(&mut m, STEP_SECONDS, &[], NONE);
+                m.interrupt();
                 assert_eq!(m.cell, [1, 0]);
                 assert!(m.landings().is_empty());
                 tick(&mut m, STEP_SECONDS, &[], NONE);
@@ -2524,7 +2553,7 @@ mod tests {
     }
 
     #[test]
-    fn focus_loss_cancels_recording_and_the_unplayed_remainder() {
+    fn focus_loss_cancels_recording_but_committed_replay_continues() {
         for replay in [false, true] {
             let mut m = Motion::default();
             m.hold_input(true, true);
@@ -2534,12 +2563,22 @@ mod tests {
                 m.hold_input(false, false);
                 tick(&mut m, 0.0, &[], NONE);
             }
-            assert!(!m.tick(0.0, &[], NONE, false, false, VIEW));
-            assert!(m.landings().is_empty()); // Never promote an aborted intermediate segment.
+            assert!(!m.tick(
+                STEP_SECONDS,
+                &[Direction::Left],
+                [true; 4],
+                false,
+                false,
+                VIEW
+            ));
+            assert!(m.landings().is_empty()); // Intermediate replay legs do not count.
+            assert_eq!(m.replaying(), replay);
+            assert!(!m.tick(1.0, &[], [true; 4], false, false, VIEW));
+            assert_eq!(m.landings(), if replay { &[[1, 1]][..] } else { &[] });
             m.hold_input(true, false); // G was already held when focus returned.
             tick(&mut m, 0.0, &[], NONE);
             tick(&mut m, 0.2, &[], NONE);
-            assert_eq!(m.cell, if replay { [1, 0] } else { [0, 0] });
+            assert_eq!(m.cell, if replay { [1, 1] } else { [0, 0] });
             assert_eq!(m.moves(), u64::from(replay));
             assert_eq!(m.hold_label(), "g / record");
         }
@@ -2695,7 +2734,7 @@ mod tests {
         assert_eq!(m.moves(), 1);
         m.tick(0.05, &[], NONE, true, true, VIEW);
         assert_eq!(m.moves(), 1);
-        m.tick(0.05, &[], NONE, false, true, VIEW);
+        m.tick(STEP_SECONDS, &[], NONE, false, true, VIEW);
         assert_eq!(m.cell, [0, 2]);
         assert_eq!(m.moves(), 1);
         m.tick(1.0, &[], NONE, true, false, VIEW);
@@ -3024,7 +3063,7 @@ mod tests {
         let mut m = Motion::default();
         tick(&mut m, 0.0, &[Direction::Right], NONE);
         m.add_speed(3);
-        assert!(!m.tick(0.05, &[], NONE, false, false, VIEW));
+        assert!(!m.tick(STEP_SECONDS, &[], NONE, false, false, VIEW));
         assert_eq!(m.cell, [1, 0]);
         assert_eq!(m.cycle_repeats(), 4);
         m.tick(0.0, &[], NONE, true, false, VIEW);
@@ -3218,11 +3257,14 @@ mod tests {
     }
 
     #[test]
-    fn focus_loss_settles_silently_and_requires_fresh_press() {
+    fn focus_loss_keeps_active_step_but_drops_pending_and_held_input() {
         let mut m = Motion::default();
         tick(&mut m, 0.0, &[Direction::Left], [true; 4]);
         tick(&mut m, 0.05, &[Direction::Up], [true; 4]);
-        assert!(!m.tick(0.01, &[], NONE, false, false, VIEW));
+        assert!(!m.tick(0.01, &[], [true; 4], false, false, VIEW));
+        assert!(m.moving());
+        assert!(!m.tick(STEP_SECONDS, &[], [true; 4], false, false, VIEW));
+        assert_eq!(m.landings(), &[[-1, 0]]);
         assert_eq!(m.cell, [-1, 0]);
         assert!(!m.moving());
         assert!(!m.tick(0.01, &[], [true; 4], true, false, VIEW));

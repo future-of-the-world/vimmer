@@ -532,7 +532,7 @@ pub fn paint(
             minimap::panel(size, prefs.minimap_size, game.mode),
         )
     };
-    let pulse = if prefs.motion.reduced() || !motion.focused {
+    let pulse = if prefs.motion.reduced() {
         1.0
     } else {
         1.0 + 0.025 * ((mission.elapsed % 3.2) as f32 * std::f32::consts::TAU / 3.2).sin()
@@ -560,7 +560,6 @@ pub fn paint(
                     && game.mode.has_mission()
                     && mission.completion_age < 1.4
                     && !prefs.motion.reduced()
-                    && motion.focused
                 {
                     let age = mission.completion_age as f32 / 1.4;
                     transform.translation =

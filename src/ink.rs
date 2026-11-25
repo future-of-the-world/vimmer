@@ -671,11 +671,9 @@ mod tests {
         );
         assert_eq!(motion.ink.edges.len(), 1);
         motion.tick(0.0, &[], NONE, false, false, VIEW);
-        assert_eq!(
-            motion.ink.edges.len(),
-            2,
-            "focus loss settles and inks the active leg"
-        );
+        assert_eq!(motion.ink.edges.len(), 1, "blur does not skip animation");
+        motion.tick(STEP_SECONDS, &[], NONE, false, false, VIEW);
+        assert_eq!(motion.ink.edges.len(), 2, "replay keeps inking after blur");
     }
 
     #[test]

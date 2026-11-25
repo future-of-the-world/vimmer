@@ -48,11 +48,11 @@ impl Motion {
             if input.cycle {
                 self.resolve_g(&mut input);
             }
-        }
-        self.hold_input(input.recording, input.recording_started);
-        self.cycle_input(input.cycle_start, input.cycle_end, input.prior);
-        if input.g_root {
-            self.mark_g_root();
+            self.hold_input(input.recording, input.recording_started);
+            self.cycle_input(input.cycle_start, input.cycle_end, input.prior);
+            if input.g_root {
+                self.mark_g_root();
+            }
         }
         self.tick_mode(dt, &input.presses, input.down, focused, mode, viewport)
     }

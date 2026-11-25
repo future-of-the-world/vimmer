@@ -366,7 +366,7 @@ fn level_success_retry_and_hub_selection_discard_the_rest_of_pasted_text() {
 }
 
 #[test]
-fn focus_loss_and_c_cancel_queued_text_and_huge_private_none_playback() {
+fn focus_loss_cancels_queued_text_and_c_interrupts_private_none_playback() {
     let mut app = app(MotionMode::None);
     app.world_mut().resource_mut::<TextBuffer>().paste("jkl");
     advance(&mut app, 0.0);

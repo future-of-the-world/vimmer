@@ -40,7 +40,7 @@ use bevy::{
     sprite::Anchor,
     text::{Font, FontSize},
     window::{PresentMode, PrimaryWindow, WindowResizeConstraints},
-    winit::{UpdateMode, WinitSettings},
+    winit::WinitSettings,
 };
 use command::CommandInput;
 use game::{Game, Mode};
@@ -48,7 +48,9 @@ use input::DirectionChords;
 use level::Levels;
 use mission::Mission;
 use motion::{CELL, Direction, MAX_COUNTER, Motion, MotionMode};
-use std::{collections::VecDeque, path::PathBuf, time::Duration};
+#[cfg(test)]
+use std::time::Duration;
+use std::{collections::VecDeque, path::PathBuf};
 #[cfg(test)]
 use world::Terrain;
 use world::{Cell, DEFAULT_SEED};
@@ -320,16 +322,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .init_resource::<buffer::TextBuffer>()
         .init_resource::<Arrival>()
         .insert_resource(ClearColor(Color::srgb_u8(0xD4, 0xD6, 0xD1)))
-        .insert_resource(WinitSettings {
-            focused_mode: UpdateMode::Continuous,
-            // Readbacks need rendered frames even if another window takes focus.
-            // Normal play retains the low-power unfocused behavior.
-            unfocused_mode: if testing_render {
-                UpdateMode::Continuous
-            } else {
-                UpdateMode::reactive_low_power(Duration::from_millis(100))
-            },
-        })
+        // Keep animating when unfocused, subject to the platform's frame scheduling.
+        .insert_resource(WinitSettings::continuous())
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
                 title: "vimmer — a quiet place between thoughts".into(),
@@ -2043,12 +2037,16 @@ mod tests {
     #[test]
     fn ecs_c_is_ignored_without_focus_and_clears_pointer_capture_when_admitted() {
         let mut app = input_app();
+        app.insert_resource(Motion::new(Terrain::empty()));
         start_recording(&mut app);
         tap(&mut app, &[KeyCode::KeyL]);
         tap(&mut app, &[KeyCode::KeyK]);
         finish_recording(&mut app);
         window_mut(&mut app).focused = false;
         tap(&mut app, &[KeyCode::KeyC]);
+        advance(&mut app, motion::STEP_SECONDS);
+        assert_eq!(app.world().resource::<Motion>().cell, [1, 1]);
+        assert!(!app.world().resource::<Motion>().replaying());
         window_mut(&mut app).focused = true;
         // The unfocused C edge must not cancel a freshly started recording.
         start_recording(&mut app);
@@ -3346,8 +3344,8 @@ mod tests {
     }
 
     #[test]
-    fn ecs_focus_loss_drops_pending_input_without_an_arrival() {
-        let mut app = input_app();
+    fn ecs_focus_loss_finishes_travel_silently_without_held_repeats() {
+        let mut app = mission_app(Terrain::empty(), [-1, 0], false);
         app.world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()
             .press(KeyCode::KeyH);
@@ -3355,7 +3353,11 @@ mod tests {
         advance(&mut app, 0.05);
         window_mut(&mut app).focused = false;
         advance(&mut app, 0.01);
+        assert!(app.world().resource::<Motion>().moving());
+        advance(&mut app, motion::STEP_SECONDS);
         assert!(!app.world().resource::<Arrival>().0);
+        assert_eq!(app.world().resource::<Motion>().cell, [-1, 0]);
+        assert_eq!(app.world().resource::<Mission>().completed, 1);
         window_mut(&mut app).focused = true;
         advance(&mut app, 0.01);
         advance(&mut app, 0.2);
