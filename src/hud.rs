@@ -216,12 +216,12 @@ pub fn spawn(
 }
 
 pub(crate) fn directions_slot(size: Vec2) -> Rect {
-    const SIDE_PADDING: f32 = 6.0;
+    const RIGHT_PADDING: f32 = 6.0;
     let scale = scene::ui_scale(size);
     Rect::from_corners(
-        key_position(Direction::Left, size) - Vec2::new(16.0 + SIDE_PADDING, 17.0) * scale,
+        key_position(Direction::Left, size) - Vec2::splat(17.0) * scale,
         key_position(Direction::Right, size)
-            + Vec2::new(DIRECTION_ARROW_OFFSET + 4.5 + SIDE_PADDING, 17.0) * scale,
+            + Vec2::new(DIRECTION_ARROW_OFFSET + 4.5 + RIGHT_PADDING, 17.0) * scale,
     )
 }
 
@@ -660,7 +660,7 @@ mod tests {
             let left_key_edge = key_position(Direction::Left, size).x - 16.0 * scale;
             let right_arrow_edge =
                 key_position(Direction::Right, size).x + (DIRECTION_ARROW_OFFSET + 4.5) * scale;
-            assert!((left_key_edge - directions.min.x - 6.0 * scale).abs() < 0.001);
+            assert!((left_key_edge - directions.min.x - scale).abs() < 0.001);
             assert!((directions.max.x - right_arrow_edge - 6.0 * scale).abs() < 0.001);
             for direction in Direction::ALL {
                 let key = key_position(direction, size);
