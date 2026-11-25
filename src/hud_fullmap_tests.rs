@@ -660,7 +660,7 @@ fn palette_only_closes_the_escape_gap_and_keeps_tab_clickable() {
 }
 
 #[test]
-fn counter_dot_mirrors_the_digit_gap_and_only_shows_with_ink() {
+fn counter_dot_edge_mirrors_the_digit_gap_and_only_shows_with_ink() {
     for size in [
         Vec2::new(440.0, 320.0),
         Vec2::new(960.0, 640.0),
@@ -720,9 +720,8 @@ fn counter_dot_mirrors_the_digit_gap_and_only_shows_with_ink() {
                 let glyph_top = counter_center.y + (12.0 * 1.2 / 2.0 - 3.0) * scale;
                 let card_top = counter_center.y + counter_box_size().y * scale / 2.0;
                 assert!((dot_transform.translation.x - counter_center.x).abs() < 0.001);
-                assert!(
-                    (dot_transform.translation.y - card_top - (card_top - glyph_top)).abs() < 0.001
-                );
+                let dot_lower_edge = dot_transform.translation.y - INK_DOT_RADIUS * scale;
+                assert!((dot_lower_edge - card_top - (card_top - glyph_top)).abs() < 0.001);
                 assert_eq!(dot_transform.scale, Vec3::splat(scene::ui_scale(size)));
                 let material = app
                     .world()

@@ -460,7 +460,8 @@ pub fn paint(
             .zip(counter_glyph_top)
             .map(|(card, glyph_top)| {
                 let gap = card.max.y - glyph_top;
-                Vec2::new(counter_position(size).x, card.max.y + gap)
+                let dot_center = card.max.y + gap + INK_DOT_RADIUS * scale;
+                Vec2::new(counter_position(size).x, dot_center)
             });
     for (mut transform, mut visibility) in &mut ink_dot {
         if let Some(position) = dot_position {
