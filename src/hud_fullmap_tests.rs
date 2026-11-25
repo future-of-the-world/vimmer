@@ -700,7 +700,7 @@ fn counter_dot_edge_mirrors_the_digit_gap_and_only_shows_with_ink() {
                     .color
             };
             for draw in [true, false, true] {
-                assert_eq!(app.world().get::<Text2d>(pen).unwrap().0, "; / reverse ink");
+                assert_eq!(app.world().get::<Text2d>(pen).unwrap().0, "; / ink");
                 assert_eq!(app.world().get::<Text2d>(counter).unwrap().0, "1");
                 assert_eq!(card(&app, Group::Counter), PAPER);
                 assert_eq!(app.world().get::<TextColor>(counter).unwrap().0, crate::INK);

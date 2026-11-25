@@ -524,7 +524,7 @@ fn setup(
     spawn_text(
         &mut commands,
         SceneNode::PenLabel,
-        "; / reverse ink",
+        "; / ink",
         12.0,
         Anchor::CENTER_LEFT,
     );
