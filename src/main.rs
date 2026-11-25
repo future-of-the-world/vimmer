@@ -881,8 +881,7 @@ fn drive(
     };
     let rectangle = game
         .as_ref()
-        .filter(|game| game.mode != Mode::Hub)
-        .and_then(|_| minimap::panel(size, prefs.minimap_size));
+        .and_then(|game| minimap::panel(size, prefs.minimap_size, game.mode));
     let (frame, bias) = minimap::movement_frame(size, rectangle);
     motion.set_camera_bias(bias);
     if focused && input_allowed && text_buffer.pending() {

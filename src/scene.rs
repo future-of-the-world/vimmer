@@ -516,7 +516,7 @@ pub fn paint(
         guide_reserved(
             goal - pose.camera,
             size,
-            minimap::panel(size, prefs.minimap_size),
+            minimap::panel(size, prefs.minimap_size, game.mode),
         )
     };
     let pulse = if prefs.motion.reduced() || !motion.focused {
@@ -917,7 +917,7 @@ mod tests {
             Vec2::new(2560.0, 1440.0),
         ] {
             for setting in -1..=3 {
-                let map = minimap::panel(size, setting).unwrap();
+                let map = minimap::panel(size, setting, Mode::Journey).unwrap();
                 for target in [
                     Vec2::new(10000.0, 10000.0),
                     Vec2::new(10000.0, -10000.0),

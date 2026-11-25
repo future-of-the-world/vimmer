@@ -161,9 +161,7 @@ pub fn drive(
             motion.subtract_half();
             assert_eq!(motion.distance_label(), "998.5");
         }
-        let map = (mode != Mode::Hub)
-            .then(|| minimap::panel(size, 0))
-            .flatten();
+        let map = minimap::panel(size, 0, mode);
         let (_, bias) = minimap::movement_frame(size, map);
         motion.set_camera_bias(bias);
         if smoke.case == 7 {
@@ -260,9 +258,7 @@ pub fn capture(
     let counter_draws_ink = motion.counter_draws_ink();
     let cycle_visible = !hidden && motion.recording();
     let end_visible = cycle_visible && motion.has_nested_cycle();
-    let map = (game.mode != Mode::Hub)
-        .then(|| minimap::panel(size, prefs.minimap_size))
-        .flatten();
+    let map = minimap::panel(size, prefs.minimap_size, mode);
     let filename = if rapid {
         format!("{case}-{}x{}-frame-{frame}.png", size.x, size.y)
     } else {
@@ -298,7 +294,7 @@ pub fn capture(
                         .map(|point| (point, counter_draws_ink)),
                 );
                 if let Some(map) = map {
-                    verify_minimap_footer(&event.image, size, map, hidden);
+                    verify_minimap_footer(&event.image, size, map, hidden, mode.has_mission());
                 }
                 if case == 14 || case == 15 {
                     let map = map.expect("Labyrinth minimap stays available with controls hidden");
@@ -419,8 +415,9 @@ fn sample(image: &Image, size: Vec2, point: Vec2) -> [u8; 4] {
         .to_u8_array()
 }
 
-fn verify_minimap_footer(image: &Image, size: Vec2, map: Rect, hidden: bool) {
-    for center_y in [10.0, 25.0] {
+fn verify_minimap_footer(image: &Image, size: Vec2, map: Rect, hidden: bool, has_target: bool) {
+    let rows: &[f32] = if has_target { &[10.0, 25.0] } else { &[10.0] };
+    for &center_y in rows {
         let mut ink = 0;
         for y in -6..=6 {
             for x in 10..map.width() as i32 - 8 {

@@ -165,9 +165,10 @@ fn hidden_preference_has_no_panel_and_resize_only_reveals_on_i_alone() {
         Vec2::new(960.0, 640.0),
         Vec2::new(2560.0, 1440.0),
     ] {
-        assert!(minimap::panel(size, HIDDEN_SIZE).is_none());
+        let panel = minimap::panel(size, HIDDEN_SIZE, crate::game::Mode::Palette);
+        assert!(panel.is_none());
         assert_eq!(
-            minimap::movement_frame(size, minimap::panel(size, HIDDEN_SIZE)),
+            minimap::movement_frame(size, panel),
             crate::scene::movement_frame(size)
         );
     }

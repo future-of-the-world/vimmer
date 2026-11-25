@@ -23,6 +23,9 @@ use bevy::{
 const LOCAL_CELLS: usize = 19;
 const MIN_PANEL_SIDE: f32 = 260.0;
 const GRID_PADDING: f32 = 68.0;
+const PANEL_RIGHT_TRIM: f32 = 22.0;
+const PANEL_BOTTOM_TRIM: f32 = 26.0;
+const PANEL_BOTTOM_TRIM_WITH_TARGET: f32 = 14.0;
 const MIN_CELL_SIDE: f32 = 9.0;
 // Fit complete level layouts whenever cells remain countable even at the
 // smallest panel. Derive this limit independently of the current resize setting,
@@ -35,12 +38,18 @@ const PAPER: Color = Color::srgb_u8(0xD4, 0xD6, 0xD1);
 const GRID: Color = Color::srgb_u8(0xB8, 0xBE, 0xB3);
 const AXIS: Color = Color::srgb_u8(0x9B, 0xA5, 0x8F);
 const TRACE_BORDER: f32 = 1.5;
-const RULER_TOP_INSET: f32 = 9.0;
+const RULER_GRID_GAP: f32 = 6.0;
+const RULER_DIGIT_DEPTH: f32 = 0.30;
+const RULER_DIGIT_RIGHT_BEARING: f32 = 0.15;
+
+fn ruler_top_inset(font_size: f32) -> f32 {
+    RULER_GRID_GAP + RULER_DIGIT_DEPTH * font_size
+}
 
 fn ruler_side_inset(top_inset: f32, font_size: f32) -> f32 {
     // Top labels are center-anchored; left labels are right-anchored.
     // Compensate for the digits' vertical extent and right side bearing in Fira Mono.
-    top_inset - 0.45 * font_size
+    top_inset - (RULER_DIGIT_DEPTH + RULER_DIGIT_RIGHT_BEARING) * font_size
 }
 
 /// Session-only preference below the five visible size stops. Only a held O
@@ -59,10 +68,23 @@ pub fn resize(size: i8, increase: bool, decrease: bool) -> i8 {
     (size.clamp(-1, 3) + i8::from(increase) - i8::from(decrease)).clamp(-1, 3)
 }
 
+fn panel_extent(side: f32, has_target: bool) -> Vec2 {
+    let bottom_trim = if has_target {
+        PANEL_BOTTOM_TRIM_WITH_TARGET
+    } else {
+        PANEL_BOTTOM_TRIM
+    };
+    Vec2::new(side - PANEL_RIGHT_TRIM, side - bottom_trim)
+}
+
+fn grid_reference_side(panel: Rect) -> f32 {
+    panel.width() + PANEL_RIGHT_TRIM
+}
+
 /// World-camera-relative rectangle, with Y up. Small windows retain their HUD
 /// and playfield rather than rendering an unreadably small 19-cell map.
-pub fn panel(size: Vec2, setting: i8) -> Option<Rect> {
-    if setting == HIDDEN_SIZE {
+pub fn panel(size: Vec2, setting: i8, mode: Mode) -> Option<Rect> {
+    if setting == HIDDEN_SIZE || mode == Mode::Hub {
         return None;
     }
     let side = (300.0 + f32::from(setting.clamp(-1, 3)) * 40.0)
@@ -72,15 +94,16 @@ pub fn panel(size: Vec2, setting: i8) -> Option<Rect> {
         return None;
     }
     let right = size.x * 0.5 - 16.0;
-    let left = right - side;
-    let top_margin = if left + size.x * 0.5 >= 500.0 * scene::ui_scale(size) {
+    // Keep the existing grid size and header breakpoint; trim only the panel.
+    let extent = panel_extent(side, mode.has_mission());
+    let top_margin = if right - side + size.x * 0.5 >= 500.0 * scene::ui_scale(size) {
         48.0 * scene::ui_scale(size)
     } else {
         scene::header_height(size) + 8.0
     };
     let top = size.y * 0.5 - top_margin;
     Some(Rect::from_corners(
-        Vec2::new(left, top - side),
+        Vec2::new(right - extent.x, top - extent.y),
         Vec2::new(right, top),
     ))
 }
@@ -522,10 +545,15 @@ fn map_mesh(
 ) -> Mesh {
     let target = target.into();
     let mut g = Geometry::default();
-    g.rect(Vec2::new(0.0, -side), Vec2::new(side, 0.0), GRID);
+    let panel_size = panel_extent(side, target.is_some());
     g.rect(
-        Vec2::new(1.0, -side + 1.0),
-        Vec2::new(side - 1.0, -1.0),
+        Vec2::new(0.0, -panel_size.y),
+        Vec2::new(panel_size.x, 0.0),
+        GRID,
+    );
+    g.rect(
+        Vec2::new(1.0, -panel_size.y + 1.0),
+        Vec2::new(panel_size.x - 1.0, -1.0),
         PAPER,
     );
     g.clip = Some(grid.rectangle());
@@ -633,15 +661,15 @@ pub fn paint(
 ) {
     let _span = crate::profile::span(crate::profile::Stage::Minimap);
     let size = Vec2::new(window.width(), window.height());
-    let rectangle = (game.mode != Mode::Hub && !fullmap.active)
-        .then(|| panel(size, prefs.minimap_size))
+    let rectangle = (!fullmap.active)
+        .then(|| panel(size, prefs.minimap_size, game.mode))
         .flatten();
     let bounds = if let Mode::Level(index) = game.mode {
         Some(levels.0[index].bounds)
     } else {
         None
     };
-    let side = rectangle.map_or(300.0, |r| r.width());
+    let side = rectangle.map_or(300.0, grid_reference_side);
     let player = public_player(&motion);
     let grid = MapGrid::following(&motion, bounds, side);
     let view = grid.view;
@@ -680,6 +708,8 @@ pub fn paint(
         }
     }
     let pose = motion.pose(prefs.motion.reduced());
+    let font_size = grid.ruler_font();
+    let top_inset = ruler_top_inset(font_size);
     for (node, mut transform, text, font) in &mut nodes {
         let Some(rectangle) = rectangle else {
             transform.scale = Vec3::ZERO;
@@ -690,9 +720,9 @@ pub fn paint(
             Node::X(i) => {
                 let (value, x) = grid.ruler_tick(player, 0, i);
                 let label = value.unsigned_abs().to_string();
-                let half = (label.len() + usize::from(value < 0)) as f32 * grid.ruler_font() * 0.3;
+                let half = (label.len() + usize::from(value < 0)) as f32 * font_size * 0.3;
                 (
-                    Vec2::new(x, grid.origin.y + RULER_TOP_INSET),
+                    Vec2::new(x, grid.origin.y + top_inset),
                     label,
                     x >= grid.rectangle().min.x + half
                         && x <= grid.rectangle().max.x - half
@@ -702,18 +732,15 @@ pub fn paint(
             Node::Y(i) => {
                 let (value, y) = grid.ruler_tick(player, 1, i);
                 let label = value.unsigned_abs().to_string();
-                let half = grid.ruler_font() * 0.5;
+                let half = font_size * 0.5;
                 (
-                    Vec2::new(
-                        grid.origin.x - ruler_side_inset(RULER_TOP_INSET, grid.ruler_font()),
-                        y,
-                    ),
+                    Vec2::new(grid.origin.x - ruler_side_inset(top_inset, font_size), y),
                     label,
                     y >= grid.rectangle().min.y + half && y <= grid.rectangle().max.y - half,
                 )
             }
             Node::Hint => (
-                Vec2::new(12.0, -side + 10.0),
+                Vec2::new(12.0, -rectangle.height() + 10.0),
                 fullmap.normal_hint(prefs.minimap_size),
                 !prefs.controls_hidden,
             ),
@@ -729,7 +756,7 @@ pub fn paint(
                 let dx = signed(0);
                 let dy = signed(1);
                 (
-                    Vec2::new(12.0, -side + 25.0),
+                    Vec2::new(12.0, -rectangle.height() + 25.0),
                     format!("offset {dx}:{dy} cells"),
                     !prefs.controls_hidden && game.mode.has_mission(),
                 )
@@ -744,7 +771,7 @@ pub fn paint(
             font.font_size = FontSize::Px(if matches!(node, Node::Hint | Node::Target) {
                 10.0
             } else {
-                grid.ruler_font()
+                font_size
             });
         }
         transform.translation = (pose.camera + Vec2::new(rectangle.min.x, rectangle.max.y) + point)
@@ -770,13 +797,13 @@ pub(crate) fn verify_marker_pixels(
     target: Cell,
 ) {
     assert_ne!(game.mode, Mode::Hub);
-    let panel = panel(size, prefs.minimap_size).expect("minimap smoke panel");
+    let panel = panel(size, prefs.minimap_size, game.mode).expect("minimap smoke panel");
     let bounds = if let Mode::Level(index) = game.mode {
         Some(levels.0[index].bounds)
     } else {
         None
     };
-    let grid = MapGrid::following(motion, bounds, panel.width());
+    let grid = MapGrid::following(motion, bounds, grid_reference_side(panel));
     let marker = motion.public_travel(grid.view.min).map_or_else(
         || relative(motion.cell, grid.view.min) + motion.exact_position().fraction(),
         |(_, end)| end,
@@ -2105,12 +2132,13 @@ mod tests {
                 );
             }
             for setting in -1..=3 {
-                let rectangle = panel(Vec2::new(960.0, 640.0), setting).unwrap();
-                let grid = MapGrid::new(view, rectangle.width());
+                let rectangle = panel(Vec2::new(960.0, 640.0), setting, Mode::Level(0)).unwrap();
+                let side = grid_reference_side(rectangle);
+                let grid = MapGrid::new(view, side);
                 assert!(grid.pitch >= MIN_CELL_SIDE);
                 let mesh = map_mesh(
                     grid,
-                    rectangle.width(),
+                    side,
                     level.target,
                     false,
                     &level.terrain,
@@ -2126,15 +2154,42 @@ mod tests {
     fn resize_is_bounded_cancels_opposites_and_never_changes_coverage() {
         let view = View::new([0, 0], None);
         for i in -1..=3 {
-            let rectangle = panel(Vec2::new(960.0, 640.0), i).unwrap();
+            let rectangle = panel(Vec2::new(960.0, 640.0), i, Mode::Palette).unwrap();
+            let side = grid_reference_side(rectangle);
             // The nested-cycle utility footer leaves 380px for the largest panel
             // at this window size; resizing still preserves every sampled cell.
-            assert_eq!(rectangle.width(), (300.0 + f32::from(i) * 40.0).min(380.0));
-            assert_eq!(MapGrid::new(view, rectangle.width()).view, view);
+            assert_eq!(side, (300.0 + f32::from(i) * 40.0).min(380.0));
+            assert_eq!(MapGrid::new(view, side).view, view);
             assert_eq!(resize(i, true, true), i);
         }
         assert_eq!(resize(-1, false, true), -1);
         assert_eq!(resize(3, true, false), 3);
+    }
+
+    #[test]
+    fn panel_trims_unused_space_without_changing_grid_pitch_or_ruler_gap() {
+        let view = View::new([0, 0], None);
+        for setting in -1..=3 {
+            let size = Vec2::new(1440.0, 960.0);
+            let side = 300.0 + f32::from(setting) * 40.0;
+            for (mode, last_footer_row, footer_gap) in
+                [(Mode::Palette, 10.0, 8.0), (Mode::Level(0), 25.0, 5.0)]
+            {
+                let panel = panel(size, setting, mode).unwrap();
+                let grid = MapGrid::new(view, grid_reference_side(panel));
+                assert_eq!(grid.pitch, MapGrid::new(view, side).pitch);
+                let content = grid.rectangle();
+                assert!((panel.width() - content.max.x - 12.0).abs() < 0.001);
+                assert!(
+                    (content.min.y + panel.height() - last_footer_row - footer_gap).abs() < 0.001
+                );
+                let font = grid.ruler_font();
+                let top = ruler_top_inset(font);
+                let side = ruler_side_inset(top, font);
+                assert!((top - RULER_DIGIT_DEPTH * font - RULER_GRID_GAP).abs() < 0.001);
+                assert!((side + RULER_DIGIT_RIGHT_BEARING * font - RULER_GRID_GAP).abs() < 0.001);
+            }
+        }
     }
 
     #[test]
@@ -2143,10 +2198,10 @@ mod tests {
             for height in (320..=1440).step_by(40) {
                 let size = Vec2::new(width as f32, height as f32);
                 for setting in -1..=3 {
-                    let Some(rectangle) = panel(size, setting) else {
+                    let Some(rectangle) = panel(size, setting, Mode::Palette) else {
                         continue;
                     };
-                    assert!(rectangle.width() >= 260.0);
+                    assert!(grid_reference_side(rectangle) >= MIN_PANEL_SIDE);
                     assert!(rectangle.min.y > -size.y * 0.5 + scene::footer_height(size));
                     assert!(rectangle.max.x < size.x * 0.5);
                     if rectangle.min.x + size.x * 0.5 < 500.0 * scene::ui_scale(size) {
@@ -2160,7 +2215,7 @@ mod tests {
                 }
             }
         }
-        assert!(panel(Vec2::new(440.0, 320.0), 0).is_none());
+        assert!(panel(Vec2::new(440.0, 320.0), 0, Mode::Palette).is_none());
     }
 
     #[test]
@@ -2286,9 +2341,12 @@ mod tests {
         let panel = panel(
             Vec2::new(960.0, 640.0),
             app.world().resource::<Preferences>().minimap_size,
+            app.world().resource::<Game>().mode,
         )
         .unwrap();
         let origin = camera + Vec2::new(panel.min.x, panel.max.y);
+        let font_size = grid.ruler_font();
+        let top_inset = ruler_top_inset(font_size);
         let mut nodes = app
             .world_mut()
             .query::<(&Node, &Text2d, &Transform, &Anchor)>();
@@ -2301,15 +2359,13 @@ mod tests {
                 Node::X(_) => {
                     assert_eq!(*anchor, Anchor::CENTER);
                     assert!(
-                        (t.translation.y - origin.y - (grid.origin.y + RULER_TOP_INSET)).abs()
-                            < 0.01
+                        (t.translation.y - origin.y - (grid.origin.y + top_inset)).abs() < 0.01
                     );
                     0
                 }
                 Node::Y(_) => {
                     assert_eq!(*anchor, Anchor::CENTER_RIGHT);
-                    let right =
-                        grid.origin.x - ruler_side_inset(RULER_TOP_INSET, grid.ruler_font());
+                    let right = grid.origin.x - ruler_side_inset(top_inset, font_size);
                     assert!((t.translation.x - origin.x - right).abs() < 0.01);
                     1
                 }
@@ -3063,7 +3119,12 @@ mod tests {
                     }
                 );
                 assert_ne!(t.scale, Vec3::ZERO);
-                let rectangle = panel(Vec2::new(960.0, 640.0), setting).unwrap();
+                let rectangle = panel(
+                    Vec2::new(960.0, 640.0),
+                    setting,
+                    app.world().resource::<Game>().mode,
+                )
+                .unwrap();
                 let camera = app.world().resource::<Motion>().pose(false).camera;
                 assert_eq!(
                     t.translation.truncate() - camera,
