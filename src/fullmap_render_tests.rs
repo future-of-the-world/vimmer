@@ -829,6 +829,7 @@ fn journey_terrain_and_rulers_are_local_exact_and_unbounded_by_initial_view() {
                         offset(p.origin, if axis == 0 { [tick, 0] } else { [0, tick] }),
                         axis
                     )
+                    .trim_start_matches('-')
             );
         }
         let before = p.center_point();
@@ -1378,6 +1379,17 @@ fn conservative_journey_sample_guard_builds_terrain_and_ink_beyond_navigable_ran
     assert!(ink.colors[first..].iter().all(|c| *c == dark));
 }
 
+fn ruler_offset_at(p: Projection, player: MapPoint, screen: Vec2, axis: usize) -> i64 {
+    // Recover the tick in local screen coordinates before adding world offsets.
+    // A distant crosshair can be outside the range of exact f32 integers.
+    let tick = ((screen[axis] - p.content.center()[axis]) / p.pitch + p.center[axis]
+        - player.fraction[axis])
+        .round() as i64;
+    p.origin[axis]
+        .wrapping_add(tick)
+        .wrapping_sub(player.cell[axis])
+}
+
 fn assert_public_ruler_frame(app: &mut App) {
     let p = app.world().resource::<Layers>().terrain_key.unwrap().1;
     let motion = app.world().resource::<Motion>();
@@ -1418,8 +1430,9 @@ fn assert_public_ruler_frame(app: &mut App) {
             if t.scale == Vec3::ZERO {
                 continue;
             }
-            let value = text.0.parse::<i64>().unwrap();
             let screen = t.translation.truncate() - camera;
+            let value = ruler_offset_at(p, player, screen, axis);
+            assert_eq!(text.0, value.unsigned_abs().to_string());
             if axis == 1 {
                 assert!((screen.x - (p.content.min.x - 8.0)).abs() < 0.001);
             }
@@ -1617,7 +1630,7 @@ fn horizontal_ruler_centers_one_two_and_three_digit_offsets_and_omits_offscreen_
         for (node, text, t, anchor) in q.iter(app.world()) {
             if matches!(node, FullNode::Text(5..=68)) && t.scale != Vec3::ZERO {
                 assert_eq!(*anchor, Anchor::CENTER);
-                seen.insert(text.0.trim_start_matches('-').len());
+                seen.insert(text.0.len());
                 if delta == 150 {
                     assert_ne!(text.0, "0");
                 }
@@ -1627,26 +1640,37 @@ fn horizontal_ruler_centers_one_two_and_three_digit_offsets_and_omits_offscreen_
     assert!(seen.is_superset(&[1, 2, 3].into_iter().collect()));
 }
 
+fn on_screen_ruler_offsets(app: &mut App) -> [Vec<i64>; 2] {
+    let p = app.world().resource::<Layers>().terrain_key.unwrap().1;
+    let motion = app.world().resource::<Motion>();
+    let camera = motion
+        .pose(app.world().resource::<Preferences>().motion.reduced())
+        .camera;
+    let player = public_player(motion);
+    let mut ticks: [Vec<i64>; 2] = default();
+    let mut query = app.world_mut().query::<(&FullNode, &Text2d, &Transform)>();
+    for (node, label, transform) in query.iter(app.world()) {
+        if let FullNode::Text(i) = *node
+            && i >= FIRST_RULER
+            && transform.scale != Vec3::ZERO
+        {
+            let axis = ruler_slot(i).0;
+            let offset =
+                ruler_offset_at(p, player, transform.translation.truncate() - camera, axis);
+            assert_eq!(label.0, offset.unsigned_abs().to_string());
+            ticks[axis].push(offset);
+        }
+    }
+    for axis in &mut ticks {
+        axis.sort_unstable();
+    }
+    ticks
+}
+
 #[test]
 fn palette_zoom_uses_the_same_readable_grid_and_ruler_stops_across_window_sizes() {
     let mut app = app();
     enter_mode(&mut app, Mode::Palette);
-    let on_screen_rulers = |app: &mut App| {
-        let mut ticks: [Vec<i64>; 2] = default();
-        let mut query = app.world_mut().query::<(&FullNode, &Text2d, &Transform)>();
-        for (node, label, transform) in query.iter(app.world()) {
-            if let FullNode::Text(i) = *node
-                && i >= FIRST_RULER
-                && transform.scale != Vec3::ZERO
-            {
-                ticks[ruler_slot(i).0].push(label.0.parse().unwrap());
-            }
-        }
-        for axis in &mut ticks {
-            axis.sort_unstable();
-        }
-        ticks
-    };
     let pitch = |app: &App| {
         app.world()
             .resource::<Layers>()
@@ -1679,7 +1703,7 @@ fn palette_zoom_uses_the_same_readable_grid_and_ruler_stops_across_window_sizes(
             crate::tests::tap(&mut app, &[key]);
             advance(&mut app, 0.0);
             assert_eq!(pitch(&app), expected_pitch);
-            for (axis, ticks) in on_screen_rulers(&mut app).into_iter().enumerate() {
+            for (axis, ticks) in on_screen_ruler_offsets(&mut app).into_iter().enumerate() {
                 assert!(ticks.contains(&0));
                 assert!(ticks.windows(2).all(|pair| pair[1] - pair[0] == stride));
                 if expected_pitch == 9.0 && (if axis == 0 { size.0 } else { size.1 }) == 3840.0 {
@@ -1730,19 +1754,7 @@ fn journey_actual_ruler_deltas_stop_at_five_and_reverse_through_four_without_six
                 .1
                 .pitch,
         );
-        let mut q = app.world_mut().query::<(&FullNode, &Text2d, &Transform)>();
-        for axis in 0..2 {
-            let values = q
-                .iter(app.world())
-                .filter_map(|(node, text, t)| match node {
-                    FullNode::Text(i @ 5..=132)
-                        if usize::from(*i >= 69) == axis && t.scale != Vec3::ZERO =>
-                    {
-                        Some(text.0.parse::<i64>().unwrap())
-                    }
-                    _ => None,
-                })
-                .collect::<Vec<_>>();
+        for values in on_screen_ruler_offsets(&mut app) {
             assert!(values.len() > 2);
             assert!(values.windows(2).all(|pair| pair[1] - pair[0] == expected));
         }

@@ -804,10 +804,10 @@ pub fn paint(
                             if axis == 0 {
                                 Vec2::new(q.x, p.content.max.y + 11.0)
                             } else {
-                                // Right-align in the gutter, leaving room for signs and wider offsets.
+                                // Right-align in the gutter, leaving room for wider offsets.
                                 Vec2::new(p.content.min.x - 8.0, q.y)
                             },
-                            origin_offset.wrapping_add(value).to_string(),
+                            origin_offset.wrapping_add(value).unsigned_abs().to_string(),
                         )
                     }
                 };

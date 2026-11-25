@@ -241,6 +241,7 @@ impl MapGrid {
 
     /// Keep every cell line, but omit horizontal labels that would collide.
     /// Phase to multiples of this stride so zero always remains available.
+    /// Reserve the original signed width to keep the tick spacing unchanged.
     fn ruler_step(self, player: MapPoint) -> i64 {
         let (first, _) = self.ruler_tick(player, 0, 0);
         let (last, _) = self.ruler_tick(player, 0, self.view.width);
@@ -681,8 +682,8 @@ pub fn paint(
             Node::Canvas => (Vec2::ZERO, String::new(), true),
             Node::X(i) => {
                 let (value, x) = grid.ruler_tick(player, 0, i);
-                let label = value.to_string();
-                let half = label.len() as f32 * grid.ruler_font() * 0.3;
+                let label = value.unsigned_abs().to_string();
+                let half = (label.len() + usize::from(value < 0)) as f32 * grid.ruler_font() * 0.3;
                 (
                     Vec2::new(x, grid.origin.y + 9.0),
                     label,
@@ -693,7 +694,7 @@ pub fn paint(
             }
             Node::Y(i) => {
                 let (value, y) = grid.ruler_tick(player, 1, i);
-                let label = value.to_string();
+                let label = value.unsigned_abs().to_string();
                 let half = grid.ruler_font() * 0.5;
                 (
                     Vec2::new(grid.origin.x - 13.0 + grid.ruler_font() * 0.3, y),
@@ -2299,8 +2300,9 @@ mod tests {
                 }
                 _ => continue,
             };
-            let value = text.0.parse::<i64>().expect("whole signed offset");
             let actual = (t.translation.truncate() - origin)[axis];
+            let value = ((actual - marker[axis]) / grid.pitch).round() as i64;
+            assert_eq!(text.0, value.unsigned_abs().to_string());
             let expected = marker[axis] + value as f32 * grid.pitch;
             // Subtracting the boosted world camera from f32 text transforms
             // can lose a few thousandths of a logical pixel at distance 999.
@@ -2488,7 +2490,7 @@ mod tests {
                 Node::Target => assert_eq!(text.0, "offset +4.5:-0.5 cells"),
                 Node::X(_) | Node::Y(_) => {
                     assert!(
-                        text.0.parse::<i64>().is_ok(),
+                        text.0.parse::<u64>().is_ok(),
                         "rulers use whole offsets phased to the half-cell player"
                     );
                     zero_rulers += usize::from(text.0 == "0");
