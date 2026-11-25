@@ -113,6 +113,7 @@ pub struct Game {
     pub attempt: u64,
     pub notice: String,
     seed: u64,
+    palette_only: bool,
     transition: Option<Transition>,
     action_holds: [ActionHold; 2],
 }
@@ -125,9 +126,22 @@ impl Game {
             attempt: 1,
             notice: String::new(),
             seed,
+            palette_only: false,
             transition: None,
             action_holds: default(),
         }
+    }
+
+    pub fn palette_only(seed: u64) -> Self {
+        Self {
+            mode: Mode::Palette,
+            palette_only: true,
+            ..Self::new(seed)
+        }
+    }
+
+    pub fn can_return_to_hub(&self) -> bool {
+        !self.palette_only && self.mode.holds_to_hub()
     }
 
     pub fn transitioning(&self) -> bool {
@@ -143,12 +157,13 @@ impl Game {
         fresh: [bool; 2],
         allowed: bool,
     ) -> Option<HeldAction> {
-        let allowed = allowed && !(self.mode == Mode::Palette && down[0] && down[1]);
+        let can_return = self.can_return_to_hub();
+        let allowed = allowed && !(can_return && self.mode == Mode::Palette && down[0] && down[1]);
         let mut completed = None;
         for action in HeldAction::ALL {
             let i = action.index();
             let supported = match action {
-                HeldAction::Hub => self.mode.holds_to_hub(),
+                HeldAction::Hub => can_return,
                 HeldAction::Clear => self.mode == Mode::Palette,
             };
             if self.action_holds[i].advance(seconds, down[i], fresh[i], allowed && supported) {
@@ -159,6 +174,9 @@ impl Game {
     }
 
     pub fn action_hint(&self, action: HeldAction) -> String {
+        if action == HeldAction::Hub && !self.can_return_to_hub() {
+            return String::new();
+        }
         self.action_holds[action.index()].elapsed.map_or_else(
             || action.label().into(),
             |elapsed| format!("{} {:.0}%", action.label(), elapsed * 100.0),
@@ -183,6 +201,9 @@ impl Game {
         motion: &mut Motion,
         mission: &mut Mission,
     ) {
+        if self.palette_only && mode != Mode::Palette {
+            return;
+        }
         // Ink belongs to this attempt/visit, not the layout. Every entry below
         // resets Motion (including settled ink, partial tips and pending None
         // work); revision invalidates both the world and minimap render caches.

@@ -25,7 +25,8 @@ export function validatePhase(name, before, raw, requirePerf) {
   if (!raw.rust?.public) return false; // Production smoke only; not comparable attribution.
   assert.deepEqual(raw.rust.view, before.view, `${name}: rendering dimensions/settings changed during phase`);
   const state = raw.rust.public;
-  const expectedMode = name.startsWith('dense-') ? 'palette' : name === 'hub-idle' ? 'hub' : 'journey';
+  const expectedMode = name.startsWith('dense-') || name === 'palette-idle'
+    ? 'palette' : name === 'hub-idle' ? 'hub' : 'journey';
   assert.equal(state.mode, expectedMode, `${name}: unexpected scene admission`);
   if (name.includes('active')) {
     assert.equal(state.motion, 'full', `${name}: wrong motion fixture`);

@@ -243,7 +243,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             "--help" | "-h" => {
                 println!(
-                    "vimmer — a quiet place between thoughts\n\n  h j k l  move left / down / up / right\n  a s d    add +1 / +3 / +5 to the counter\n  g        toggle recording; tap again to play as one counted move\n  u / p    start / end a cycle; u rounds the counter up for repeats\n  c        interrupt movement / playback / recording\n  f        subtract half from the counter (minimum 0.5)\n  ;        toggle ink for subsequent moves (recordable command)\n  Cmd/Ctrl+C  copy last movement as command text\n  Cmd/Ctrl+V  execute clipboard command text (diagonal: (kl))\n  Tab      hide / restore control overlays (keep minimap)\n  m        mute / unmute\n  r        next move, recording or cycle: 1 normal / 2 partly / 3 none\n  i / o    enlarge / shrink minimap; i restores a hidden panel\n  hold o   at minimum normal size, hide minimap (one second)\n  hold i   open playable Journey / Levels / Palette map at maximum minimap preference\n  hold o   return from full map\n  hold Esc    return to hub from Levels / Palette (one second)\n  hold Backspace/Delete  stop drawing and clear Palette ink (one second; Backspace is Mac Delete)\n  - / =    zoom full map; arrows pan; \\ toggle follow / free pan\n\nDirection tiles and sound/motion/Tab labels are clickable.\nHold notes are keyboard-only.\n\nOptions:\n  --seed <number>          reproducible procedural world\n  --mute\n  --reduced-motion\n  --no-motion              teleport moves / whole batches\n  --screenshot <path.png>   capture first launch, then exit\n  --smoke-test              scripted Journey input + screenshot, then exit\n  --smoke-levels            select Levels, batch-solve the pack, return to spawn\n  --smoke-hud <directory>   resize and verify solid HUD islands, then exit\n  --smoke-ink <directory>   verify rendered K/J ink retracing, then exit\n  --smoke-ink-offscreen <directory>  same GPU poses using a matched image target\n  --smoke-fullmap <directory>  injected-key full map observations, then exit\n  --smoke-palette <directory>  focused Palette drawing / map / return observations, then exit\n  --smoke-minimap <directory>  focused minimap hide / restore observations, then exit\n  --smoke-level-return <directory>  verify Levels / Palette single Esc indicators and return, then exit"
+                    "vimmer — a quiet place between thoughts\n\n  h j k l  move left / down / up / right\n  a s d    add +1 / +3 / +5 to the counter\n  g        toggle recording; tap again to play as one counted move\n  u / p    start / end a cycle; u rounds the counter up for repeats\n  c        interrupt movement / playback / recording\n  f        subtract half from the counter (minimum 0.5)\n  ;        toggle ink for subsequent moves (recordable command)\n  Cmd/Ctrl+C  copy last movement as command text\n  Cmd/Ctrl+V  execute clipboard command text (diagonal: (kl))\n  Tab      hide / restore control overlays (keep minimap)\n  m        mute / unmute\n  r        next move, recording or cycle: 1 normal / 2 partly / 3 none\n  i / o    enlarge / shrink minimap; i restores a hidden panel\n  hold o   at minimum normal size, hide minimap (one second)\n  hold i   open the full map at maximum minimap size\n  hold o   return from full map\n  hold Backspace/Delete  stop drawing and clear Palette ink (one second; Backspace is Mac Delete)\n  - / =    zoom full map; arrows pan; \\ toggle follow / free pan\n\nDirection tiles and sound/motion/Tab labels are clickable.\nHold notes are keyboard-only.\n\nOptions:\n  --seed <number>          reproducible procedural world\n  --mute\n  --reduced-motion\n  --no-motion              teleport moves / whole batches\n  --screenshot <path.png>   capture first launch, then exit\n  --smoke-test              scripted Journey input + screenshot, then exit\n  --smoke-levels            select Levels, batch-solve the pack, return to spawn\n  --smoke-hud <directory>   resize and verify solid HUD islands, then exit\n  --smoke-ink <directory>   verify rendered K/J ink retracing, then exit\n  --smoke-ink-offscreen <directory>  same GPU poses using a matched image target\n  --smoke-fullmap <directory>  injected-key full map observations, then exit\n  --smoke-palette <directory>  focused Palette drawing / map / return observations, then exit\n  --smoke-minimap <directory>  focused minimap hide / restore observations, then exit\n  --smoke-level-return <directory>  verify Levels / Palette single Esc indicators and return, then exit"
                 );
                 return Ok(());
             }
@@ -286,24 +286,28 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     {
         std::fs::create_dir_all(parent)?;
     }
+    let testing_render = capture.smoke
+        || hud_smoke.directory.is_some()
+        || ink_smoke.directory.is_some()
+        || fullmap_smoke.directory.is_some();
     let levels = Levels::shipped()?;
-    let mut game = Game::new(seed);
+    let mut game = if testing_render {
+        Game::new(seed)
+    } else {
+        Game::palette_only(seed)
+    };
     let mut motion = Motion::default();
     let mut mission = Mission::fixed(game::JOURNEY_PORTAL);
     game.enter(
         if capture.smoke && !capture.levels {
             Mode::Journey
         } else {
-            Mode::Hub
+            game.mode
         },
         &levels,
         &mut motion,
         &mut mission,
     );
-    let testing_render = capture.smoke
-        || hud_smoke.directory.is_some()
-        || ink_smoke.directory.is_some()
-        || fullmap_smoke.directory.is_some();
     let mut app = App::new();
     app.insert_resource(prefs)
         .insert_resource(capture)

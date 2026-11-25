@@ -98,7 +98,6 @@ for (const name of names.length ? names : ['chrome', 'firefox', 'webkit']) {
           if (event.code === 'Semicolon') window.__penKeys.push({ type, key: event.key, trusted: event.isTrusted });
         });
       });
-      await paste('jj'); // Palette portal; scene entry restores pen down and counter 1.
       for (let i = 0; i < rCount; i++) await tap('r');
       await paste('g;dl;kg');
       assert.equal(await copied(), 'r'.repeat(rCount) + 'g;dl;kg', `${mode}: literal recorded script round-trip`);

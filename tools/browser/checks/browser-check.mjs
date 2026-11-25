@@ -159,39 +159,31 @@ async function exercise(page, browserName, report) {
     await page.evaluate(text => { window.__vimmerClipboard = text; }, text);
     await tap('Control+v'); // Avoid OS-reserved Meta chords in WebDriver automation.
   };
-  const select = async (commands, mode) => {
-    await paste(commands);
-    await page.waitForTimeout(900);
-    const state = await page.evaluate(async () => {
-      const wasm = window.__vimmerModule || await import('./vimmer.js');
-      return wasm.perf_snapshot ? JSON.parse(wasm.perf_snapshot()).public : null;
-    });
-    if (state) assert.equal(state.mode, mode, 'Mode selection must finish before sampling');
-  };
+  const publicState = () => page.evaluate(async () => {
+    const wasm = window.__vimmerModule || await import('./vimmer.js');
+    return wasm.perf_snapshot ? JSON.parse(wasm.perf_snapshot()).public : null;
+  });
   const phases = report.phases ||= [];
   const record = result => { result.trial = currentTrial + 1; phases.push(result); console.log(browserName, JSON.stringify(result)); };
-  await screenshot('hub');
-  record(await phase(page, 'hub-idle'));
-  await select('hh', 'hub');
-  await screenshot('former-journey-entry');
-  (report.limitations ||= []).push(
-    'Journey has no player entry; its former portal remains hub floor. No Journey browser measurement is claimed.');
+  const initial = await publicState();
+  if (initial) assert.equal(initial.mode, 'palette');
+  await screenshot('palette');
+  record(await phase(page, 'palette-idle'));
+  await page.keyboard.press('Escape', { delay: 1250 });
+  const afterEscape = await publicState();
+  if (initial) {
+    assert.equal(afterEscape.mode, 'palette');
+    assert.equal(afterEscape.generation, initial.generation);
+  }
+  await screenshot('palette-after-escape');
 
   if (browserName === 'safari') {
-    report.limitations.push(
-      'Basic hub scope only: Safari WebDriver did not reliably deliver the shortcut/edge sequence needed for the dense fixture.',
-      'No Safari dense-performance, recording/clipboard or level-flow acceptance claim.',
+    (report.limitations ||= []).push(
+      'Basic Palette scope only: Safari WebDriver did not reliably deliver the shortcut/edge sequence needed for the dense fixture.',
+      'No Safari dense-performance or recording/clipboard acceptance claim.',
     );
     return phases;
   }
-  // Reset the hub position before selecting the remaining playable modes.
-  await startup(page, report);
-  await select('ll', 'level');
-  await screenshot('levels');
-  await tap('s'); await tap('l'); await page.waitForTimeout(1000);
-  await screenshot('level-advance');
-  await hold('Escape');
-  await select('jj', 'palette');
   for (const key of ['g', 'd', 'l', 'k', 'g', 'f', 'l']) await tap(key);
   await verifyCopy(page, tap, 'fl');
   await paste('f j'); await page.waitForTimeout(500);
@@ -234,9 +226,8 @@ async function exercise(page, browserName, report) {
   await screenshot('dense-normal-active');
   // Setup above checks Backspace; this final clear exercises forward Delete.
   await hold('Delete'); await screenshot('cleared');
-  await hold('Escape'); await screenshot('returned-hub');
   await page.setViewportSize({ width: 440, height: 320 });
-  await page.waitForTimeout(500); await screenshot('small-hub');
+  await page.waitForTimeout(500); await screenshot('small-palette');
   assert.deepEqual(await page.evaluate(() => window.__vimmerProbe.runtimeErrors), []);
   return phases;
 }

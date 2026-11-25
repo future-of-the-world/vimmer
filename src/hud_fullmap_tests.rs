@@ -578,6 +578,38 @@ fn fullmap_reuses_normal_header_content_fonts_alignment_and_hugging_paper_rows()
 }
 
 #[test]
+fn palette_only_hides_escape_note_but_keeps_clear_note() {
+    let mut app = app(Mode::Palette, Vec2::new(440.0, 320.0), 0);
+    app.insert_resource(Game::palette_only(crate::world::DEFAULT_SEED));
+    advance(&mut app, 0.0);
+
+    let mut q = app
+        .world_mut()
+        .query::<(&SceneNode, &Text2d, &Visibility)>();
+    let mut found = [false; 2];
+    for (node, text, visibility) in q.iter(app.world()) {
+        match node {
+            SceneNode::HubReturnLabel => {
+                assert!(text.0.is_empty());
+                assert_eq!(*visibility, Visibility::Hidden);
+                found[0] = true;
+            }
+            SceneNode::ClearInkLabel => {
+                assert_eq!(*visibility, Visibility::Inherited);
+                found[1] = true;
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(found, [true; 2]);
+    let mut q = app.world_mut().query::<&Island>();
+    assert!(
+        q.iter(app.world())
+            .any(|island| { island.group == Group::HubReturn && island.rectangle.is_none() })
+    );
+}
+
+#[test]
 fn palette_pen_note_has_aligned_slash_private_preview_row_island_and_visibility() {
     for size in [Vec2::new(440.0, 320.0), Vec2::new(960.0, 640.0)] {
         for state in [0, 1] {

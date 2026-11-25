@@ -17,6 +17,13 @@ test('diagnostic absence cannot pass performance admission', () => {
   assert.equal(validatePhase('hub-idle', null, raw, false), false);
 });
 
+test('Palette startup observations reject the old hub scene', () => {
+  const palette = fixture('palette', false);
+  assert.equal(validatePhase('palette-idle', palette.before, palette.raw, true), true);
+  const hub = fixture('hub', false);
+  assert.throws(() => validatePhase('palette-idle', hub.before, hub.raw, true), /unexpected scene/);
+});
+
 test('requested DPR and actual logical/backing dimensions are checked', () => {
   const view = { css: [960, 640], backing: [1920, 1280],
     rust: { logical: [960, 640], physical: [1920, 1280] } };

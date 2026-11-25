@@ -35,6 +35,50 @@ fn tick(
     game.tick(f64::from(dt), levels, motion, mission);
 }
 
+#[test]
+fn palette_only_never_enters_other_modes_and_escape_does_not_block_clear() {
+    let levels = catalog();
+    let mut game = Game::palette_only(DEFAULT_SEED);
+    let mut motion = Motion::default();
+    let mut mission = Mission::fixed(HUB_ENTRY);
+    assert_eq!(game.mode, Mode::Palette);
+    game.enter(game.mode, &levels, &mut motion, &mut mission);
+    let revision = game.revision;
+
+    for mode in [Mode::Hub, Mode::Journey, Mode::Level(0)] {
+        game.enter(mode, &levels, &mut motion, &mut mission);
+        assert_eq!(game.mode, Mode::Palette);
+        assert_eq!(game.revision, revision);
+    }
+    assert!(!game.can_return_to_hub());
+    assert!(game.action_hint(HeldAction::Hub).is_empty());
+
+    assert_eq!(
+        game.hold_actions(0.0, [true, false], [true, false], true),
+        None
+    );
+    for _ in 0..5 {
+        assert_eq!(
+            game.hold_actions(0.25, [true, false], [false; 2], true),
+            None
+        );
+    }
+    assert_eq!(
+        game.hold_actions(0.0, [true, true], [false, true], true),
+        None
+    );
+    for _ in 0..3 {
+        assert_eq!(
+            game.hold_actions(0.25, [true, true], [false; 2], true),
+            None
+        );
+    }
+    assert_eq!(
+        game.hold_actions(0.25, [true, true], [false; 2], true),
+        Some(HeldAction::Clear)
+    );
+}
+
 fn assert_clean_spawn_trace(motion: &Motion) {
     assert_eq!(motion.cell, HUB_ENTRY);
     assert_eq!(motion.ink.revision(), 0);

@@ -86,6 +86,13 @@ impl Group {
         }
     }
 
+    fn available_in(self, motion: &Motion, game: Option<&Game>) -> bool {
+        if self == Self::HubReturn {
+            return game.is_some_and(Game::can_return_to_hub);
+        }
+        self.available(motion, game.map_or(Mode::Hub, |game| game.mode))
+    }
+
     /// Maximum safe row bounds; the painted background hugs actual content.
     fn slot(self, size: Vec2, mode: Mode) -> Rect {
         let scale = scene::ui_scale(size);
@@ -255,7 +262,6 @@ pub fn apply_visibility(
         &mut Visibility,
     )>,
 ) {
-    let mode = game.as_ref().map_or(Mode::Hub, |game| game.mode);
     for (node, world, island, mut visibility) in &mut nodes {
         if !is_control(node, world) && island.is_none() {
             continue;
@@ -266,7 +272,7 @@ pub fn apply_visibility(
         let next = if (map.as_ref().is_some_and(|m| m.active)
             && !group.is_some_and(Group::read_only_header))
             || prefs.controls_hidden
-            || group.is_some_and(|group| !group.available(&motion, mode))
+            || group.is_some_and(|group| !group.available_in(&motion, game.as_deref()))
         {
             Visibility::Hidden
         } else {
@@ -370,7 +376,7 @@ pub fn paint(
             transform.translation.z = if fullmap { 123.0 } else { 101.0 };
         }
         if prefs.controls_hidden
-            || !group.available(&motion, mode)
+            || !group.available_in(&motion, game.as_deref())
             || (fullmap && !group.read_only_header())
         {
             continue; // No text bounds means no paper island either.
