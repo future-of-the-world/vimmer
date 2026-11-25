@@ -3,5 +3,6 @@
 - [Build](build/README.md) — compile and run locally; run development checks.
 - [Deployment](deployment/README.md) — publish the browser build, with a Caddy example.
 - [Targets](targets/README.md) — desktop and browser requirements and differences.
+- [Vimmerscript](vimmerscript/README.md) — working language design and current implementation notes.
 
-For game modes, controls, and the source layout, start with the [project README](../README.md).
+For an introduction to Vimmer, start with the [project README](../README.md).
