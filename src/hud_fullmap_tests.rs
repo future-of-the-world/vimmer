@@ -660,7 +660,7 @@ fn palette_only_closes_the_escape_gap_and_keeps_tab_clickable() {
 }
 
 #[test]
-fn counter_dot_edge_mirrors_the_digit_gap_and_only_shows_with_ink() {
+fn counter_ink_indicator_edge_mirrors_the_digit_gap_and_only_shows_with_ink() {
     for size in [
         Vec2::new(440.0, 320.0),
         Vec2::new(960.0, 640.0),
@@ -679,11 +679,16 @@ fn counter_dot_edge_mirrors_the_digit_gap_and_only_shows_with_ink() {
                 .find(|(_, n)| matches!(n, SceneNode::Counter))
                 .unwrap()
                 .0;
-            let dot = app
+            let indicator = app
                 .world_mut()
-                .query_filtered::<Entity, With<CounterInkDot>>()
+                .query_filtered::<Entity, With<CounterInkIndicator>>()
                 .single(app.world())
                 .unwrap();
+            let dot = app.world().get::<Children>(indicator).unwrap()[0];
+            assert_eq!(
+                *app.world().get::<Transform>(dot).unwrap(),
+                Transform::from_xyz(0.0, 0.0, 1.0)
+            );
             let mut cards = app
                 .world_mut()
                 .query::<(&Island, &MeshMaterial2d<ColorMaterial>)>();
@@ -702,27 +707,38 @@ fn counter_dot_edge_mirrors_the_digit_gap_and_only_shows_with_ink() {
             for draw in [true, false, true] {
                 assert_eq!(app.world().get::<Text2d>(pen).unwrap().0, "; / ink");
                 assert_eq!(app.world().get::<Text2d>(counter).unwrap().0, "1");
-                assert_eq!(card(&app, Group::Counter), PAPER);
+                let material = app
+                    .world()
+                    .get::<MeshMaterial2d<ColorMaterial>>(indicator)
+                    .unwrap();
+                assert_eq!(
+                    app.world()
+                        .resource::<Assets<ColorMaterial>>()
+                        .get(&material.0)
+                        .unwrap()
+                        .color,
+                    card(&app, Group::Counter)
+                );
                 assert_eq!(app.world().get::<TextColor>(counter).unwrap().0, crate::INK);
                 assert_eq!(
-                    *app.world().get::<Visibility>(dot).unwrap(),
+                    *app.world().get::<Visibility>(indicator).unwrap(),
                     if draw {
                         Visibility::Inherited
                     } else {
                         Visibility::Hidden
                     }
                 );
-                let dot_transform = app.world().get::<Transform>(dot).unwrap();
+                let transform = app.world().get::<Transform>(indicator).unwrap();
                 let counter_center = app.world().get::<Transform>(counter).unwrap().translation;
                 let scale = scene::ui_scale(size);
                 // The fake glyph's top is (14 - 16 / 2) / 2 = 3 logical px
                 // from the top of its text box, regardless of the atlas origin.
                 let glyph_top = counter_center.y + (12.0 * 1.2 / 2.0 - 3.0) * scale;
                 let card_top = counter_center.y + counter_box_size().y * scale / 2.0;
-                assert!((dot_transform.translation.x - counter_center.x).abs() < 0.001);
-                let dot_lower_edge = dot_transform.translation.y - INK_DOT_RADIUS * scale;
-                assert!((dot_lower_edge - card_top - (card_top - glyph_top)).abs() < 0.001);
-                assert_eq!(dot_transform.scale, Vec3::splat(scene::ui_scale(size)));
+                assert!((transform.translation.x - counter_center.x).abs() < 0.001);
+                let lower_edge = transform.translation.y - INK_INDICATOR_RADIUS * scale;
+                assert!((lower_edge - card_top - (card_top - glyph_top)).abs() < 0.001);
+                assert_eq!(transform.scale, Vec3::splat(scale));
                 let material = app
                     .world()
                     .get::<MeshMaterial2d<ColorMaterial>>(dot)
@@ -751,7 +767,7 @@ fn counter_dot_edge_mirrors_the_digit_gap_and_only_shows_with_ink() {
                         Visibility::Inherited
                     };
                     assert_eq!(*app.world().get::<Visibility>(pen).unwrap(), expected);
-                    assert_eq!(*app.world().get::<Visibility>(dot).unwrap(), expected);
+                    assert_eq!(*app.world().get::<Visibility>(indicator).unwrap(), expected);
                 }
             }
             app.world_mut().resource_mut::<MapState>().active = false;

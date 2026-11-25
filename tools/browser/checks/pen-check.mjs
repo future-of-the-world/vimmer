@@ -39,11 +39,13 @@ async function inkLandmarks({ png, world = false }) {
       if (data[offset] < 100 && data[offset + 1] < 100 && data[offset + 2] < 100) bodyDark++;
     }
     const rows = (start, end) => Array.from({ length: end - start }, (_, i) => start + i);
-    const cardTop = rows(573, 580).find(y => pixel(37, y)[0] > 220);
-    // Measure the first and last visibly shaded pixel rows, including antialiasing.
+    const paper = (x, y) => pixel(x, y)[0] > 220;
+    const cardTop = rows(573, 580).find(y => paper(26, y));
     const digitTop = rows(cardTop + 1, 599).find(y => rows(31, 43).some(x => pixel(x, y)[0] < 200));
-    const dotBottom = rows(553, 574).filter(y => pixel(37, y)[0] < 200).at(-1) ?? null;
-    return { counter: pixel(26, 585), cardTop, digitTop, dotBottom, bodyDark };
+    const aboveCard = rows(550, cardTop);
+    const circleBottom = aboveCard.filter(y => paper(37, y)).at(-1) ?? null;
+    const insetDot = aboveCard.some(y => pixel(37, y)[0] < 100 && paper(34, y) && paper(40, y));
+    return { counter: pixel(26, 585), cardTop, digitTop, circleBottom, insetDot, bodyDark };
   }
   return { horizontalGap: pixel(442, 351), verticalInk: pixel(489, 345), bareAxis: pixel(489, 325),
     image: [canvas.width, canvas.height] };
@@ -123,21 +125,23 @@ for (const name of names) {
       png: (await readFile(await shot(stem))).toString('base64') });
     const base = await worldShot('ink-default');
     assert(base.counter.slice(0, 3).every(channel => channel > 180), 'Counter card is light');
-    assert(base.dotBottom !== null, 'Ink dot appears above the counter');
-    assert(Math.abs((base.cardTop - base.dotBottom - 1) - (base.digitTop - base.cardTop)) <= 1.5,
-      `The dot edge mirrors the digit-to-card gap: ${JSON.stringify(base)}`);
+    assert(base.circleBottom !== null && base.insetDot, 'Ink dot appears inside a light circle');
+    assert(Math.abs((base.cardTop - base.circleBottom - 1) - (base.digitTop - base.cardTop)) <= 1.5,
+      `The outer circle edge mirrors the digit-to-card gap: ${JSON.stringify(base)}`);
     await tap(';');
     assert.equal(await copied(), initial, 'Arming ink alone cannot replace the last copied picture');
     const armed = await worldShot('ink-armed');
     assert.deepEqual(armed.counter, base.counter, 'Counter card does not change color');
-    assert.equal(armed.dotBottom, null, 'Ink dot hides when ink is off');
+    assert.equal(armed.circleBottom, null, 'Ink indicator hides when ink is off');
+    assert.equal(armed.insetDot, false, 'Ink dot hides when ink is off');
     assert(base.bodyDark > 200 && Math.abs(base.bodyDark - armed.bodyDark) < 40,
       `Vimmy stays solid when ink is armed: ${JSON.stringify({ base, armed })}`);
     await tap('l');
     assert.equal(await copied(), ';l', 'Copy retains the one-shot ink modifier');
     const consumed = await worldShot('ink-consumed');
     assert.deepEqual(consumed.counter, base.counter, 'Counter card stays the same after the move');
-    assert.equal(consumed.dotBottom, base.dotBottom, 'Ink dot returns at the same height after the move');
+    assert.equal(consumed.circleBottom, base.circleBottom, 'Ink indicator returns at the same height after the move');
+    assert(consumed.insetDot, 'Ink dot returns inside the light circle');
 
     for (const program of [';g;ll;lg', ';glll;glllgg']) {
       await paste(program);

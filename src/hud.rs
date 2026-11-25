@@ -19,9 +19,10 @@ const PADDING: Vec2 = Vec2::new(4.0, 2.0);
 const BACKGROUND_Z: f32 = 90.0;
 
 const INK_DOT_RADIUS: f32 = 2.5;
+const INK_INDICATOR_RADIUS: f32 = 5.0;
 
 #[derive(Component)]
-pub(crate) struct CounterInkDot;
+pub(crate) struct CounterInkIndicator;
 
 pub fn plugin(app: &mut App) {
     app.add_systems(
@@ -188,13 +189,20 @@ pub fn spawn(
     materials: &mut Assets<ColorMaterial>,
 ) {
     let paper = materials.add(PAPER);
-    commands.spawn((
-        CounterInkDot,
-        Mesh2d(meshes.add(Circle::new(INK_DOT_RADIUS))),
-        MeshMaterial2d(materials.add(art::BODY_INK)),
-        Transform::default(),
-        Visibility::Hidden,
-    ));
+    commands
+        .spawn((
+            CounterInkIndicator,
+            Mesh2d(meshes.add(Circle::new(INK_INDICATOR_RADIUS))),
+            MeshMaterial2d(paper.clone()),
+            Transform::default(),
+            Visibility::Hidden,
+        ))
+        .with_child((
+            Mesh2d(meshes.add(Circle::new(INK_DOT_RADIUS))),
+            MeshMaterial2d(materials.add(art::BODY_INK)),
+            Transform::from_xyz(0.0, 0.0, 1.0),
+            Visibility::Inherited,
+        ));
     for group in Group::ALL {
         commands.spawn((
             Island {
@@ -351,9 +359,9 @@ pub fn paint(
     window: Single<&Window, With<PrimaryWindow>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut islands: Query<(&mut Island, &Mesh2d, &mut Transform), Without<Text2d>>,
-    mut ink_dot: Query<
+    mut ink_indicator: Query<
         (&mut Transform, &mut Visibility),
-        (With<CounterInkDot>, Without<Island>, Without<Text2d>),
+        (With<CounterInkIndicator>, Without<Island>, Without<Text2d>),
     >,
     mut texts: Query<
         (
@@ -455,24 +463,27 @@ pub fn paint(
             );
         }
     }
-    let dot_position =
+    let indicator_position =
         bounds[Group::Counter as usize]
             .zip(counter_glyph_top)
             .map(|(card, glyph_top)| {
                 let gap = card.max.y - glyph_top;
-                let dot_center = card.max.y + gap + INK_DOT_RADIUS * scale;
-                Vec2::new(counter_position(size).x, dot_center)
+                // Mirror the digit gap to the outer circle, not the inset dot.
+                let center = card.max.y + gap + INK_INDICATOR_RADIUS * scale;
+                Vec2::new(counter_position(size).x, center)
             });
-    for (mut transform, mut visibility) in &mut ink_dot {
-        if let Some(position) = dot_position {
-            transform.translation = (camera + position).extend(101.0);
+    for (mut transform, mut visibility) in &mut ink_indicator {
+        if let Some(position) = indicator_position {
+            transform.translation = (camera + position).extend(BACKGROUND_Z);
             transform.scale = Vec3::splat(scale);
         }
-        visibility.set_if_neq(if dot_position.is_some() && motion.counter_draws_ink() {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        });
+        visibility.set_if_neq(
+            if indicator_position.is_some() && motion.counter_draws_ink() {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            },
+        );
     }
     for (mut island, mesh, mut transform) in &mut islands {
         let z = if fullmap && island.group.read_only_header() {

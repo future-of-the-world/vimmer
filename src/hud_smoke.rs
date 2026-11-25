@@ -34,7 +34,7 @@ mod tests {
     }
 }
 
-use super::{CounterInkDot, Group, Island, PAPER};
+use super::{CounterInkIndicator, Group, INK_DOT_RADIUS, INK_INDICATOR_RADIUS, Island, PAPER};
 use crate::{
     Preferences,
     game::{Game, Mode},
@@ -343,14 +343,14 @@ pub fn measure(
     prefs: Res<Preferences>,
     game: Res<Game>,
     islands: Query<&Island>,
-    ink_dot: Single<(&Transform, &Visibility), With<CounterInkDot>>,
+    indicator: Single<(&Transform, &Visibility), With<CounterInkIndicator>>,
 ) {
     if !smoke.pending {
         return;
     }
-    let (dot_transform, dot_visibility) = *ink_dot;
+    let (transform, visibility) = *indicator;
     assert_eq!(
-        *dot_visibility,
+        *visibility,
         if !prefs.controls_hidden && motion.counter_draws_ink() {
             Visibility::Inherited
         } else {
@@ -358,7 +358,7 @@ pub fn measure(
         }
     );
     smoke.ink_dot_position = (!prefs.controls_hidden)
-        .then(|| dot_transform.translation.truncate() - motion.pose(prefs.motion.reduced()).camera);
+        .then(|| transform.translation.truncate() - motion.pose(prefs.motion.reduced()).camera);
     if prefs.controls_hidden {
         assert!(islands.iter().all(|island| island.rectangle.is_none()));
         smoke.expected_rows.clear();
@@ -463,6 +463,13 @@ fn verify_pixels(
             ),
             draws_ink,
             "ink dot must match the visible counter ink state"
+        );
+        let rim = position
+            + Vec2::X * ((INK_DOT_RADIUS + INK_INDICATOR_RADIUS) * 0.5 * scene::ui_scale(size));
+        assert_eq!(
+            near(pixel(rim), PAPER.to_srgba().to_u8_array()),
+            draws_ink,
+            "ink indicator must have the same paper color as the counter"
         );
     }
     if hidden {
