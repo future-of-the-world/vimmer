@@ -6,6 +6,36 @@ use bevy::prelude::*;
 pub const JOURNEY_SAMPLE_COLUMNS: usize = 123;
 pub const JOURNEY_SAMPLE_ROWS: usize = 89;
 
+pub const GRID_MIN_PITCH: f32 = 9.0;
+const PALETTE_DEFAULT_PITCH: f32 = 16.0;
+// Half-octave steps around the entry pitch, with literal endpoints. The smallest
+// stop is the last one that draws cell lines, not a limit on visible world area.
+const PALETTE_ZOOM: [f32; 8] = [
+    GRID_MIN_PITCH,
+    8.0 * std::f32::consts::SQRT_2,
+    PALETTE_DEFAULT_PITCH,
+    16.0 * std::f32::consts::SQRT_2,
+    32.0,
+    32.0 * std::f32::consts::SQRT_2,
+    64.0,
+    80.0,
+];
+
+fn palette_zoom(pitch: f32, direction: i32) -> f32 {
+    if direction < 0 {
+        PALETTE_ZOOM
+            .into_iter()
+            .rev()
+            .find(|&stop| stop < pitch)
+            .unwrap_or(PALETTE_ZOOM[0])
+    } else {
+        PALETTE_ZOOM
+            .into_iter()
+            .find(|&stop| stop > pitch)
+            .unwrap_or(PALETTE_ZOOM[7])
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MapScene {
     Level {
@@ -115,15 +145,7 @@ impl Projection {
             low = low.max(Vec2::splat(-1.0));
             high = high.min(d);
         }
-        let bounds = [[low.x as i64, low.y as i64], [high.x as i64, high.y as i64]];
-        let width = bounds[1][0] - bounds[0][0] + 1;
-        let height = bounds[1][1] - bounds[0][1] + 1;
-        if self.dimensions.is_some() {
-            assert!(width <= 86 && height <= 86);
-        } else {
-            assert!(width <= JOURNEY_SAMPLE_COLUMNS as i64 && height <= JOURNEY_SAMPLE_ROWS as i64);
-        }
-        bounds
+        [[low.x as i64, low.y as i64], [high.x as i64, high.y as i64]]
     }
     pub fn sample_count(self) -> usize {
         let [a, b] = self.visible();
@@ -139,13 +161,15 @@ impl Projection {
                 - self.center[axis] as f64
         });
         let maximum = delta[0].abs().max(delta[1].abs());
-        if maximum <= 256.0 {
+        let reach = f64::from((self.content.size().max_element() / (2.0 * self.pitch)).max(256.0));
+        if maximum <= reach {
             return self.center + Vec2::new(delta[0] as f32, delta[1] as f32);
         }
+        let far = reach * 4.0;
         self.center
             + Vec2::new(
-                (delta[0] / maximum * 1024.0) as f32,
-                (delta[1] / maximum * 1024.0) as f32,
+                (delta[0] / maximum * far) as f32,
+                (delta[1] / maximum * far) as f32,
             )
     }
 }
@@ -237,14 +261,26 @@ impl MapState {
         if !self.active {
             return None;
         }
-        let (old_floor, max, default) = self.zoom_range(context.content)?;
         let dimensions = self.dimensions();
-        let pitch =
+        let palette = matches!(self.scene, Some(MapScene::Palette { .. }));
+        let pitch = if palette {
+            let size = context.content.size();
+            if !size.is_finite() || size.min_element() <= 0.0 {
+                return None;
+            }
+            if self.pitch == 0.0 {
+                PALETTE_DEFAULT_PITCH
+            } else {
+                self.pitch
+            }
+        } else {
+            let (old_floor, max, default) = self.zoom_range(context.content)?;
             if self.pitch == 0.0 || self.framing == Framing::Overview && dimensions.is_some() {
                 default
             } else {
                 self.pitch.clamp(old_floor / 2.0_f32.powf(0.25), max)
-            };
+            }
+        };
         if let Some(d) = dimensions {
             let MapScene::Level { bounds, .. } = self.scene? else {
                 unreachable!()
@@ -276,13 +312,19 @@ impl MapState {
                 Framing::Follow => context.player,
                 Framing::Inspect => self.center,
             };
-            Some(Projection {
+            let projection = Projection {
                 content: context.content,
                 origin: center.cell,
                 center: center.fraction,
                 pitch,
                 dimensions: None,
-            })
+            };
+            if !palette {
+                let [lo, hi] = projection.visible();
+                assert!(hi[0] - lo[0] < JOURNEY_SAMPLE_COLUMNS as i64);
+                assert!(hi[1] - lo[1] < JOURNEY_SAMPLE_ROWS as i64);
+            }
+            Some(projection)
         }
     }
     pub fn entry_hint(&self) -> String {
@@ -439,17 +481,21 @@ impl MapState {
             if self.framing == Framing::Overview {
                 self.framing = Framing::Inspect;
             }
-            let (old_floor, max, _) = self.zoom_range(context.content).unwrap();
-            self.pitch = if zoom < 0 {
-                if self.pitch > old_floor {
-                    (self.pitch * 2.0_f32.powf(-0.5)).max(old_floor)
-                } else {
-                    old_floor / 2.0_f32.powf(0.25)
-                }
-            } else if self.pitch < old_floor {
-                old_floor
+            self.pitch = if matches!(self.scene, Some(MapScene::Palette { .. })) {
+                palette_zoom(self.pitch, zoom)
             } else {
-                (self.pitch * std::f32::consts::SQRT_2).min(max)
+                let (old_floor, max, _) = self.zoom_range(context.content).unwrap();
+                if zoom < 0 {
+                    if self.pitch > old_floor {
+                        (self.pitch * 2.0_f32.powf(-0.5)).max(old_floor)
+                    } else {
+                        old_floor / 2.0_f32.powf(0.25)
+                    }
+                } else if self.pitch < old_floor {
+                    old_floor
+                } else {
+                    (self.pitch * std::f32::consts::SQRT_2).min(max)
+                }
             };
         }
         if self.framing == Framing::Follow
@@ -860,6 +906,37 @@ mod tests {
             s.reconcile(None, c.player);
             assert!(!s.active);
         }
+    }
+
+    #[test]
+    fn palette_zoom_ladder_is_reversible_and_resize_only_changes_coverage() {
+        let mut c = context();
+        c.scene = Some(MapScene::Palette { revision: 5 });
+        c.content = layout(Vec2::new(640.0, 480.0), c.scene);
+        let mut map = enter_fullmap(c);
+        assert_eq!(map.projection(c).unwrap().pitch, PALETTE_DEFAULT_PITCH);
+        for _ in 0..3 {
+            map.advance(press(2), c, 3);
+        }
+        for direction in [3, 2] {
+            for i in 0..PALETTE_ZOOM.len() {
+                let index = if direction == 3 {
+                    i
+                } else {
+                    PALETTE_ZOOM.len() - 1 - i
+                };
+                let expected = PALETTE_ZOOM[index];
+                let small = map.projection(c).unwrap();
+                let mut big = c;
+                big.content = layout(Vec2::new(3840.0, 2160.0), c.scene);
+                let big = map.projection(big).unwrap();
+                assert_eq!((small.pitch, big.pitch), (expected, expected));
+                assert_eq!(small.center_point(), big.center_point());
+                assert!(small.sample_count() < big.sample_count());
+                map.advance(press(direction), c, 3);
+            }
+        }
+        assert_eq!(map.projection(c).unwrap().pitch, GRID_MIN_PITCH);
     }
 
     #[test]

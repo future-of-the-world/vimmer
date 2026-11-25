@@ -933,11 +933,7 @@ fn compact_trace_sampled(
     rect: Rect,
     q: usize,
 ) -> (Geometry, CompactStrokeStats) {
-    assert!(
-        grid.view.width <= crate::map_view::JOURNEY_SAMPLE_COLUMNS
-            && grid.view.height <= crate::map_view::JOURNEY_SAMPLE_ROWS
-            && q <= crate::map_view::JOURNEY_SAMPLE_COLUMNS * crate::map_view::JOURNEY_SAMPLE_ROWS
-    );
+    assert!(q >= grid.view.width * grid.view.height);
     assert!(
         segments.iter().filter(|(a, b)| a != b).count() <= 32 * q + 1,
         "finite sampled-lattice edge/tip bound (explicit dots are separate)"

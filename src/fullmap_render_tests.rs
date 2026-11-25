@@ -1620,6 +1620,80 @@ fn horizontal_ruler_centers_one_two_and_three_digit_offsets_and_omits_offscreen_
 }
 
 #[test]
+fn palette_zoom_uses_the_same_readable_grid_and_ruler_stops_across_window_sizes() {
+    let mut app = app();
+    enter_mode(&mut app, Mode::Palette);
+    let on_screen_rulers = |app: &mut App| {
+        let mut ticks: [Vec<i64>; 2] = default();
+        let mut query = app.world_mut().query::<(&FullNode, &Text2d, &Transform)>();
+        for (node, label, transform) in query.iter(app.world()) {
+            if let FullNode::Text(i) = *node
+                && i >= FIRST_RULER
+                && transform.scale != Vec3::ZERO
+            {
+                ticks[ruler_slot(i).0].push(label.0.parse().unwrap());
+            }
+        }
+        for axis in &mut ticks {
+            axis.sort_unstable();
+        }
+        ticks
+    };
+    let pitch = |app: &App| {
+        app.world()
+            .resource::<Layers>()
+            .terrain_key
+            .unwrap()
+            .1
+            .pitch
+    };
+    let set_size = |app: &mut App, (w, h)| {
+        crate::tests::window_mut(app).resolution.set(w, h);
+        advance(app, 0.0);
+        advance(app, 0.0); // Newly admitted ruler nodes are spawned deferred.
+    };
+    for size in [
+        (640.0, 480.0),
+        (960.0, 640.0),
+        (1728.0, 1084.0),
+        (3840.0, 2160.0),
+        (2160.0, 3840.0),
+    ] {
+        set_size(&mut app, size);
+        assert_eq!(pitch(&app), 16.0);
+        for (key, expected_pitch, stride) in [
+            (KeyCode::Minus, 8.0 * std::f32::consts::SQRT_2, 4),
+            (KeyCode::Minus, 9.0, 5),
+            (KeyCode::Minus, 9.0, 5),
+            (KeyCode::Equal, 8.0 * std::f32::consts::SQRT_2, 4),
+            (KeyCode::Equal, 16.0, 3),
+        ] {
+            crate::tests::tap(&mut app, &[key]);
+            advance(&mut app, 0.0);
+            assert_eq!(pitch(&app), expected_pitch);
+            for (axis, ticks) in on_screen_rulers(&mut app).into_iter().enumerate() {
+                assert!(ticks.contains(&0));
+                assert!(ticks.windows(2).all(|pair| pair[1] - pair[0] == stride));
+                if expected_pitch == 9.0 && (if axis == 0 { size.0 } else { size.1 }) == 3840.0 {
+                    assert!(ticks.len() > BASE_RULER_SLOTS);
+                    assert!(*ticks.first().unwrap() < -195 && *ticks.last().unwrap() > 195);
+                }
+            }
+            assert!(
+                mesh_positions(&app)[0].len() > 4,
+                "grid lines must stay visible"
+            );
+        }
+    }
+    crate::tests::tap(&mut app, &[KeyCode::Minus]);
+    crate::tests::tap(&mut app, &[KeyCode::Minus]);
+    set_size(&mut app, (440.0, 320.0));
+    assert_eq!(pitch(&app), 9.0);
+    set_size(&mut app, (3840.0, 2160.0));
+    assert_eq!(pitch(&app), 9.0);
+}
+
+#[test]
 fn journey_actual_ruler_deltas_stop_at_five_and_reverse_through_four_without_six() {
     let mut app = app();
     enter_mode(&mut app, Mode::Journey);
@@ -1938,7 +2012,6 @@ fn palette_grid_trial_switch_only_invalidates_projected_palette_terrain() {
     }
 }
 
-#[cfg(feature = "palette-grid-trial")]
 #[test]
 fn compact_grid_is_bounded_clipped_and_keeps_the_exact_pitch_cutoff() {
     let size = Vec2::new(960.0, 640.0);
@@ -1957,7 +2030,7 @@ fn compact_grid_is_bounded_clipped_and_keeps_the_exact_pitch_cutoff() {
                 content: map_view::layout(size, Some(MapScene::Palette { revision: 0 })),
                 dimensions: None,
             };
-            let g = grid_trial::terrain(p, size);
+            let g = palette_terrain(p, size);
             let [lo, hi] = p.visible();
             let bound = 1 + (hi[0] - lo[0] + 1) as usize + (hi[1] - lo[1] + 1) as usize;
             assert!(g.positions.len() <= 4 * bound);

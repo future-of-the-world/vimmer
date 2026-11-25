@@ -8,7 +8,9 @@ mod settled_payload_trial;
 #[path = "fullmap_smoke.rs"]
 pub mod smoke;
 use super::*;
-use crate::map_view::{self, Context, Keys, MapPoint, MapScene, MapState, Projection};
+use crate::map_view::{
+    self, Context, GRID_MIN_PITCH, Keys, MapPoint, MapScene, MapState, Projection,
+};
 use crate::{game::HeldAction, motion::Direction};
 
 pub fn keys(input: &ButtonInput<KeyCode>) -> Keys {
@@ -70,8 +72,21 @@ pub fn reconcile(
     map.reconcile(scene(&game, &levels), public_player(&motion));
 }
 const PAN_ARROW_SCALE: f32 = 1.25;
-const GRID_MIN_PITCH: f32 = 9.0;
 const GRID_LINE_WIDTH: f32 = 0.45;
+const RULER_MIN_SPACING: f32 = 40.0;
+const BASE_RULER_SLOTS: usize = 64;
+const FIRST_RULER: usize = 5;
+const EXTRA_RULERS: usize = FIRST_RULER + 2 * BASE_RULER_SLOTS;
+
+fn ruler_slot(index: usize) -> (usize, usize) {
+    let slot = index - FIRST_RULER;
+    if index < EXTRA_RULERS {
+        (slot / BASE_RULER_SLOTS, slot % BASE_RULER_SLOTS)
+    } else {
+        let extra = index - EXTRA_RULERS;
+        (extra % 2, BASE_RULER_SLOTS + extra / 2)
+    }
+}
 
 #[derive(Component)]
 pub(crate) enum FullNode {
@@ -129,6 +144,7 @@ const TIP_INK: usize = 5;
 #[derive(Resource)]
 pub struct Layers {
     meshes: Vec<Handle<Mesh>>,
+    ruler_slots: [usize; 2],
     terrain_key: Option<(u64, Projection)>,
     #[cfg(feature = "palette-grid-trial")]
     compact_grid: bool,
@@ -156,6 +172,26 @@ fn nonempty(mut g: Geometry) -> Mesh {
     }
     g.mesh()
 }
+fn spawn_text(commands: &mut Commands, root: Entity, node: FullNode) {
+    let anchor = match node {
+        FullNode::Text(4) => Anchor::CENTER_RIGHT,
+        FullNode::Text(i) if i >= FIRST_RULER && ruler_slot(i).0 == 0 => Anchor::CENTER,
+        _ => Anchor::CENTER_LEFT,
+    };
+    commands.spawn((
+        node,
+        ChildOf(root),
+        Text2d::new(""),
+        TextFont {
+            font_size: FontSize::Px(12.0),
+            ..default()
+        },
+        TextColor(INK),
+        anchor,
+        Transform::from_scale(Vec3::ZERO),
+    ));
+}
+
 pub fn spawn(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
@@ -205,30 +241,15 @@ pub fn spawn(
             Transform::default(),
         ));
     }
-    // Navigation/return footer and a bounded pair of ruler inventories.
-    for node in (3..133).map(FullNode::Text).chain([FullNode::FollowHint]) {
-        let anchor = if matches!(node, FullNode::Text(4)) {
-            Anchor::CENTER_RIGHT
-        } else if matches!(node, FullNode::Text(5..=68)) {
-            Anchor::CENTER
-        } else {
-            Anchor::CENTER_LEFT
-        };
-        commands.spawn((
-            node,
-            ChildOf(root),
-            Text2d::new(""),
-            TextFont {
-                font_size: FontSize::Px(12.0),
-                ..default()
-            },
-            TextColor(INK),
-            anchor,
-            Transform::default(),
-        ));
+    for node in (3..EXTRA_RULERS)
+        .map(FullNode::Text)
+        .chain([FullNode::FollowHint])
+    {
+        spawn_text(commands, root, node);
     }
     commands.insert_resource(Layers {
         meshes: handles,
+        ruler_slots: [BASE_RULER_SLOTS; 2],
         terrain_key: None,
         #[cfg(feature = "palette-grid-trial")]
         compact_grid: false,
@@ -304,6 +325,35 @@ fn terrain(p: Projection, size: Vec2, terrain: &Terrain) -> Geometry {
     }
     g
 }
+fn palette_terrain(p: Projection, size: Vec2) -> Geometry {
+    let mut g = Geometry::default();
+    g.rect(-size * 0.5, size * 0.5, PAPER);
+    if p.pitch < GRID_MIN_PITCH {
+        return g;
+    }
+    // Palette has no walls. One strip per row or column draws the same grid
+    // without the per-cell mesh cost when a large window shows more cells.
+    g.clip = Some(p.content);
+    let [lo, hi] = p.visible();
+    for x in lo[0]..=hi[0] {
+        let left = p.project(Vec2::new(x as f32 - 0.5, 0.0)).x;
+        g.rect(
+            Vec2::new(left, p.content.min.y),
+            Vec2::new(left + GRID_LINE_WIDTH, p.content.max.y),
+            GRID,
+        );
+    }
+    for y in lo[1]..=hi[1] {
+        let bottom = p.project(Vec2::new(0.0, y as f32 - 0.5)).y;
+        g.rect(
+            Vec2::new(p.content.min.x, bottom),
+            Vec2::new(p.content.max.x, bottom + GRID_LINE_WIDTH),
+            GRID,
+        );
+    }
+    g
+}
+
 fn marker(g: &mut Geometry, p: Projection, point: Vec2, color: Color, kind: u8) {
     let q = p.project(point);
     let safe = Rect {
@@ -509,6 +559,7 @@ fn paint_ink_layers(
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn paint(
+    mut commands: Commands,
     map: Res<MapState>,
     motion: Res<Motion>,
     mission: Res<Mission>,
@@ -523,7 +574,7 @@ pub fn paint(
     #[cfg(all(feature = "settled-payload-trial", not(target_arch = "wasm32")))] mut bindings: Query<
         &mut MeshMaterial2d<ColorMaterial>,
     >,
-    mut root: Single<&mut Visibility, With<FullmapRoot>>,
+    root: Single<(Entity, &mut Visibility), With<FullmapRoot>>,
 ) {
     let _span = crate::profile::span(crate::profile::Stage::Fullmap);
     let start = bevy::platform::time::Instant::now();
@@ -539,13 +590,45 @@ pub fn paint(
         motion.ink.revision(),
     );
     let camera = motion.pose(prefs.motion.reduced()).camera;
-    root.set_if_neq(if projection.is_some() {
+    let (root, mut visibility) = root.into_inner();
+    visibility.set_if_neq(if projection.is_some() {
         Visibility::Inherited
     } else {
         Visibility::Hidden
     });
+    let palette = game.mode == Mode::Palette;
     #[cfg(feature = "palette-grid-trial")]
-    let compact = game.mode == Mode::Palette && grid_trial::requested(&prefs);
+    let compact = palette && grid_trial::requested(&prefs);
+    #[cfg(not(feature = "palette-grid-trial"))]
+    let compact = palette;
+    let ruler = projection.map(|p| {
+        let [low, high] = p.visible();
+        std::array::from_fn::<_, 2, _>(|axis| {
+            let span = high[axis] - low[axis] + 1;
+            let mut stride = (RULER_MIN_SPACING / p.pitch).ceil() as i64;
+            if !palette {
+                let budget = BASE_RULER_SLOTS as i64;
+                stride = stride.max((span + budget - 1) / budget);
+            }
+            let origin = p.origin[axis].wrapping_sub(ctx.player.cell[axis]);
+            let first = low[axis]
+                + (stride - origin.wrapping_add(low[axis]).rem_euclid(stride)).rem_euclid(stride);
+            let count = if first <= high[axis] {
+                ((high[axis] - first) / stride + 1) as usize
+            } else {
+                0
+            };
+            for slot in layers.ruler_slots[axis]..count {
+                spawn_text(
+                    &mut commands,
+                    root,
+                    FullNode::Text(EXTRA_RULERS + 2 * (slot - BASE_RULER_SLOTS) + axis),
+                );
+            }
+            layers.ruler_slots[axis] = layers.ruler_slots[axis].max(count);
+            (origin, stride, first, count)
+        })
+    });
     #[cfg(all(feature = "palette-grid-trial", target_arch = "wasm32"))]
     grid_trial::publish(compact && projection.is_some());
     if let Some(p) = projection {
@@ -556,16 +639,12 @@ pub fn paint(
         if dirty {
             *meshes.get_mut(&layers.meshes[0]).unwrap() =
                 crate::profile::timed(crate::profile::Stage::FullmapTerrain, || {
-                    let build = || terrain(p, size, motion.terrain());
-                    #[cfg(feature = "palette-grid-trial")]
-                    let build = || {
-                        if compact {
-                            grid_trial::terrain(p, size)
-                        } else {
-                            build()
-                        }
+                    let geometry = if compact {
+                        palette_terrain(p, size)
+                    } else {
+                        terrain(p, size, motion.terrain())
                     };
-                    crate::profile::built(crate::profile::Stage::FullmapTerrain, nonempty(build()))
+                    crate::profile::built(crate::profile::Stage::FullmapTerrain, nonempty(geometry))
                 });
             #[cfg(feature = "palette-grid-trial")]
             {
@@ -695,19 +774,13 @@ pub fn paint(
                         },
                     ),
                     _ => {
-                        visible = true;
-                        let axis = usize::from(i >= 69);
-                        let slot = if axis == 0 { i - 5 } else { i - 69 };
-                        let [low, high] = p.visible();
-                        let span = high[axis] - low[axis] + 1;
-                        let stride = ((40.0 / p.pitch).ceil() as i64)
-                            .max((span + 63) / 64)
-                            .max(1);
+                        let (axis, slot) = ruler_slot(i);
+                        let (origin_offset, stride, first, count) = ruler.unwrap()[axis];
+                        if i >= EXTRA_RULERS && slot >= count {
+                            transform.scale = Vec3::ZERO;
+                            continue;
+                        }
                         // Phase and labels share the public crosshair, including animated fractions.
-                        let origin_offset = p.origin[axis].wrapping_sub(ctx.player.cell[axis]);
-                        let first = low[axis]
-                            + (stride - origin_offset.wrapping_add(low[axis]).rem_euclid(stride))
-                                .rem_euclid(stride);
                         let value = first + slot as i64 * stride;
                         let point = if axis == 0 {
                             Vec2::new(value as f32 + ctx.player.fraction.x, 0.0)
@@ -715,7 +788,7 @@ pub fn paint(
                             Vec2::new(0.0, value as f32 + ctx.player.fraction.y)
                         };
                         let q = p.project(point);
-                        visible &= value <= high[axis]
+                        visible = slot < count
                             && if axis == 0 {
                                 q.x >= p.content.min.x + 8.0 && q.x <= p.content.max.x - 18.0
                             } else {
