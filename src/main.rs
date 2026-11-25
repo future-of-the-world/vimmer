@@ -656,6 +656,7 @@ fn counter_label(value: u32) -> String {
     value.to_string()
 }
 
+const FOOTER_CONTROL_ROW: f32 = 28.0;
 const CHARGING_ROW_PADDING: f32 = 13.75;
 
 fn charging_row_min(size: Vec2) -> Vec2 {
@@ -680,7 +681,7 @@ fn counter_position(size: Vec2) -> Vec2 {
 }
 
 fn speed_key_position(index: usize, size: Vec2) -> Vec2 {
-    scene::footer_position(size, 34.0 + index as f32 * 58.0, 28.0)
+    scene::footer_position(size, 34.0 + index as f32 * 58.0, FOOTER_CONTROL_ROW)
 }
 
 fn key_position(direction: Direction, size: Vec2) -> Vec2 {
@@ -688,7 +689,11 @@ fn key_position(direction: Direction, size: Vec2) -> Vec2 {
         // Pack directions above the charging column, beside the five utility rows.
         (34.0, 52.0, 89.0)
     } else {
-        (size.x / scene::ui_scale(size) * 0.5 - 108.0, 68.0, 41.0)
+        (
+            size.x / scene::ui_scale(size) * 0.5 - 108.0,
+            68.0,
+            FOOTER_CONTROL_ROW,
+        )
     };
     scene::footer_position(size, left + direction.index() as f32 * spacing, row)
 }

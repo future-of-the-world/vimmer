@@ -564,6 +564,23 @@ mod tests {
     }
 
     #[test]
+    fn footer_panels_share_a_center_line_when_side_by_side() {
+        for size in SIZES {
+            let charging = Group::Charging.geometry(size).unwrap();
+            let directions = Group::Directions.geometry(size).unwrap();
+            if scene::compact_footer(size) {
+                assert!(directions.min.y > charging.max.y, "{size:?}");
+            } else {
+                assert!(directions.min.x > charging.max.x, "{size:?}");
+                assert!(
+                    (directions.center().y - charging.center().y).abs() < 0.001,
+                    "{size:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn geometry_backings_cover_keycaps_arrows_and_unchanged_click_targets() {
         for size in SIZES {
             let scale = scene::ui_scale(size);
