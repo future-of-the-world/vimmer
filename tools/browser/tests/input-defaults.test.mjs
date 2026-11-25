@@ -4,7 +4,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 
 const html = await readFile(new URL('../../../web/index.html', import.meta.url), 'utf8');
-const install = html.match(/^    function installInputDefaults\(admitFullmapMenu, clearFullmapMenu\) \{[\s\S]*?^    \}/m)?.[0];
+const install = html.match(/^    function installInputDefaults\(admitFullmapMenu, clearWebInput, queuePaste\) \{[\s\S]*?^    \}/m)?.[0];
 assert(install, 'Canvas default policy missing from the shipped bootstrap');
 
 function target(props = {}) {
@@ -35,21 +35,25 @@ function fixture() {
   });
   const document = target({ activeElement: canvas, hasFocus: () => true, visibilityState: 'visible' });
   const calls = [];
+  const pastes = [];
   const state = { clear: 0, accept: false };
   vm.runInNewContext(`(${install})`, { canvas, document, window })(
     (...args) => { calls.push(args); return state.accept; },
     () => { state.clear++; },
+    text => pastes.push(text),
   );
-  return { canvas, document, window, calls, state };
+  return { canvas, document, window, calls, pastes, state };
 }
 
-test('ordinary canvas defaults stay canceled on both edges, including clipboard and Tab', () => {
+test('ordinary canvas defaults stay canceled on both edges, including copy and Tab', () => {
   const { canvas, document, window } = fixture();
   for (const type of ['keydown', 'keyup']) {
     for (const props of [
       { code: 'KeyH' }, { code: 'ArrowUp' }, { code: 'Backslash' }, { code: 'KeyI' },
       { code: 'Backspace' }, { code: 'Tab' }, { code: 'Tab', shiftKey: true },
-      { code: 'KeyC', metaKey: true }, { code: 'KeyV', ctrlKey: true },
+      { code: 'KeyC', metaKey: true }, { code: 'KeyV', key: 'v' },
+      { code: 'KeyV', key: 'v', ctrlKey: true, metaKey: true },
+      { code: 'KeyV', key: 'V', ctrlKey: true, shiftKey: true },
       { code: 'Digit0', metaKey: true }, { code: 'Numpad1', metaKey: true },
       { code: 'Digit1', ctrlKey: true }, { code: 'Digit1', metaKey: true, ctrlKey: true },
       { code: 'Digit1', metaKey: true, altKey: true }, { code: 'Digit1', metaKey: true, shiftKey: true },
@@ -97,6 +101,27 @@ test('plain Cmd top-row digits and keyboard menus pass, even after modifier-firs
     assert(canvas.emit('keyup', { code: 'Digit8' }));
   }
   assert.equal(state.clear, 3);
+});
+
+test('browser paste shortcuts stay native and only focused canvas text is forwarded', () => {
+  const { canvas, document, pastes } = fixture();
+  for (const modifier of ['ctrlKey', 'metaKey']) {
+    assert(!canvas.emit('keydown', { code: 'KeyV', key: 'v', [modifier]: true }));
+    assert(!canvas.emit('keyup', { code: 'KeyV', key: 'v' }));
+  }
+  const clipboardData = { getData(type) { assert.equal(type, 'text/plain'); return 'fl'; } };
+  assert(document.emit('paste', { clipboardData }));
+  assert(document.emit('paste', { clipboardData: { getData: () => '' } }));
+  assert(!document.emit('paste'));
+  document.activeElement = null;
+  assert(!document.emit('paste', { clipboardData }));
+  document.activeElement = canvas;
+  document.hasFocus = () => false;
+  assert(!document.emit('paste', { clipboardData }));
+  document.hasFocus = () => true;
+  document.visibilityState = 'hidden';
+  assert(!document.emit('paste', { clipboardData }));
+  assert.deepEqual(pastes, ['fl']);
 });
 
 test('only the trusted unmodified secondary menu asks Rust to admit an Inspect intent', () => {

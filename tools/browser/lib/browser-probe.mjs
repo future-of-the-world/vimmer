@@ -193,7 +193,18 @@ export function installProbe({ gpuTimers = false, admissionDiagnostic = false } 
   };
   window.__vimmerClipboard = '';
   Object.defineProperty(navigator, 'clipboard', { value: {
-    readText: () => new Promise(resolve => setTimeout(() => resolve(window.__vimmerClipboard), 100)),
+    readText: () => { throw new Error('Vimmer must use the paste event'); },
     writeText: async text => { window.__vimmerClipboard = text; },
   } });
+  // Keep fixture pastes local rather than reading or modifying the system clipboard.
+  document.addEventListener('keydown', event => {
+    if (event.target?.id !== 'vimmer' || event.key?.toLowerCase() !== 'v' ||
+        event.altKey || event.shiftKey || Boolean(event.metaKey) === Boolean(event.ctrlKey)) return;
+    event.preventDefault();
+    const paste = new Event('paste', { bubbles: true, cancelable: true });
+    Object.defineProperty(paste, 'clipboardData', {
+      value: { getData: type => type === 'text/plain' ? window.__vimmerClipboard : '' },
+    });
+    event.target.dispatchEvent(paste);
+  });
 }

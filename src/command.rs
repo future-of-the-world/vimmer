@@ -96,11 +96,11 @@ fn direction(c: char) -> Option<Direction> {
     }
 }
 
+pub const MAX_TEXT_BYTES: usize = 1024 * 1024;
+
 /// Validate the entire text before exposing any command. Only the four specified
 /// whitespace characters are ignored; Unicode whitespace is not silently accepted.
-/// Bound clipboard allocation/work as well as the existing recorded-program size.
 pub fn parse(text: &str) -> Option<Vec<Command>> {
-    const MAX_TEXT_BYTES: usize = 1024 * 1024;
     if text.len() > MAX_TEXT_BYTES {
         return None;
     }

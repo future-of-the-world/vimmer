@@ -1,4 +1,4 @@
-//! Synchronous browser menu admission against the last public fullmap paint.
+//! Browser paste handoff and menu admission against the last public fullmap paint.
 use crate::map_view::{InspectIntent, MapScene, Projection};
 use bevy::prelude::*;
 
@@ -94,6 +94,7 @@ mod browser {
     thread_local! {
         // DOM callbacks and Bevy's web update share the browser main thread.
         static MENU: RefCell<MenuInput> = const { RefCell::new(MenuInput { painted: None, pending: None }) };
+        static PASTE: RefCell<Option<String>> = const { RefCell::new(None) };
     }
 
     pub(crate) fn publish_fullmap(size: Vec2, map: Option<(MapScene, Projection)>) {
@@ -109,14 +110,28 @@ mod browser {
         MENU.with_borrow_mut(|input| input.admit(x, y, width, height))
     }
 
+    pub(crate) fn take_paste() -> Option<String> {
+        PASTE.with_borrow_mut(Option::take)
+    }
+
     #[wasm_bindgen]
-    pub fn clear_fullmap_menu() {
+    pub fn queue_paste(text: String) {
+        if !text.is_empty() && text.len() <= crate::command::MAX_TEXT_BYTES {
+            PASTE.with_borrow_mut(|pending| {
+                pending.get_or_insert(text);
+            });
+        }
+    }
+
+    #[wasm_bindgen]
+    pub fn clear_web_input() {
         MENU.with_borrow_mut(MenuInput::clear);
+        take_paste();
     }
 }
 
 #[cfg(target_arch = "wasm32")]
-pub(crate) use browser::{publish_fullmap, take_inspect_intent};
+pub(crate) use browser::{publish_fullmap, take_inspect_intent, take_paste};
 
 #[cfg(test)]
 mod tests {

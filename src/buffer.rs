@@ -6,24 +6,25 @@ use crate::{
     game::Game,
     motion::{Motion, MotionMode},
 };
-use bevy::{
-    clipboard::{Clipboard, ClipboardRead},
-    prelude::*,
-    window::PrimaryWindow,
-};
+#[cfg(any(test, not(target_arch = "wasm32")))]
+use bevy::clipboard::ClipboardRead;
+use bevy::{clipboard::Clipboard, prelude::*, window::PrimaryWindow};
 use std::collections::VecDeque;
 
 #[derive(Resource, Default)]
 pub struct TextBuffer {
     pending: VecDeque<Command>,
-    // Web clipboard reads complete later. Keep the handle until it resolves or input clears.
+    #[cfg(any(test, not(target_arch = "wasm32")))]
     clipboard_read: Option<ClipboardRead>,
 }
 
 impl TextBuffer {
     pub fn clear(&mut self) {
         self.pending.clear();
-        self.clipboard_read = None;
+        #[cfg(any(test, not(target_arch = "wasm32")))]
+        {
+            self.clipboard_read = None;
+        }
     }
 
     pub fn pending(&self) -> bool {
@@ -86,23 +87,30 @@ pub fn modified(keys: &ButtonInput<KeyCode>) -> bool {
 
 /// Transport is deliberately separate from command interpretation. Tests can
 /// exercise identical shortcut routing without touching the operator's clipboard.
+#[cfg(any(test, not(target_arch = "wasm32")))]
 pub trait ClipboardText {
     fn read_text(&mut self) -> ClipboardRead;
     fn write_text(&mut self, text: &str);
 }
 
+fn write_clipboard(clipboard: &mut Clipboard, text: &str) {
+    if let Err(error) = clipboard.set_text(text) {
+        warn!("Clipboard write failed: {error}");
+    }
+}
+
+#[cfg(any(test, not(target_arch = "wasm32")))]
 impl ClipboardText for Clipboard {
     fn read_text(&mut self) -> ClipboardRead {
         self.fetch_text()
     }
 
     fn write_text(&mut self, text: &str) {
-        if let Err(error) = self.set_text(text) {
-            warn!("Clipboard write failed: {error}");
-        }
+        write_clipboard(self, text);
     }
 }
 
+#[cfg(any(test, not(target_arch = "wasm32")))]
 pub fn shortcuts(
     keys: &ButtonInput<KeyCode>,
     motion: &Motion,
@@ -152,7 +160,28 @@ pub fn input(
     capture: Res<Capture>,
     game: Res<Game>,
 ) {
-    if window.focused && !capture.smoke && !game.transitioning() {
-        shortcuts(&keys, &motion, &mut buffer, &mut *clipboard);
+    // Drain the browser handoff even when input is blocked so it cannot become stale.
+    #[cfg(target_arch = "wasm32")]
+    let paste = crate::web_input::take_paste();
+    if !window.focused || capture.smoke || game.transitioning() {
+        return;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    shortcuts(&keys, &motion, &mut buffer, &mut *clipboard);
+    #[cfg(target_arch = "wasm32")]
+    {
+        if keys.just_pressed(KeyCode::KeyC) {
+            if !modified(&keys) {
+                return;
+            }
+            if let Some(text) = motion.last_move_text() {
+                write_clipboard(&mut clipboard, text);
+            }
+        }
+        if !motion.replaying()
+            && let Some(text) = paste
+        {
+            buffer.paste(&text);
+        }
     }
 }

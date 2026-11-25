@@ -86,7 +86,8 @@ test('combined admission diagnostics require exact opt-in and a supported combin
   assert.throws(() => combinedAdmissionDiagnostic(enabled, 'chrome', true), /require firefox-stock or safari/);
   const { probe, events } = fixture();
   assert.equal(probe.admissionDiagnostic, undefined);
-  assert(!events.has('keydown') && !events.has('keyup') && !events.has('focus'));
+  assert(!events.get('keydown')?.some(({ options }) => options?.capture)); // Fixture paste is not a diagnostic.
+  assert(!events.has('keyup') && !events.has('focus'));
 });
 
 test('admission trace is passive, allowlisted and survives phase resets and rejected cuts', () => {
