@@ -901,10 +901,8 @@ impl Motion {
     pub fn g_hint(&self) -> String {
         if self.replaying() {
             self.hold_label()
-        } else if !self.recording() {
-            format!("g / open {}x", self.cycle_repeats())
-        } else if self.can_open_nested_cycle() {
-            format!("g / nest {}x", self.cycle_repeats())
+        } else if !self.recording() || self.can_open_nested_cycle() {
+            "g / cycle".into()
         } else if self.has_nested_cycle() {
             "g / close cycle".into()
         } else {
