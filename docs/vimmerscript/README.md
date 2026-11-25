@@ -1,12 +1,29 @@
 # Vimmerscript
 
-Vimmerscript is a scripting language for movement and drawing. A program is a control sequence built from a single QWERTY row: `asdfghjkl;`. The apostrophe (`'`) is reserved and has no assigned meaning. Vimmer is the first application; the language is the project’s core idea.
+Vimmerscript describes a movable picture in a single line of text: how the pen moves, when it leaves ink, and which parts of the path repeat. Vimmer is its visual interpreter. Paste a Vimmerscript line into Vimmer and it draws the picture.
 
-These are working design notes, not a released specification or a guide to playing Vimmer. The home-row constraint is the design target. The [implementation baseline](implementation.md) records what the repository does today, including syntax outside that row.
+These are working design notes, not a released specification. See the [implementation notes](implementation.md) for what the prototype accepts today.
+
+## Language controls
+
+| Controls | Role |
+| --- | --- |
+| `a`, `s`, `d`, `f` | Adjust the movement counter. |
+| `g` | Group a sequence into a single movement. The first `g` starts the group; the second runs it. |
+| `h`, `j`, `k`, `l` | Move left, down, up, or right. Group perpendicular directions, as in `(kl)`, for a diagonal. |
+| `u`, `p` | Open and close a repeat cycle within a group. |
+| `;` | Switch ink on or off. This behavior may change before release. |
+
+The apostrophe (`'`) is reserved and has no assigned meaning.
+
+## Language versus interpreter
+
+Vimmerscript describes movement and drawing, not how the interpreter presents them. In Vimmer, `c` interrupts movement and `r` switches animation. Interruption and animation settings are interpreter controls, not part of the picture. Animation controls belong in applications with a UI.
+
+Vimmer already serves as its own guide: each control is shown in the interface, so players can discover what it does there.
 
 ## Decisions before release
 
-1. **Define what the home-row constraint covers.** Is it the alphabet for stored source as well as for physical input? In particular, decide whether whitespace is allowed as formatting and whether a keyboard chord is part of the language or only an input gesture.
-2. **Account for existing off-row operations.** The prototype uses `u` and `p` for repeat boundaries, `c` for interruption, `r` for animation selection, and parentheses for a diagonal in text. Decide which of these belong in the language, which belong to the host, and how to express the ones that stay without extending the alphabet.
-3. **Define the execution contract.** Decide what a script assumes about starting distance, pen state, recording state, and terrain. Specify how incomplete recordings and unmatched repeat boundaries behave, and whether program cancellation is source syntax or a live control.
-4. **Define what copy and replay preserve.** Decide whether exported text represents movement intent, the result after collision handling, or a sequence intended to reproduce a path from a defined starting state. Use shared keyboard/text tests to pin down whichever guarantees we choose.
+- Define what a script assumes about the starting position, counter, ink state, and terrain.
+- Decide how incomplete groups and unmatched repeat boundaries should behave.
+- Decide whether copied text preserves the intended movement or the path actually drawn when terrain blocks a move.

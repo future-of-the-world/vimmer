@@ -1,8 +1,8 @@
 # Vimmer
 
-**Vimmerscript** is a scripting language for movement and drawing. Its core is a sequence of controls drawn from one row of a QWERTY keyboard: `asdfghjkl;`. The apostrophe (`'`) is reserved for future additions. The language is still being refined before its first release.
+**Vimmerscript** is a language for describing a movable picture in a single line of text. The line describes how a pen moves and where it leaves ink. The language is still being refined before its first release.
 
-**Vimmer** is the first application built around Vimmerscript. It’s a quiet, keyboard-first game and a journey of discovery: see what you can figure out on your own. If you’d rather have a hint, look for community guides on the web.
+**Vimmer** is the visual interpreter for Vimmerscript. Paste a line into Vimmer and watch it draw the picture. The interface shows each control and serves as its own guide, so you can discover it as you go.
 
 ## Run locally
 

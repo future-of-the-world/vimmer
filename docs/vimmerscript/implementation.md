@@ -1,8 +1,8 @@
 # Current Vimmerscript implementation
 
-This is a snapshot of the Vimmer prototype, not the [language design notes](README.md). The existing text format is broader than the intended home-row alphabet.
+This is a snapshot of the Vimmer prototype, separate from the [language design notes](README.md). The current parser accepts both picture commands and two Vimmer UI controls.
 
-## Text accepted today
+## Picture commands accepted today
 
 | Text | Implemented meaning |
 | --- | --- |
@@ -12,9 +12,18 @@ This is a snapshot of the Vimmer prototype, not the [language design notes](READ
 | `;` | Toggle whether movement leaves ink. Inside a recording, the toggle becomes a recorded action. |
 | `g` | Toggle recording. Stopping plays the recorded batch; constituent legs are not counted as separate Vimmer moves. |
 | `u`, `p` | Open or close a repeat cycle inside a recording. Opening takes the current distance rounded up as the repeat count and resets the distance to one cell. Cycles can nest; stopping a recording closes still-open cycles. Outside recording these commands do nothing; an unmatched close also does nothing. |
+| `(kl)` | One diagonal move. A group must contain exactly two perpendicular directions, in either order. |
+
+## Vimmer UI controls also accepted in text today
+
+| Text | Implemented meaning |
+| --- | --- |
 | `c` | Interrupt when dispatched and discard any remaining pasted commands. Live interruption can also cancel in-flight input. |
 | `r` | Select an animation mode for the next move, batch, or cycle. |
-| `(kl)` | One diagonal move. A group must contain exactly two perpendicular directions, in either order. |
+
+These controls are not part of the Vimmerscript language design, even though the prototype accepts them in pasted text.
+
+## Parser behavior
 
 The parser strips ASCII spaces, tabs, carriage returns, and line feeds before interpreting the text. It rejects uppercase letters, apostrophes, malformed groups, unknown characters, and inputs over 1 MiB. It validates the whole input before queueing any commands. That is syntax validation, not a guarantee that all commands will run: behavior depends on live state and terrain. End of input does not implicitly stop recording.
 
