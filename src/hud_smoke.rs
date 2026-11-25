@@ -65,6 +65,7 @@ pub struct Smoke {
     expected_rows: Vec<(Group, Rect)>,
     ink_dot_position: Option<Vec2>,
     hidden_map: Option<Vec<[u8; 4]>>,
+    minimap_footer_rows: Vec<f32>,
 }
 
 pub fn inactive(smoke: Res<Smoke>) -> bool {
@@ -294,14 +295,30 @@ pub fn capture(
                         .map(|point| (point, counter_draws_ink)),
                 );
                 if let Some(map) = map {
-                    verify_minimap_footer(&event.image, size, map, hidden, mode.has_mission());
+                    assert_eq!(
+                        smoke.minimap_footer_rows.len(),
+                        if mode.has_mission() { 2 } else { 1 }
+                    );
+                    verify_minimap_footer(
+                        &event.image,
+                        size,
+                        map,
+                        hidden,
+                        &smoke.minimap_footer_rows,
+                    );
                 }
                 if case == 14 || case == 15 {
                     let map = map.expect("Labyrinth minimap stays available with controls hidden");
                     let image = &event.image;
                     // Footer text intentionally changes; grid, rulers and panel
                     // above the footer must remain pixel-identical.
-                    let pixels: Vec<_> = (40..map.height() as usize)
+                    let first_y = smoke
+                        .minimap_footer_rows
+                        .iter()
+                        .copied()
+                        .fold(0.0_f32, f32::max)
+                        + 6.0;
+                    let pixels: Vec<_> = (first_y.ceil() as usize..map.height() as usize)
                         .step_by(4)
                         .flat_map(|y| {
                             (0..map.width() as usize).step_by(4).map(move |x| {
@@ -339,6 +356,7 @@ pub fn measure(
     prefs: Res<Preferences>,
     game: Res<Game>,
     islands: Query<&Island>,
+    minimap_nodes: Query<(&minimap::Node, &Transform)>,
     indicator: Single<(&Transform, &Visibility), With<CounterInkIndicator>>,
 ) {
     if !smoke.pending {
@@ -353,8 +371,21 @@ pub fn measure(
             Visibility::Hidden
         }
     );
-    smoke.ink_dot_position = (!prefs.controls_hidden)
-        .then(|| transform.translation.truncate() - motion.pose(prefs.motion.reduced()).camera);
+    let camera = motion.pose(prefs.motion.reduced()).camera;
+    smoke.ink_dot_position =
+        (!prefs.controls_hidden).then(|| transform.translation.truncate() - camera);
+    smoke.minimap_footer_rows.clear();
+    if let Some(map) = minimap::panel(SIZES[smoke.case], prefs.minimap_size, game.mode) {
+        for (node, t) in &minimap_nodes {
+            if matches!(node, minimap::Node::Hint)
+                || (game.mode.has_mission() && matches!(node, minimap::Node::Target))
+            {
+                smoke
+                    .minimap_footer_rows
+                    .push(t.translation.y - camera.y - map.min.y);
+            }
+        }
+    }
     if prefs.controls_hidden {
         assert!(islands.iter().all(|island| island.rectangle.is_none()));
         smoke.expected_rows.clear();
@@ -415,8 +446,7 @@ fn sample(image: &Image, size: Vec2, point: Vec2) -> [u8; 4] {
         .to_u8_array()
 }
 
-fn verify_minimap_footer(image: &Image, size: Vec2, map: Rect, hidden: bool, has_target: bool) {
-    let rows: &[f32] = if has_target { &[10.0, 25.0] } else { &[10.0] };
+fn verify_minimap_footer(image: &Image, size: Vec2, map: Rect, hidden: bool, rows: &[f32]) {
     for &center_y in rows {
         let mut ink = 0;
         for y in -6..=6 {

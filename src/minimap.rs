@@ -28,6 +28,8 @@ const GRID_LEFT_INSET: f32 = 34.0 - PANEL_LEFT_TRIM;
 const PANEL_RIGHT_TRIM: f32 = 22.0;
 const PANEL_BOTTOM_TRIM: f32 = 26.0;
 const PANEL_BOTTOM_TRIM_WITH_TARGET: f32 = 14.0;
+const PANEL_RIM: f32 = 1.0;
+const FOOTER_ROW_SPACING: f32 = 15.0;
 const MIN_CELL_SIDE: f32 = 9.0;
 // Fit complete level layouts whenever cells remain countable even at the
 // smallest panel. Derive this limit independently of the current resize setting,
@@ -558,8 +560,8 @@ fn map_mesh(
         GRID,
     );
     g.rect(
-        Vec2::new(1.0, -panel_size.y + 1.0),
-        Vec2::new(panel_size.x - 1.0, -1.0),
+        Vec2::new(PANEL_RIM, -panel_size.y + PANEL_RIM),
+        Vec2::new(panel_size.x - PANEL_RIM, -PANEL_RIM),
         PAPER,
     );
     g.clip = Some(grid.rectangle());
@@ -717,6 +719,14 @@ pub fn paint(
     let font_size = grid.ruler_font();
     let top_inset = ruler_top_inset(font_size);
     let ruler_step = grid.ruler_step(player);
+    let footer_middle = rectangle.map_or(0.0, |r| {
+        (grid.rectangle().min.y - r.height() + PANEL_RIM) * 0.5
+    });
+    let footer_half_spacing = if game.mode.has_mission() {
+        FOOTER_ROW_SPACING * 0.5
+    } else {
+        0.0
+    };
     for (node, mut transform, text, font) in &mut nodes {
         let Some(rectangle) = rectangle else {
             transform.scale = Vec3::ZERO;
@@ -749,7 +759,7 @@ pub fn paint(
                 )
             }
             Node::Hint => (
-                Vec2::new(12.0, -rectangle.height() + 10.0),
+                Vec2::new(12.0, footer_middle - footer_half_spacing),
                 fullmap.normal_hint(prefs.minimap_size),
                 !prefs.controls_hidden,
             ),
@@ -765,7 +775,7 @@ pub fn paint(
                 let dx = signed(0);
                 let dy = signed(1);
                 (
-                    Vec2::new(12.0, -rectangle.height() + 25.0),
+                    Vec2::new(12.0, footer_middle + footer_half_spacing),
                     format!("offset {dx}:{dy} cells"),
                     !prefs.controls_hidden && game.mode.has_mission(),
                 )
@@ -2181,9 +2191,7 @@ mod tests {
         for setting in -1..=3 {
             let size = Vec2::new(1440.0, 960.0);
             let side = 300.0 + f32::from(setting) * 40.0;
-            for (mode, last_footer_row, footer_gap) in
-                [(Mode::Palette, 10.0, 8.0), (Mode::Level(0), 25.0, 5.0)]
-            {
+            for (mode, footer_height) in [(Mode::Palette, 18.0), (Mode::Level(0), 30.0)] {
                 let panel = panel(size, setting, mode).unwrap();
                 let grid = MapGrid::new(view, grid_reference_side(panel));
                 assert_eq!(grid.pitch, MapGrid::new(view, side).pitch);
@@ -2193,9 +2201,7 @@ mod tests {
                 assert!((panel.min.x + content.min.x - old_grid_x).abs() < 0.001);
                 assert!((content.min.x - 22.0).abs() < 0.001);
                 assert!((panel.width() - content.max.x - 12.0).abs() < 0.001);
-                assert!(
-                    (content.min.y + panel.height() - last_footer_row - footer_gap).abs() < 0.001
-                );
+                assert!((content.min.y + panel.height() - footer_height).abs() < 0.001);
                 let font = grid.ruler_font();
                 let top = ruler_top_inset(font);
                 let side = ruler_side_inset(top, font);
@@ -3182,13 +3188,22 @@ mod tests {
                 )
                 .unwrap();
                 let camera = app.world().resource::<Motion>().pose(false).camera;
-                assert_eq!(
-                    t.translation.truncate() - camera,
-                    Vec2::new(
-                        rectangle.min.x + 12.0,
-                        rectangle.max.y - rectangle.height() + 10.0
-                    )
-                );
+                let grid = cached_grid(app.world().resource::<Canvas>());
+                let grid_bottom = rectangle.max.y + grid.rectangle().min.y;
+                let middle = (grid_bottom + rectangle.min.y + PANEL_RIM) * 0.5;
+                let hint = t.translation.truncate() - camera;
+                assert!((hint.x - rectangle.min.x - 12.0).abs() < 0.001);
+                if mode.has_mission() {
+                    let (_, _, target) = q
+                        .iter(app.world())
+                        .find(|(node, ..)| matches!(node, Node::Target))
+                        .unwrap();
+                    let target_y = target.translation.y - camera.y;
+                    assert!((target_y - hint.y - FOOTER_ROW_SPACING).abs() < 0.001);
+                    assert!(((target_y + hint.y) * 0.5 - middle).abs() < 0.001);
+                } else {
+                    assert!((hint.y - middle).abs() < 0.001);
+                }
             }
             app.world_mut()
                 .resource_mut::<Preferences>()
