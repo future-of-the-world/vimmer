@@ -332,10 +332,10 @@ pub fn spawn(
                 ..default()
             },
             TextColor(INK),
-            if matches!(node, Node::Hint | Node::Target) {
-                Anchor::CENTER_LEFT
-            } else {
-                Anchor::CENTER
+            match node {
+                Node::X(_) => Anchor::CENTER,
+                Node::Y(_) => Anchor::CENTER_RIGHT,
+                _ => Anchor::CENTER_LEFT,
             },
             Transform::default(),
         ));
@@ -696,7 +696,7 @@ pub fn paint(
                 let label = value.to_string();
                 let half = grid.ruler_font() * 0.5;
                 (
-                    Vec2::new(grid.origin.x - 13.0, y),
+                    Vec2::new(grid.origin.x - 13.0 + grid.ruler_font() * 0.3, y),
                     label,
                     y >= grid.rectangle().min.y + half && y <= grid.rectangle().max.y - half,
                 )
@@ -2278,15 +2278,25 @@ mod tests {
         )
         .unwrap();
         let origin = camera + Vec2::new(panel.min.x, panel.max.y);
-        let mut nodes = app.world_mut().query::<(&Node, &Text2d, &Transform)>();
+        let mut nodes = app
+            .world_mut()
+            .query::<(&Node, &Text2d, &Transform, &Anchor)>();
         let mut zeros = [0; 2];
-        for (node, text, t) in nodes.iter(app.world()) {
+        for (node, text, t, anchor) in nodes.iter(app.world()) {
             if t.scale == Vec3::ZERO {
                 continue;
             }
             let axis = match node {
-                Node::X(_) => 0,
-                Node::Y(_) => 1,
+                Node::X(_) => {
+                    assert_eq!(*anchor, Anchor::CENTER);
+                    0
+                }
+                Node::Y(_) => {
+                    assert_eq!(*anchor, Anchor::CENTER_RIGHT);
+                    let right = grid.origin.x - 13.0 + grid.ruler_font() * 0.3;
+                    assert!((t.translation.x - origin.x - right).abs() < 0.01);
+                    1
+                }
                 _ => continue,
             };
             let value = text.0.parse::<i64>().expect("whole signed offset");

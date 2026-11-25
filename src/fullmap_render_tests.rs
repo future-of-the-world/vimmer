@@ -1407,14 +1407,22 @@ fn assert_public_ruler_frame(app: &mut App) {
     for (node, t, text, anchor) in nodes.iter(app.world()) {
         if let FullNode::Text(i @ 5..=132) = node {
             let axis = usize::from(*i >= 69);
-            if axis == 0 {
-                assert_eq!(*anchor, Anchor::CENTER);
-            }
+            assert_eq!(
+                *anchor,
+                if axis == 0 {
+                    Anchor::CENTER
+                } else {
+                    Anchor::CENTER_RIGHT
+                }
+            );
             if t.scale == Vec3::ZERO {
                 continue;
             }
             let value = text.0.parse::<i64>().unwrap();
             let screen = t.translation.truncate() - camera;
+            if axis == 1 {
+                assert!((screen.x - (p.content.min.x - 8.0)).abs() < 0.001);
+            }
             values[axis].push((value, screen));
             let tick = player.cell[axis]
                 .wrapping_sub(p.origin[axis])

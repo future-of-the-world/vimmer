@@ -175,7 +175,13 @@ fn nonempty(mut g: Geometry) -> Mesh {
 fn spawn_text(commands: &mut Commands, root: Entity, node: FullNode) {
     let anchor = match node {
         FullNode::Text(4) => Anchor::CENTER_RIGHT,
-        FullNode::Text(i) if i >= FIRST_RULER && ruler_slot(i).0 == 0 => Anchor::CENTER,
+        FullNode::Text(i) if i >= FIRST_RULER => {
+            if ruler_slot(i).0 == 0 {
+                Anchor::CENTER
+            } else {
+                Anchor::CENTER_RIGHT
+            }
+        }
         _ => Anchor::CENTER_LEFT,
     };
     commands.spawn((
@@ -798,7 +804,8 @@ pub fn paint(
                             if axis == 0 {
                                 Vec2::new(q.x, p.content.max.y + 11.0)
                             } else {
-                                Vec2::new(p.content.min.x - 30.0, q.y)
+                                // Right-align in the gutter, leaving room for signs and wider offsets.
+                                Vec2::new(p.content.min.x - 8.0, q.y)
                             },
                             origin_offset.wrapping_add(value).to_string(),
                         )
