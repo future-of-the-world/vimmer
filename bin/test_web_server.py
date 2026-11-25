@@ -1,4 +1,4 @@
-"""Run with: python3 -m unittest discover -s scripts -p 'test_web_*.py'."""
+"""Run with: python3 -m unittest discover -s bin -p 'test_web_*.py'."""
 
 import gzip
 from http.client import HTTPConnection

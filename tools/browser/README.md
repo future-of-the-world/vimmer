@@ -17,9 +17,11 @@ npm --prefix tools/browser test
 For browser regressions, build and serve the game:
 
 ```sh
-./scripts/build-web.sh
-python3 scripts/serve-web.py
+./bin/build-web.sh
+python3 bin/serve-web.py
 ```
+
+For hosting on Caddy instead of using the local development server, see [web deployment](../../docs/web-deployment.md).
 
 In another terminal, run the checks against the running server:
 

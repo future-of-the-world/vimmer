@@ -49,7 +49,7 @@ try {
     gameHtml = (await readFile('target/web/index.html', 'utf8')).replace('<script type="module">', `<script>(${navigationProbe.toString()})();</script>\n<script type="module">`);
     await writeFile(path.join(fixture, 'index.html'), gameHtml);
     origin = await new Promise((resolve, reject) => {
-      server = spawn('python3', ['scripts/serve-web.py', '--directory', fixture, '--port', '0'], { stdio: ['ignore', 'pipe', 'ignore'] });
+      server = spawn('python3', ['bin/serve-web.py', '--directory', fixture, '--port', '0'], { stdio: ['ignore', 'pipe', 'ignore'] });
       const timeout = setTimeout(() => { server.kill(); reject(Error('Fixture server startup timeout')); }, 10000);
       server.on('error', error => { clearTimeout(timeout); reject(error); });
       server.stdout.on('data', data => { const match = data.toString().match(/Vimmer: (http:\/\/[^ ]+)/); if (match) { clearTimeout(timeout); resolve(match[1]); } });

@@ -12,7 +12,7 @@ if ! command -v wasm-bindgen >/dev/null 2>&1 ||
     exit 1
 fi
 
-# Optional diagnostic features, e.g. ./scripts/build-web.sh --features perf.
+# Optional diagnostic features, e.g. ./bin/build-web.sh --features perf.
 cargo build --locked --profile wasm-release --target wasm32-unknown-unknown "$@"
 target_dir="${CARGO_TARGET_DIR:-target}"
 output="$target_dir/web"
@@ -49,4 +49,4 @@ if not brotli:
     print("Brotli CLI not installed; gzip is available. Install brotli for .br sidecars.")
 PY
 echo "Built $output"
-echo "Play: python3 scripts/serve-web.py --directory \"$output\""
+echo "Play: python3 bin/serve-web.py --directory \"$output\""

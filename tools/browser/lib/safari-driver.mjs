@@ -10,7 +10,7 @@ import { gzipSync } from 'node:zlib';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
-const serverScript = fileURLToPath(new URL('../../../scripts/serve-web.py', import.meta.url));
+const serverScript = fileURLToPath(new URL('../../../bin/serve-web.py', import.meta.url));
 
 const exec = promisify(execFile);
 
