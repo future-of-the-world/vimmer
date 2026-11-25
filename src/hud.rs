@@ -4,8 +4,8 @@
 pub mod smoke;
 
 use crate::{
-    CHARGING_ROW_PADDING, Preferences, SceneNode, art, charging_row_min, counter_box_size,
-    counter_position,
+    CHARGING_ROW_PADDING, DIRECTION_ARROW_OFFSET, Preferences, SceneNode, art, charging_row_min,
+    counter_box_size, counter_position,
     game::{Game, Mode},
     key_position,
     motion::{Direction, Motion},
@@ -123,12 +123,9 @@ impl Group {
             Self::Counter => return counter_slot(size),
             Self::Charging => (
                 charging_row_min(size),
-                scene::minus_half_position(size) + Vec2::new(44.0, CHARGING_ROW_PADDING) * scale,
+                scene::minus_half_position(size) + Vec2::new(40.0, CHARGING_ROW_PADDING) * scale,
             ),
-            Self::Directions => (
-                key_position(Direction::Left, size) - Vec2::splat(17.0) * scale,
-                key_position(Direction::Right, size) + Vec2::new(39.0, 17.0) * scale,
-            ),
+            Self::Directions => return directions_slot(size),
             Self::Hold
             | Self::Cycle
             | Self::EndCycle
@@ -170,10 +167,7 @@ impl Group {
                 charging_row_min(size),
                 scene::minus_half_position(size) + Vec2::splat(CHARGING_ROW_PADDING) * scale,
             )),
-            Self::Directions => Some(Rect::from_corners(
-                key_position(Direction::Left, size) - Vec2::splat(17.0) * scale,
-                key_position(Direction::Right, size) + Vec2::new(35.5, 17.0) * scale,
-            )),
+            Self::Directions => Some(directions_slot(size)),
             _ => None,
         }
     }
@@ -219,6 +213,16 @@ pub fn spawn(
             Transform::default(),
         ));
     }
+}
+
+pub(crate) fn directions_slot(size: Vec2) -> Rect {
+    const SIDE_PADDING: f32 = 6.0;
+    let scale = scene::ui_scale(size);
+    Rect::from_corners(
+        key_position(Direction::Left, size) - Vec2::new(16.0 + SIDE_PADDING, 17.0) * scale,
+        key_position(Direction::Right, size)
+            + Vec2::new(DIRECTION_ARROW_OFFSET + 4.5 + SIDE_PADDING, 17.0) * scale,
+    )
 }
 
 // Fixed three-digit width for 1..=999.
@@ -653,11 +657,16 @@ mod tests {
         for size in SIZES {
             let scale = scene::ui_scale(size);
             let directions = Group::Directions.geometry(size).unwrap();
+            let left_key_edge = key_position(Direction::Left, size).x - 16.0 * scale;
+            let right_arrow_edge =
+                key_position(Direction::Right, size).x + (DIRECTION_ARROW_OFFSET + 4.5) * scale;
+            assert!((left_key_edge - directions.min.x - 6.0 * scale).abs() < 0.001);
+            assert!((directions.max.x - right_arrow_edge - 6.0 * scale).abs() < 0.001);
             for direction in Direction::ALL {
                 let key = key_position(direction, size);
                 assert!(directions.contains(key - Vec2::splat(16.0 * scale)));
                 assert!(directions.contains(key + Vec2::splat(16.0 * scale)));
-                let arrow = key + Vec2::X * 27.0 * scale;
+                let arrow = key + Vec2::X * DIRECTION_ARROW_OFFSET * scale;
                 assert!(directions.contains(arrow - Vec2::splat(4.5 * scale)));
                 assert!(directions.contains(arrow + Vec2::splat(4.5 * scale)));
             }
@@ -673,9 +682,10 @@ mod tests {
                 speed_key_position(2, size),
                 half_key,
             ];
-            let pitch = centers[1].x - centers[0].x;
-            for pair in centers.windows(2) {
-                assert!((pair[1].x - pair[0].x - pitch).abs() < 0.001);
+            for (pair, amount_width) in centers.windows(2).zip([6.0, 18.0, 6.0]) {
+                let amount_end = pair[0].x + (crate::SPEED_AMOUNT_OFFSET + amount_width) * scale;
+                let next_key_edge = pair[1].x - 12.0 * scale;
+                assert!((next_key_edge - amount_end - 20.0 * scale).abs() < 0.001);
                 assert_eq!(pair[0].y, pair[1].y);
             }
             for index in 0..3 {

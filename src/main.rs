@@ -550,8 +550,9 @@ fn setup(
     let key_mesh = meshes.add(art::key_mesh());
     let arrow_mesh = meshes.add(art::arrow_mesh());
     let arrow_material = materials.add(INK);
-    for (index, (key, amount)) in [("a", "I"), ("s", "III"), ("d", "V")]
+    for (index, (key, amount)) in ["a", "s", "d"]
         .into_iter()
+        .zip(SPEED_AMOUNT_LABELS)
         .enumerate()
     {
         commands.spawn((
@@ -650,6 +651,9 @@ fn counter_label(value: u32) -> String {
 
 const FOOTER_CONTROL_ROW: f32 = 28.0;
 const CHARGING_ROW_PADDING: f32 = 13.75;
+const SPEED_AMOUNT_LABELS: [&str; SPEED_KEYS.len()] = ["I", "III", "V"];
+const SPEED_AMOUNT_OFFSET: f32 = 16.0;
+const DIRECTION_ARROW_OFFSET: f32 = 27.0;
 
 fn charging_row_min(size: Vec2) -> Vec2 {
     speed_key_position(0, size) - Vec2::splat(CHARGING_ROW_PADDING * scene::ui_scale(size))
@@ -673,7 +677,14 @@ fn counter_position(size: Vec2) -> Vec2 {
 }
 
 fn speed_key_position(index: usize, size: Vec2) -> Vec2 {
-    scene::footer_position(size, 34.0 + index as f32 * 58.0, FOOTER_CONTROL_ROW)
+    // Each group reserves the width of its amount at 10px in Fira Mono.
+    // The remaining advance (offset, next keycap half-width, and gap) is fixed.
+    let advance: f32 = SPEED_AMOUNT_LABELS
+        .iter()
+        .take(index)
+        .map(|label| SPEED_AMOUNT_OFFSET + 12.0 + 20.0 + label.len() as f32 * 6.0)
+        .sum();
+    scene::footer_position(size, 34.0 + advance, FOOTER_CONTROL_ROW)
 }
 
 fn key_position(direction: Direction, size: Vec2) -> Vec2 {
@@ -1112,7 +1123,8 @@ fn paint(
                 utility.row(3)
             }
             SceneNode::MinusHalfLabel => {
-                scene::minus_half_position(size) + Vec2::X * 16.0 * scene::ui_scale(size)
+                scene::minus_half_position(size)
+                    + Vec2::X * SPEED_AMOUNT_OFFSET * scene::ui_scale(size)
             }
             SceneNode::MinusHalfKeyLabel => scene::minus_half_position(size),
             SceneNode::ControlsLabel => utility.row(0),
@@ -1156,7 +1168,8 @@ fn paint(
             }
             SceneNode::SpeedKeyLabel(index) => speed_key_position(index, size),
             SceneNode::SpeedAmount(index) => {
-                speed_key_position(index, size) + Vec2::X * 16.0 * scene::ui_scale(size)
+                speed_key_position(index, size)
+                    + Vec2::X * SPEED_AMOUNT_OFFSET * scene::ui_scale(size)
             }
             SceneNode::SoundLabel => {
                 if let Some(mut text) = text {
@@ -1180,7 +1193,9 @@ fn paint(
                 key_position(d, size)
             }
             SceneNode::KeyLabel(d) => key_position(d, size),
-            SceneNode::Arrow(d) => key_position(d, size) + Vec2::X * 27.0 * scene::ui_scale(size),
+            SceneNode::Arrow(d) => {
+                key_position(d, size) + Vec2::X * DIRECTION_ARROW_OFFSET * scene::ui_scale(size)
+            }
         };
         let z = if matches!(
             node,
@@ -3664,7 +3679,7 @@ mod tests {
                 );
             }
             assert!(speed_right < scene::hold_position(size).x);
-            let direction_right = key_position(Direction::Right, size).x + 36.0 * scale;
+            let direction_right = hud::directions_slot(size).max.x;
             assert!(direction_right <= size.x * 0.5 - 12.0 * scale);
         }
     }
