@@ -1,0 +1,117 @@
+use std::{
+    io::{BufRead, BufReader, Read, Write},
+    net::{SocketAddr, TcpStream},
+    process::{Child, Command, Stdio},
+    time::Duration,
+};
+struct Server(Child);
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+fn request(addr: SocketAddr, method: &str, path: &str, headers: &str) -> (String, Vec<u8>) {
+    let mut socket = TcpStream::connect_timeout(&addr, Duration::from_secs(5)).unwrap();
+    socket
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    write!(
+        socket,
+        "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n{headers}\r\n"
+    )
+    .unwrap();
+    let mut stream = BufReader::new(socket);
+    let mut head = String::new();
+    loop {
+        let mut line = String::new();
+        assert!(stream.read_line(&mut line).unwrap() > 0);
+        if line == "\r\n" {
+            break;
+        }
+        head += &line;
+    }
+    let mut body = Vec::new();
+    stream.read_to_end(&mut body).unwrap();
+    (head.to_ascii_lowercase(), body)
+}
+#[test]
+fn embedded_server_negotiates_only_shipped_assets() {
+    let mut server = Server(
+        Command::new(env!("CARGO_BIN_EXE_vimmer"))
+            .args(["serve", "--bind", "127.0.0.1", "--port", "0"])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let mut url = String::new();
+    BufReader::new(server.0.stdout.take().unwrap())
+        .read_line(&mut url)
+        .unwrap();
+    let addr = url
+        .trim()
+        .strip_prefix("Vimmer: http://")
+        .unwrap()
+        .trim_end_matches('/')
+        .parse()
+        .unwrap();
+    let (plain, html) = request(addr, "GET", "/", "");
+    assert!(plain.starts_with("http/1.1 200"));
+    assert_eq!(html, include_bytes!("../web/index.html"));
+    let (head, gz) = request(
+        addr,
+        "GET",
+        "/index.html?v=1",
+        "Accept-Encoding: br, gzip\r\n",
+    );
+    assert!(head.contains("content-encoding: gzip"));
+    assert!(head.contains("vary: accept-encoding"));
+    let mut decoded = vec![];
+    flate2::read::GzDecoder::new(gz.as_slice())
+        .read_to_end(&mut decoded)
+        .unwrap();
+    assert_eq!(decoded, html);
+    let tag = head.lines().find_map(|s| s.strip_prefix("etag: ")).unwrap();
+    let conditional = format!("If-None-Match: W/{tag}\r\n");
+    let (cached, body) = request(
+        addr,
+        "GET",
+        "/",
+        &format!("Accept-Encoding: gzip\r\n{conditional}"),
+    );
+    assert!(cached.starts_with("http/1.1 304"));
+    assert!(body.is_empty());
+    assert!(
+        request(addr, "GET", "/", &conditional)
+            .0
+            .starts_with("http/1.1 200")
+    );
+    let (head, body) = request(addr, "HEAD", "/vimmer_bg.wasm", "Accept-Encoding: gzip\r\n");
+    assert!(head.contains("content-type: application/wasm"));
+    assert!(head.contains("content-length:"));
+    assert!(body.is_empty());
+    assert!(
+        request(addr, "HEAD", "/vimmer.js", "")
+            .0
+            .contains("content-type: text/javascript")
+    );
+    assert!(
+        !request(addr, "GET", "/", "Accept-Encoding: gzip;q=0, *;q=1\r\n")
+            .0
+            .contains("content-encoding:")
+    );
+    assert!(
+        request(addr, "GET", "/", "Accept-Encoding: *;q=0\r\n")
+            .0
+            .starts_with("http/1.1 406")
+    );
+    assert!(request(addr, "POST", "/", "").0.starts_with("http/1.1 405"));
+    for path in [
+        "/Cargo.toml",
+        "/../Cargo.toml",
+        "/%2e%2e/Cargo.toml",
+        "/vimmer.js.gz",
+    ] {
+        assert!(request(addr, "GET", path, "").0.starts_with("http/1.1 404"));
+    }
+}
