@@ -25,22 +25,13 @@ export function validatePhase(name, before, raw, requirePerf) {
   if (!raw.rust?.public) return false; // Production smoke only; not comparable attribution.
   assert.deepEqual(raw.rust.view, before.view, `${name}: rendering dimensions/settings changed during phase`);
   const state = raw.rust.public;
-  const expectedMode = name.startsWith('dense-') || name === 'palette-idle'
-    ? 'palette' : name === 'hub-idle' ? 'hub' : 'journey';
-  assert.equal(state.mode, expectedMode, `${name}: unexpected scene admission`);
+  assert.equal(state.mode, 'palette', `${name}: unexpected scene admission`);
   if (name.includes('active')) {
     assert(state.replaying && before.public.replaying, `${name}: playback must span the phase`);
   }
   assert.equal(state.fullmap, name.includes('fullmap-') && !name.endsWith('-exit'));
   if (name === 'dense-fullmap-active-follow') assert.equal(raw.rust.map_framing, 'follow');
   if (name === 'dense-fullmap-active-inspect') assert.equal(raw.rust.map_framing, 'inspect');
-  if (name === 'journey-live') {
-    assert.notDeepEqual([state.cell, state.half], [before.public.cell, before.public.half],
-      'Journey hold did not move the public position');
-  }
-  if (name.startsWith('journey-fullmap-')) {
-    assert(raw.rust.map_view?.pitch < 10, 'Journey wide fixture did not reach the furthest zoom');
-  }
   if (name.endsWith('fullmap-inspect-pan')) {
     assert.equal(raw.rust.map_framing, 'inspect');
     assert(raw.rust.map_view && before.map_view, 'Pan admission needs map projection diagnostics');

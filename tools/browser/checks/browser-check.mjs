@@ -21,7 +21,6 @@ const output = path.resolve(process.env.VIMMER_RESULTS || 'target/browser-checks
 const runs = Number(process.env.VIMMER_RUNS || 3);
 const sampleMs = Number(process.env.VIMMER_SAMPLE_MS || 8000);
 const idleMs = Number(process.env.VIMMER_IDLE_MS || sampleMs);
-const journeyWide = process.env.VIMMER_JOURNEY_WIDE === '1';
 const { headless, names } = resolveCheckBrowsers(process.argv.slice(2), process.env.VIMMER_HEADLESS,
   ['safari', 'firefox-stock']);
 const navigatingPages = new WeakSet();
@@ -31,8 +30,6 @@ const anchorOverlap = process.env.VIMMER_ANCHOR_OVERLAP;
 assert(Number.isInteger(runs) && runs > 0 && runs <= 10);
 assert(sampleMs >= 1000 && sampleMs <= 60000);
 assert(idleMs >= 1000 && idleMs <= 60000);
-assert(!journeyWide,
-  "VIMMER_JOURNEY_WIDE is unavailable: Journey has no player entry in this build; use internal Rust fixtures.");
 if (anchorOverlap !== undefined) {
   assert(requirePerf && ['on', 'off', 'paired'].includes(anchorOverlap),
     'VIMMER_ANCHOR_OVERLAP requires perf and must be on, off or paired');
@@ -239,7 +236,7 @@ for (const name of names) {
   if (interrupted) break;
   const engine = { chrome: chromium, firefox, 'firefox-stock': { launch: launchFirefoxStock },
     webkit, safari: { launch: launchSafari } }[name];
-  const report = { name, headless, viewport: [960, 640], buildSha256, assets, sampleMs, idleMs, requirePerf, journeyWide,
+  const report = { name, headless, viewport: [960, 640], buildSha256, assets, sampleMs, idleMs, requirePerf,
     anchorOverlap, host: { platform: os.platform(), release: os.release(), arch: os.arch(), cpu: os.cpus()[0]?.model },
     runs: [], errors: [], teardownDiagnostics: [] };
   reports.push(report);
