@@ -789,7 +789,7 @@ fn c_alone_cancels_a_long_paste_even_while_it_is_recording() {
 }
 
 #[test]
-fn pasted_g_records_f_halves_and_c_cancels_instead_of_halving() {
+fn pasted_g_records_f_halves_and_a_pasted_c_invalidates_the_whole_script() {
     for mode in [MotionMode::Full, MotionMode::Reduced, MotionMode::None] {
         let mut app = app(mode);
         paste(&mut app, "gfjg");
@@ -804,7 +804,7 @@ fn pasted_g_records_f_halves_and_c_cancels_instead_of_halving() {
         assert_eq!(app.world().resource::<Motion>().cell, [0, -1]);
         assert_eq!(app.world().resource::<Motion>().moves(), 2);
 
-        paste(&mut app, "gfglcglg");
+        paste(&mut app, "lcglg");
         settle(&mut app);
         let motion = app.world().resource::<Motion>();
         assert!(!motion.recording() && !motion.replaying());
@@ -885,7 +885,6 @@ fn physical_and_text_commands_share_counter_cycle_and_half_distance_semantics() 
                     command::Command::Charge(3) => vec![KeyCode::KeyS],
                     command::Command::Charge(5) => vec![KeyCode::KeyD],
                     command::Command::Charge(_) => unreachable!(),
-                    command::Command::Interrupt => vec![KeyCode::KeyC],
                     command::Command::MinusHalf => vec![KeyCode::KeyF],
                     command::Command::ReverseInk => vec![KeyCode::Semicolon],
                     command::Command::Cycle => vec![KeyCode::KeyG],

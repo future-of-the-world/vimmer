@@ -1,6 +1,6 @@
 # Current Vimmerscript implementation
 
-This is a snapshot of the Vimmer prototype, separate from the [language design notes](README.md). The current parser accepts both picture commands and two Vimmer UI controls.
+This is a snapshot of the Vimmer prototype, separate from the [language design notes](README.md).
 
 ## Picture commands accepted today
 
@@ -9,18 +9,13 @@ This is a snapshot of the Vimmer prototype, separate from the [language design n
 | `a`, `s`, `d` | Add 1, 3, or 5 cells to the next distance, capped at 999 cells. |
 | `f` | Subtract half a cell, down to a minimum of half a cell. The default distance is one cell. |
 | `h`, `j`, `k`, `l` | Move left, down, up, or right. Ungrouped direction letters are separate movement commands. |
-| `;` | Toggle whether movement leaves ink. Inside a recording, the toggle becomes a recorded action. |
-| `g` | Toggle recording. Stopping plays the recorded batch; constituent legs are not counted as separate Vimmer moves. |
-| `u`, `p` | Open or close a repeat cycle inside a recording. Opening takes the current distance rounded up as the repeat count and resets the distance to one cell. Cycles can nest; stopping a recording closes still-open cycles. Outside recording these commands do nothing; an unmatched close also does nothing. |
+| `;` | Reverse ink for the next movement or cycle, relative to the enclosing ink state. |
+| `g` | Start a cycle, using the current distance rounded up as its repeat count. Inside a recording, a pending counter or ink reversal opens a nested cycle if there is capacity; otherwise `g` closes the innermost cycle. Closing the outer cycle plays the batch as one Vimmer move. |
 | `(kl)` | One diagonal move. A group must contain exactly two perpendicular directions, in either order. |
 
-## Vimmer UI controls also accepted in text today
+For example, `gagllgg` records an outer cycle (`g`), opens a two-pass nested cycle (`ag`), records two right moves (`ll`), closes the nested cycle (`g`), then plays the batch (`g`). Use `;g` to open a cycle with reversed ink.
 
-| Text | Implemented meaning |
-| --- | --- |
-| `c` | Interrupt when dispatched and discard any remaining pasted commands. Live interruption can also cancel in-flight input. |
-
-These controls are not part of the Vimmerscript language design, even though the prototype accepts them in pasted text.
+`u` and `p` are not cycle delimiters. Neither is valid text. Pressing `c` live interrupts the interpreter; including `c` in a script rejects the entire paste.
 
 ## Parser behavior
 

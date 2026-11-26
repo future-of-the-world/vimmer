@@ -59,11 +59,7 @@ impl TextBuffer {
             // batch endpoint before admitting another, even with motion=None.
             let was_recording = motion.recording();
             let cycle = matches!(command, Command::Cycle);
-            let boundary = matches!(command, Command::Move(_)) && !was_recording
-                || matches!(command, Command::Interrupt);
-            if matches!(command, Command::Interrupt) {
-                self.clear();
-            }
+            let boundary = matches!(command, Command::Move(_)) && !was_recording;
             let input = command.input(motion);
             let arrival = motion.handle_input(input, 0.0, true, mode, viewport);
             if boundary || (cycle && was_recording && !motion.recording()) {

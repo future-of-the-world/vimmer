@@ -61,7 +61,6 @@ impl Motion {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command {
     Charge(u32),
-    Interrupt,
     MinusHalf,
     ReverseInk,
     Cycle,
@@ -76,7 +75,6 @@ impl Command {
         };
         match self {
             Self::Charge(amount) => input.charge = amount,
-            Self::Interrupt => input.interrupt = true,
             Self::MinusHalf => input.minus_half = true,
             Self::ReverseInk => input.reverse_ink = true,
             Self::Cycle => input.cycle = true,
@@ -113,7 +111,6 @@ pub fn parse(text: &str) -> Option<Vec<Command>> {
             'a' => Command::Charge(1),
             's' => Command::Charge(3),
             'd' => Command::Charge(5),
-            'c' => Command::Interrupt,
             'f' => Command::MinusHalf,
             ';' => Command::ReverseInk,
             'g' => Command::Cycle,
@@ -204,11 +201,18 @@ mod tests {
     }
 
     #[test]
-    fn recording_minus_half_and_interruption_have_distinct_text_commands() {
+    fn ink_and_counter_prefixes_can_precede_cycles_but_interrupt_is_live_only() {
         assert_eq!(
-            parse("gfc"),
-            Some(vec![Command::Cycle, Command::MinusHalf, Command::Interrupt])
+            parse(";gfg"),
+            Some(vec![
+                Command::ReverseInk,
+                Command::Cycle,
+                Command::MinusHalf,
+                Command::Cycle
+            ])
         );
+        assert_eq!(parse("c"), None);
+        assert_eq!(parse("lc"), None);
     }
 
     #[test]

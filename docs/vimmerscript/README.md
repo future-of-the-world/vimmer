@@ -9,16 +9,15 @@ These are working design notes, not a released specification. See the [implement
 | Controls | Role |
 | --- | --- |
 | `a`, `s`, `d`, `f` | Adjust the movement counter. |
-| `g` | Group a sequence into a single movement. The first `g` starts the group; the second runs it. |
+| `g` | Start a cycle. Inside a cycle, `g` with a pending counter or ink reversal opens a nested cycle; otherwise it closes the current cycle. Closing the outer cycle plays it. |
 | `h`, `j`, `k`, `l` | Move left, down, up, or right. Group perpendicular directions, as in `(kl)`, for a diagonal. |
-| `u`, `p` | Open and close a repeat cycle within a group. |
-| `;` | Switch ink on or off. This behavior may change before release. |
+| `;` | Reverse ink for the next move or cycle only. Use `;g` to apply the reversal to a cycle. |
 
 The apostrophe (`'`) is reserved and has no assigned meaning.
 
 ## Language versus interpreter
 
-Vimmerscript describes movement and drawing, not how the interpreter presents them. In Vimmer, `c` interrupts movement. Interruption is an interpreter control, not part of the picture.
+Vimmerscript describes movement and drawing, not how the interpreter presents them. In Vimmer, `c` interrupts movement. Interruption is a live interpreter control: `c` is invalid in pasted text.
 
 Vimmer already serves as its own guide: each control is shown in the interface, so players can discover what it does there.
 
