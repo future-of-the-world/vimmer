@@ -1,4 +1,4 @@
-// Run against bin/build-web.sh --features perf with Safari Remote Automation enabled.
+// Run against cargo build --features perf with Safari Remote Automation enabled.
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';

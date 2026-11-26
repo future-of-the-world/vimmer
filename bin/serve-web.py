@@ -95,7 +95,7 @@ def main():
     args = parser.parse_args()
     directory = args.directory.resolve()
     if not all((directory / name).is_file() for name in ASSETS):
-        parser.error(f"{directory}: run ./bin/build-web.sh first")
+        parser.error(f"{directory}: run cargo build first")
     handler = partial(WebHandler, directory=str(directory))
     with ThreadingHTTPServer((args.bind, args.port), handler) as server:
         print(f"Vimmer: http://{args.bind}:{server.server_port}/ ({directory})", flush=True)
