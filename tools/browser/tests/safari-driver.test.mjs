@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { gzipSync } from 'node:zlib';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { launchSafari } from '../lib/safari-driver.mjs';
@@ -125,24 +126,42 @@ test('script errors are not confused with WebDriver protocol errors', async () =
   }, true);
 });
 
-test('WebDriver fixture forwards probe options and publishes its actual origin', async () => {
-  await withDriver(async (_page, _requests, { context, output }) => {
-    const previous = process.env.VIMMER_WEB_DIR;
-    process.env.VIMMER_WEB_DIR = output;
-    try {
-      await writeFile(path.join(output, 'index.html'), '<script type="module">start()</script>');
-      for (const name of ['vimmer.js', 'vimmer_bg.wasm']) await writeFile(path.join(output, name), name);
+test('WebDriver instruments only the HTML and relays assets from the selected build', async () => {
+  const seen = [];
+  const upstream = createServer((req, res) => {
+    seen.push(req.url);
+    if (req.url === '/build/') res.end('<script type="module">start()</script>');
+    else if (req.url === '/build/vimmer.js') res.end('export const test = true;');
+    else if (req.url === '/build/vimmer_bg.wasm' && req.headers['accept-encoding']?.includes('gzip')) {
+      res.writeHead(200, { 'content-encoding': 'gzip', 'content-type': 'application/wasm' });
+      res.end(gzipSync(Buffer.from([0, 97, 115, 109])));
+    }
+    else res.writeHead(404).end();
+  });
+  await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
+  const previous = process.env.VIMMER_URL;
+  process.env.VIMMER_URL = `http://127.0.0.1:${upstream.address().port}/build/`;
+  let origin;
+  try {
+    await withDriver(async (_page, _requests, { context, output }) => {
       await context.addInitScript(function probe(options) { window.options = options; }, { gpuTimers: true });
-      const response = await fetch(context.fixtureUrl());
-      assert(response.ok);
-      const html = await response.text();
+      origin = context.fixtureUrl();
+      const html = await (await fetch(origin)).text();
       assert(html.includes(')({"gpuTimers":true});</script>'));
       assert(html.includes('import * as wasm from "./vimmer.js"; window.__vimmerModule = wasm;'));
-      const fixture = path.join(output, 'firefox-stock-fixture-1');
-      assert.equal(await readFile(path.join(fixture, 'vimmer_bg.wasm'), 'utf8'), 'vimmer_bg.wasm');
-    } finally {
-      if (previous === undefined) delete process.env.VIMMER_WEB_DIR;
-      else process.env.VIMMER_WEB_DIR = previous;
-    }
-  }, true);
+      assert.equal(html, await readFile(path.join(output, 'firefox-stock-fixture-1', 'index.html'), 'utf8'));
+      assert.equal(await (await fetch(new URL('vimmer.js', origin))).text(), 'export const test = true;');
+      const wasm = await fetch(new URL('vimmer_bg.wasm', origin));
+      assert.equal(wasm.headers.get('content-encoding'), 'gzip');
+      assert.deepEqual(Buffer.from(await wasm.arrayBuffer()), Buffer.from([0, 97, 115, 109]));
+      assert.equal((await fetch(new URL('unknown', origin))).status, 404);
+      assert.deepEqual(seen, ['/build/', '/build/vimmer.js', '/build/vimmer_bg.wasm']);
+    }, true);
+    await assert.rejects(fetch(origin));
+  } finally {
+    if (previous === undefined) delete process.env.VIMMER_URL;
+    else process.env.VIMMER_URL = previous;
+    upstream.closeAllConnections();
+    await new Promise(resolve => upstream.close(resolve));
+  }
 });

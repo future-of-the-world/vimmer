@@ -2,15 +2,12 @@
 // Requires safaridriver --port 4445 and operator-enabled Remote Automation.
 // Safari lacks Playwright preload injection: serve a generated instrumented HTML
 // fixture with the exact same JS/Wasm bytes. No production files are modified.
-import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { execFile, spawn } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { gzipSync } from 'node:zlib';
+import { startFixture } from './webdriver-fixture.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
-
-const serverScript = fileURLToPath(new URL('../../../bin/serve-web.py', import.meta.url));
 
 const exec = promisify(execFile);
 
@@ -43,7 +40,7 @@ export async function launchWebDriver({ output, run, headless, browserName,
   application, driver, binary, reportName = browserName }) {
   if (headless) throw new Error('This WebDriver observation path requires a real headed window.');
   let session;
-  let server;
+  const fixtures = new Set();
   async function request(endpoint, method = 'GET', body) {
     const response = await fetch(driver + endpoint, {
       method, headers: { 'Content-Type': 'application/json' },
@@ -80,7 +77,7 @@ export async function launchWebDriver({ output, run, headless, browserName,
     close: () => closing ||= (async () => {
       stopped.abort();
       try { await request(`/session/${session}`, 'DELETE'); }
-      finally { server?.kill(); }
+      finally { await Promise.all([...fixtures].map(f => f.close())); }
     })(),
     async newContext({ viewport }) {
       let origin;
@@ -88,8 +85,11 @@ export async function launchWebDriver({ output, run, headless, browserName,
         browser: () => browser,
         fixtureUrl: () => origin,
         async addInitScript(probe, options = {}) {
-          const source = process.env.VIMMER_WEB_DIR || 'target/web';
-          const original = await readFile(path.join(source, 'index.html'), 'utf8');
+          const upstream = process.env.VIMMER_URL || 'http://127.0.0.1:8000/';
+          const response = await fetch(upstream, { signal: AbortSignal.timeout(10000) });
+          if (!response.ok) throw new Error(`Cannot fetch fixture HTML from ${upstream}: HTTP ${response.status}`);
+          const original = await response.text();
+          if (!original.includes('<script type="module">')) throw new Error('No module entry point for WebDriver probe');
           // Marionette script evaluation has a separate module map. Export the
           // page's initialized module only in this generated diagnostic fixture;
           // a fresh sandbox import would have uninitialized wasm-bindgen state.
@@ -98,23 +98,9 @@ export async function launchWebDriver({ output, run, headless, browserName,
             '<script type="module">import * as wasm from "./vimmer.js"; window.__vimmerModule = wasm;</script>\n' +
             '<script type="module">');
           await writeFile(path.join(fixture, 'index.html'), html);
-          await writeFile(path.join(fixture, 'index.html.gz'), gzipSync(html));
-          for (const name of ['vimmer.js', 'vimmer_bg.wasm']) {
-            for (const suffix of ['', '.gz', '.br']) {
-              try { await copyFile(path.join(source, name + suffix), path.join(fixture, name + suffix)); }
-              catch (error) { if (!suffix || error.code !== 'ENOENT') throw error; }
-            }
-          }
-          origin = await new Promise((resolve, reject) => {
-            server = spawn('python3', [serverScript, '--port', '0', '--directory', fixture],
-              { stdio: ['ignore', 'pipe', 'ignore'] });
-            const timeout = setTimeout(() => { server.kill(); reject(new Error(`${application} fixture server did not start`)); }, 10000);
-            server.on('error', error => { clearTimeout(timeout); reject(error); });
-            server.stdout.on('data', data => {
-              const match = data.toString().match(/Vimmer: (http:\/\/[^ ]+)/);
-              if (match) { clearTimeout(timeout); resolve(match[1]); }
-            });
-          });
+          const server = await startFixture(html, upstream);
+          fixtures.add(server);
+          origin = server.url;
         },
         async newPage() {
           const page = {
