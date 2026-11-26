@@ -4,12 +4,11 @@ Run these commands from the repository root. Vimmer uses Rust 1.95 or newer and 
 
 ## Desktop
 
-The native CLI embeds the gzipped browser assets. On a fresh checkout, install the [browser build prerequisites](#browser) and build those assets first. Repeat the web build before packaging after web/game changes. Set `VIMMER_WEB_DIR` at native build time to use an alternate prebuilt asset directory. No environment variable or asset directory is needed at runtime for `serve`.
+Install the [one-time Wasm prerequisites](#browser), then use one Cargo build for both editions. `cargo build` produces the desktop executable, publishes a matching static site in `target/web/`, and embeds the same web assets in the executable. `vimmer serve` needs no checkout or asset directory.
 
 ```sh
-./bin/build-web.sh
-cargo run --locked
-cargo build --release --locked
+cargo build --locked           # target/debug/vimmer and target/web/
+cargo build --release --locked # target/release/vimmer and target/web/
 ```
 
 The release binary is written to `target/release/` by default. Desktop builds read the levels from the checkout at runtime; see [targets](../targets/README.md#desktop) before moving the executable elsewhere.
@@ -22,16 +21,16 @@ cargo run --locked -- --help
 
 ## Browser
 
-Install the Wasm target and the `wasm-bindgen` CLI version pinned in `Cargo.lock` (currently `0.2.130`). The build script also requires Bash and Python 3. Install the `brotli` CLI if you want Brotli assets as well as gzip.
+Install the Wasm target and the `wasm-bindgen` CLI version pinned in `Cargo.lock` (currently `0.2.130`). Neither Bash nor Python is required for the build. Install the optional `brotli` CLI before building if you want `.br` files for static hosting; gzip is always produced.
 
 ```sh
 rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.130 --locked
-./bin/build-web.sh
-python3 bin/serve-web.py
+cargo build --locked
+cargo run --locked -- serve
 ```
 
-Open <http://127.0.0.1:8000/>. The build script checks the CLI version and prints the required version if it has changed. Output goes to `target/web/` unless `CARGO_TARGET_DIR` is set. If it is set, use the server command printed by the script so it serves the correct directory.
+Open <http://127.0.0.1:8000/>. A native Cargo build compiles the Wasm edition using the `wasm-release` profile and the same package features. The nested build has its own `target/web-cargo/` cache and does not recursively build the desktop edition. If you change the target directory, the cache and `web/` move with it. With unchanged inputs Cargo skips this work.
 
 Use the default build for [deployment](../deployment/README.md); options such as `--features perf` are for diagnostics.
 

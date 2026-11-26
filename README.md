@@ -9,8 +9,8 @@
 From the repository root, with Rust 1.95 or newer and the [web build tools](docs/build/README.md#browser):
 
 ```sh
-./bin/build-web.sh   # Build the assets the native binary will embed.
-cargo run --locked
+cargo build --locked        # Builds the desktop binary and matching static site.
+cargo run --locked          # Launch desktop, or add: -- serve
 ```
 
 For the browser version, follow the [web build instructions](docs/build/README.md#browser).

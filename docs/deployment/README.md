@@ -1,6 +1,6 @@
 # Deploy the browser build
 
-Vimmer is a static site. The host does not need a Rust, Node, or Python runtime, a game backend, a reverse proxy, or cross-origin isolation headers. `bin/serve-web.py` is for local development.
+Vimmer is a static site. The host does not need a Rust, Node, or Python runtime, a game backend, a reverse proxy, or cross-origin isolation headers. Use `vimmer serve` for local development.
 
 ## Publish the files
 
