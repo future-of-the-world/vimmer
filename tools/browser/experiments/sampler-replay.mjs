@@ -73,7 +73,6 @@ for (const name of browsers) {
       await page.evaluate(text => { window.__vimmerClipboard = text; }, text);
       await tap('Control+v');
     };
-    await tap('j'); await tap('j');
     assert.equal((await state()).public.mode, 'palette');
     const dense = denseCrosshatch();
     const beforeDense = (await state()).public.moves;

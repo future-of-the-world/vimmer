@@ -50,8 +50,6 @@ try {
       await page.waitForFunction(() => window.__vimmerProbe?.firstDrawMs != null, null, { timeout: 90000 });
       await page.waitForTimeout(1000);
       await page.locator('canvas').click({ position: { x: 480, y: 320 } });
-      await page.evaluate(() => { window.__vimmerClipboard = 'jj'; });
-      await tap('Control+v'); // Two ordinary landings select Palette.
       await page.waitForFunction(async () => {
         const wasm = await import('./vimmer.js');
         return JSON.parse(wasm.perf_snapshot()).public.mode === 'palette';

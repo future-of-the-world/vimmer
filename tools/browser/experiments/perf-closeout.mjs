@@ -185,15 +185,18 @@ async function runCloseout() {
   };
 
   const firefoxSetup = admissionDiagnostic === 'firefox-setup';
-  if (!lifecycle) {
-    assert.equal((await snapshot(false, firefoxSetup ? 'hub:baseline' : undefined)).rust.public.mode, 'hub');
-    if (!control) await capture('hub-idle', idleMs);
+  const baseline = (await snapshot(false, firefoxSetup ? 'palette:baseline' : undefined)).rust.public;
+  assert.equal(baseline.mode, 'palette');
+  if (firefoxSetup) {
+    // Check real key delivery in Palette, not navigation through the retired Hub portal.
+    await tap('j', 90, 'palette:j');
+    const after = (await snapshot(false, 'palette:j:settled')).rust.public;
+    assert.equal(after.mode, 'palette');
+    assert.equal(after.moves, baseline.moves + 1);
+    assert.notDeepEqual(after.cell, baseline.cell);
+    return;
   }
-  await tap('j', 90, firefoxSetup ? 'j1' : undefined);
-  if (firefoxSetup) await mark('j1:settled', true);
-  await tap('j', 90, firefoxSetup ? 'j2' : undefined);
-  assert.equal((await snapshot(false, firefoxSetup ? 'j2:settled' : undefined)).rust.public.mode, 'palette');
-  if (firefoxSetup) return; // Stop at the original Palette gate, before any timed phase.
+  if (!lifecycle && !control) await capture('palette-idle', idleMs);
   const dense = denseCrosshatch();
   await paste(dense);
   await waitForInk();
