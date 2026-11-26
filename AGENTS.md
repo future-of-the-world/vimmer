@@ -10,7 +10,8 @@
 ## Vimmerscript drawings
 
 - Use `assets/vimmy.svg` as the visual reference for Vimmy drawings: keep the round charcoal body, pale oval eyes with dark pupils, and small curved smile recognizable.
-- Return drawings as plain, paste-ready Vimmerscript in chat by default. Create draft files (including `.vs` files) or previews only when explicitly requested. A request to create a file is not permission to commit it; commit drafts or previews only when explicitly requested.
+- Use `.vms` for editable Vimmerscript source and `.vma` for compiled VimmerAssembly still pictures. Generated `.vma` files are ignored by Git.
+- Return drawings as plain, paste-ready Vimmerscript in chat by default. Create draft files or previews only when explicitly requested. A request to create a file is not permission to commit it; commit drafts or previews only when explicitly requested.
 
 ## Documentation
 

@@ -4,6 +4,21 @@ Vimmerscript describes a movable picture in a single line of text: how the pen m
 
 These are working design notes, not a released specification. See the [implementation notes](implementation.md) for what the prototype accepts today.
 
+## Source and compiled files
+
+**Vimmerscript (`.vms`)** is editable text. Paste its contents into Vimmer to replay the drawing. **VimmerAssembly (`.vma`)** is a compiled binary still picture. It stores the resulting dots and strokes, not the original commands, their order, or their timing.
+
+To try the native compiler from the repository root without opening a window:
+
+```sh
+dir=$(mktemp -d)
+printf '%s\n' 'gkljhg' > "$dir/square.vms"
+cargo run --locked -- vma compile "$dir/square.vms" "$dir/square.vma"
+cargo run --locked -- vma decode "$dir/square.vma"
+```
+
+The compiler starts at the origin on an empty canvas. For example, `gkljhg` and `glkhjg` trace the same square in opposite directions and compile to identical bytes. The decoder prints one pair of endpoints per line (`x1 y1 x2 y2`, in half-cells); it does not reconstruct the script. Keep the `.vms` if you want to edit or replay it. Generated `.vma` files are ignored by Git.
+
 ## Language controls
 
 | Controls | Role |

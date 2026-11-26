@@ -16,7 +16,7 @@ For the browser version, follow the [web build instructions](docs/build/README.m
 
 ## Documentation
 
-- [Vimmerscript design notes](docs/vimmerscript/README.md)
+- [Vimmerscript (`.vms`) and compiling to VimmerAssembly (`.vma`)](docs/vimmerscript/README.md#source-and-compiled-files)
 - [Build and run](docs/build/README.md)
 - [Deploy on a static web server](docs/deployment/README.md)
 - [Desktop and browser targets](docs/targets/README.md)
