@@ -112,15 +112,15 @@ for (const name of names) {
     await paste(initial);
     assert.equal(await copied(), initial, 'scoped script round-trip');
     await shot('script-world');
-    for (let i = 0; i < 3; i++) await tap('i');
-    await hold('i');
+    for (let i = 0; i < 3; i++) await tap('=');
+    await hold('=');
     const mapShot = await shot('script-fullmap');
     const landmarks = await page.evaluate(inkLandmarks, { png: (await readFile(mapShot)).toString('base64') });
     assert(landmarks.horizontalGap.slice(0, 3).every(channel => channel > 120),
       `inkless travel must leave a visible gap: ${JSON.stringify(landmarks)}`);
     assert(landmarks.verticalInk.slice(0, 3).every((channel, i) => channel + 30 < landmarks.bareAxis[i]),
       `the reversed vertical leg must draw: ${JSON.stringify(landmarks)}`);
-    await hold('o');
+    await tap('Escape');
     const worldShot = async stem => page.evaluate(inkLandmarks, { world: true,
       png: (await readFile(await shot(stem))).toString('base64') });
     const base = await worldShot('ink-default');

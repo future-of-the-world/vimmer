@@ -14,20 +14,31 @@ use crate::map_view::{
 use crate::{game::HeldAction, motion::Direction};
 
 pub fn keys(input: &ButtonInput<KeyCode>) -> Keys {
-    let codes = [
-        KeyCode::KeyI,
-        KeyCode::KeyO,
-        KeyCode::Minus,
-        KeyCode::Equal,
-        KeyCode::ArrowLeft,
-        KeyCode::ArrowRight,
-        KeyCode::ArrowDown,
-        KeyCode::ArrowUp,
-        KeyCode::Backslash,
-    ];
+    use KeyCode::*;
+    let down = |key| input.pressed(key);
+    let fresh = |key| input.just_pressed(key);
+    let edge = |a, b| (fresh(a) || fresh(b)) && !(down(a) && !fresh(a) || down(b) && !fresh(b));
     Keys {
-        down: codes.map(|k| input.pressed(k)),
-        fresh: codes.map(|k| input.just_pressed(k)),
+        down: [
+            down(Equal) || down(NumpadAdd),
+            down(Minus) || down(NumpadSubtract),
+            down(Escape),
+            down(ArrowLeft),
+            down(ArrowRight),
+            down(ArrowDown),
+            down(ArrowUp),
+            down(Backslash),
+        ],
+        fresh: [
+            edge(Equal, NumpadAdd),
+            edge(Minus, NumpadSubtract),
+            fresh(Escape),
+            fresh(ArrowLeft),
+            fresh(ArrowRight),
+            fresh(ArrowDown),
+            fresh(ArrowUp),
+            fresh(Backslash),
+        ],
     }
 }
 fn scene(game: &Game, levels: &Levels) -> Option<MapScene> {
@@ -770,15 +781,13 @@ pub fn paint(
             FullNode::Text(i) => {
                 let mut visible = !prefs.controls_hidden;
                 let (point, label) = match i {
-                    3 => (footer.navigation, "- / = zoom".into()),
+                    3 => (footer.navigation, "- / + zoom".into()),
                     4 => (
                         footer.exit,
-                        if game.action_active(HeldAction::Hub) {
-                            game.action_hint(HeldAction::Hub)
-                        } else if game.action_active(HeldAction::Clear) {
+                        if game.action_active(HeldAction::Clear) {
                             game.action_hint(HeldAction::Clear)
                         } else {
-                            map.exit_hint()
+                            "esc / return to minimap".into()
                         },
                     ),
                     _ => {

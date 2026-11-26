@@ -197,8 +197,8 @@ async function exercise(page, browserName, report) {
   if (beforeDense) await waitForPlayback(page, publicState, beforeDense.moves);
   else await page.waitForTimeout(210_000); // Production has no diagnostics; the fixture takes about 170 seconds.
   await verifyCopy(page, tap, dense);
-  for (let n = 0; n < 3; n++) await tap('i');
-  await hold('i');
+  for (let n = 0; n < 3; n++) await tap('=');
+  await hold('=');
   for (let n = 0; n < 8; n++) await tap('-'); // Furthest local zoom; keep the full crosshatch visible.
   await screenshot('dense-fullmap');
   record(await phase(page, 'dense-fullmap-settled'));
@@ -219,8 +219,7 @@ async function exercise(page, browserName, report) {
   }));
   await tap('Tab'); await screenshot('fullmap-hidden'); await tap('Tab');
   record(await phase(page, 'dense-fullmap-exit', async () => {
-    await page.keyboard.down('o'); await page.waitForTimeout(1400);
-    await page.keyboard.up('o'); await page.waitForTimeout(500);
+    await tap('Escape'); await page.waitForTimeout(500);
   }));
   await screenshot('dense-normal-exit');
   await paste(active);

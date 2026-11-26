@@ -22,67 +22,28 @@ fn app() -> App {
     app
 }
 #[test]
-fn esc_progress_uses_only_the_existing_bottom_right_return_hint_in_both_modes() {
+fn escape_hint_closes_fullmap_without_arming_hub_return() {
     for mode in [Mode::Level(0), Mode::Palette] {
-        for size in [Vec2::new(440.0, 320.0), Vec2::new(960.0, 640.0)] {
-            let mut app = app();
-            enter_mode(&mut app, mode);
-            crate::tests::window_mut(&mut app)
-                .resolution
-                .set(size.x, size.y);
-            advance(&mut app, 0.0);
-            let projection = app.world().resource::<Layers>().terrain_key.unwrap().1;
-            app.world_mut()
-                .resource_mut::<ButtonInput<KeyCode>>()
-                .press(KeyCode::Escape);
-            advance(&mut app, 0.0);
+        let mut app = app();
+        enter_mode(&mut app, mode);
+        advance(&mut app, 0.0);
+        let mut nodes = app.world_mut().query::<(&FullNode, &Text2d)>();
+        let exit = nodes
+            .iter(app.world())
+            .find(|(node, _)| matches!(node, FullNode::Text(4)))
+            .unwrap();
+        assert_eq!(exit.1.0, "esc / return to minimap");
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Escape);
+        advance(&mut app, 0.0);
+        assert!(!app.world().resource::<MapState>().active);
+        for _ in 0..5 {
             advance(&mut app, 0.25);
-            advance(&mut app, 0.25);
-            let mut nodes = app
-                .world_mut()
-                .query::<(&FullNode, &Text2d, &Transform, &Anchor)>();
-            let mut progress = 0;
-            let camera = app.world().resource::<Motion>().pose(false).camera;
-            for (node, text, transform, anchor) in nodes.iter(app.world()) {
-                if text.0.starts_with("esc /") {
-                    assert!(matches!(node, FullNode::Text(4)));
-                    assert_eq!(text.0, "esc / hold to hub  50%");
-                    assert_eq!(*anchor, Anchor::CENTER_RIGHT);
-                    assert_eq!(
-                        transform.translation.truncate(),
-                        camera + map_view::footer_layout(size).exit
-                    );
-                    assert!(transform.scale.x > 0.0);
-                    progress += 1;
-                }
-            }
-            assert_eq!(progress, 1);
-            let game = app.world().resource::<Game>();
-            assert!(
-                !game
-                    .status(
-                        app.world().resource::<Levels>(),
-                        app.world().resource::<Motion>()
-                    )
-                    .unwrap()
-                    .contains("esc /")
-            );
-            assert_eq!(
-                app.world().resource::<Layers>().terrain_key.unwrap().1,
-                projection,
-                "progress does not move or resize the map"
-            );
-            app.world_mut()
-                .resource_mut::<ButtonInput<KeyCode>>()
-                .release(KeyCode::Escape);
-            advance(&mut app, 0.0);
-            let mut nodes = app.world_mut().query::<(&FullNode, &Text2d)>();
-            let exit = nodes
-                .iter(app.world())
-                .find(|(node, _)| matches!(node, FullNode::Text(4)))
-                .unwrap();
-            assert_eq!(exit.1.0, "hold o / return to minimap");
         }
+        let game = app.world().resource::<Game>();
+        assert_eq!(game.mode, mode);
+        assert!(!game.action_active(HeldAction::Hub));
     }
 }
 
@@ -130,7 +91,7 @@ fn held_clear_replaces_fullmap_ink_without_changing_terrain_projection_or_scene(
         .iter(app.world())
         .find(|(node, ..)| matches!(node, FullNode::Text(4)))
         .unwrap();
-    assert_eq!(text.0, "hold o / return to minimap");
+    assert_eq!(text.0, "esc / return to minimap");
     let layers = app.world().resource::<Layers>();
     assert_eq!(layers.terrain_key, terrain);
     assert_eq!(layers.terrain_rebuilds, rebuilds);
@@ -951,7 +912,7 @@ fn pan_arrow_rectangles(app: &mut App) -> Vec<(Direction, Rect)> {
         .collect()
 }
 #[test]
-fn ascii_footer_and_drawn_arrows_fit_without_overlap_and_return_stays_fixed_during_hold() {
+fn ascii_footer_and_drawn_arrows_fit_without_overlap() {
     for mode in [Mode::Journey, Mode::Level(0)] {
         for following in [false, true] {
             for size in [
@@ -981,93 +942,77 @@ fn ascii_footer_and_drawn_arrows_fit_without_overlap_and_return_stays_fixed_duri
                 if !following {
                     crate::tests::tap(&mut app, &[KeyCode::Backslash]);
                 }
-                for frame in 0..11 {
-                    if frame == 1 {
-                        app.world_mut()
-                            .resource_mut::<ButtonInput<KeyCode>>()
-                            .press(KeyCode::KeyO);
-                    }
-                    advance(&mut app, if frame <= 1 { 0.0 } else { 0.1 });
-                    assert!(app.world().resource::<MapState>().active);
-                    let camera = app.world().resource::<Motion>().pose(false).camera;
-                    let footer = crate::map_view::footer_layout(size);
-                    let mut q = app
-                        .world_mut()
-                        .query::<(&FullNode, &Text2d, &TextFont, &Anchor, &Transform)>();
-                    let mut rectangles = Vec::new();
-                    for (node, text, font, anchor, t) in q.iter(app.world()) {
-                        let point = match node {
-                            FullNode::Text(3) => footer.navigation,
-                            FullNode::Text(4) => footer.exit,
-                            FullNode::FollowHint => footer.follow,
-                            _ => continue,
-                        };
-                        assert!(text.is_ascii());
-                        assert!(!text.contains('·') && !text.contains('\u{fffd}'));
-                        assert!(!text.contains("arrows pan") && !text.contains("\\ /"));
-                        let FontSize::Px(px) = font.font_size else {
-                            panic!("font")
-                        };
-                        let width = text.chars().count() as f32 * px * 0.65 * t.scale.x;
-                        let height = px * 1.3 * t.scale.y;
-                        assert_eq!(t.translation.truncate() - camera, point);
-                        let right = *anchor == Anchor::CENTER_RIGHT;
-                        let rectangle = Rect::from_corners(
-                            Vec2::new(
-                                if right { point.x - width } else { point.x },
-                                point.y - height * 0.5,
-                            ),
-                            Vec2::new(
-                                if right { point.x } else { point.x + width },
-                                point.y + height * 0.5,
-                            ),
-                        );
-                        match node {
-                            FullNode::Text(3) => assert_eq!(text.0, "- / = zoom"),
-                            FullNode::FollowHint => assert_eq!(
-                                text.0,
-                                if following {
-                                    "\\ unfollow"
-                                } else {
-                                    "\\ follow"
-                                }
-                            ),
-                            FullNode::Text(4) => {
-                                assert!(right);
-                                assert_eq!(
-                                    point,
-                                    Vec2::new(size.x * 0.5 - 20.0, -size.y * 0.5 + 20.0)
-                                );
-                                assert!(text.starts_with("hold o / return"));
-                                assert!(text.chars().count() <= 26);
-                                if frame == 0 {
-                                    assert_eq!(text.0, "hold o / return to minimap");
-                                }
+                let camera = app.world().resource::<Motion>().pose(false).camera;
+                let footer = crate::map_view::footer_layout(size);
+                let mut q = app
+                    .world_mut()
+                    .query::<(&FullNode, &Text2d, &TextFont, &Anchor, &Transform)>();
+                let mut rectangles = Vec::new();
+                for (node, text, font, anchor, t) in q.iter(app.world()) {
+                    let point = match node {
+                        FullNode::Text(3) => footer.navigation,
+                        FullNode::Text(4) => footer.exit,
+                        FullNode::FollowHint => footer.follow,
+                        _ => continue,
+                    };
+                    assert!(text.is_ascii());
+                    assert!(!text.contains('·') && !text.contains('\u{fffd}'));
+                    assert!(!text.contains("arrows pan") && !text.contains("\\ /"));
+                    let FontSize::Px(px) = font.font_size else {
+                        panic!("font")
+                    };
+                    let width = text.chars().count() as f32 * px * 0.65 * t.scale.x;
+                    let height = px * 1.3 * t.scale.y;
+                    assert_eq!(t.translation.truncate() - camera, point);
+                    let right = *anchor == Anchor::CENTER_RIGHT;
+                    let rectangle = Rect::from_corners(
+                        Vec2::new(
+                            if right { point.x - width } else { point.x },
+                            point.y - height * 0.5,
+                        ),
+                        Vec2::new(
+                            if right { point.x } else { point.x + width },
+                            point.y + height * 0.5,
+                        ),
+                    );
+                    match node {
+                        FullNode::Text(3) => assert_eq!(text.0, "- / + zoom"),
+                        FullNode::FollowHint => assert_eq!(
+                            text.0,
+                            if following {
+                                "\\ unfollow"
+                            } else {
+                                "\\ follow"
                             }
-                            _ => unreachable!(),
+                        ),
+                        FullNode::Text(4) => {
+                            assert!(right);
+                            assert_eq!(point, Vec2::new(size.x * 0.5 - 20.0, -size.y * 0.5 + 20.0));
+                            assert_eq!(text.0, "esc / return to minimap");
                         }
-                        rectangles.push((rectangle, right));
+                        _ => unreachable!(),
                     }
-                    assert_eq!(rectangles.len(), 3);
-                    let arrows = pan_arrow_rectangles(&mut app);
-                    assert_eq!(arrows.len(), 4);
-                    rectangles.extend(arrows.into_iter().map(|(_, r)| (r, false)));
-                    for (i, (a, is_return)) in rectangles.iter().enumerate() {
-                        assert!(a.min.x >= -size.x * 0.5 && a.max.x <= size.x * 0.5);
+                    rectangles.push((rectangle, right));
+                }
+                assert_eq!(rectangles.len(), 3);
+                let arrows = pan_arrow_rectangles(&mut app);
+                assert_eq!(arrows.len(), 4);
+                rectangles.extend(arrows.into_iter().map(|(_, r)| (r, false)));
+                for (i, (a, is_return)) in rectangles.iter().enumerate() {
+                    assert!(a.min.x >= -size.x * 0.5 && a.max.x <= size.x * 0.5);
+                    assert!(
+                        a.min.y >= -size.y * 0.5
+                            && a.max.y < -size.y * 0.5 + footer.reserved_height
+                    );
+                    for (b, other_return) in &rectangles[i + 1..] {
+                        let overlap = a.intersect(*b).size();
                         assert!(
-                            a.min.y >= -size.y * 0.5
-                                && a.max.y < -size.y * 0.5 + footer.reserved_height
+                            overlap.x <= 0.0 || overlap.y <= 0.0,
+                            "footer overlaps {a:?} / {b:?}"
                         );
-                        for (b, other_return) in &rectangles[i + 1..] {
-                            let overlap = a.intersect(*b).size();
-                            assert!(
-                                overlap.x <= 0.0 || overlap.y <= 0.0,
-                                "footer overlaps {a:?} / {b:?}"
-                            );
-                            if size.x >= 640.0 && (*is_return || *other_return) {
-                                let gap = a.min.x.max(b.min.x) - a.max.x.min(b.max.x);
-                                assert!(gap >= 20.0, "return gap {gap}");
-                            }
+                        if size.x >= 640.0 && (*is_return || *other_return) {
+                            let gap = a.min.x.max(b.min.x) - a.max.x.min(b.max.x);
+                            assert!(gap >= 20.0, "return gap {gap}");
                         }
                     }
                 }
@@ -1788,8 +1733,7 @@ fn hold_map_key(app: &mut App, key: KeyCode) {
 }
 
 #[test]
-fn fresh_i_hold_enters_follow_tracks_public_motion_first_backslash_freezes_and_reentry_restores_default()
- {
+fn plus_hold_enters_follow_and_reentry_preserves_zoom_but_resumes_follow() {
     for mode in [Mode::Journey, Mode::Level(0)] {
         let mut app = app();
         app.world_mut().resource_mut::<Levels>().0 = vec![smoke::fixture(84, 60, 1024)];
@@ -1800,7 +1744,7 @@ fn fresh_i_hold_enters_follow_tracks_public_motion_first_backslash_freezes_and_r
         app.world_mut().resource_mut::<MapState>().active = false;
         app.world_mut().resource_mut::<Preferences>().minimap_size = 3;
         advance(&mut app, 0.0);
-        hold_map_key(&mut app, KeyCode::KeyI);
+        hold_map_key(&mut app, KeyCode::Equal);
         assert!(app.world().resource::<MapState>().active);
         assert_eq!(
             app.world().resource::<MapState>().framing,
@@ -1876,9 +1820,20 @@ fn fresh_i_hold_enters_follow_tracks_public_motion_first_backslash_freezes_and_r
             app.world().resource::<Layers>().terrain_key.unwrap().1,
             frozen
         );
-        hold_map_key(&mut app, KeyCode::KeyO);
+        for _ in 0..16 {
+            crate::tests::tap(&mut app, &[KeyCode::Minus]);
+        }
+        let zoomed_out = app
+            .world()
+            .resource::<Layers>()
+            .terrain_key
+            .unwrap()
+            .1
+            .pitch;
+        assert!(zoomed_out < default);
+        crate::tests::tap(&mut app, &[KeyCode::Escape]);
         assert!(!app.world().resource::<MapState>().active);
-        hold_map_key(&mut app, KeyCode::KeyI);
+        hold_map_key(&mut app, KeyCode::Equal);
         assert!(app.world().resource::<MapState>().active);
         assert_eq!(
             app.world().resource::<MapState>().framing,
@@ -1891,7 +1846,7 @@ fn fresh_i_hold_enters_follow_tracks_public_motion_first_backslash_freezes_and_r
                 .unwrap()
                 .1
                 .pitch,
-            default
+            zoomed_out
         );
     }
 }

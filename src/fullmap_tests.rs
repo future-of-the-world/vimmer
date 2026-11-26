@@ -10,14 +10,14 @@ fn app(active: bool) -> App {
     if active {
         app.world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::KeyI);
+            .press(KeyCode::Equal);
         advance(&mut app, 0.0);
         for _ in 0..11 {
             advance(&mut app, 0.1);
         }
         app.world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()
-            .release(KeyCode::KeyI);
+            .release(KeyCode::Equal);
         advance(&mut app, 0.0);
         assert!(app.world().resource::<map_view::MapState>().active);
     } else {
@@ -192,7 +192,7 @@ fn keyboard_direction_held_through_entry_keeps_moving_without_a_fresh_edge() {
     advance(&mut app, 0.0);
     {
         let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
-        keys.press(KeyCode::KeyI);
+        keys.press(KeyCode::Equal);
         keys.press(KeyCode::KeyL);
     }
     advance(&mut app, 0.0);
@@ -213,7 +213,7 @@ fn keyboard_direction_held_through_entry_keeps_moving_without_a_fresh_edge() {
 }
 
 #[test]
-fn exit_hold_threshold_rejects_hidden_mouse_targets_until_a_new_normal_view_click() {
+fn escape_exit_rejects_hidden_mouse_targets_until_a_new_normal_view_click() {
     let size = Vec2::new(960.0, 640.0);
     for hit in [
         Hit::Key(Direction::Right),
@@ -224,14 +224,6 @@ fn exit_hold_threshold_rejects_hidden_mouse_targets_until_a_new_normal_view_clic
     ] {
         let mut app = app(true);
         app.world_mut().resource_mut::<Preferences>().motion = MotionMode::None;
-        app.world_mut()
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::KeyO);
-        advance(&mut app, 0.0); // The fresh hold arms at zero.
-        for _ in 0..9 {
-            advance(&mut app, 0.1);
-        }
-        assert!(app.world().resource::<map_view::MapState>().active);
         let utility = scene::UtilityLayout::for_game(size, Some(app.world().resource::<Game>()));
         let point = match hit {
             Hit::Key(direction) => key_position(direction, size),
@@ -246,7 +238,10 @@ fn exit_hold_threshold_rejects_hidden_mouse_targets_until_a_new_normal_view_clic
         app.world_mut()
             .resource_mut::<ButtonInput<MouseButton>>()
             .press(MouseButton::Left);
-        advance(&mut app, 0.1); // Exit and hidden-target click occur together.
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Escape);
+        advance(&mut app, 0.0); // Exit and hidden-target click occur together.
         assert!(!app.world().resource::<map_view::MapState>().active);
         let motion = app.world().resource::<Motion>();
         assert_eq!(motion.cycle_repeats(), 1, "exit-frame {hit:?} charged");
@@ -268,7 +263,7 @@ fn exit_hold_threshold_rejects_hidden_mouse_targets_until_a_new_normal_view_clic
             .release(MouseButton::Left);
         app.world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()
-            .release(KeyCode::KeyO);
+            .release(KeyCode::Escape);
         advance(&mut app, 0.0);
         app.world_mut()
             .resource_mut::<ButtonInput<MouseButton>>()
@@ -301,7 +296,7 @@ fn journey_app(active: bool) -> App {
     if active {
         app.world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::KeyI);
+            .press(KeyCode::Equal);
         advance(&mut app, 0.0);
     }
     for _ in 0..11 {
@@ -309,7 +304,7 @@ fn journey_app(active: bool) -> App {
     }
     app.world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
-        .release(KeyCode::KeyI);
+        .release(KeyCode::Equal);
     advance(&mut app, 0.0);
     assert_eq!(app.world().resource::<map_view::MapState>().active, active);
     app
@@ -391,7 +386,7 @@ fn journey_actual_hold_entry_recorded_mission_replacement_preserves_view_and_vis
     advance(&mut hub, 0.0);
     hub.world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
-        .press(KeyCode::KeyI);
+        .press(KeyCode::Equal);
     advance(&mut hub, 0.0);
     for _ in 0..12 {
         advance(&mut hub, 0.1);

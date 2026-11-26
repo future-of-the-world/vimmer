@@ -373,6 +373,7 @@ pub fn update(
     mut pointer: ResMut<Pointer>,
     mut arrival: ResMut<Arrival>,
     capture: Res<crate::Capture>,
+    map: Option<Res<crate::map_view::MapState>>,
     keys: Res<ButtonInput<KeyCode>>,
     window: Single<&Window, With<PrimaryWindow>>,
 ) {
@@ -388,14 +389,16 @@ pub fn update(
     // Backspace (Mac Delete) and forward Delete are aliases for one logical
     // clear hold. Overlap cannot double-trigger or rearm it without release.
     let clear_keys = [KeyCode::Backspace, KeyCode::Delete];
+    // An Escape used to dismiss the full map cannot also start a hub hold.
+    let hub_key = !map.is_some_and(|map| map.active || map.just_closed);
     let action = game.hold_actions(
         seconds,
         [
-            keys.pressed(KeyCode::Escape),
+            hub_key && keys.pressed(KeyCode::Escape),
             clear_keys.iter().any(|&key| keys.pressed(key)),
         ],
         [
-            keys.just_pressed(KeyCode::Escape),
+            hub_key && keys.just_pressed(KeyCode::Escape),
             clear_keys.iter().any(|&key| keys.just_pressed(key)),
         ],
         allowed,

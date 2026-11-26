@@ -248,7 +248,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 #[cfg(not(target_arch = "wasm32"))]
                 cli::print_index();
                 println!(
-                    "vimmer — a quiet place between thoughts\n\n  h j k l  move left / down / up / right\n  a s d    add +1 / +3 / +5 to the counter\n  g        open a cycle; a counter or ; before g opens a nested cycle\n           unprefixed g closes; closing the outer cycle plays it\n  c        interrupt movement / playback / recording\n  f        subtract half from the counter (minimum 0.5)\n  ;        reverse ink for the next move or cycle\n  Cmd/Ctrl+C  copy last movement as command text\n  Cmd/Ctrl+V  execute clipboard command text (diagonal: (kl))\n  Tab      hide / restore control overlays (keep minimap)\n  m        mute / unmute\n  i / o    enlarge / shrink minimap; i restores a hidden panel\n  hold o   at minimum normal size, hide minimap (one second)\n  hold i   open the full map at maximum minimap size\n  hold o   return from full map\n  hold Backspace/Delete  stop drawing and clear Palette ink (one second; Backspace is Mac Delete)\n  - / =    zoom full map; arrows pan; \\ toggle follow / free pan\n\nDirection tiles and sound/Tab labels are clickable.\nHold notes are keyboard-only.\n\nOptions:\n  --seed <number>          reproducible procedural world\n  --mute\n  --screenshot <path.png>   capture first launch, then exit\n  --smoke-test              scripted Journey input + screenshot, then exit\n  --smoke-levels            select Levels, batch-solve the pack, return to spawn\n  --smoke-hud <directory>   resize and verify solid HUD islands, then exit\n  --smoke-ink <directory>   verify rendered K/J ink retracing, then exit\n  --smoke-ink-offscreen <directory>  same GPU poses using a matched image target\n  --smoke-fullmap <directory>  injected-key full map observations, then exit\n  --smoke-palette <directory>  focused Palette drawing / map / return observations, then exit\n  --smoke-minimap <directory>  focused minimap hide / restore observations, then exit\n  --smoke-level-return <directory>  verify Levels / Palette single Esc indicators and return, then exit"
+                    "vimmer — a quiet place between thoughts\n\n  h j k l  move left / down / up / right\n  a s d    add +1 / +3 / +5 to the counter\n  g        open a cycle; a counter or ; before g opens a nested cycle\n           unprefixed g closes; closing the outer cycle plays it\n  c        interrupt movement / playback / recording\n  f        subtract half from the counter (minimum 0.5)\n  ;        reverse ink for the next move or cycle\n  Cmd/Ctrl+C  copy last movement as command text\n  Cmd/Ctrl+V  execute clipboard command text (diagonal: (kl))\n  Tab      hide / restore control overlays (keep minimap)\n  m        mute / unmute\n  + / -    enlarge / shrink minimap; + restores a hidden panel\n  hold -   at minimum normal size, hide minimap (one second)\n  hold +   open the full map at maximum minimap size\n  Esc      return from full map to minimap\n  hold Backspace/Delete  stop drawing and clear Palette ink (one second; Backspace is Mac Delete)\n  - / +    zoom full map; arrows pan; \\ toggle follow / free pan\n\nDirection tiles and sound/Tab labels are clickable.\nHold notes are keyboard-only.\n\nOptions:\n  --seed <number>          reproducible procedural world\n  --mute\n  --screenshot <path.png>   capture first launch, then exit\n  --smoke-test              scripted Journey input + screenshot, then exit\n  --smoke-levels            select Levels, batch-solve the pack, return to spawn\n  --smoke-hud <directory>   resize and verify solid HUD islands, then exit\n  --smoke-ink <directory>   verify rendered K/J ink retracing, then exit\n  --smoke-ink-offscreen <directory>  same GPU poses using a matched image target\n  --smoke-fullmap <directory>  injected-key full map observations, then exit\n  --smoke-palette <directory>  focused Palette drawing / map / return observations, then exit\n  --smoke-minimap <directory>  focused minimap hide / restore observations, then exit\n  --smoke-level-return <directory>  verify Levels / Palette single Esc indicators and return, then exit"
                 );
                 return Ok(());
             }
@@ -1231,8 +1231,8 @@ fn scripted_input(
     // Journey starts moving. Return to the default size before route playback.
     if !capture.levels {
         match capture.frame {
-            14 | 16 | 18 | 20 => keys.press(KeyCode::KeyI),
-            10 | 24 | 26 | 28 => keys.press(KeyCode::KeyO),
+            14 | 16 | 18 | 20 => keys.press(KeyCode::Equal),
+            10 | 24 | 26 | 28 => keys.press(KeyCode::Minus),
             _ => {}
         }
     }
@@ -2432,20 +2432,26 @@ mod tests {
         let mut app = mode_app(Mode::Journey);
         advance(&mut app, 0.0);
         app.world_mut().resource_mut::<Motion>().add_speed(3);
-        app.world_mut()
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::KeyI);
+        {
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.press(KeyCode::ShiftLeft);
+            keys.press(KeyCode::Equal);
+        }
         advance(&mut app, 0.0);
         assert_eq!(app.world().resource::<Preferences>().minimap_size, 1);
+        tap(&mut app, &[KeyCode::NumpadAdd]); // An overlapping alias is not a new zoom press.
         advance(&mut app, 1.0);
         assert_eq!(app.world().resource::<Preferences>().minimap_size, 1);
         app.world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()
-            .release(KeyCode::KeyI);
+            .release(KeyCode::Equal);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .release(KeyCode::ShiftLeft);
         advance(&mut app, 0.0);
-        tap(&mut app, &[KeyCode::KeyO]);
+        tap(&mut app, &[KeyCode::NumpadSubtract]);
         assert_eq!(app.world().resource::<Preferences>().minimap_size, 0);
-        tap(&mut app, &[KeyCode::KeyI, KeyCode::KeyO]);
+        tap(&mut app, &[KeyCode::Equal, KeyCode::Minus]);
         assert_eq!(app.world().resource::<Preferences>().minimap_size, 0);
         let motion = app.world().resource::<Motion>();
         assert_eq!(motion.cell, [0, 0]);
@@ -2453,15 +2459,15 @@ mod tests {
         assert_eq!(motion.cycle_repeats(), 4);
         assert_eq!(app.world().resource::<Mission>().completed, 0);
         window_mut(&mut app).focused = false;
-        tap(&mut app, &[KeyCode::KeyI]);
+        tap(&mut app, &[KeyCode::Equal]);
         assert_eq!(app.world().resource::<Preferences>().minimap_size, 0);
         window_mut(&mut app).focused = true;
         for _ in 0..8 {
-            tap(&mut app, &[KeyCode::KeyO]);
+            tap(&mut app, &[KeyCode::Minus]);
         }
         assert_eq!(app.world().resource::<Preferences>().minimap_size, -1);
         for _ in 0..8 {
-            tap(&mut app, &[KeyCode::KeyI]);
+            tap(&mut app, &[KeyCode::Equal]);
         }
         assert_eq!(app.world().resource::<Preferences>().minimap_size, 3);
     }
@@ -2476,8 +2482,8 @@ mod tests {
         advance(&mut app, 0.0);
         tap(&mut app, &[KeyCode::KeyA, KeyCode::KeyL]);
         let before = app.world().resource::<Motion>().hold_label();
-        tap(&mut app, &[KeyCode::KeyI]);
-        tap(&mut app, &[KeyCode::KeyO]);
+        tap(&mut app, &[KeyCode::Equal]);
+        tap(&mut app, &[KeyCode::Minus]);
         let motion = app.world().resource::<Motion>();
         assert!(motion.recording());
         assert_eq!(motion.hold_label(), before);
@@ -3443,7 +3449,7 @@ mod tests {
             .resource_mut::<ButtonInput<KeyCode>>()
             .release(KeyCode::Tab);
         advance(&mut app, 0.0);
-        tap(&mut app, &[KeyCode::KeyM, KeyCode::KeyI]);
+        tap(&mut app, &[KeyCode::KeyM, KeyCode::Equal]);
         let prefs = app.world().resource::<Preferences>();
         assert!(prefs.muted && prefs.controls_hidden);
         assert_eq!(prefs.minimap_size, 1);

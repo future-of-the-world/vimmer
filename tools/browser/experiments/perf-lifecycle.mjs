@@ -293,20 +293,24 @@ async function runPilot(browser, report) {
     return fresh(label, mode, hub.public.generation + 1);
   };
   const toHub = async (label, from) => {
+    if (from.public.fullmap) {
+      await tap('Escape');
+      await at(`${label}/minimap`, s => !s.public.fullmap && s.public.generation === from.public.generation);
+    }
     const cut = await hold('Escape', label, s => scene(s) === 'hub' && idle(s.public));
     validateFresh(cut, 'hub', from.public.generation + 1);
     assert(!cut.public.fullmap && cut.map === null);
     assert.equal(cut.public.minimap_size, from.public.minimap_size);
     return quiet(label, cut);
   };
-  const openMap = label => hold('i', label, s => s.public.fullmap && s.map !== null);
+  const openMap = label => hold('=', label, s => s.public.fullmap && s.map !== null);
 
   baseline = save('hub/entry', await read());
   validateFresh(baseline, 'hub', baseline.public.generation);
   assert(!baseline.public.fullmap && baseline.public.minimap_size === 0);
   const hub = await quiet('hub/entry', baseline);
   await enter('level/entry', 'l', 'level', hub);
-  for (let n = 0; n < 3; n++) await paced('i');
+  for (let n = 0; n < 3; n++) await paced('=');
   const fit = await quiet('level/fit', await openMap('level/fit'));
   let level = fit;
   for (let n = 1; n <= retries; n++) {

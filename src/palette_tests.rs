@@ -233,13 +233,13 @@ fn palette_fullmap_keeps_unbounded_follow_inspect_and_keyboard_return() {
     advance(&mut app, 0.0);
     app.world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
-        .press(KeyCode::KeyI);
+        .press(KeyCode::Equal);
     advance(&mut app, 0.0);
     hold_second(&mut app);
     assert!(app.world().resource::<MapState>().active);
     app.world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
-        .release(KeyCode::KeyI);
+        .release(KeyCode::Equal);
     advance(&mut app, 0.0);
     let projection = |app: &App| {
         let context = fullmap::context(
@@ -269,6 +269,9 @@ fn palette_fullmap_keeps_unbounded_follow_inspect_and_keyboard_return() {
     tap(&mut app, &[KeyCode::Backslash]);
     assert_eq!(app.world().resource::<MapState>().framing, Framing::Follow);
     assert_eq!(projection(&app).center_point().cell, [1, 0]);
+    tap(&mut app, &[KeyCode::Escape]);
+    assert!(!app.world().resource::<MapState>().active);
+    assert_eq!(app.world().resource::<Game>().mode, Mode::Palette);
     press_escape(&mut app);
     hold_second(&mut app);
     assert_eq!(app.world().resource::<Game>().mode, Mode::Hub);
@@ -300,6 +303,8 @@ fn return_cancels_recording_and_clears_both_maps_without_restoring_old_canvas() 
         map.framing = Framing::Inspect;
     }
     tap(&mut app, &[KeyCode::Tab]);
+    tap(&mut app, &[KeyCode::Escape]);
+    assert!(app.world().resource::<Motion>().recording());
     press_escape(&mut app);
     hold_second(&mut app);
     assert_eq!(app.world().resource::<Game>().mode, Mode::Hub);

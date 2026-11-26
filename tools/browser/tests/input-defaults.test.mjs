@@ -49,7 +49,8 @@ test('ordinary canvas defaults stay canceled on both edges, including copy and T
   const { canvas, document, window } = fixture();
   for (const type of ['keydown', 'keyup']) {
     for (const props of [
-      { code: 'KeyH' }, { code: 'ArrowUp' }, { code: 'Backslash' }, { code: 'KeyI' },
+      { code: 'KeyH' }, { code: 'ArrowUp' }, { code: 'Backslash' },
+      { code: 'Equal', key: '+', shiftKey: true }, { code: 'Minus' }, { code: 'Escape' },
       { code: 'Backspace' }, { code: 'Tab' }, { code: 'Tab', shiftKey: true },
       { code: 'KeyC', metaKey: true }, { code: 'KeyV', key: 'v' },
       { code: 'KeyV', key: 'v', ctrlKey: true, metaKey: true },

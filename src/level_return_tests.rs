@@ -89,7 +89,7 @@ fn starting_cell_is_ordinary_for_live_half_cell_and_recorded_landings_in_every_m
 }
 
 #[test]
-fn fresh_escape_returns_from_normal_and_fullmap_cancelling_recording_playback_and_queued_input() {
+fn fresh_escape_hold_returns_to_hub_after_dismissing_the_fullmap_if_open() {
     for mode in [MotionMode::Full, MotionMode::Reduced, MotionMode::None] {
         for fullmap in [false, true] {
             for state in 0..3 {
@@ -112,6 +112,15 @@ fn fresh_escape_returns_from_normal_and_fullmap_cancelling_recording_playback_an
                 app.world_mut()
                     .resource_mut::<buffer::TextBuffer>()
                     .paste(&"a".repeat(100_000));
+                if fullmap {
+                    press(&mut app, KeyCode::Escape);
+                    assert!(!app.world().resource::<map_view::MapState>().active);
+                    hold_second(&mut app);
+                    let game = app.world().resource::<Game>();
+                    assert_eq!(game.mode, Mode::Level(0));
+                    assert!(!game.action_active(HeldAction::Hub));
+                    release(&mut app, KeyCode::Escape);
+                }
                 press(&mut app, KeyCode::Escape);
                 for _ in 0..3 {
                     advance(&mut app, 0.25);

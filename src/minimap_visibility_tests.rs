@@ -38,7 +38,7 @@ fn hold(state: &mut MapState, preference: &mut i8, index: usize) {
 }
 
 #[test]
-fn smallest_o_hold_hides_once_and_a_fresh_i_restores_without_enlarging() {
+fn smallest_minus_hold_hides_once_and_a_fresh_plus_restores_without_enlarging() {
     let mut map = MapState::default();
     let mut preference = -1;
     map.advance(Keys::default(), context(0.0), preference);
@@ -47,7 +47,7 @@ fn smallest_o_hold_hides_once_and_a_fresh_i_restores_without_enlarging() {
         preference = map.advance(key(1, false), context(0.25), preference);
     }
     assert_eq!(preference, -1);
-    assert_eq!(map.normal_hint(preference), "hold o / hide map  75%");
+    assert_eq!(map.normal_hint(preference), "hold - / hide map  75%");
     preference = map.advance(key(1, false), context(0.25), preference);
     assert_eq!(preference, HIDDEN_SIZE);
     assert!(!map.active);
@@ -72,7 +72,7 @@ fn smallest_o_hold_hides_once_and_a_fresh_i_restores_without_enlarging() {
 }
 
 #[test]
-fn final_shrink_press_can_continue_into_hide_but_short_o_and_above_minimum_do_not_hide() {
+fn final_shrink_press_can_continue_into_hide_but_short_minus_and_above_minimum_do_not_hide() {
     let mut map = MapState::default();
     let mut preference = 0;
     map.advance(Keys::default(), context(0.0), preference);
@@ -86,9 +86,9 @@ fn final_shrink_press_can_continue_into_hide_but_short_o_and_above_minimum_do_no
         assert_eq!(
             map.normal_hint(after),
             if after == -1 {
-                "i / larger   hold o / hide map"
+                "+ / larger   hold - / hide map"
             } else {
-                "i / larger   o / smaller"
+                "+ / larger   - / smaller"
             }
         );
         for _ in 0..8 {
@@ -141,12 +141,15 @@ fn hide_requires_fresh_input_after_cancellation_and_conflicts() {
 }
 
 #[test]
-fn fullmap_exit_o_never_falls_through_into_hiding_the_normal_map() {
+fn escape_exit_ignores_a_minus_press_until_released() {
     let mut map = MapState::default();
     map.active = true;
     let mut preference = -1; // Stress the edge even though normal entry needs max.
     map.advance(Keys::default(), context(0.0), preference);
-    hold(&mut map, &mut preference, 1);
+    let mut both = key(2, true);
+    both.down[1] = true;
+    both.fresh[1] = true;
+    preference = map.advance(both, context(0.0), preference);
     assert!(!map.active);
     assert_eq!(preference, -1);
     for _ in 0..8 {
@@ -159,7 +162,7 @@ fn fullmap_exit_o_never_falls_through_into_hiding_the_normal_map() {
 }
 
 #[test]
-fn hidden_preference_has_no_panel_and_resize_only_reveals_on_i_alone() {
+fn hidden_preference_has_no_panel_and_resize_only_reveals_on_plus_alone() {
     for size in [
         Vec2::new(440.0, 320.0),
         Vec2::new(960.0, 640.0),
@@ -226,7 +229,7 @@ fn release(app: &mut App, key: KeyCode) {
 }
 
 fn hide(app: &mut App) {
-    press(app, KeyCode::KeyO);
+    press(app, KeyCode::Minus);
     for _ in 0..4 {
         advance(app, 0.25);
     }
@@ -234,7 +237,7 @@ fn hide(app: &mut App) {
         app.world().resource::<Preferences>().minimap_size,
         HIDDEN_SIZE
     );
-    release(app, KeyCode::KeyO);
+    release(app, KeyCode::Minus);
 }
 
 fn map_visible(app: &mut App) -> bool {
@@ -276,7 +279,7 @@ fn real_hide_and_restore_keep_recording_ink_half_charge_and_gameplay_in_all_mode
                 .iter(app.world())
                 .all(|transform| transform.scale == Vec3::ZERO)
         );
-        tap(&mut app, &[KeyCode::KeyI]);
+        tap(&mut app, &[KeyCode::Equal]);
         assert_eq!(app.world().resource::<Preferences>().minimap_size, -1);
         assert!(map_visible(&mut app));
         let motion = app.world().resource::<Motion>();
@@ -321,7 +324,7 @@ fn drawing_while_hidden_rebuilds_the_current_ink_on_restore() {
         initial,
         "hidden panels skip rebuilds, not gameplay"
     );
-    tap(&mut app, &[KeyCode::KeyI]);
+    tap(&mut app, &[KeyCode::Equal]);
     assert!(map_visible(&mut app));
     assert!(
         vertex_count(&mut app) > initial,
@@ -360,7 +363,7 @@ fn hidden_is_independent_of_tab_auto_hide_and_scene_resets() {
         );
         assert!(!map_visible(&mut app));
     }
-    tap(&mut app, &[KeyCode::KeyI]);
+    tap(&mut app, &[KeyCode::Equal]);
     assert!(
         map_visible(&mut app),
         "Tab hides notes, not the restored map"
@@ -384,9 +387,9 @@ fn hide_runs_before_pending_clipboard_early_return_and_requires_focus_and_unmodi
     hide(&mut app);
     assert!(app.world().resource::<TextBuffer>().pending());
     assert_eq!(app.world().resource::<Motion>().moves(), 0);
-    tap(&mut app, &[KeyCode::KeyI]);
+    tap(&mut app, &[KeyCode::Equal]);
     for gate in 0..3 {
-        press(&mut app, KeyCode::KeyO);
+        press(&mut app, KeyCode::Minus);
         advance(&mut app, 0.25);
         match gate {
             0 => window_mut(&mut app).focused = false,
@@ -401,6 +404,6 @@ fn hide_runs_before_pending_clipboard_early_return_and_requires_focus_and_unmodi
             advance(&mut app, 0.25);
         }
         assert_eq!(app.world().resource::<Preferences>().minimap_size, -1);
-        release(&mut app, KeyCode::KeyO);
+        release(&mut app, KeyCode::Minus);
     }
 }

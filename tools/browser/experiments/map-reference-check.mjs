@@ -74,8 +74,8 @@ try {
     await pasteAndSettle(sparse);
     await tap('Control+c'); assert.equal(await page.evaluate(() => window.__vimmerClipboard), sparse);
     await capture('normal-sparse');
-    for (let i = 0; i < 3; i++) await tap('i');
-    await hold('i'); await capture('fullmap-sparse-default');
+    for (let i = 0; i < 3; i++) await tap('=');
+    await hold('='); await capture('fullmap-sparse-default');
     for (let i = 0; i < 8; i++) await tap('-');
     await capture('fullmap-sparse-wide');
     await tap('\\'); await tap('ArrowLeft'); await capture('fullmap-sparse-inspect');

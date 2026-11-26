@@ -3173,11 +3173,11 @@ mod tests {
                 assert_eq!(
                     text.0,
                     if setting == 3 {
-                        "hold i / full map   o / smaller"
+                        "hold + / full map   - / smaller"
                     } else if setting == -1 {
-                        "i / larger   hold o / hide map"
+                        "+ / larger   hold - / hide map"
                     } else {
-                        "i / larger   o / smaller"
+                        "+ / larger   - / smaller"
                     }
                 );
                 assert_ne!(t.scale, Vec3::ZERO);

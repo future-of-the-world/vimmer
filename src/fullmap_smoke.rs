@@ -248,21 +248,21 @@ pub fn drive(
         39 | 42 | 45 | 48 if smoke.elapsed >= 1.5 => keys.press(KeyCode::Escape),
         40 | 43 | 46 | 49 => keys.press(KeyCode::Escape),
         33 if smoke.elapsed >= 1.5 => {
-            keys.press(KeyCode::KeyO);
+            keys.press(KeyCode::Minus);
         }
         34 => {
-            keys.press(KeyCode::KeyO);
+            keys.press(KeyCode::Minus);
         }
         35 if smoke.frame == 2 => tap(&mut keys, KeyCode::Tab),
-        36 if smoke.frame == 2 => tap(&mut keys, KeyCode::KeyI),
+        36 if smoke.frame == 2 => tap(&mut keys, KeyCode::Equal),
         0 | 13 if smoke.frame > 4 => {
-            keys.press(KeyCode::KeyI);
+            keys.press(KeyCode::Equal);
             if map.active {
                 smoke.captured = true;
             }
         }
         20 | 27 if smoke.frame > 4 => {
-            keys.press(KeyCode::KeyI);
+            keys.press(KeyCode::Equal);
         }
         21 if smoke.frame == 2 => tap(&mut keys, KeyCode::Tab),
         22 | 31 if smoke.frame > 4 => {
@@ -327,11 +327,11 @@ pub fn drive(
     }
     if matches!(smoke.stage, 0 | 13 | 20 | 27)
         && !map.active
-        && keys.pressed(KeyCode::KeyI)
-        && actual_keys.pressed(KeyCode::KeyI)
+        && keys.pressed(KeyCode::Equal)
+        && actual_keys.pressed(KeyCode::Equal)
         && !map.entry_hint().contains('%')
     {
-        keys.release(KeyCode::KeyI);
+        keys.release(KeyCode::Equal);
         info!(
             "Palette/fullmap smoke rearming canceled map-entry hold at stage {} with a fresh edge",
             smoke.stage
@@ -339,11 +339,11 @@ pub fn drive(
     }
     if matches!(smoke.stage, 33 | 34)
         && prefs.minimap_size != crate::minimap::HIDDEN_SIZE
-        && keys.pressed(KeyCode::KeyO)
-        && actual_keys.pressed(KeyCode::KeyO)
+        && keys.pressed(KeyCode::Minus)
+        && actual_keys.pressed(KeyCode::Minus)
         && !map.normal_hint(prefs.minimap_size).contains('%')
     {
-        keys.release(KeyCode::KeyO);
+        keys.release(KeyCode::Minus);
         info!(
             "Minimap smoke rearming canceled hide hold at stage {} with a fresh edge",
             smoke.stage
@@ -489,7 +489,7 @@ pub fn capture(
                 Mode::Palette
             }
         );
-        assert_eq!(map.active, (27..=30).contains(&smoke.stage));
+        assert_eq!(map.active, (27..=29).contains(&smoke.stage));
         assert_eq!(motion.exact_position(), Position::whole([0, 0]));
         assert_eq!(
             motion.moves(),
@@ -560,7 +560,7 @@ pub fn capture(
             Mode::Level(0)
         };
         assert_eq!(game.mode, expected);
-        assert_eq!(map.active, matches!(smoke.stage, 41 | 42 | 47 | 48));
+        assert_eq!(map.active, matches!(smoke.stage, 41 | 47));
         assert_eq!(motion.exact_position(), Position::whole([0, 0]));
         assert_eq!(motion.moves(), u64::from(!hub));
         assert!(!motion.recording() && !motion.replaying() && !motion.moving());

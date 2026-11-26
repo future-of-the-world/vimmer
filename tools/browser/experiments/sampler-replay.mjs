@@ -80,9 +80,9 @@ for (const name of browsers) {
     await paste(dense);
     await waitForPlayback(page, async () => (await state()).public, beforeDense);
     await verifyCopy(page, tap, dense);
-    for (let i = 0; i < 3; i++) await tap('i');
+    for (let i = 0; i < 3; i++) await tap('=');
     await wasmCall('sampler_capture_start');
-    await tap('i', 1250);
+    await tap('=', 1250);
     for (let i = 0; i < 8; i++) await tap('-');
     const map = await state();
     assert(map.public.fullmap && map.map_framing === 'follow' && map.map_view.settled_segments >= 10_000);
@@ -95,7 +95,7 @@ for (const name of browsers) {
     await page.waitForTimeout(3000);
     active = await state();
     assert(active.public.replaying && active.map_framing === 'follow');
-    await tap('o', 1250);
+    await tap('Escape');
     assert(!(await state()).public.fullmap);
     const manifest = JSON.parse(await wasmCall('sampler_capture_stop'));
     await writeFile(`${output}/${name}-manifest.json`, JSON.stringify(manifest) + '\n');

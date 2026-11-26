@@ -159,7 +159,7 @@ fn palette_omits_mission_and_status_text_even_during_holds() {
             let mut app = app(Mode::Palette, size, 0);
             app.world_mut().resource_mut::<MapState>().active = fullmap;
             advance(&mut app, 0.0);
-            for key in [KeyCode::Escape, KeyCode::Backspace] {
+            for key in [KeyCode::Backspace, KeyCode::Escape] {
                 let mut texts = app.world_mut().query::<(&WorldNode, &Text2d)>();
                 for (node, text) in texts.iter(app.world()) {
                     if matches!(
@@ -197,7 +197,10 @@ fn palette_omits_mission_and_status_text_even_during_holds() {
                     .iter(app.world())
                     .find(|i| i.group == Group::ClearInk)
                     .unwrap();
-                assert_eq!(clear.rectangle.is_some(), !fullmap);
+                assert_eq!(
+                    clear.rectangle.is_some(),
+                    !fullmap || key == KeyCode::Escape
+                );
                 if !fullmap && key == KeyCode::Backspace {
                     let mut notes = app
                         .world_mut()
@@ -325,15 +328,17 @@ fn palette_notes_stay_below_tab_with_aligned_slashes_and_matching_hold_progress(
 }
 
 #[test]
-fn levels_show_only_the_held_escape_note_and_share_fullmap_progress_without_a_doorway() {
+fn levels_show_hub_return_note_without_a_doorway_and_map_exit_does_not_arm_it() {
     for size in [Vec2::new(440.0, 320.0), Vec2::new(960.0, 640.0)] {
         for fullmap in [false, true] {
             let mut app = app(Mode::Level(0), size, 0);
             app.world_mut().resource_mut::<MapState>().active = fullmap;
+            advance(&mut app, 0.0);
             app.world_mut()
                 .resource_mut::<ButtonInput<KeyCode>>()
                 .press(KeyCode::Escape);
             advance(&mut app, 0.0);
+            assert!(!app.world().resource::<MapState>().active);
             advance(&mut app, 0.25);
             advance(&mut app, 0.25);
             let mut texts = app
@@ -345,22 +350,16 @@ fn levels_show_only_the_held_escape_note_and_share_fullmap_progress_without_a_do
             for (node, text, transform, visibility) in texts.iter(app.world()) {
                 match node {
                     SceneNode::HubReturnLabel => {
-                        // Covered controls are intentionally not prepared; only
-                        // the fullmap return hint owns visible progress there.
-                        if !fullmap {
-                            assert_eq!(text.0, "esc / hold to hub  50%");
-                        }
                         assert_eq!(
-                            *visibility,
+                            text.0,
                             if fullmap {
-                                Visibility::Hidden
+                                "esc / hold to hub"
                             } else {
-                                Visibility::Inherited
+                                "esc / hold to hub  50%"
                             }
                         );
-                        if !fullmap {
-                            assert_eq!(transform.translation.truncate(), camera + utility.row(-1));
-                        }
+                        assert_eq!(*visibility, Visibility::Inherited);
+                        assert_eq!(transform.translation.truncate(), camera + utility.row(-1));
                     }
                     SceneNode::ClearInkLabel => assert_eq!(*visibility, Visibility::Hidden),
                     _ => {}
@@ -388,19 +387,6 @@ fn levels_show_only_the_held_escape_note_and_share_fullmap_progress_without_a_do
                     crate::hit_at_layout(cursor(utility.row(row) + Vec2::X * 30.0), size, &utility),
                     Some(hit)
                 );
-            }
-            if fullmap {
-                app.world_mut().resource_mut::<MapState>().active = false;
-                advance(&mut app, 0.0);
-                let mut notes = app
-                    .world_mut()
-                    .query::<(&SceneNode, &Text2d, &Visibility)>();
-                let (_, text, visibility) = notes
-                    .iter(app.world())
-                    .find(|(node, ..)| matches!(node, SceneNode::HubReturnLabel))
-                    .unwrap();
-                assert_eq!(text.0, "esc / hold to hub  50%");
-                assert_eq!(*visibility, Visibility::Inherited);
             }
             app.world_mut()
                 .resource_mut::<ButtonInput<KeyCode>>()

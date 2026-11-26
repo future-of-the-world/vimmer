@@ -83,9 +83,9 @@ pub enum Framing {
 }
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Keys {
-    // I, O, minus, equals, left, right, down, up, toggle follow.
-    pub down: [bool; 9],
-    pub fresh: [bool; 9],
+    // Plus, minus, Escape, left, right, down, up, toggle follow.
+    pub down: [bool; 8],
+    pub fresh: [bool; 8],
 }
 /// Enter Inspect at the public projection the browser admitted, not at the next player point.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -107,20 +107,20 @@ enum Hold {
     #[default]
     Ready,
     Enter(f32),
-    Exit(f32),
     Hide(f32),
     Release,
 }
 #[derive(Resource, Default, Debug)]
 pub struct MapState {
     pub active: bool,
+    pub just_closed: bool,
     pub framing: Framing,
     pitch: f32,
     center: MapPoint,
     anchor: MapPoint,
     scene: Option<MapScene>,
     hold: Hold,
-    blocked: [bool; 9],
+    blocked: [bool; 8],
     pan_time: [f32; 4],
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -227,7 +227,7 @@ impl MapState {
             self.anchor = player;
             self.reset();
             self.hold = Hold::Release;
-            self.blocked = [true; 9];
+            self.blocked = [true; 8];
             self.pan_time = [0.0; 4];
         }
     }
@@ -330,9 +330,9 @@ impl MapState {
     pub fn entry_hint(&self) -> String {
         match self.hold {
             Hold::Enter(t) => {
-                crate::scene::hold_progress_label("hold i / full map", f64::from(t * 100.0))
+                crate::scene::hold_progress_label("hold + / full map", f64::from(t * 100.0))
             }
-            _ => "hold i / full map   o / smaller".into(),
+            _ => "hold + / full map   - / smaller".into(),
         }
     }
     pub fn normal_hint(&self, preference: i8) -> String {
@@ -340,11 +340,11 @@ impl MapState {
             3 => self.entry_hint(),
             -1 => match self.hold {
                 Hold::Hide(t) => {
-                    crate::scene::hold_progress_label("hold o / hide map", f64::from(t * 100.0))
+                    crate::scene::hold_progress_label("hold - / hide map", f64::from(t * 100.0))
                 }
-                _ => "i / larger   hold o / hide map".into(),
+                _ => "+ / larger   hold - / hide map".into(),
             },
-            _ => "i / larger   o / smaller".into(),
+            _ => "+ / larger   - / smaller".into(),
         }
     }
     pub fn follow_hint(&self) -> String {
@@ -356,14 +356,6 @@ impl MapState {
                 "follow"
             }
         )
-    }
-    pub fn exit_hint(&self) -> String {
-        match self.hold {
-            Hold::Exit(t) => {
-                crate::scene::hold_progress_label("hold o / return", f64::from(t * 100.0))
-            }
-            _ => "hold o / return to minimap".into(),
-        }
     }
     #[cfg(any(not(target_arch = "wasm32"), test))]
     pub fn advance(&mut self, keys: Keys, context: Context, normal: i8) -> i8 {
@@ -377,9 +369,10 @@ impl MapState {
         normal: i8,
         inspect: Option<InspectIntent>,
     ) -> i8 {
+        self.just_closed = false;
         let was_active_in_scene = self.active && self.scene == context.scene;
         self.reconcile(context.scene, context.player);
-        for i in 0..9 {
+        for i in 0..keys.down.len() {
             if !keys.down[i] {
                 self.blocked[i] = false;
             }
@@ -393,7 +386,19 @@ impl MapState {
             self.hold = Hold::Release;
             return normal;
         }
-        let fresh = std::array::from_fn::<_, 9, _>(|i| keys.fresh[i] && !self.blocked[i]);
+        let fresh = std::array::from_fn::<_, 8, _>(|i| keys.fresh[i] && !self.blocked[i]);
+        if self.active && fresh[2] {
+            self.active = false;
+            self.just_closed = true;
+            self.blocked = keys.down;
+            self.pan_time = [0.0; 4];
+            self.hold = if keys.down[0] || keys.down[1] {
+                Hold::Release
+            } else {
+                Hold::Ready
+            };
+            return normal;
+        }
         let conflict = keys.down[0] && keys.down[1];
         let mut normal = normal;
         if !self.active && !conflict {
@@ -409,7 +414,6 @@ impl MapState {
             {
                 Hold::Enter(0.0)
             }
-            Hold::Ready if !conflict && self.active && fresh[1] => Hold::Exit(0.0),
             Hold::Ready
                 if !conflict
                     && self.scene.is_some()
@@ -423,20 +427,13 @@ impl MapState {
                 if t + context.seconds >= 1.0 {
                     self.active = true;
                     self.anchor = context.player;
-                    self.reset();
+                    // Recenter on the player without discarding the scene's zoom.
+                    self.framing = Framing::Follow;
+                    self.center = self.anchor;
                     self.blocked = keys.down;
                     Hold::Release
                 } else {
                     Hold::Enter(t + context.seconds)
-                }
-            }
-            Hold::Exit(t) if !conflict && keys.down[1] => {
-                if t + context.seconds >= 1.0 {
-                    self.active = false;
-                    self.blocked = keys.down;
-                    Hold::Release
-                } else {
-                    Hold::Exit(t + context.seconds)
                 }
             }
             Hold::Hide(t) if !conflict && keys.down[1] => {
@@ -448,10 +445,8 @@ impl MapState {
                     Hold::Hide(t + context.seconds)
                 }
             }
-            Hold::Enter(_) | Hold::Exit(_) | Hold::Hide(_) if !keys.down[0] && !keys.down[1] => {
-                Hold::Ready
-            }
-            Hold::Enter(_) | Hold::Exit(_) | Hold::Hide(_) => Hold::Release,
+            Hold::Enter(_) | Hold::Hide(_) if !keys.down[0] && !keys.down[1] => Hold::Ready,
+            Hold::Enter(_) | Hold::Hide(_) => Hold::Release,
             other => other,
         };
         if !self.active {
@@ -462,13 +457,13 @@ impl MapState {
         };
         self.center = p.center_point();
         self.pitch = p.pitch;
-        if fresh[8] {
+        if fresh[7] {
             self.framing = if self.framing == Framing::Follow {
                 Framing::Inspect
             } else {
                 Framing::Follow
             };
-            self.blocked[8] = true;
+            self.blocked[7] = true;
         } else if was_active_in_scene
             && self.framing != Framing::Inspect
             && let Some(inspect) = inspect.filter(|intent| Some(intent.scene) == self.scene)
@@ -478,10 +473,10 @@ impl MapState {
             self.center = inspect.center;
             self.pitch = inspect.pitch;
         }
-        let zoom = if keys.down[2] && keys.down[3] {
-            0
+        let zoom = if was_active_in_scene && !conflict {
+            i32::from(fresh[0]) - i32::from(fresh[1])
         } else {
-            i32::from(fresh[3]) - i32::from(fresh[2])
+            0
         };
         if zoom != 0 {
             if self.framing == Framing::Overview {
@@ -511,7 +506,7 @@ impl MapState {
         }
         let mut pan = Vec2::ZERO;
         for axis in 0..2 {
-            let a = 4 + axis * 2;
+            let a = 3 + axis * 2;
             if keys.down[a] && keys.down[a + 1] {
                 self.pan_time[axis * 2] = 0.0;
                 self.pan_time[axis * 2 + 1] = 0.0;
@@ -581,27 +576,24 @@ mod tests {
         s.advance(press(0), context(), 3);
         assert!(!s.active);
         let mut k = press(0);
-        k.fresh = [false; 9];
+        k.fresh = [false; 8];
         for _ in 0..11 {
             s.advance(k, context(), 3);
         }
         assert!(s.active);
         s.advance(Keys::default(), context(), 3);
         s.advance(press(1), context(), 3);
+        assert!(s.active, "minus zooms out instead of closing");
         let mut c = context();
         c.seconds = 0.3;
-        s.advance(press(1), c, 3);
-        for _ in 0..20 {
-            s.advance(press(1), context(), 3);
-        }
-        assert!(s.active);
+        s.advance(press(2), c, 3);
+        s.advance(press(2), context(), 3);
+        assert!(
+            s.active,
+            "an Escape press rejected during a stall must be released"
+        );
         s.advance(Keys::default(), context(), 3);
-        s.advance(press(1), context(), 3);
-        let mut k = press(1);
-        k.fresh = [false; 9];
-        for _ in 0..11 {
-            s.advance(k, context(), 3);
-        }
+        assert_eq!(s.advance(press(2), context(), 3), 3);
         assert!(!s.active);
     }
     #[test]
@@ -612,13 +604,13 @@ mod tests {
         assert!(fit.pitch < 16.0);
         assert_eq!(s.framing, Framing::Follow);
         assert_eq!(s.projection(context()).unwrap().pitch, fit.pitch);
-        s.advance(press(3), context(), 3);
+        s.advance(press(0), context(), 3);
         assert_eq!(s.framing, Framing::Follow);
         let followed = s.projection(context()).unwrap();
-        s.advance(press(8), context(), 3);
+        s.advance(press(7), context(), 3);
         assert_eq!(s.framing, Framing::Inspect);
         assert_eq!(s.projection(context()).unwrap(), followed);
-        s.advance(press(5), context(), 3);
+        s.advance(press(4), context(), 3);
         assert_eq!(s.framing, Framing::Inspect);
         let pitch = s.pitch;
         let mut c = context();
@@ -687,13 +679,13 @@ mod tests {
         let mut s = ready();
         s.active = true;
         for _ in 0..4 {
-            s.advance(press(3), context(), 3);
+            s.advance(press(0), context(), 3);
         }
-        s.advance(press(8), context(), 3);
-        s.advance(press(5), context(), 3);
+        s.advance(press(7), context(), 3);
+        s.advance(press(4), context(), 3);
         let center = s.center;
-        let mut held = press(5);
-        held.fresh = [false; 9];
+        let mut held = press(4);
+        held.fresh = [false; 8];
         for _ in 0..3 {
             s.advance(held, context(), 3);
         }
@@ -701,17 +693,17 @@ mod tests {
         s.advance(held, context(), 3);
         assert!((s.center.relative(center.cell).x - center.fraction.x - 1.2).abs() < 0.001);
         let prior = s.projection(context()).unwrap();
-        let mut zoom = press(3);
-        zoom.down[2] = true;
-        zoom.fresh[2] = true;
+        let mut zoom = press(0);
+        zoom.down[1] = true;
+        zoom.fresh[1] = true;
         s.advance(zoom, context(), 3);
         assert_eq!(s.projection(context()).unwrap(), prior);
         s.advance(Keys::default(), context(), 3);
-        s.advance(press(8), context(), 3);
+        s.advance(press(7), context(), 3);
         let center = s.center;
-        let mut both = press(4);
-        both.down[5] = true;
-        both.fresh[5] = true;
+        let mut both = press(3);
+        both.down[4] = true;
+        both.fresh[4] = true;
         s.advance(both, context(), 3);
         assert_eq!(s.framing, Framing::Follow);
         assert_eq!(s.center, center);
@@ -728,7 +720,7 @@ mod tests {
         s.advance(Keys::default(), c, 3);
         s.advance(press(0), c, 3);
         let mut held = press(0);
-        held.fresh = [false; 9];
+        held.fresh = [false; 8];
         for _ in 0..11 {
             s.advance(held, c, 3);
         }
@@ -753,7 +745,7 @@ mod tests {
             let mut s = enter_fullmap(c);
             // Save a public, non-default zoom before the next update's player point.
             for _ in 0..3 {
-                s.advance(press(3), c, 3);
+                s.advance(press(0), c, 3);
             }
             let clicked = s.projection(c).unwrap();
             let inspect = inspect_intent(c.scene, clicked);
@@ -765,8 +757,8 @@ mod tests {
             assert_eq!(s.projection(c).unwrap(), clicked);
 
             // Same-update keyboard navigation still works; later clicks don't reset it.
-            s.advance_with_inspect(press(5), c, 3, inspect);
-            s.advance_with_inspect(press(3), c, 3, inspect);
+            s.advance_with_inspect(press(4), c, 3, inspect);
+            s.advance_with_inspect(press(0), c, 3, inspect);
             let navigated = s.projection(c).unwrap();
             assert_ne!(navigated.center_point(), clicked.center_point());
             assert!(navigated.pitch > clicked.pitch);
@@ -774,17 +766,17 @@ mod tests {
             assert_eq!(s.projection(c).unwrap(), navigated);
 
             // Fresh Backslash wins in either direction, at the ordinary keyboard projection.
-            s.advance_with_inspect(press(8), c, 3, inspect);
+            s.advance_with_inspect(press(7), c, 3, inspect);
             assert_eq!(s.framing, Framing::Follow);
             s.advance(Keys::default(), c, 3);
             let current = s.projection(c).unwrap();
-            s.advance_with_inspect(press(8), c, 3, inspect);
+            s.advance_with_inspect(press(7), c, 3, inspect);
             assert_eq!(s.framing, Framing::Inspect);
             assert_eq!(s.projection(c).unwrap(), current);
 
             s.advance(Keys::default(), c, 3);
-            s.advance(press(8), c, 3);
-            s.advance_with_inspect(press(5), c, 3, inspect);
+            s.advance(press(7), c, 3);
+            s.advance_with_inspect(press(4), c, 3, inspect);
             let panned = s.projection(c).unwrap();
             assert_eq!(
                 panned.center_point(),
@@ -832,18 +824,20 @@ mod tests {
     }
 
     #[test]
-    fn inspect_intent_requires_fullmap_active_before_and_after_hold_completion() {
+    fn inspect_intent_requires_fullmap_active_before_and_after_input() {
         let c = context();
         let mut s = enter_fullmap(c);
         let inspect = inspect_intent(c.scene, s.projection(c).unwrap());
-        for (key, hold) in [(1, Hold::Exit(0.95)), (0, Hold::Enter(0.95))] {
-            s.hold = hold;
-            let mut held = press(key);
-            held.fresh = [false; 9];
-            s.advance_with_inspect(held, c, 3, inspect);
-            assert_eq!(s.active, key == 0);
-            assert_eq!(s.framing, Framing::Follow);
-        }
+        s.advance_with_inspect(press(2), c, 3, inspect);
+        assert!(!s.active);
+        assert_eq!(s.framing, Framing::Follow);
+
+        s.hold = Hold::Enter(0.95);
+        let mut held = press(0);
+        held.fresh = [false; 8];
+        s.advance_with_inspect(held, c, 3, inspect);
+        assert!(s.active);
+        assert_eq!(s.framing, Framing::Follow);
     }
 
     #[test]
@@ -859,56 +853,51 @@ mod tests {
             assert_eq!(initial.center_point(), player);
             assert!(initial.dimensions.is_none());
             assert_eq!(initial.pitch, 16.0);
-            for key in [4, 5, 6, 7] {
+            for key in [3, 4, 5, 6] {
                 s.advance(press(key), c, 3);
                 let mut held = press(key);
-                held.fresh = [false; 9];
+                held.fresh = [false; 8];
                 for _ in 0..100 {
                     s.advance(held, c, 3);
                 }
                 assert_eq!(s.framing, Framing::Inspect);
                 assert_ne!(s.projection(c).unwrap().center_point(), player);
-                s.advance(press(8), c, 3);
+                s.advance(press(7), c, 3);
                 assert_eq!(s.projection(c).unwrap(), initial);
                 s.advance(Keys::default(), c, 3);
-                s.advance(press(8), c, 3);
+                s.advance(press(7), c, 3);
                 s.advance(Keys::default(), c, 3);
                 assert_eq!(s.framing, Framing::Inspect);
                 assert_eq!(s.projection(c).unwrap(), initial);
             }
-            s.advance(press(5), c, 3);
+            s.advance(press(4), c, 3);
             assert_eq!(
                 s.projection(c).unwrap().center_point(),
                 player.shifted(Vec2::X)
             );
             c.player = player.shifted(Vec2::new(3.0, -2.0));
-            s.advance(press(8), c, 3);
+            s.advance(press(7), c, 3);
             assert_eq!(s.projection(c).unwrap().center_point(), c.player);
-            s.advance(press(3), c, 3);
+            s.advance(press(0), c, 3);
             assert_eq!(s.framing, Framing::Follow);
             let frozen = s.projection(c).unwrap();
-            s.advance(press(8), c, 3);
+            s.advance(press(7), c, 3);
             assert_eq!(s.projection(c).unwrap(), frozen);
             assert_eq!(s.framing, Framing::Inspect);
             c.player = c.player.shifted(Vec2::new(4.0, 5.0));
             assert_eq!(s.projection(c).unwrap(), frozen);
             s.advance(Keys::default(), c, 3);
-            s.advance(press(1), c, 3);
-            let mut held = press(1);
-            held.fresh = [false; 9];
-            for _ in 0..11 {
-                s.advance(held, c, 3);
-            }
+            s.advance(press(2), c, 3);
             assert!(!s.active);
             s.advance(Keys::default(), c, 3);
             s.advance(press(0), c, 3);
-            held = press(0);
-            held.fresh = [false; 9];
+            let mut held = press(0);
+            held.fresh = [false; 8];
             for _ in 0..11 {
                 s.advance(held, c, 3);
             }
             assert_eq!(s.projection(c).unwrap().center_point(), c.player);
-            assert_eq!(s.projection(c).unwrap().pitch, 16.0);
+            assert_eq!(s.projection(c).unwrap().pitch, frozen.pitch);
             s.reconcile(None, c.player);
             assert!(!s.active);
         }
@@ -922,11 +911,11 @@ mod tests {
         let mut map = enter_fullmap(c);
         assert_eq!(map.projection(c).unwrap().pitch, PALETTE_DEFAULT_PITCH);
         for _ in 0..3 {
-            map.advance(press(2), c, 3);
+            map.advance(press(1), c, 3);
         }
-        for direction in [3, 2] {
+        for direction in [0, 1] {
             for i in 0..PALETTE_ZOOM.len() {
-                let index = if direction == 3 {
+                let index = if direction == 0 {
                     i
                 } else {
                     PALETTE_ZOOM.len() - 1 - i
@@ -962,7 +951,7 @@ mod tests {
                 c.content = layout(size, c.scene);
                 let mut s = enter_fullmap(c);
                 for _ in 0..40 {
-                    s.advance(press(2), c, 3);
+                    s.advance(press(1), c, 3);
                 }
                 let p = s.projection(c).unwrap();
                 let span = p.content.size() / p.pitch;
@@ -992,7 +981,7 @@ mod tests {
         s.advance(press(0), c, 3);
         c.player = c.player.shifted(Vec2::new(5.5, -3.5));
         let mut held = press(0);
-        held.fresh = [false; 9];
+        held.fresh = [false; 8];
         for _ in 0..11 {
             s.advance(held, c, 3);
         }
@@ -1038,27 +1027,27 @@ mod tests {
             assert_eq!(s.follow_hint(), "\\ unfollow");
             s.framing = Framing::Inspect;
             assert!(s.follow_hint() == "\\ follow");
-            s.advance(press(8), c, 3);
+            s.advance(press(7), c, 3);
             assert_eq!(s.framing, Framing::Follow);
             assert_eq!(s.projection(c).unwrap().pitch, pitch);
             assert!(s.follow_hint() == "\\ unfollow");
             assert!(s.follow_hint().is_ascii());
             for _ in 0..4 {
-                s.advance(press(8), c, 3);
+                s.advance(press(7), c, 3);
             }
             assert_eq!(s.framing, Framing::Follow); // Repeated edge noise while held is latched.
             s.advance(Keys::default(), c, 3);
             assert_eq!(s.framing, Framing::Follow);
             let followed = s.projection(c).unwrap();
-            s.advance(press(8), c, 3);
+            s.advance(press(7), c, 3);
             assert_eq!(s.framing, Framing::Inspect);
             assert_eq!(s.projection(c).unwrap(), followed);
             c.player = c.player.shifted(Vec2::new(10.5, -3.5));
             assert_eq!(s.projection(c).unwrap(), followed);
             s.advance(Keys::default(), c, 3);
-            s.advance(press(8), c, 3);
+            s.advance(press(7), c, 3);
             assert_eq!(s.projection(c).unwrap().pitch, pitch);
-            s.advance(press(3), c, 3);
+            s.advance(press(0), c, 3);
             assert_eq!(s.framing, Framing::Follow);
             assert!(s.projection(c).unwrap().pitch >= pitch);
             for stalled in [false, true] {
@@ -1070,11 +1059,11 @@ mod tests {
                     blocked.allowed = false;
                 }
                 let prior = s.framing;
-                s.advance(press(8), blocked, 3);
-                s.advance(press(8), c, 3);
+                s.advance(press(7), blocked, 3);
+                s.advance(press(7), c, 3);
                 assert_eq!(s.framing, prior);
                 s.advance(Keys::default(), c, 3);
-                s.advance(press(8), c, 3);
+                s.advance(press(7), c, 3);
                 assert_ne!(s.framing, prior);
             }
             c.scene = c.scene.map(|scene| match scene {
@@ -1094,12 +1083,12 @@ mod tests {
                     revision: revision + 1,
                 },
             });
-            s.advance(press(8), c, 3);
+            s.advance(press(7), c, 3);
             assert_eq!(s.framing, Framing::Follow);
-            s.advance(press(8), c, 3);
+            s.advance(press(7), c, 3);
             assert_eq!(s.framing, Framing::Follow);
             s.advance(Keys::default(), c, 3);
-            s.advance(press(8), c, 3);
+            s.advance(press(7), c, 3);
             assert_eq!(s.framing, Framing::Inspect);
         }
     }
@@ -1110,16 +1099,16 @@ mod tests {
         s.active = true;
         s.framing = Framing::Inspect;
         for _ in 0..4 {
-            s.advance(press(3), c, 3);
+            s.advance(press(0), c, 3);
         }
         let before = s.projection(c).unwrap();
         c.player = MapPoint::new([83, 59], Vec2::splat(0.5));
-        s.advance(press(8), c, 3);
+        s.advance(press(7), c, 3);
         let p = s.projection(c).unwrap();
         assert_eq!(p.pitch, before.pitch);
         assert!(p.center.x < 83.0 && p.center.y < 59.0);
         s.advance(Keys::default(), c, 3);
-        s.advance(press(8), c, 3);
+        s.advance(press(7), c, 3);
         assert_eq!(s.projection(c).unwrap(), p);
     }
     #[test]
@@ -1173,7 +1162,7 @@ mod tests {
                     }
                     assert_eq!(s.projection(c).unwrap().pitch, default);
                     for _ in 0..40 {
-                        s.advance(press(3), c, 3);
+                        s.advance(press(0), c, 3);
                     }
                     assert_eq!(s.projection(c).unwrap().pitch, max);
                     let mut expected = max;
@@ -1182,17 +1171,17 @@ mod tests {
                             break;
                         }
                         expected = (expected * 2.0_f32.powf(-0.5)).clamp(old_floor, max);
-                        s.advance(press(2), c, 3);
+                        s.advance(press(1), c, 3);
                         assert_eq!(s.projection(c).unwrap().pitch, expected);
                     }
                     assert_eq!(expected, old_floor);
                     let at_old = s.projection(c).unwrap();
-                    s.advance(press(2), c, 3);
+                    s.advance(press(1), c, 3);
                     let extra = s.projection(c).unwrap();
                     assert_eq!(extra.pitch, old_floor / 2.0_f32.powf(0.25));
                     assert!(extra.pitch > old_floor / std::f32::consts::SQRT_2);
                     for _ in 0..3 {
-                        s.advance(press(2), c, 3);
+                        s.advance(press(1), c, 3);
                         assert_eq!(s.projection(c).unwrap(), extra);
                     }
                     if let Some(d) = extra.dimensions {
@@ -1221,12 +1210,12 @@ mod tests {
                         assert!(old_span.x <= 84.0 && old_span.y <= 60.0);
                         assert!(at_old.sample_count() <= 88 * 64);
                     }
-                    s.advance(press(3), c, 3);
+                    s.advance(press(0), c, 3);
                     assert_eq!(s.projection(c).unwrap(), at_old);
-                    s.advance(press(2), c, 3);
-                    s.advance(press(2), c, 3);
+                    s.advance(press(1), c, 3);
+                    s.advance(press(1), c, 3);
                     s.advance(Keys::default(), c, 3);
-                    s.advance(press(8), c, 3);
+                    s.advance(press(7), c, 3);
                     assert_eq!(s.projection(c).unwrap().pitch, extra.pitch);
                 }
             }
@@ -1275,11 +1264,11 @@ mod tests {
                     legacy.advance(Keys::default(), resized, 3);
                     legacy.pitch = removed_floor;
                     assert_eq!(legacy.projection(resized).unwrap().pitch, floor);
-                    legacy.advance(press(2), resized, 3);
+                    legacy.advance(press(1), resized, 3);
                     assert_eq!(legacy.projection(resized).unwrap().pitch, floor);
-                    legacy.advance(press(3), resized, 3);
+                    legacy.advance(press(0), resized, 3);
                     assert_eq!(legacy.projection(resized).unwrap().pitch, old);
-                    for (key, expected) in [(2, floor), (3, old)] {
+                    for (key, expected) in [(1, floor), (0, old)] {
                         let mut s = MapState::default();
                         s.advance(Keys::default(), original, 3);
                         s.active = true;

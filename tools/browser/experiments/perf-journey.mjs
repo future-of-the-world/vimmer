@@ -350,16 +350,16 @@ async function runPilot(browser, report, fixture) {
     assert.deepEqual(cut.ink, filled.ink, 'Map setup changed public ink');
   };
   for (let size = 1; size <= 3; size++) {
-    await paced('i');
+    await paced('=');
     const cut = await at(`minimap/${size}`, s => s.public.minimap_size === size);
     validateUnchanged(cut, size);
-    assert(!cut.public.fullmap, 'A short I press opened fullmap');
+    assert(!cut.public.fullmap, 'A short zoom-in press opened fullmap');
   }
-  report.step = 'fullmap/hold-i';
-  await page.keyboard.down('i');
+  report.step = 'fullmap/hold-plus';
+  await page.keyboard.down('=');
   let wide;
   try { wide = await at('fullmap/entry', s => s.public.fullmap); }
-  finally { await page.keyboard.up('i'); }
+  finally { await page.keyboard.up('='); }
   const oldFloor = 904 / 84;
   for (const [i, pitch] of [16 / Math.SQRT2, oldFloor, floorPitch].entries()) {
     validateUnchanged(wide, 3);

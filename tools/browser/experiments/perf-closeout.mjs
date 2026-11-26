@@ -198,8 +198,8 @@ async function runCloseout() {
   await paste(dense);
   await waitForInk();
   await verifyCopy(page, tap, dense);
-  for (let n = 0; n < 3; n++) await tap('i');
-  await tap('i', 1250);
+  for (let n = 0; n < 3; n++) await tap('=');
+  await tap('=', 1250);
   const zoomOut = async () => { for (let n = 0; n < 8; n++) await tap('-'); };
   const terrain = s => s.rust.stages.find(s => s.name === 'fullmap_terrain');
   if (gridTrial === 'pixels') {
