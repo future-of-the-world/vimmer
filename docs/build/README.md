@@ -4,14 +4,17 @@ Run these commands from the repository root. Vimmer uses Rust 1.95 or newer and 
 
 ## Desktop
 
+The native CLI embeds the gzipped browser assets. On a fresh checkout, install the [browser build prerequisites](#browser) and build those assets first. Repeat the web build before packaging after web/game changes. Set `VIMMER_WEB_DIR` at native build time to use an alternate prebuilt asset directory. No environment variable or asset directory is needed at runtime for `serve`.
+
 ```sh
+./bin/build-web.sh
 cargo run --locked
 cargo build --release --locked
 ```
 
 The release binary is written to `target/release/` by default. Desktop builds read the levels from the checkout at runtime; see [targets](../targets/README.md#desktop) before moving the executable elsewhere.
 
-To see the native controls and command-line options:
+See the [CLI reference](../cli.md) or print the native controls and command-line options:
 
 ```sh
 cargo run --locked -- --help

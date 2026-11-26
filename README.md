@@ -6,9 +6,10 @@
 
 ## Run locally
 
-From the repository root, with Rust 1.95 or newer:
+From the repository root, with Rust 1.95 or newer and the [web build tools](docs/build/README.md#browser):
 
 ```sh
+./bin/build-web.sh   # Build the assets the native binary will embed.
 cargo run --locked
 ```
 
@@ -16,6 +17,7 @@ For the browser version, follow the [web build instructions](docs/build/README.m
 
 ## Documentation
 
+- [CLI reference, including stdin/stdout pipelines](docs/cli.md)
 - [Vimmerscript (`.vms`) and compiling to VimmerAssembly (`.vma`)](docs/vimmerscript/README.md#source-and-compiled-files)
 - [Build and run](docs/build/README.md)
 - [Deploy on a static web server](docs/deployment/README.md)
