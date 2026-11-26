@@ -9,6 +9,10 @@ use bevy::{math::DVec2, prelude::*};
 use num_bigint::BigUint;
 use std::{collections::VecDeque, f32::consts::PI};
 
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "vma.rs"]
+pub(crate) mod vma;
+
 pub const CELL: f32 = 80.0;
 pub const STEP_SECONDS: f32 = 0.140;
 pub const MAX_TRAVEL_SECONDS: f32 = 1.4;
@@ -233,8 +237,7 @@ struct Step {
     camera_from: Vec2,
     // Relative to the destination cell, never a huge GPU-space coordinate.
     camera_end: Vec2,
-    draw: bool,
-    mark_end: bool,
+    ink: StepInk,
     snapped: bool,
     sounded: bool,
     mission_landing: bool,
@@ -418,7 +421,7 @@ impl Motion {
         if let Some(step) = self.step.take() {
             let halves = step.interruption_halves();
             let position = step.from.advance(halves);
-            if step.draw {
+            if step.ink.draw {
                 self.ink.record_exact(step.from, halves, 1.0);
             }
             let moved = position != step.from;
@@ -527,7 +530,7 @@ impl Motion {
     /// Growing ink centerline, in cell units relative to a nearby render origin.
     /// Read actual checked travel, not requested directions or queued commands.
     pub fn trace_tip(&self, origin: Cell) -> Option<(Vec2, Vec2)> {
-        self.step.as_ref().filter(|step| step.draw)?;
+        self.step.as_ref().filter(|step| step.ink.draw)?;
         self.public_travel(origin)
     }
 
@@ -583,7 +586,7 @@ impl Motion {
         } else if self.ink_pending {
             false
         } else {
-            self.step.as_ref().is_none_or(|step| step.draw)
+            self.step.as_ref().is_none_or(|step| step.ink.draw)
         }
     }
 
@@ -1150,8 +1153,7 @@ impl Motion {
             duration: travel_seconds_fractional(allowed),
             camera_from: self.camera,
             camera_end,
-            draw: ink.draw,
-            mark_end: ink.mark_end,
+            ink,
             snapped: reduced,
             sounded: reduced,
             mission_landing,
@@ -1163,13 +1165,18 @@ impl Motion {
         let Some(step) = self.step.take() else {
             return false;
         };
-        if step.draw {
+        if step.ink.draw {
             self.ink.record_exact(step.from, step.halves, 1.0);
         }
         let endpoint = step.endpoint();
-        if step.mark_end {
+        if step.ink.mark_end {
             self.ink.dot(endpoint.cell, endpoint.fraction());
         }
+        self.settle_step(step)
+    }
+
+    fn settle_step(&mut self, step: Step) -> bool {
+        let endpoint = step.endpoint();
         // Rendering never converts a huge cell to f32; rebase by whole cells only.
         self.cell = endpoint.cell;
         self.half_cell = endpoint.half;
@@ -1412,11 +1419,11 @@ impl Motion {
             );
             if reduced && !step.snapped {
                 step.snapped = true;
-                if step.draw {
+                if step.ink.draw {
                     self.ink.record_exact(step.from, step.halves, 1.0);
                 }
                 let endpoint = step.endpoint();
-                if step.mark_end {
+                if step.ink.mark_end {
                     self.ink.dot(endpoint.cell, endpoint.fraction());
                 }
                 if step.mission_landing
