@@ -5,16 +5,14 @@ use bevy::prelude::Vec2;
 use std::{
     collections::{BTreeMap, BTreeSet},
     error::Error,
-    fs,
-    io::{self, Read, Write},
-    path::Path,
+    io::Write,
 };
 
 type Point = [i64; 2];
 const AXES: [Point; 4] = [[1, 0], [0, 1], [1, 1], [1, -1]];
 const MAGIC: &[u8] = b"VMA\x01";
 const MAX_TICKS: usize = 262_144;
-const MAX_BINARY: usize = 16 << 20;
+pub(crate) const MAX_BINARY: usize = 16 << 20;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Stroke {
@@ -115,7 +113,7 @@ impl Picture {
 fn point(p: Position) -> Point {
     std::array::from_fn(|i| p.cell[i] * 2 + i64::from(p.half[i]))
 }
-fn compile(source: &str) -> Result<Vec<u8>, &'static str> {
+pub(crate) fn compile(source: &str) -> Result<Vec<u8>, &'static str> {
     let commands = command::parse(source).ok_or("invalid Vimmerscript")?;
     let mut motion = Motion::default(); // Empty terrain, origin, default distance/ink.
     let mut picture = Picture::default();
@@ -233,49 +231,14 @@ fn decode(bytes: &[u8]) -> Result<Vec<Stroke>, &'static str> {
     Ok(out)
 }
 
-fn read_limited(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
-    let mut bytes = Vec::new();
-    fs::File::open(path)?
-        .take(limit as u64 + 1)
-        .read_to_end(&mut bytes)?;
-    if bytes.len() > limit {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "input too large",
-        ));
+pub(crate) fn decode_text(bytes: &[u8]) -> Result<Vec<u8>, Box<dyn Error>> {
+    let mut out = Vec::new();
+    for s in decode(bytes)? {
+        let [x, y] = s.start;
+        let [u, v] = s.end();
+        writeln!(out, "{x} {y} {u} {v}")?;
     }
-    Ok(bytes)
-}
-
-pub(crate) fn cli() -> Result<(), Box<dyn Error>> {
-    const USAGE: &str = "usage: vimmer vma compile INPUT.vms OUTPUT.vma | vimmer vma decode INPUT.vma (prints x1 y1 x2 y2 in half-cells)";
-    let args: Vec<_> = std::env::args_os().skip(2).collect();
-    match args.as_slice() {
-        [cmd, src, dst] if cmd == "compile" => {
-            let src = Path::new(src);
-            let dst = Path::new(dst);
-            if src.extension().is_none_or(|e| e != "vms")
-                || dst.extension().is_none_or(|e| e != "vma")
-            {
-                return Err("expected INPUT.vms OUTPUT.vma".into());
-            }
-            let input = read_limited(src, command::MAX_TEXT_BYTES)?;
-            let bytes = compile(std::str::from_utf8(&input)?)?;
-            fs::write(dst, bytes)?;
-        }
-        [cmd, src] if cmd == "decode" => {
-            let strokes = decode(&read_limited(Path::new(src), MAX_BINARY)?)?;
-            let mut out = io::BufWriter::new(io::stdout().lock());
-            for s in strokes {
-                let [x, y] = s.start;
-                let [u, v] = s.end();
-                writeln!(out, "{x} {y} {u} {v}")?;
-            }
-            out.flush()?;
-        }
-        _ => return Err(USAGE.into()),
-    }
-    Ok(())
+    Ok(out)
 }
 
 #[cfg(test)]

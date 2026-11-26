@@ -2,6 +2,8 @@ mod art;
 mod buffer;
 #[cfg(test)]
 mod buffer_tests;
+#[cfg(not(target_arch = "wasm32"))]
+mod cli;
 mod command;
 #[cfg(test)]
 mod covered_render_tests;
@@ -153,8 +155,8 @@ struct Capture {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("vma")) {
-        return motion::vma::cli();
+    if cli::dispatch()? {
+        return Ok(());
     }
     run()
 }
@@ -243,6 +245,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 capture.path = Some(args.next().ok_or("--screenshot needs a PNG path")?.into())
             }
             "--help" | "-h" => {
+                #[cfg(not(target_arch = "wasm32"))]
+                cli::print_index();
                 println!(
                     "vimmer — a quiet place between thoughts\n\n  h j k l  move left / down / up / right\n  a s d    add +1 / +3 / +5 to the counter\n  g        open a cycle; a counter or ; before g opens a nested cycle\n           unprefixed g closes; closing the outer cycle plays it\n  c        interrupt movement / playback / recording\n  f        subtract half from the counter (minimum 0.5)\n  ;        reverse ink for the next move or cycle\n  Cmd/Ctrl+C  copy last movement as command text\n  Cmd/Ctrl+V  execute clipboard command text (diagonal: (kl))\n  Tab      hide / restore control overlays (keep minimap)\n  m        mute / unmute\n  i / o    enlarge / shrink minimap; i restores a hidden panel\n  hold o   at minimum normal size, hide minimap (one second)\n  hold i   open the full map at maximum minimap size\n  hold o   return from full map\n  hold Backspace/Delete  stop drawing and clear Palette ink (one second; Backspace is Mac Delete)\n  - / =    zoom full map; arrows pan; \\ toggle follow / free pan\n\nDirection tiles and sound/Tab labels are clickable.\nHold notes are keyboard-only.\n\nOptions:\n  --seed <number>          reproducible procedural world\n  --mute\n  --screenshot <path.png>   capture first launch, then exit\n  --smoke-test              scripted Journey input + screenshot, then exit\n  --smoke-levels            select Levels, batch-solve the pack, return to spawn\n  --smoke-hud <directory>   resize and verify solid HUD islands, then exit\n  --smoke-ink <directory>   verify rendered K/J ink retracing, then exit\n  --smoke-ink-offscreen <directory>  same GPU poses using a matched image target\n  --smoke-fullmap <directory>  injected-key full map observations, then exit\n  --smoke-palette <directory>  focused Palette drawing / map / return observations, then exit\n  --smoke-minimap <directory>  focused minimap hide / restore observations, then exit\n  --smoke-level-return <directory>  verify Levels / Palette single Esc indicators and return, then exit"
                 );
