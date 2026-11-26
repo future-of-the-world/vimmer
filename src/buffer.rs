@@ -4,7 +4,7 @@ use crate::{
     Capture,
     command::{self, Command},
     game::Game,
-    motion::{Motion, MotionMode},
+    motion::{InputSource, Motion, MotionMode},
 };
 #[cfg(any(test, not(target_arch = "wasm32")))]
 use bevy::clipboard::ClipboardRead;
@@ -21,6 +21,10 @@ pub struct TextBuffer {
 impl TextBuffer {
     pub fn clear(&mut self) {
         self.pending.clear();
+        self.cancel_clipboard_read();
+    }
+
+    pub fn cancel_clipboard_read(&mut self) {
         #[cfg(any(test, not(target_arch = "wasm32")))]
         {
             self.clipboard_read = None;
@@ -44,11 +48,13 @@ impl TextBuffer {
         &mut self,
         motion: &mut Motion,
         dt: f32,
+        focused: bool,
         mode: MotionMode,
         viewport: Vec2,
     ) -> bool {
+        let source = InputSource::Paste(focused);
         if motion.moving() || motion.replaying() {
-            return motion.tick_mode(dt, &[], [false; 4], true, mode, viewport);
+            return motion.tick_mode(dt, &[], [false; 4], source, mode, viewport);
         }
         // Many charges or recording instructions must not freeze a frame.
         for _ in 0..128 {
@@ -61,12 +67,12 @@ impl TextBuffer {
             let cycle = matches!(command, Command::Cycle);
             let boundary = matches!(command, Command::Move(_)) && !was_recording;
             let input = command.input(motion);
-            let arrival = motion.handle_input(input, 0.0, true, mode, viewport);
+            let arrival = motion.handle_input(input, 0.0, source, mode, viewport);
             if boundary || (cycle && was_recording && !motion.recording()) {
                 return arrival;
             }
         }
-        motion.tick_mode(dt, &[], [false; 4], true, mode, viewport)
+        motion.tick_mode(dt, &[], [false; 4], source, mode, viewport)
     }
 }
 
@@ -124,6 +130,7 @@ pub fn shortcuts(
     } else if modified(keys)
         && keys.just_pressed(KeyCode::KeyV)
         && !motion.replaying()
+        && !buffer.pending()
         && buffer.clipboard_read.is_none()
     {
         buffer.clipboard_read = Some(clipboard.read_text());
@@ -132,8 +139,7 @@ pub fn shortcuts(
         buffer.clipboard_read = None;
         return;
     }
-    // Poll even after the shortcut/modifier is released. clear() invalidates delayed results
-    // on focus loss, interruption, scene transitions and Palette clearing.
+    // Releasing the shortcut does not cancel the read. Losing focus before acceptance does.
     if let Some(result) = buffer
         .clipboard_read
         .as_mut()

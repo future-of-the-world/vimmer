@@ -794,8 +794,10 @@ fn drive(
     let mut charge = 0;
     let mut minus_half = focused && keyboard && input_allowed && keys.just_pressed(KeyCode::KeyF);
     let mut presses = Vec::with_capacity(4);
-    if !focused || !input_allowed {
+    if !input_allowed {
         text_buffer.clear();
+    } else if !focused {
+        text_buffer.cancel_clipboard_read();
     }
     if focused && keyboard && keys.just_pressed(KeyCode::KeyC) {
         text_buffer.clear();
@@ -877,10 +879,10 @@ fn drive(
         .and_then(|game| minimap::panel(size, prefs.minimap_size, game.mode));
     let (frame, bias) = minimap::movement_frame(size, rectangle);
     motion.set_camera_bias(bias);
-    if focused && input_allowed && text_buffer.pending() {
+    if input_allowed && text_buffer.pending() {
         pointer.captured = None;
         chords.clear();
-        arrival.0 = text_buffer.advance(&mut motion, dt, prefs.motion, frame);
+        arrival.0 = text_buffer.advance(&mut motion, dt, focused, prefs.motion, frame);
         return;
     }
     let g_pressed = focused

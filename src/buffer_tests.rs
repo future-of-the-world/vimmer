@@ -366,17 +366,18 @@ fn level_success_retry_and_hub_selection_discard_the_rest_of_pasted_text() {
 }
 
 #[test]
-fn focus_loss_cancels_queued_text_and_c_interrupts_private_none_playback() {
+fn focus_loss_finishes_queued_text_and_c_interrupts_private_none_playback() {
     let mut app = app(MotionMode::None);
     app.world_mut().resource_mut::<TextBuffer>().paste("jkl");
     advance(&mut app, 0.0);
     assert_eq!(app.world().resource::<Motion>().cell, [0, -1]);
     window_mut(&mut app).focused = false;
     advance(&mut app, 0.0);
-    assert!(!app.world().resource::<TextBuffer>().pending());
+    assert!(app.world().resource::<TextBuffer>().pending());
+    assert_eq!(app.world().resource::<Motion>().cell, [0, 0]);
     window_mut(&mut app).focused = true;
     advance(&mut app, 0.0);
-    assert_eq!(app.world().resource::<Motion>().cell, [0, -1]);
+    assert_eq!(app.world().resource::<Motion>().cell, [1, 0]);
 
     let program = format!("g{}g{}glhgggj", "d".repeat(200), "d".repeat(200));
     app.world_mut().resource_mut::<TextBuffer>().paste(&program);
@@ -385,8 +386,8 @@ fn focus_loss_cancels_queued_text_and_c_interrupts_private_none_playback() {
     }
     let motion = app.world().resource::<Motion>();
     assert!(motion.replaying());
-    assert_eq!(motion.cell, [0, -1]);
-    assert_eq!(motion.moves(), 1); // Private None work has not published its count.
+    assert_eq!(motion.cell, [1, 0]);
+    assert_eq!(motion.moves(), 3); // Private None work has not published its count.
     assert!(motion.last_move_text().unwrap().starts_with('g'));
     tap(&mut app, &[KeyCode::ControlLeft, KeyCode::KeyC]);
     assert!(app.world().resource::<Motion>().replaying()); // Copy is not C.
@@ -394,11 +395,68 @@ fn focus_loss_cancels_queued_text_and_c_interrupts_private_none_playback() {
     assert!(!app.world().resource::<Motion>().replaying());
     assert!(!app.world().resource::<TextBuffer>().pending());
     advance(&mut app, 0.1);
-    assert_eq!(app.world().resource::<Motion>().cell, [0, -1]);
+    assert_eq!(app.world().resource::<Motion>().cell, [1, 0]);
 }
 
 #[test]
-fn long_recording_input_is_bounded_per_frame_and_can_be_canceled_by_focus_loss() {
+fn accepted_fullmap_paste_draws_identically_while_unfocused_without_live_input() {
+    fn draw(lose_focus: bool, mode: MotionMode) -> (world::Position, u64, Vec<(Vec2, Vec2)>) {
+        let mut app = with_clipboard(mode_app(Mode::Palette));
+        app.world_mut().resource_mut::<Preferences>().motion = mode;
+        app.world_mut().resource_mut::<Preferences>().minimap_size = 3;
+        advance(&mut app, 0.0); // Reconcile the fresh scene before the opening key edge.
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Equal);
+        for _ in 0..12 {
+            advance(&mut app, 0.1);
+        }
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .release(KeyCode::Equal);
+        advance(&mut app, 0.0);
+        assert!(app.world().resource::<map_view::MapState>().active);
+        // More than three dispatch budgets: focus changes inside a still-open paste cycle.
+        paste(&mut app, &format!("g{}l(kl)hg;kfj", "f".repeat(600)));
+        assert!(app.world().resource::<Motion>().recording());
+        if lose_focus {
+            window_mut(&mut app).focused = false;
+            tap(&mut app, &[KeyCode::KeyC, KeyCode::KeyH]);
+            paste(&mut app, "ssssj"); // Not a second clipboard read.
+        }
+        if lose_focus {
+            app.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .press(KeyCode::KeyL);
+            advance(&mut app, 0.0); // Deliver the press while unfocused, even if playback just finished.
+        }
+        settle(&mut app);
+        assert_eq!(app.world().resource::<MemoryClipboard>().reads, 1);
+        assert_eq!(app.world().resource::<Motion>().focused, !lose_focus);
+        if lose_focus {
+            assert!(!app.world().resource::<Arrival>().0);
+        }
+        window_mut(&mut app).focused = true;
+        // A key held across refocus cannot restart or append to the completed paste.
+        for _ in 0..12 {
+            advance(&mut app, 0.1);
+        }
+        assert!(app.world().resource::<map_view::MapState>().active);
+        let motion = app.world().resource::<Motion>();
+        assert_eq!(motion.moves(), 3);
+        (
+            motion.exact_position(),
+            motion.moves(),
+            motion.ink.segments([0, 0], [-10, 10, -10, 10]),
+        )
+    }
+    for mode in [MotionMode::Full, MotionMode::Reduced, MotionMode::None] {
+        assert_eq!(draw(true, mode), draw(false, mode));
+    }
+}
+
+#[test]
+fn long_recording_input_is_bounded_per_frame_and_survives_focus_loss() {
     let mut app = app(MotionMode::None);
     app.world_mut()
         .resource_mut::<TextBuffer>()
@@ -409,8 +467,10 @@ fn long_recording_input_is_bounded_per_frame_and_can_be_canceled_by_focus_loss()
     assert_eq!(app.world().resource::<Motion>().cycle_repeats(), 128);
     window_mut(&mut app).focused = false;
     advance(&mut app, 0.0);
-    assert!(!app.world().resource::<TextBuffer>().pending());
-    assert!(!app.world().resource::<Motion>().recording());
+    assert!(app.world().resource::<TextBuffer>().pending());
+    assert!(app.world().resource::<Motion>().recording());
+    settle(&mut app);
+    assert_eq!(app.world().resource::<Motion>().cell, [999, 0]);
 }
 
 #[test]
@@ -997,7 +1057,13 @@ fn asynchronous_paste_survives_shortcut_release_and_only_reads_once() {
     *result.lock().unwrap() = Some(Ok("j".into()));
     buffer::shortcuts(&keys, &motion, &mut buffer, &mut clipboard);
     assert!(buffer.pending());
-    buffer.advance(&mut motion, 0.0, MotionMode::None, Vec2::new(960.0, 640.0));
+    buffer.advance(
+        &mut motion,
+        0.0,
+        true,
+        MotionMode::None,
+        Vec2::new(960.0, 640.0),
+    );
     assert_eq!(motion.cell, [0, -1]);
     assert_eq!(motion.moves(), 1);
 }
@@ -1026,14 +1092,30 @@ fn cleared_or_interrupted_async_paste_cannot_arrive_late() {
             buffer::shortcuts(&keys, &motion, &mut buffer, &mut clipboard);
             keys.reset_all();
         } else {
-            // The same clear() is used for focus loss, scene changes and ink clearing.
-            buffer.clear();
+            // A read not accepted before focus loss must not appear on refocus.
+            buffer.cancel_clipboard_read();
         }
         *result.lock().unwrap() = Some(Ok("j".into()));
         buffer::shortcuts(&keys, &motion, &mut buffer, &mut clipboard);
         assert!(!buffer.pending());
         assert_eq!(motion.cell, [0, 0]);
     }
+}
+
+#[test]
+fn repeat_paste_during_an_accepted_script_does_not_launch_a_late_read() {
+    let mut buffer = TextBuffer::default();
+    buffer.paste("ll");
+    let mut clipboard = MemoryClipboard {
+        text: "h".into(),
+        ..default()
+    };
+    let mut keys = ButtonInput::default();
+    keys.press(KeyCode::SuperLeft);
+    keys.press(KeyCode::KeyV);
+    buffer::shortcuts(&keys, &Motion::default(), &mut buffer, &mut clipboard);
+    assert_eq!(clipboard.reads, 0);
+    assert!(buffer.pending());
 }
 
 #[test]
@@ -1101,7 +1183,7 @@ fn native_clipboard_transport_round_trip() {
     keys.press(KeyCode::KeyV);
     keys.clear_just_pressed(KeyCode::KeyC);
     buffer::shortcuts(&keys, &motion, &mut buffer, &mut restore.clipboard);
-    buffer.advance(&mut motion, 0.0, MotionMode::None, viewport);
+    buffer.advance(&mut motion, 0.0, true, MotionMode::None, viewport);
     assert_eq!(motion.cell, [0, -1]);
     assert_eq!(motion.moves(), 2);
     assert_eq!(motion.last_move_text(), Some("dgdjdhdkdlg"));

@@ -54,6 +54,30 @@ pub enum MotionMode {
     None,
 }
 
+// Already accepted script commands don't need window focus; live input does.
+#[derive(Clone, Copy)]
+pub enum InputSource {
+    Live(bool),
+    Paste(bool),
+}
+
+impl From<bool> for InputSource {
+    fn from(focused: bool) -> Self {
+        Self::Live(focused)
+    }
+}
+
+impl InputSource {
+    pub fn admitted(self) -> bool {
+        !matches!(self, Self::Live(false))
+    }
+    fn focused(self) -> bool {
+        match self {
+            Self::Live(f) | Self::Paste(f) => f,
+        }
+    }
+}
+
 impl MotionMode {
     pub fn from_reduced(reduced: bool) -> Self {
         if reduced { Self::Reduced } else { Self::Full }
@@ -1202,15 +1226,20 @@ impl Motion {
         dt: f32,
         presses: &[Direction],
         down: [bool; 4],
-        focused: bool,
+        source: impl Into<InputSource>,
         mode: MotionMode,
         viewport: Vec2,
     ) -> bool {
+        let source = source.into();
+        let focused = source.focused();
         let _span = crate::profile::span(crate::profile::Stage::Motion);
         self.instant_presentation = false;
-        let restored = focused && !self.focused;
+        let restored = matches!(source, InputSource::Live(true)) && !self.focused;
         self.focused = focused;
-        let (presses, down) = if focused {
+        let (presses, down) = if source.admitted() {
+            if !focused {
+                self.clear_held_input();
+            }
             (presses, down)
         } else {
             // Discard uncommitted input, not active travel or committed playback.

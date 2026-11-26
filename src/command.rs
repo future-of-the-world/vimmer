@@ -1,6 +1,6 @@
 //! Text is an input adapter, not a second movement interpreter.
 
-use crate::motion::{Direction, Motion, MotionMode};
+use crate::motion::{Direction, InputSource, Motion, MotionMode};
 use bevy::prelude::*;
 
 /// The resolved input shared by physical keys, pointer controls and pasted text.
@@ -26,11 +26,12 @@ impl Motion {
         &mut self,
         mut input: CommandInput,
         dt: f32,
-        focused: bool,
+        source: impl Into<InputSource>,
         mode: MotionMode,
         viewport: Vec2,
     ) -> bool {
-        if focused {
+        let source = source.into();
+        if source.admitted() {
             if (input.cycle || input.reverse_ink) && !input.interrupt {
                 self.record_prior(std::mem::take(&mut input.prior));
             }
@@ -54,7 +55,7 @@ impl Motion {
                 self.mark_g_root();
             }
         }
-        self.tick_mode(dt, &input.presses, input.down, focused, mode, viewport)
+        self.tick_mode(dt, &input.presses, input.down, source, mode, viewport)
     }
 }
 
