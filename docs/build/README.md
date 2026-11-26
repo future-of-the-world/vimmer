@@ -40,7 +40,6 @@ Prefer these checks for routine validation: they don't open windows or take desk
 
 ```sh
 ./bin/check
-python3 -m unittest discover -s bin -p 'test_web_*.py'
 npm --prefix tools/browser ci
 npm --prefix tools/browser test
 ```
