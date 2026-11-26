@@ -7,6 +7,11 @@
 - A standalone “Launch the web” request is explicit approval to start the local web build and open it in a browser, including taking desktop focus.
 - Proceed without asking again for these standalone requests. If the request includes any other work, follow the normal approval rule.
 
+## Vimmerscript drawings
+
+- Use `assets/vimmy.svg` as the visual reference for Vimmy drawings: keep the round charcoal body, pale oval eyes with dark pupils, and small curved smile recognizable.
+- Return drawings as plain, paste-ready Vimmerscript in chat by default. Create draft files (including `.vs` files) or previews only when explicitly requested. A request to create a file is not permission to commit it; commit drafts or previews only when explicitly requested.
+
 ## Documentation
 
 - Never create or update project documentation unless the user explicitly requests it. This includes README files, guides, and other documentation files. A request to change code or tooling is not permission to write documentation.
