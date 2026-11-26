@@ -12,9 +12,10 @@ use std::{
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 const STREAMS: &str = "Paths are positional: omitted INPUT or - reads stdin; omitted OUTPUT or - writes stdout. A single path is INPUT. Named outputs replace existing files. Diagnostics go to stderr.";
-const VMA: &str = "vimmer vma compile [INPUT [OUTPUT]]   Compile UTF-8 Vimmerscript to binary VMA\nvimmer vma decode [INPUT [OUTPUT]]    Print stroke endpoints as text";
+const VMA: &str = "vimmer vma compile [INPUT [OUTPUT]]   Compile UTF-8 Vimmerscript to binary VMA\nvimmer vma decompile [INPUT [OUTPUT]] Generate verified replayable Vimmerscript\nvimmer vma dump [INPUT [OUTPUT]]    Print stroke endpoints as text";
 const COMPILE: &str = "vimmer vma compile [INPUT [OUTPUT]]\nNamed paths must end in .vms and .vma respectively. Binary output needs a file or pipe, not a terminal.\nExample: printf 'gkljhg\\n' | vimmer vma compile - square.vma";
-const DECODE: &str = "vimmer vma decode [INPUT [OUTPUT]]\nWrite x1 y1 x2 y2, one stroke per line in signed half-cells, not the original script.\nExample: vimmer vma decode < square.vma > strokes.txt";
+const DECOMPILE: &str = "vimmer vma decompile [INPUT [OUTPUT]]\nRead binary VMA and write editable Vimmerscript. Recompilation must reproduce the geometry exactly.\nExample: vimmer vma decompile portrait.vma > portrait.vms";
+const DUMP: &str = "vimmer vma dump [INPUT [OUTPUT]]\nWrite x1 y1 x2 y2, one stroke per line in signed half-cells, not the original script.\nExample: vimmer vma dump < square.vma > strokes.txt";
 pub fn print_index() {
     println!(
         "vimmer [DESKTOP_OPTIONS]   Launch the desktop app\nvimmer serve [OPTIONS]     Serve the embedded web app\nvimmer convert [INPUT [OUTPUT]] [OPTIONS]   Interpret a JPEG/PNG as Vimmerscript\n{VMA}\nUse -h or --help at any command level."
@@ -37,7 +38,8 @@ fn value<'a>(args: &'a [OsString], i: &mut usize, flag: &str) -> Result<&'a str>
 enum Op {
     Convert,
     Compile,
-    Decode,
+    Decompile,
+    Dump,
 }
 pub fn dispatch() -> Result<bool> {
     let mut iter = std::env::args_os().skip(1);
@@ -54,7 +56,8 @@ pub fn dispatch() -> Result<bool> {
         Some("convert") => data(Op::Convert, &args)?,
         Some("vma") => match args.split_first() {
             Some((cmd, rest)) if cmd == "compile" => data(Op::Compile, rest)?,
-            Some((cmd, rest)) if cmd == "decode" => data(Op::Decode, rest)?,
+            Some((cmd, rest)) if cmd == "dump" => data(Op::Dump, rest)?,
+            Some((cmd, rest)) if cmd == "decompile" => data(Op::Decompile, rest)?,
             Some((cmd, _)) if cmd == "-h" || cmd == "--help" => println!("{VMA}\n{STREAMS}"),
             _ => return Err(VMA.into()),
         },
@@ -69,7 +72,8 @@ fn data(op: Op, args: &[OsString]) -> Result<()> {
             match op {
                 Op::Convert => convert::HELP,
                 Op::Compile => COMPILE,
-                Op::Decode => DECODE,
+                Op::Dump => DUMP,
+                Op::Decompile => DECOMPILE,
             }
         );
         return Ok(());
@@ -117,7 +121,7 @@ fn data(op: Op, args: &[OsString]) -> Result<()> {
     }
     let limit = match op {
         Op::Compile => command::MAX_TEXT_BYTES,
-        Op::Decode => vma::MAX_BINARY,
+        Op::Dump | Op::Decompile => vma::MAX_BINARY,
         Op::Convert => 64 << 20,
     };
     let reader: Box<dyn Read> = match src {
@@ -131,7 +135,8 @@ fn data(op: Op, args: &[OsString]) -> Result<()> {
     }
     let output = match op {
         Op::Compile => vma::compile(std::str::from_utf8(&input)?)?,
-        Op::Decode => vma::decode_text(&input)?,
+        Op::Dump => vma::dump_text(&input)?,
+        Op::Decompile => vma::decompile(&input)?.into_bytes(),
         Op::Convert => convert::render(&input, opts)?.into_bytes(),
     };
     match dst {

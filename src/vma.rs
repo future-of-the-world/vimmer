@@ -231,7 +231,14 @@ fn decode(bytes: &[u8]) -> Result<Vec<Stroke>, &'static str> {
     Ok(out)
 }
 
-pub(crate) fn decode_text(bytes: &[u8]) -> Result<Vec<u8>, Box<dyn Error>> {
+#[path = "vma_decompile.rs"]
+mod decompiler;
+
+pub(crate) fn decompile(bytes: &[u8]) -> Result<String, &'static str> {
+    decompiler::script(bytes)
+}
+
+pub(crate) fn dump_text(bytes: &[u8]) -> Result<Vec<u8>, Box<dyn Error>> {
     let mut out = Vec::new();
     for s in decode(bytes)? {
         let [x, y] = s.start;
@@ -244,6 +251,18 @@ pub(crate) fn decode_text(bytes: &[u8]) -> Result<Vec<u8>, Box<dyn Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decompile_normalizes_unordered_overlapping_strokes_and_splits_long_moves() {
+        let s = |x, len| Stroke {
+            start: [x, 0],
+            axis: 0,
+            len,
+        };
+        let input = encode(&[s(1999, 2), s(2000, 0), s(0, 2000)]);
+        let script = decompile(&input).unwrap();
+        assert_eq!(compile(&script).unwrap(), encode(&[s(0, 2001)]));
+    }
 
     #[test]
     fn square_has_one_encoding() {

@@ -25,7 +25,8 @@ fn help_aliases() {
         &["convert"],
         &["vma"],
         &["vma", "compile"],
-        &["vma", "decode"],
+        &["vma", "dump"],
+        &["vma", "decompile"],
     ] {
         let a = success(run(&[cmd, &["-h"]].concat(), &[]));
         let b = success(run(&[cmd, &["--help"]].concat(), &[]));
@@ -42,7 +43,7 @@ fn pipe_geometry_and_formats() {
         let script = success(run(&["convert", "--fit", "2x1"], data.get_ref()));
         let bin = success(run(&["vma", "compile", "-", "-"], &script));
         assert!(bin.starts_with(b"VMA\x01"));
-        let strokes = String::from_utf8(success(run(&["vma", "decode"], &bin))).unwrap();
+        let strokes = String::from_utf8(success(run(&["vma", "dump"], &bin))).unwrap();
         let lines: Vec<_> = strokes
             .lines()
             .filter(|l| {
@@ -54,11 +55,32 @@ fn pipe_geometry_and_formats() {
     }
 }
 #[test]
+fn decompile_round_trip_through_pipes() {
+    for script in [
+        "",
+        ";glhg",
+        ";glkg",
+        "gkljhg",
+        "f(hj)f(kl);gssjlhgfl",
+        include_str!("../assets/vimmy.vms"),
+    ] {
+        let pic = success(run(&["vma", "compile"], script.as_bytes()));
+        let redraw = success(run(&["vma", "decompile", "-", "-"], &pic));
+        assert_eq!(success(run(&["vma", "compile"], &redraw)), pic);
+    }
+    // A dot away from the origin cannot be visited without also marking the origin.
+    let impossible = run(&["vma", "decompile"], b"VMA\x01\x02\x02\x00");
+    assert!(!impossible.status.success());
+    assert!(impossible.stdout.is_empty());
+}
+#[test]
 fn invalid_input_fails_cleanly() {
     for (args, input) in [
         (&["convert", "--threshold", "256"][..], &[][..]),
         (&["convert", "--fit", "0x1"], &[]),
-        (&["vma", "decode"], b"invalid"),
+        (&["vma", "dump"], b"invalid"),
+        (&["vma", "decompile"], b"invalid"),
+        (&["vma", "decode"], b"VMA\x01"),
         (&["vma", "compile"], b"invalid"),
     ] {
         let o = run(args, input);
