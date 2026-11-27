@@ -1,4 +1,4 @@
-import { prepareSandboxMint } from './client.mjs';
+import { prepareSandboxMint, packVma, mintBudget } from './client.mjs';
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -94,13 +94,114 @@ test('wallet submits only canonical bytes; reserve, deploy and authenticate item
   t.diagnostic(`square mint collection transaction: ${first.description.computePhase.gasUsed} gas, ${first.totalFees.coins} nanograms in transaction fees (sandbox)`);
 });
 
+test('full-mint cost ledger: square, 16 strokes and Vimmy; identity survives repacking', async t => {
+  // Isolate from the retry/race scenarios; measure a normal complete wallet mint.
+  const net = await Blockchain.create(), payer = await net.treasury('cost');
+  await payer.send({to:collection,value:toNano('0.2'),init});
+  const balance = async a => (await net.getContract(a)).balance;
+  const gram = n => (Number(n) / 1e9).toFixed(9);
+  for (const [name,source,attached] of [
+    ['square','glkhjg','1.12'], ['16-stroke','kl'.repeat(8),'1.12'],
+    ['Vimmy',readFileSync(join(root,'assets/vimmy.vms'),'utf8'),'1.5']
+  ]) {
+    const mint = prepareSandboxMint(engine,source), id = fingerprint(mint.bytes);
+    const before = await balance(payer.address), oldRegistry = await balance(collection);
+    const receipt = await payer.send({to:collection,value:toNano(attached),body:mint.body});
+    let refunds = 0n, validationGas = 0n;
+    for (const tx of receipt.transactions) {
+      exit(tx,0);
+      const info = tx.inMessage?.info;
+      if (info?.type === 'internal' && info.src.equals(collection) && info.dest.equals(payer.address)) refunds += info.value.coins;
+      if (info?.type === 'internal' && info.dest.equals(collection) && !info.src.equals(payer.address) && !info.src.equals(collection)) continue; // ACK
+      if (info?.type === 'internal' && info.dest.equals(collection)) validationGas += tx.description.computePhase.gasUsed;
+    }
+    const args = [{type:'int',value:id}];
+    assert.equal((await net.runGetMethod(collection,'claim_status',args)).stackReader.readNumber(),2);
+    const item = (await net.runGetMethod(collection,'item_address',args)).stackReader.readAddress();
+    const {stackReader:s} = await net.runGetMethod(item,'get_nft_data');
+    assert.equal(s.readNumber(),-1); assert.equal(s.readBigNumber(),id); assert(s.readAddress().equals(collection)); assert(s.readAddress().equals(payer.address));
+    assert(s.readCell().equals(packVma(mint.bytes)));
+    const debit = before - await balance(payer.address), retained = await balance(collection) - oldRegistry;
+    const storage = await balance(item), fees = debit - retained - storage;
+    assert.equal(retained,toNano('1'));
+    assert(refunds > 0n && fees > 0n && storage > 0n);
+    t.diagnostic(`${name}: ${mint.bytes.length} bytes; ${receipt.transactions.length} transactions; ${validationGas} collection mint/validation gas; Gram: wallet debit ${gram(debit)}, fees ${gram(fees)}, collection ${gram(retained)}, item balance ${gram(storage)}, refunds ${gram(refunds)}`);
+    if (name === 'Vimmy') {
+      assert.equal(mint.bytes.length,718);
+      const alt = prepareSandboxMint(engine,source,71);
+      assert(!alt.body.equals(mint.body));
+      const duplicate = await payer.send({to:collection,value:toNano(attached),body:alt.body});
+      exit(accountTx(duplicate.transactions,collection),411);
+    }
+  }
+});
+
+test('forged continuation, invalid late record, and underfunded continuation cannot mint', async () => {
+  exit(accountTx((await send(bob,beginCell().storeUint(0x434f4e54,32).endCell())).transactions,collection),413);
+  const mint = prepareSandboxMint(engine,'kl'.repeat(32));
+  for (const [bytes,value,code] of [[Uint8Array.from([...mint.bytes,0xff]),'1.5',410],[mint.bytes,'1.12',412]]) {
+    const receipt = await send(bob,body(MINT,packVma(bytes)),value);
+    const refund = receipt.transactions.find(tx => tx.inMessage?.info.src?.equals(collection) && tx.inMessage?.info.dest?.equals(bob.address));
+    const msg = refund.inMessage.body.beginParse();
+    assert.equal(msg.loadUint(32),0x52454a21); assert.equal(msg.loadUint(32),code);
+    assert(refund.inMessage.info.value.coins > toNano('1'));
+    assert.equal(await status(fingerprint(bytes)),0);
+  }
+});
+
+test('seeded differential fuzz: WASM reference vs TVM, including fragmented varints', async t => {
+  const seed = 0x564d4101;
+  let state = seed, accepted = 0, rejected = 0;
+  function random(n) {
+    state ^= state << 13; state ^= state >>> 17; state ^= state << 5;
+    return (state >>> 0) % n;
+  }
+  async function compare(bytes, width, label) {
+    let ok = true;
+    try { engine.validate_mint_vma(bytes, mintBudget.bytes, mintBudget.strokes); } catch { ok = false; }
+    const payload = packVma(bytes,width);
+    let actual;
+    try {
+      const r = await chain.runGetMethod(collection,'scratch_id',[{type:'cell',cell:payload}],{gasLimit:10000000n});
+      actual = r.stackReader.readBigNumber();
+    } catch (e) { if (e.exitCode !== 410) throw e; actual = null; }
+    assert.equal(actual,ok ? fingerprint(bytes) : null, `seed=${seed} case=${label} width=${width} bytes=${Buffer.from(bytes).toString('hex')}`);
+    if (ok) accepted++; else rejected++;
+  }
+  const ops = ['h','j','k','l','f(kl)','(jl)','(hj)','(kh)',"'gfljg",'agkljhg','ddddddddddddddl'];
+  for (let i = 0; i < 128; i++) {
+    const source = Array.from({length:4+random(48)}, () => ops[random(ops.length)]).join('');
+    const bytes = engine.compile_vms(source);
+    function width(n) { const min = Math.ceil(n/mintBudget.cells); return min+random(128-min); }
+    await compare(bytes,width(bytes.length),`${i}/original`);
+    let mut = Array.from(bytes);
+    const at = 4+random(mut.length-4);
+    switch (i%6) {
+      case 0: mut.splice(at,0,128,0); break;
+      case 1: mut[at] ^= 1 << random(8); break;
+      case 2: mut = mut.slice(0,at); break;
+      case 3: mut.push(0,0,0); break;
+      case 4: mut.splice(at,1); break;
+      case 5: mut.push(...mut.slice(4)); break;
+    }
+    await compare(Uint8Array.from(mut),width(mut.length),`${i}/mutation`);
+  }
+  const limit = engine.compile_vms('kl'.repeat(128));
+  await compare(limit,31,'256 records');
+  await compare(engine.compile_vms('kl'.repeat(129)),31,'258 records');
+  // Valid at one cell per byte, even when the magic and every field are split.
+  await compare(engine.compile_vms('ddddddddddddddddddddddddddl'),1,'single-byte chunks');
+  assert(accepted >= 130 && rejected > 64);
+  t.diagnostic(`seed 0x${seed.toString(16)}: ${accepted} accepted, ${rejected} rejected, no disagreements`);
+});
+
 test('independent TVM check agrees with Rust normalize/reencode oracle', async t => {
   let maxGas = 0n;
   const check = async (bytes, expected) => {
     let valid = true;
-    try { engine.validate_mint_vma(bytes,127,16); } catch { valid = false; }
+    try { engine.validate_mint_vma(bytes,mintBudget.bytes,mintBudget.strokes); } catch { valid = false; }
     assert.equal(valid,expected);
-    const get = chain.runGetMethod(collection,'scratch_id',[{type:'cell',cell:art(bytes)}]);
+    const get = chain.runGetMethod(collection,'scratch_id',[{type:'cell',cell:packVma(bytes)}]);
     if (valid) {
       const result = await get;
       assert.equal(result.stackReader.readBigNumber(),fingerprint(bytes));
@@ -108,7 +209,7 @@ test('independent TVM check agrees with Rust normalize/reencode oracle', async t
     } else { await assert.rejects(get, e => e.exitCode === 410); }
   };
   for (const source of ["'glhg",'f(jl)','ag(kl)g',"l'lf(kl)f(hj)",'kl'.repeat(8)]) await check(engine.compile_vms(source),true);
-  await check(engine.compile_vms('kl'.repeat(9)),false);
+  await check(engine.compile_vms('kl'.repeat(9)),true);
   const header = [0x56,0x4d,0x41,1];
   for (const tail of [[],[0,0],[0,0,128,0],[2,0,1],[1,0,1],[0,0,1,2,0,1],
     [0,0,0,0,0,1],[0,0,1,2,0,0],[2,0,0,1,0,0],
@@ -120,5 +221,5 @@ test('independent TVM check agrees with Rust normalize/reencode oracle', async t
   for (const malformed of [exotic, beginCell().storeSlice(square.beginParse()).storeBit(0).endCell(),beginCell().storeSlice(square.beginParse()).storeRef(square).endCell()]) {
     exit(accountTx((await send(bob,body(MINT,malformed))).transactions,collection),410);
   }
-  t.diagnostic(`highest validation getter cost in corpus (up to 16 strokes): ${maxGas} gas`);
+  t.diagnostic(`highest validation getter cost in small corpus: ${maxGas} gas`);
 });

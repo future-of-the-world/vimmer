@@ -3,46 +3,82 @@ import "validator"
 
 struct Claim { owner: address; item: address; minted: bool }
 struct Registry { itemCode: cell; claims: map<uint256, Claim> }
+struct Job { id: uint256; owner: address; art: cell }
+struct (0x434f4e54) Continue { job: Cell<Job>; scan: Cell<Scan> }
+struct (0x52454a21) Rejected { code: uint32 }
+
+fun issue(job: Job, retry: bool) {
+    var r = Registry.fromCell(contract.getData());
+    val init: AutoDeployAddress = {stateInit: {code:r.itemCode,
+        data: ItemData {id:job.id, collection:contract.getAddress(), owner:job.owner, art:job.art}.toCell()}};
+    if (retry) {
+        val claim = r.claims.mustGet(job.id, 413);
+        assert (!claim.minted && claim.owner == job.owner && init.addressMatches(claim.item)) throw 413;
+    } else {
+        assert (r.claims.addIfNotExists(job.id, {owner:job.owner, item:init.calculateAddress(), minted:false})) throw 411;
+    }
+    reserveGramsOnBalance(retry ? 0 : grams("1"), RESERVE_MODE_INCREASE_BY_ORIGINAL_BALANCE);
+    createMessage({dest:init, value:grams("0.04"), bounce:BounceMode.Only256BitsOfBody,
+        body: Initialize {}}).send(SEND_MODE_PAY_FEES_SEPARATELY);
+    createMessage({dest:job.owner, value:0, bounce:BounceMode.NoBounce, body:createEmptyCell()}).send(SEND_MODE_CARRY_ALL_BALANCE);
+    contract.setData(r.toCell());
+}
+
+fun processBatch(job: Job, mutate scan: Scan, incoming: coins) {
+    // Leave room for this batch, item deployment and the price. The incoming
+    // allowance travels with the job; never spend another user's escrow.
+    assert (incoming >= grams("1.12")) throw 412;
+    if (scan.advance()) {
+        issue(job,false);
+    } else {
+        createMessage({dest:contract.getAddress(), value:0, bounce:BounceMode.NoBounce,
+            body:Continue {job:job.toCell(), scan:scan.toCell()}}).send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
+    }
+}
 
 fun onInternalMessage(in: InMessage) {
-    if (in.body.isEmpty()) { return; } // sandbox deployment/top-up
-    var r = Registry.fromCell(contract.getData());
+    if (in.body.isEmpty()) { return; }
     val op = in.body.preloadUint(32);
     if (op == 0x41434b21) {
+        var r = Registry.fromCell(contract.getData());
         val id = Ack.fromSlice(in.body).id;
-        var claim = r.claims.mustGet(id, 413);
+        var claim = r.claims.mustGet(id,413);
         assert (claim.item == in.senderAddress) throw 413;
         claim.minted = true;
-        r.claims.set(id, claim);
+        r.claims.set(id,claim);
+        contract.setData(r.toCell());
+        // Return any unused acknowledgment funding as well as the initial excess.
+        createMessage({dest:claim.owner, value:0, bounce:BounceMode.NoBounce, body:createEmptyCell()})
+            .send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
+    } else if (op == 0x434f4e54) {
+        assert (in.senderAddress == contract.getAddress()) throw 413;
+        val cont = Continue.fromSlice(in.body);
+        val job = cont.job.load();
+        var scan = cont.scan.load();
+        try {
+            processBatch(job,mutate scan,in.valueCoins);
+        } catch (code) {
+            // A later invalid record, competing completed claim or insufficient
+            // allowance must not strand the unspent mint price in the registry.
+            createMessage({dest:job.owner, value:0, bounce:BounceMode.NoBounce,
+                body:Rejected {code}}).send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
+        }
     } else {
         val retry = op == 0x52545259;
         assert (retry || op == 0x4d494e54) throw 414;
-        // One Gram mint price; separate sandbox-only gas/deployment allowance.
         assert (in.valueCoins >= (retry ? grams("0.12") : grams("1.12"))) throw 412;
         val art = retry ? Retry.fromSlice(in.body).art : Mint.fromSlice(in.body).art;
-        val id = validateVma(art);
-        val owner = in.senderAddress;
-        val init: AutoDeployAddress = {stateInit: {
-            code: r.itemCode,
-            data: ItemData {id, collection: contract.getAddress(), owner, art}.toCell()
-        }};
+        val id = checkChain(art);
+        val job = Job {id, owner:in.senderAddress, art};
         if (retry) {
-            // Retry the same deployment if delivery or acknowledgment failed.
-            // Never release the ID on a bounce, or charge the mint price again.
-            val claim = r.claims.mustGet(id, 413);
-            assert (!claim.minted && claim.owner == owner && init.addressMatches(claim.item)) throw 413;
+            // The pending record already verified these bytes and this item address.
+            issue(job,true);
         } else {
-            assert (r.claims.addIfNotExists(id, {owner, item: init.calculateAddress(), minted: false})) throw 411;
+            assert (!Registry.fromCell(contract.getData()).claims.exists(id)) throw 411;
+            var scan = startScan(art);
+            processBatch(job,mutate scan,in.valueCoins);
         }
-        // Keep the mint price, not the entire gas allowance. Preserve the old
-        // registry balance so callers cannot use refunds to draw on other mints.
-        reserveGramsOnBalance(retry ? 0 : grams("1"), RESERVE_MODE_INCREASE_BY_ORIGINAL_BALANCE);
-        createMessage({dest: init, value: grams("0.04"), bounce: BounceMode.Only256BitsOfBody,
-            body: Initialize {}}).send(SEND_MODE_PAY_FEES_SEPARATELY);
-        createMessage({dest: owner, value: 0, bounce: BounceMode.NoBounce, body: createEmptyCell()})
-            .send(SEND_MODE_CARRY_ALL_BALANCE);
     }
-    contract.setData(r.toCell());
 }
 
 get fun scratch_id(art: cell): uint256 { return validateVma(art); }

@@ -1,25 +1,45 @@
 import "@stdlib/exotic-cells"
 
-// Sandbox profile: one ordinary byte-aligned payload, at most 16 records.
-// Pairwise checks are intentionally bounded; this is not a mainnet mint limit.
+// Sandbox work budgets, independent of the VMA file format.
 const BAD_VMA = 410
-const MAX_RECORDS = 16
+const MAX_BYTES = 1024
+const MAX_CELLS = 32
+const MAX_RECORDS = 256
 const MAX_COORD = 2147483647
 
-struct Stroke {
-    x: int
-    y: int
-    axis: int
-    len: int
+// EXPLODEVAR pushes the slices in tuple order followed by their actual count.
+// HASHEXT hashes their concatenated data bits, not cell hashes or references.
+fun digest(chunks: array<slice>): uint256 asm "32 PUSHINT" "EXPLODEVAR" "HASHEXT_SHA256"
+fun checkChain(root: cell): uint256 {
+    var c = root;
+    var chunks: array<slice> = [];
+    var total = 0;
+    while (true) {
+        var (s, exotic) = c.beginParseSpecial();
+        val bits = s.remainingBitsCount();
+        total += bits;
+        assert (!exotic && bits > 0 && bits % 8 == 0 && total <= MAX_BYTES*8 && chunks.size() < MAX_CELLS) throw BAD_VMA;
+        chunks.push(s.loadBits(bits));
+        val refs = s.remainingRefsCount();
+        if (refs == 0) { break; }
+        assert (refs == 1) throw BAD_VMA;
+        c = s.loadRef();
+    }
+    return digest(chunks);
 }
 
+fun byte(mutate s: slice): int {
+    if (s.remainingBitsCount() == 0) {
+        assert (s.remainingRefsCount() == 1) throw BAD_VMA;
+        s = s.loadRef().beginParse();
+    }
+    return s.loadUint(8);
+}
 fun varint(mutate s: slice): int {
     var n = 0;
     var shift = 0;
-    // All legal anchored coordinate deltas and opcodes fit within 5 groups.
     while (shift <= 28) {
-        assert (s.remainingBitsCount() >= 8) throw BAD_VMA;
-        val b = s.loadUint(8);
+        val b = byte(mutate s);
         n |= (b & 127) << shift;
         if (b < 128) {
             assert (shift == 0 || b != 0) throw BAD_VMA;
@@ -29,58 +49,88 @@ fun varint(mutate s: slice): int {
     }
     throw BAD_VMA;
 }
-
 fun zigzag(n: int): int { return (n >> 1) ^ (-(n & 1)); }
-fun Stroke.endX(self): int { return self.x + (self.axis == 1 ? 0 : self.len); }
-fun Stroke.endY(self): int {
-    return self.y + (self.axis == 0 ? 0 : self.axis == 3 ? -self.len : self.len);
+fun lineKey(x: int, y: int, axis: int): uint35 {
+    val b = axis == 0 ? y : axis == 1 ? x : axis == 2 ? y-x : y+x;
+    return ((b + MAX_COORD) << 2) + axis;
 }
-fun Stroke.lineKey(self, x: int, y: int): int {
-    return self.axis == 0 ? y : self.axis == 1 ? x : self.axis == 2 ? y-x : y+x;
+
+// A checkpoint travels only in authenticated self-messages. Each transaction
+// checks at most 24 records; no unverified checkpoint is accepted from a wallet.
+const BATCH = 24
+struct Scan {
+    cursor: cell
+    ends: map<uint35, uint31>
+    x: uint31
+    y: uint31
+    count: uint16
+    previous: int96
+    lastDot: int64
+    touchesX: bool
+    touchesY: bool
 }
-fun Stroke.along(self, x: int, y: int): int { return self.axis == 1 ? y : x; }
-fun Stroke.covers(self, x: int, y: int): bool {
-    val d = self.along(x,y) - self.along(self.x,self.y);
-    return self.lineKey(x,y) == self.lineKey(self.x,self.y) && d >= 0 && d <= self.len;
+fun startScan(payload: cell): Scan {
+    var s = payload.beginParse();
+    var header = 0;
+    repeat (4) { header = (header << 8) + byte(mutate s); }
+    assert (header == 0x564d4101) throw BAD_VMA;
+    return {cursor: beginCell().storeSlice(s).endCell(), ends: [], x:0, y:0, count:0,
+        previous:-1, lastDot:-1, touchesX:false, touchesY:false};
+}
+fun Scan.advance(mutate self): bool {
+    var s = self.cursor.beginParse();
+    var (ends,x,y,count,previous,lastDot,touchesX,touchesY) =
+        (self.ends,self.x,self.y,self.count,self.previous,self.lastDot,self.touchesX,self.touchesY);
+    val stop = count + BATCH;
+    while (!s.isEmpty() && count < stop) {
+        count += 1;
+        assert (count <= MAX_RECORDS) throw BAD_VMA;
+        var dx: int; var dy: int; var op: int;
+        if (s.remainingBitsCount() >= 24 && (s.preloadUint(24) & 0x808080) == 0) {
+            dx = s.loadUint(8); dy = s.loadUint(8); op = s.loadUint(8);
+        } else {
+            dx = varint(mutate s); dy = varint(mutate s); op = varint(mutate s);
+        }
+        x += zigzag(dx); y += zigzag(dy);
+        val axis = op == 0 ? 0 : (op-1) % 4;
+        val len = op == 0 ? 0 : (op-1)/4+1;
+        val u = x + (axis == 1 ? 0 : len);
+        val v = y + (axis == 0 ? 0 : axis == 3 ? -len : len);
+        assert (x >= 0 && x <= MAX_COORD && y >= 0 && y <= MAX_COORD && u >= 0 && u <= MAX_COORD && v >= 0 && v <= MAX_COORD) throw BAD_VMA;
+        touchesX = touchesX || x == 0;
+        touchesY = touchesY || y == 0 || v == 0;
+        val pos = (x << 31) | y;
+        val order = (((pos << 2) | axis) << 31) | len;
+        assert (order > previous && pos != lastDot) throw BAD_VMA;
+        previous = order;
+        // Sorted starts also increase along each supporting line. Its most
+        // recent endpoint is enough to detect a touch, overlap or covered dot.
+        if (len != 0) {
+            val t = axis == 1 ? y : x;
+            val prev = ends.setAndGetPrevious(lineKey(x,y,axis), t+len);
+            assert (!prev.isFound || prev.loadValue() < t) throw BAD_VMA;
+        } else {
+            var a = 0;
+            repeat (4) {
+                val prev = ends.get(lineKey(x,y,a));
+                assert (!prev.isFound || prev.loadValue() < (a == 1 ? y : x)) throw BAD_VMA;
+                a += 1;
+            }
+            // A later stroke can cover this dot only if it starts here.
+            lastDot = pos;
+        }
+    }
+    if (s.isEmpty()) {
+        assert (touchesX && touchesY) throw BAD_VMA;
+        return true;
+    }
+    self = {cursor: beginCell().storeSlice(s).endCell(), ends,x,y,count,previous,lastDot,touchesX,touchesY};
+    return false;
 }
 
 fun validateVma(payload: cell): uint256 {
-    var (s, exotic) = payload.beginParseSpecial();
-    assert (!exotic) throw BAD_VMA;
-    assert (s.remainingRefsCount() == 0 && s.remainingBitsCount() % 8 == 0 && s.remainingBitsCount() > 32) throw BAD_VMA;
-    val id = s.bitsHash();
-    assert (s.loadUint(32) == 0x564d4101) throw BAD_VMA;
-    var records: array<Stroke> = [];
-    var x = 0; var y = 0;
-    var touchesX = false; var touchesY = false;
-    while (!s.isEmpty()) {
-        assert (records.size() < MAX_RECORDS) throw BAD_VMA;
-        x += zigzag(varint(mutate s)); y += zigzag(varint(mutate s));
-        val op = varint(mutate s);
-        val a = Stroke { x, y, axis: op == 0 ? 0 : (op-1)%4, len: op == 0 ? 0 : (op-1)/4+1 };
-        val u = a.endX(); val v = a.endY();
-        assert (x >= 0 && x <= MAX_COORD && y >= 0 && y <= MAX_COORD && u >= 0 && u <= MAX_COORD && v >= 0 && v <= MAX_COORD) throw BAD_VMA;
-        touchesX = touchesX || x == 0 || u == 0;
-        touchesY = touchesY || y == 0 || v == 0;
-        if (records.size() > 0) {
-            val b = records.last();
-            assert (x > b.x || (x == b.x && (y > b.y || (y == b.y && (a.axis > b.axis || (a.axis == b.axis && a.len > b.len)))))) throw BAD_VMA;
-        }
-        var i = 0;
-        repeat (records.size()) {
-            val b = records.get(i);
-            if (a.len == 0) {
-                assert (!b.covers(x,y)) throw BAD_VMA;
-            } else if (b.len == 0) {
-                assert (!a.covers(b.x,b.y)) throw BAD_VMA;
-            } else if (a.axis == b.axis) {
-                // Starts are sorted: on any one line b starts no later than a.
-                assert (!b.covers(x,y)) throw BAD_VMA;
-            }
-            i += 1;
-        }
-        records.push(a);
-    }
-    assert (touchesX && touchesY) throw BAD_VMA;
+    val id = checkChain(payload);
+    var scan = startScan(payload);
+    while (!scan.advance()) {}
     return id;
 }
