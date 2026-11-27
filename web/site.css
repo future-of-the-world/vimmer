@@ -3,6 +3,9 @@
 body { max-width: 56rem; margin: auto; padding: 0 clamp(1.2rem, 5vw, 4rem) 4rem; }
 header, nav, .actions, figure { display: flex; align-items: center; gap: 1.5rem; }
 header { justify-content: space-between; padding: 1.3rem 0; border-bottom: 1px solid #abb0a6; }
+header, nav { align-items: baseline; }
+nav { gap: clamp(.75rem, 3vw, 1.5rem); }
+.pending { color: #575e55; }
 a { color: inherit; text-underline-offset: .25em; }
 a:focus-visible { outline: 2px solid currentColor; outline-offset: 4px; }
 .mark { font-weight: 700; text-decoration: none; }
