@@ -5,7 +5,7 @@ The same Rust gameplay and level validation code runs on desktop and in the brow
 | | Desktop | Browser |
 | --- | --- | --- |
 | Build target | Native host target | `wasm32-unknown-unknown` |
-| Entry point | Native `main()` opens a Bevy window | `web/index.html` loads the Wasm module asynchronously and calls the exported `start()` |
+| Entry point | Native `main()` opens a Bevy window | `web/play/index.html` loads the Wasm module asynchronously and calls the exported `start()` |
 | Level data | Reads `assets/levels/*.json` at runtime | `build.rs` bundles the same JSON files at build time |
 | Runtime | A desktop graphics environment compatible with Bevy | A WebGL2-capable browser served over HTTP locally or HTTPS when deployed |
 | Output | Native `vimmer` executable | Static HTML, JavaScript, and Wasm, with optional precompressed files |

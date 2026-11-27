@@ -28,8 +28,11 @@ macro_rules! asset {
 fn route(url: &str) -> Option<&'static Asset> {
     Some(match url.split('?').next()? {
         "/" | "/index.html" => asset!("index.html", "text/html; charset=utf-8"),
-        "/vimmer.js" => asset!("vimmer.js", "text/javascript; charset=utf-8"),
-        "/vimmer_bg.wasm" => asset!("vimmer_bg.wasm", "application/wasm"),
+        "/docs/" | "/docs/index.html" => asset!("docs/index.html", "text/html; charset=utf-8"),
+        "/play/" | "/play/index.html" => asset!("play/index.html", "text/html; charset=utf-8"),
+        "/site.css" => asset!("site.css", "text/css; charset=utf-8"),
+        "/play/vimmer.js" => asset!("play/vimmer.js", "text/javascript; charset=utf-8"),
+        "/play/vimmer_bg.wasm" => asset!("play/vimmer_bg.wasm", "application/wasm"),
         _ => return None,
     })
 }
@@ -116,7 +119,7 @@ fn respond(req: Request) -> io::Result<()> {
         headers.push(header("Content-Encoding", "gzip"));
         (Box::new(asset.gzip), asset.gzip.len())
     } else {
-        // Single-member gzip files from build.rs; all three assets fit in 32 bits.
+        // Single-member gzip files from build.rs; all assets fit in 32 bits.
         let trailer = asset.gzip.last_chunk::<4>().expect("gzip trailer");
         (
             Box::new(GzDecoder::new(asset.gzip)),

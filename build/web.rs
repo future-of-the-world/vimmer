@@ -10,7 +10,12 @@ use std::{
 };
 
 const TARGET: &str = "wasm32-unknown-unknown";
-const ASSETS: [&str; 3] = ["index.html", "vimmer.js", "vimmer_bg.wasm"];
+const PAGES: [&str; 4] = [
+    "index.html",
+    "docs/index.html",
+    "play/index.html",
+    "site.css",
+];
 
 fn run(command: &mut Command, hint: &str) -> io::Result<()> {
     let status = command
@@ -88,6 +93,9 @@ pub fn build(out: &Path) -> io::Result<()> {
         "src",
         "assets",
         "web/index.html",
+        "web/docs/index.html",
+        "web/play/index.html",
+        "web/site.css",
     ] {
         println!("cargo:rerun-if-changed={input}");
         timestamp = timestamp.max(newest(Path::new(input))?);
@@ -137,7 +145,9 @@ pub fn build(out: &Path) -> io::Result<()> {
     )?;
 
     let bundle = out.join("web");
-    fs::create_dir_all(&bundle)?;
+    for dir in ["play", "docs"] {
+        fs::create_dir_all(bundle.join(dir))?;
+    }
     run(
         Command::new("wasm-bindgen")
             .args([
@@ -148,18 +158,24 @@ pub fn build(out: &Path) -> io::Result<()> {
                 "vimmer",
                 "--out-dir",
             ])
-            .arg(&bundle)
+            .arg(bundle.join("play"))
             .arg(cache.join(TARGET).join("wasm-release/vimmer.wasm")),
         "could not package the Wasm build",
     )?;
-    fs::copy("web/index.html", bundle.join("index.html"))?;
+    for page in PAGES {
+        fs::copy(Path::new("web").join(page), bundle.join(page))?;
+    }
     let public = target_dir.join("web");
     fs::create_dir_all(&public)?;
     let brotli = Command::new("brotli")
         .arg("--version")
         .output()
         .is_ok_and(|o| o.status.success());
-    for name in ASSETS {
+    for name in PAGES
+        .into_iter()
+        .chain(["play/vimmer.js", "play/vimmer_bg.wasm"])
+    {
+        fs::create_dir_all(public.join(name).parent().unwrap())?;
         let raw = bundle.join(name);
         let gz = format!("{name}.gz");
         let mut encoder = GzEncoder::new(fs::File::create(bundle.join(&gz))?, Compression::best());
@@ -181,7 +197,7 @@ pub fn build(out: &Path) -> io::Result<()> {
         }
         for file in files {
             let dest = public.join(file);
-            let tmp = public.join(format!(".{file}.{}.tmp", std::process::id()));
+            let tmp = dest.with_extension(format!("{}.tmp", std::process::id()));
             fs::copy(bundle.join(file), &tmp)?;
             fs::File::options()
                 .write(true)

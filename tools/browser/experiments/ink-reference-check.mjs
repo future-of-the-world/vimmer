@@ -16,7 +16,7 @@ const output = path.resolve(process.env.VIMMER_RESULTS || 'target/ink-reference'
 await mkdir(output, { recursive: true });
 const endpoints = [
   ['reference', process.env.VIMMER_REFERENCE_URL || 'http://127.0.0.1:8001/'],
-  ['candidate', process.env.VIMMER_URL || 'http://127.0.0.1:8000/'],
+  ['candidate', process.env.VIMMER_URL || 'http://127.0.0.1:8000/play/'],
 ];
 const hashes = await Promise.all(endpoints.map(([, url]) => servedBuild(url)));
 requireDistinct(...hashes);

@@ -58,6 +58,21 @@ fn embedded_server_negotiates_only_shipped_assets() {
     let (plain, html) = request(addr, "GET", "/", "");
     assert!(plain.starts_with("http/1.1 200"));
     assert_eq!(html, include_bytes!("../web/index.html"));
+    for (path, expected) in [
+        (
+            "/play/",
+            include_bytes!("../web/play/index.html").as_slice(),
+        ),
+        (
+            "/docs/",
+            include_bytes!("../web/docs/index.html").as_slice(),
+        ),
+        ("/site.css", include_bytes!("../web/site.css").as_slice()),
+    ] {
+        let (head, body) = request(addr, "GET", path, "");
+        assert!(head.starts_with("http/1.1 200"), "{path}");
+        assert_eq!(body, expected);
+    }
     let (head, gz) = request(
         addr,
         "GET",
@@ -86,12 +101,17 @@ fn embedded_server_negotiates_only_shipped_assets() {
             .0
             .starts_with("http/1.1 200")
     );
-    let (head, body) = request(addr, "HEAD", "/vimmer_bg.wasm", "Accept-Encoding: gzip\r\n");
+    let (head, body) = request(
+        addr,
+        "HEAD",
+        "/play/vimmer_bg.wasm",
+        "Accept-Encoding: gzip\r\n",
+    );
     assert!(head.contains("content-type: application/wasm"));
     assert!(head.contains("content-length:"));
     assert!(body.is_empty());
     assert!(
-        request(addr, "HEAD", "/vimmer.js", "")
+        request(addr, "HEAD", "/play/vimmer.js", "")
             .0
             .contains("content-type: text/javascript")
     );
@@ -110,7 +130,7 @@ fn embedded_server_negotiates_only_shipped_assets() {
         "/Cargo.toml",
         "/../Cargo.toml",
         "/%2e%2e/Cargo.toml",
-        "/vimmer.js.gz",
+        "/play/vimmer.js.gz",
     ] {
         assert!(request(addr, "GET", path, "").0.starts_with("http/1.1 404"));
     }

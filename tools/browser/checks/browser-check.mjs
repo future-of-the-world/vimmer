@@ -16,7 +16,7 @@ import { launchFirefoxStock } from '../lib/firefox-driver.mjs';
 import { fileURLToPath } from 'node:url';
 
 process.chdir(fileURLToPath(new URL('../../../', import.meta.url)));
-const url = process.env.VIMMER_URL || 'http://127.0.0.1:8000/';
+const url = process.env.VIMMER_URL || 'http://127.0.0.1:8000/play/';
 const output = path.resolve(process.env.VIMMER_RESULTS || 'target/browser-checks');
 const runs = Number(process.env.VIMMER_RUNS || 3);
 const sampleMs = Number(process.env.VIMMER_SAMPLE_MS || 8000);

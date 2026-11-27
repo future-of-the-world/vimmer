@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import vm from 'node:vm';
 
-const html = await readFile(new URL('../../../web/index.html', import.meta.url), 'utf8');
+const html = await readFile(new URL('../../../web/play/index.html', import.meta.url), 'utf8');
 // Exercise the shipped bootstrap (it is inline to retain the three-file site).
 const bootstrap = html.match(/^    function startWithSoundRecovery\(start\) \{[\s\S]*?^    \}/m)?.[0];
 assert(bootstrap, 'Audio recovery bootstrap missing');

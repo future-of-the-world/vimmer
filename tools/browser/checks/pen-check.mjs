@@ -12,7 +12,7 @@ import { servedBuild } from '../lib/build-identity.mjs';
 import { launchSafari } from '../lib/safari-driver.mjs';
 
 process.chdir(fileURLToPath(new URL('../../../', import.meta.url)));
-const url = process.env.VIMMER_URL || 'http://127.0.0.1:8000/';
+const url = process.env.VIMMER_URL || 'http://127.0.0.1:8000/play/';
 const output = path.resolve(process.env.VIMMER_RESULTS || 'target/pen-browser-checks');
 const { headless, names } = resolveCheckBrowsers(process.argv.slice(2), process.env.VIMMER_HEADLESS, ['safari']);
 await mkdir(output, { recursive: true });
