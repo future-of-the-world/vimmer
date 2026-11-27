@@ -74,7 +74,7 @@ function paint(ctx, { points, times }, width, height, elapsed, showPen, ink, pen
   ctx.restore();
 }
 
-function createRenderer(canvas, records, still, { ink = '#424940', pen = '#596e50' } = {}) {
+function createRenderer(canvas, records, still, { ink = '#424940', pen = ink } = {}) {
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('A Canvas 2D context is required');
   let width, height, picture;

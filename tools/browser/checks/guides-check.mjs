@@ -37,11 +37,18 @@ for (const name of names) {
     const initial = await preview.evaluate(canvas => canvas.toDataURL());
     await page.waitForFunction(([canvas, before]) => canvas.toDataURL() !== before,
       [await preview.elementHandle(), initial]);
+    const finished = await preview.evaluate(async (canvas, script) => {
+      const { createVmsPreview } = await import('/vimmer-preview-core.mjs');
+      const reference = document.createElement('canvas');
+      reference.width = canvas.width;
+      reference.height = canvas.height;
+      (await createVmsPreview(reference, script)).render();
+      return reference.toDataURL();
+    }, links[0].script);
+    assert.notEqual(finished, initial);
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    await page.waitForFunction((canvas) => !canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height)
-      .data.some((channel, i) => i % 4 === 1 && channel === 110), await preview.elementHandle());
-    const reduced = await preview.evaluate(canvas => canvas.toDataURL());
-    assert.notEqual(reduced, initial);
+    await page.waitForFunction(([canvas, image]) => canvas.toDataURL() === image,
+      [await preview.elementHandle(), finished]);
 
     const fixture = new URL('/preview-fixture.vma', base);
     // One 4-half-cell horizontal stroke: header, origin delta, then length and axis.
@@ -62,21 +69,37 @@ for (const name of names) {
     const standalone = await page.evaluate(async () => {
       const { createVmsPreview, createVmaPreview } = await import('/vimmer-preview-core.mjs');
       const canvas = document.createElement('canvas');
+      const opaqueColor = () => {
+        const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+        const alpha = data.findIndex((channel, i) => i % 4 === 3 && channel === 255);
+        return alpha < 0 ? [] : Array.from(data.slice(alpha - 3, alpha));
+      };
       const source = await createVmsPreview(canvas, 'ljlk');
       source.render();
       const initial = canvas.toDataURL();
+      const traceColor = opaqueColor();
       source.render(0, true);
+      const penColor = opaqueColor();
+      const changed = initial !== canvas.toDataURL();
+      (await createVmsPreview(canvas, 'ljlk', { ink: '#123456' })).render(0, true);
+      const inheritedColor = opaqueColor();
+      (await createVmsPreview(canvas, 'ljlk', { ink: '#123456', pen: '#765432' })).render(0, true);
+      const customPen = opaqueColor();
       const drawing = await createVmaPreview(canvas, Uint8Array.of(86, 77, 65, 1, 0, 0, 13));
       const drawingDuration = drawing.duration;
-      const changed = initial !== canvas.toDataURL();
       drawing.render();
       canvas.width = 100;
       drawing.render();
       const ink = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data.some(Boolean);
-      return { sourceDuration: source.duration, drawingDuration, changed, ink };
+      return { sourceDuration: source.duration, drawingDuration, changed, ink,
+        traceColor, penColor, inheritedColor, customPen };
     });
     assert(standalone.sourceDuration > 0 && standalone.drawingDuration === 0);
     assert(standalone.changed && standalone.ink);
+    assert.deepEqual(standalone.traceColor, [66, 73, 64]);
+    assert.deepEqual(standalone.penColor, standalone.traceColor);
+    assert.deepEqual(standalone.inheritedColor, [18, 52, 86]);
+    assert.deepEqual(standalone.customPen, [118, 84, 50]);
     assert(requests.has('/vimmer_preview_engine_bg.wasm'));
     assert(!requests.has('/vimmer.js') && !requests.has('/vimmer_bg.wasm'), 'Landing previews must not fetch the game');
 
