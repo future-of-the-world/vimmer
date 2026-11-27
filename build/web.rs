@@ -17,6 +17,12 @@ const PAGES: [&str; 4] = [
     "site.css",
 ];
 
+const GAME_ASSETS: [&str; 3] = [
+    "assets/vimmy.svg",
+    "assets/fonts/FiraMono-Medium.ttf",
+    "assets/fonts/FiraMono-OFL.txt",
+];
+
 fn run(command: &mut Command, hint: &str) -> io::Result<()> {
     let status = command
         .status()
@@ -165,15 +171,22 @@ pub fn build(out: &Path) -> io::Result<()> {
     for page in PAGES {
         fs::copy(Path::new("web").join(page), bundle.join(page))?;
     }
+    for asset in GAME_ASSETS {
+        let dest = bundle.join("play").join(asset);
+        fs::create_dir_all(dest.parent().unwrap())?;
+        fs::copy(asset, dest)?;
+    }
     let public = target_dir.join("web");
     fs::create_dir_all(&public)?;
     let brotli = Command::new("brotli")
         .arg("--version")
         .output()
         .is_ok_and(|o| o.status.success());
+    let game_paths = GAME_ASSETS.map(|asset| format!("play/{asset}"));
     for name in PAGES
         .into_iter()
         .chain(["play/vimmer.js", "play/vimmer_bg.wasm"])
+        .chain(game_paths.iter().map(String::as_str))
     {
         fs::create_dir_all(public.join(name).parent().unwrap())?;
         let raw = bundle.join(name);

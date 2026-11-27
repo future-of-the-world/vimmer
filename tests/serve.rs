@@ -67,6 +67,18 @@ fn embedded_server_negotiates_only_shipped_assets() {
             "/docs/",
             include_bytes!("../web/docs/index.html").as_slice(),
         ),
+        (
+            "/play/assets/vimmy.svg",
+            include_bytes!("../assets/vimmy.svg").as_slice(),
+        ),
+        (
+            "/play/assets/fonts/FiraMono-Medium.ttf",
+            include_bytes!("../assets/fonts/FiraMono-Medium.ttf").as_slice(),
+        ),
+        (
+            "/play/assets/fonts/FiraMono-OFL.txt",
+            include_bytes!("../assets/fonts/FiraMono-OFL.txt").as_slice(),
+        ),
         ("/site.css", include_bytes!("../web/site.css").as_slice()),
     ] {
         let (head, body) = request(addr, "GET", path, "");

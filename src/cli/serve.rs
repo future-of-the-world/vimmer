@@ -31,6 +31,14 @@ fn route(url: &str) -> Option<&'static Asset> {
         "/docs/" | "/docs/index.html" => asset!("docs/index.html", "text/html; charset=utf-8"),
         "/play/" | "/play/index.html" => asset!("play/index.html", "text/html; charset=utf-8"),
         "/site.css" => asset!("site.css", "text/css; charset=utf-8"),
+        "/play/assets/vimmy.svg" => asset!("play/assets/vimmy.svg", "image/svg+xml"),
+        "/play/assets/fonts/FiraMono-Medium.ttf" => {
+            asset!("play/assets/fonts/FiraMono-Medium.ttf", "font/ttf")
+        }
+        "/play/assets/fonts/FiraMono-OFL.txt" => asset!(
+            "play/assets/fonts/FiraMono-OFL.txt",
+            "text/plain; charset=utf-8"
+        ),
         "/play/vimmer.js" => asset!("play/vimmer.js", "text/javascript; charset=utf-8"),
         "/play/vimmer_bg.wasm" => asset!("play/vimmer_bg.wasm", "application/wasm"),
         _ => return None,
