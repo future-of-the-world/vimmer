@@ -12,8 +12,11 @@ a:focus-visible { outline: 2px solid currentColor; outline-offset: 4px; }
 main { margin-top: clamp(3rem, 9vw, 7rem); }
 h1, h2 { line-height: 1.12; }
 h1 { font-size: clamp(2.8rem, 9vw, 5rem); letter-spacing: -.07em; margin: .3em 0; }
-.wordmark, .guides-title, .guide h2 { font-family: "Fira Mono", ui-monospace, monospace; }
-.wordmark { font-weight: 500; letter-spacing: normal; }
+.wordmark, .guides-title, .guide h2 {
+  font-family: "Fira Mono", ui-monospace, monospace;
+  font-weight: 500;
+  letter-spacing: normal;
+}
 h2 { font-size: 1.35rem; }
 p { max-width: 64ch; }
 .lead { font: 1.45rem/1.45 Georgia, serif; max-width: 37ch; }
@@ -24,7 +27,7 @@ pre { overflow-x: auto; padding: 1rem; background: #e1e3dd; }
 
 .guides-page { max-width: 77rem; }
 .guides-intro { max-width: 46rem; margin-bottom: clamp(2rem, 5vw, 4.5rem); }
-.guides-title { font-size: clamp(1.8rem, 6vw, 3.8rem); letter-spacing: -.055em; }
+.guides-title { font-size: clamp(1.8rem, 6vw, 3.8rem); }
 .guides { padding: 0; list-style: none; counter-reset: guide; }
 .guides li { counter-increment: guide; }
 .guide {
@@ -48,7 +51,7 @@ pre { overflow-x: auto; padding: 1rem; background: #e1e3dd; }
 .guide-stage canvas, .guide-stage vimmer-preview { display: block; width: 100%; height: auto; }
 .guide-stage [hidden] { display: none; }
 .guide-copy { min-width: 0; }
-.guide h2 { margin: 0 0 .7rem; font-size: clamp(1.25rem, 3vw, 1.9rem); letter-spacing: -.035em; }
+.guide h2 { margin: 0 0 .7rem; font-size: clamp(1.25rem, 3vw, 1.9rem); }
 .guide h2::before {
   display: block;
   content: "Lesson " counter(guide, decimal-leading-zero);

@@ -18,8 +18,18 @@ for (const name of names) {
     await page.addInitScript(installProbe);
     await page.goto(base.href);
     assert.equal(await page.locator('h1').textContent(), 'Vimmer');
-    const wordmarkFont = await page.locator('h1').evaluate(heading => getComputedStyle(heading).fontFamily);
-    assert.match(wordmarkFont, /Fira Mono/);
+    const headingStyles = locator => locator.evaluateAll(headings => headings.map(heading => {
+      const { fontFamily, fontWeight, letterSpacing } = getComputedStyle(heading);
+      return { fontFamily, fontWeight, letterSpacing };
+    }));
+    const [wordmark] = await headingStyles(page.locator('h1'));
+    assert.match(wordmark.fontFamily, /^["']?Fira Mono\b/);
+    assert.equal(wordmark.fontWeight, '500');
+    assert(['normal', '0px'].includes(wordmark.letterSpacing));
+    assert(await page.evaluate(async () => {
+      const fonts = await document.fonts.load('500 32px "Fira Mono"');
+      return fonts.some(font => font.status === 'loaded');
+    }), 'The bundled Fira Mono Medium face did not load');
     assert.deepEqual(await page.locator('a').evaluateAll(links => links.map(link => link.getAttribute('href'))), ['/canvas']);
     assert.equal(await page.locator('vimmer-preview').count(), 0);
     const gameAssets = ['/vimmer.js', '/vimmer_bg.wasm'];
@@ -32,9 +42,7 @@ for (const name of names) {
     await page.goto(new URL('/guides', base).href);
     assert.equal(await page.locator('h1').textContent(), 'Vimmerscript guides');
     const cards = page.locator('.guide');
-    const headingFonts = await page.locator('h1, .guide h2').evaluateAll(
-      headings => headings.map(heading => getComputedStyle(heading).fontFamily));
-    assert.deepEqual(headingFonts, Array(11).fill(wordmarkFont));
+    assert.deepEqual(await headingStyles(page.locator('h1, .guide h2')), Array(11).fill(wordmark));
     const links = await cards.evaluateAll(links => links.map(link => ({
       script: link.querySelector('.guide-script').textContent,
       url: link.querySelector('.guide-play').href,
