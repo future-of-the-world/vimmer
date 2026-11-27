@@ -80,6 +80,14 @@ fn embedded_server_negotiates_only_shipped_assets() {
             "/vimmer-preview.mjs",
             include_bytes!("../web/vimmer-preview.mjs").as_slice(),
         ),
+        (
+            "/vimmer-preview-core.mjs",
+            include_bytes!("../web/vimmer-preview-core.mjs").as_slice(),
+        ),
+        (
+            "/vimmer-preview-core.d.mts",
+            include_bytes!("../web/vimmer-preview-core.d.mts").as_slice(),
+        ),
     ] {
         let (head, body) = request(addr, "GET", path, "");
         assert!(head.starts_with("http/1.1 200"), "{path}");
@@ -128,6 +136,31 @@ fn embedded_server_negotiates_only_shipped_assets() {
             .0
             .starts_with("http/1.1 200")
     );
+    let (preview_head, preview_wasm) = request(
+        addr,
+        "GET",
+        "/vimmer_preview_engine_bg.wasm",
+        "Accept-Encoding: gzip\r\n",
+    );
+    assert!(preview_head.contains("content-type: application/wasm"));
+    let (glue_head, preview_glue) = request(
+        addr,
+        "GET",
+        "/vimmer_preview_engine.js",
+        "Accept-Encoding: gzip\r\n",
+    );
+    assert!(glue_head.contains("content-type: text/javascript"));
+    let (_, preview_core) = request(
+        addr,
+        "GET",
+        "/vimmer-preview-core.mjs",
+        "Accept-Encoding: gzip\r\n",
+    );
+    assert!(
+        preview_wasm.len() + preview_glue.len() + preview_core.len() < 50 * 1024,
+        "standalone preview library must stay under 50 KiB gzipped"
+    );
+
     let (head, body) = request(addr, "HEAD", "/vimmer_bg.wasm", "Accept-Encoding: gzip\r\n");
     assert!(head.contains("content-type: application/wasm"));
     assert!(head.contains("content-length:"));

@@ -1,36 +1,14 @@
-//! Still-picture compiler and web previews. Coordinates throughout are signed half-cells.
-use super::{Motion, MotionMode, Step};
-use crate::{command, world::Position};
-use bevy::prelude::Vec2;
-#[cfg(not(target_arch = "wasm32"))]
+//! Native still-picture compiler. Coordinates throughout are signed half-cells.
 use std::{
     collections::{BTreeMap, BTreeSet},
     error::Error,
     io::Write,
 };
+use vimmer_script::{AXES, Diagnostic, MAGIC, Point, Stroke, decode_vma, trace};
 
-type Point = [i64; 2];
-const AXES: [Point; 4] = [[1, 0], [0, 1], [1, 1], [1, -1]];
-const MAGIC: &[u8] = b"VMA\x01";
-const MAX_TICKS: usize = 262_144;
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const MAX_BINARY: usize = 16 << 20;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct Stroke {
-    start: Point,
-    axis: usize,
-    len: i64,
-}
-
-impl Stroke {
-    fn end(self) -> Point {
-        std::array::from_fn(|i| self.start[i] + AXES[self.axis][i] * self.len)
-    }
-}
-
 // (axis, intercept) identifies a line. t is its increasing x (or y for verticals).
-#[cfg(not(target_arch = "wasm32"))]
 fn project([x, y]: Point, axis: usize) -> (i64, i64) {
     match axis {
         0 => (y, x),
@@ -39,7 +17,6 @@ fn project([x, y]: Point, axis: usize) -> (i64, i64) {
         _ => (y + x, x),
     }
 }
-#[cfg(not(target_arch = "wasm32"))]
 fn unproject(b: i64, t: i64, axis: usize) -> Point {
     match axis {
         0 => [t, b],
@@ -48,13 +25,11 @@ fn unproject(b: i64, t: i64, axis: usize) -> Point {
         _ => [t, b - t],
     }
 }
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(Default)]
 struct Picture {
     lines: BTreeMap<(usize, i64), Vec<(i64, i64)>>,
     dots: BTreeSet<Point>,
 }
-#[cfg(not(target_arch = "wasm32"))]
 impl Picture {
     fn line(&mut self, a: Point, b: Point) {
         let axis = if a[0] == b[0] {
@@ -116,64 +91,24 @@ impl Picture {
     }
 }
 
-fn point(p: Position) -> Point {
-    std::array::from_fn(|i| p.cell[i] * 2 + i64::from(p.half[i]))
-}
-fn trace(
-    source: &str,
-    mut visit: impl FnMut(&Step) -> Result<(), &'static str>,
-) -> Result<(), &'static str> {
-    let commands = command::parse(source).ok_or("invalid Vimmerscript")?;
-    let mut motion = Motion::default(); // Empty terrain, origin, default distance/ink.
-    let mut ticks = 0;
-    for command in commands {
-        let input = command.input(&mut motion);
-        motion.handle_input(input, 0., true, MotionMode::Full, Vec2::ONE);
-        loop {
-            // Consume the precise admitted step *before* display interpolation or rasterization.
-            if let Some(step) = motion.step.take() {
-                visit(&step)?;
-                motion.settle_step(step);
-            }
-            if !motion.replaying() {
-                break;
-            }
-            ticks += 1;
-            if ticks > MAX_TICKS {
-                return Err("cycle expansion exceeds compiler limit");
-            }
-            motion.tick_mode(0., &[], [false; 4], true, MotionMode::Full, Vec2::ONE);
-        }
-    }
-    if motion.recording() {
-        return Err("unclosed recording");
-    }
-    Ok(())
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn compile(source: &str) -> Result<Vec<u8>, &'static str> {
+pub(crate) fn compile(source: &str) -> Result<Vec<u8>, Diagnostic> {
     let mut picture = Picture::default();
-    trace(source, |step| {
-        let a = point(step.from);
-        let b = point(step.endpoint());
-        if step.ink.draw {
-            picture.line(a, b);
+    trace(source, usize::MAX, |step| {
+        if step.ink & 1 != 0 {
+            picture.line(step.from, step.to);
         }
-        if step.ink.mark_start {
-            picture.dots.insert(a);
+        if step.ink & 2 != 0 {
+            picture.dots.insert(step.from);
         }
-        if step.ink.mark_end {
-            picture.dots.insert(b);
+        if step.ink & 4 != 0 {
+            picture.dots.insert(step.to);
         }
-        Ok(())
     })?;
     Ok(encode(&picture.finish()))
 }
 
 // Header, then records until EOF. Each contains two zigzag delta varints from
 // the previous start and one unsigned varint: 0 = dot, else 1 + (len-1)*4 + axis.
-#[cfg(not(target_arch = "wasm32"))]
 fn put(mut n: u64, out: &mut Vec<u8>) {
     while n >= 128 {
         out.push(n as u8 | 128);
@@ -181,7 +116,6 @@ fn put(mut n: u64, out: &mut Vec<u8>) {
     }
     out.push(n as u8);
 }
-#[cfg(not(target_arch = "wasm32"))]
 fn encode(strokes: &[Stroke]) -> Vec<u8> {
     let mut out = MAGIC.to_vec();
     let mut prev = [0; 2];
@@ -202,112 +136,16 @@ fn encode(strokes: &[Stroke]) -> Vec<u8> {
     }
     out
 }
-fn get(bytes: &mut &[u8]) -> Result<u64, &'static str> {
-    let mut n = 0;
-    for shift in (0..=63).step_by(7) {
-        let (&b, rest) = bytes.split_first().ok_or("truncated record")?;
-        *bytes = rest;
-        if shift == 63 && b > 1 {
-            return Err("varint overflow");
-        }
-        n |= u64::from(b & 127) << shift;
-        if b < 128 {
-            return if shift > 0 && b == 0 {
-                Err("nonminimal varint")
-            } else {
-                Ok(n)
-            };
-        }
-    }
-    Err("varint overflow")
-}
 fn decode(bytes: &[u8]) -> Result<Vec<Stroke>, &'static str> {
-    let mut bytes = bytes.strip_prefix(MAGIC).ok_or("not VMA version 1")?;
-    let mut prev = [0i64; 2];
-    let mut out = Vec::new();
-    while !bytes.is_empty() {
-        for x in &mut prev {
-            let u = get(&mut bytes)?;
-            let d = (u >> 1) as i64 ^ -((u & 1) as i64);
-            *x = x.checked_add(d).ok_or("coordinate overflow")?;
-            i32::try_from(*x).map_err(|_| "coordinate outside VMA range")?;
-        }
-        let op = get(&mut bytes)?;
-        let (axis, len) = if op == 0 {
-            (0, 0)
-        } else {
-            (((op - 1) % 4) as usize, ((op - 1) / 4 + 1) as i64)
-        };
-        let s = Stroke {
-            start: prev,
-            axis,
-            len,
-        };
-        if s.end().iter().any(|&x| i32::try_from(x).is_err()) {
-            return Err("endpoint outside VMA range");
-        }
-        out.push(s);
-    }
-    Ok(out)
+    decode_vma(bytes, usize::MAX)
 }
-
-// A compact array for Canvas 2D: x0, y0, x1, y1, then line/start dot/end dot bits.
-// A VMS keeps travel order and inkless moves. A VMA is strictly a still picture.
-#[cfg(any(target_arch = "wasm32", test))]
-const MAX_PREVIEW_STROKES: usize = 8192;
-
-#[cfg(any(target_arch = "wasm32", test))]
-fn push_preview(out: &mut Vec<f64>, [x, y]: Point, [u, v]: Point, flags: u8) {
-    out.extend([x as f64, y as f64, u as f64, v as f64, f64::from(flags)]);
-}
-
-#[cfg(any(target_arch = "wasm32", test))]
-#[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen)]
-pub fn preview_vms(source: &str) -> Result<Vec<f64>, String> {
-    if source.len() > 64 * 1024 {
-        return Err("Vimmerscript too large for a preview".into());
-    }
-    let mut out = Vec::new();
-    trace(source, |step| {
-        if out.len() / 5 == MAX_PREVIEW_STROKES {
-            return Err("too many moves for a preview");
-        }
-        let flags = u8::from(step.ink.draw)
-            | (u8::from(step.ink.mark_start) << 1)
-            | (u8::from(step.ink.mark_end) << 2);
-        push_preview(&mut out, point(step.from), point(step.endpoint()), flags);
-        Ok(())
-    })?;
-    Ok(out)
-}
-
-#[cfg(any(target_arch = "wasm32", test))]
-#[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen)]
-pub fn preview_vma(bytes: &[u8]) -> Result<Vec<f64>, String> {
-    if bytes.len() > 256 * 1024 {
-        return Err("VimmerAssembly too large for a preview".into());
-    }
-    let strokes = decode(bytes)?;
-    if strokes.len() > MAX_PREVIEW_STROKES {
-        return Err("too many strokes for a preview".into());
-    }
-    let mut out = Vec::with_capacity(strokes.len() * 5);
-    for s in strokes {
-        push_preview(&mut out, s.start, s.end(), if s.len == 0 { 2 } else { 1 });
-    }
-    Ok(out)
-}
-
-#[cfg(not(target_arch = "wasm32"))]
 #[path = "vma_decompile.rs"]
 mod decompiler;
 
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn decompile(bytes: &[u8]) -> Result<String, &'static str> {
     decompiler::script(bytes)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn dump_text(bytes: &[u8]) -> Result<Vec<u8>, Box<dyn Error>> {
     let mut out = Vec::new();
     for s in decode(bytes)? {
@@ -323,27 +161,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn previews_preserve_vms_order_and_gaps_but_vma_only_contains_visible_ink() {
-        let source = "g l 'l l g";
-        assert_eq!(
-            preview_vms(source).unwrap(),
-            [0., 0., 2., 0., 1., 2., 0., 4., 0., 6., 4., 0., 6., 0., 1.]
-        );
-        assert_eq!(
-            preview_vma(&compile(source).unwrap()).unwrap(),
-            [0., 0., 2., 0., 1., 4., 0., 6., 0., 1.]
-        );
-        assert!(preview_vms("g l ;l g").is_err());
-        assert!(preview_vms("g l").is_err());
-        assert!(preview_vma(b"not a VMA").is_err());
-        assert!(
-            !preview_vma(include_bytes!("../assets/vimmy.vma"))
-                .unwrap()
-                .is_empty()
-        );
-    }
-
-    #[test]
     fn all_landing_guide_scripts_are_complete_and_draw_ink() {
         let landing = include_str!("../web/index.html");
         let guides: Vec<_> = landing
@@ -354,13 +171,66 @@ mod tests {
             let (source, _) = landing[offset + opening.len()..]
                 .split_once("</code>")
                 .unwrap();
-            let trace = preview_vms(source).unwrap_or_else(|error| panic!("{source}: {error}"));
-            let (steps, remainder) = trace.as_chunks::<5>();
-            assert!(remainder.is_empty());
-            assert!(steps.iter().any(|step| step[4] as u8 & 1 != 0), "{source}");
+            let mut ink = Vec::new();
+            trace(source, 8192, |step| ink.push(step.ink))
+                .unwrap_or_else(|error| panic!("{source}: {error}"));
+            assert!(ink.iter().any(|&flags| flags & 1 != 0), "{source}");
             if [4, 7, 9].contains(&index) {
-                assert!(steps.iter().any(|step| step[4] as u8 & 1 == 0), "{source}");
+                assert!(ink.iter().any(|&flags| flags & 1 == 0), "{source}");
             }
+        }
+    }
+
+    #[test]
+    fn empty_canvas_trace_agrees_with_live_playback() {
+        use crate::{
+            command,
+            motion::{Motion, MotionMode},
+            world::Position,
+        };
+        use bevy::prelude::Vec2;
+        use vimmer_script::Step;
+
+        fn point(p: Position) -> Point {
+            std::array::from_fn(|i| p.cell[i] * 2 + i64::from(p.half[i]))
+        }
+        for source in [
+            "l'lf(kl)f(hj)",
+            "'glkg",
+            "'ag'llg",
+            "'glll'glllgg",
+            "gl'gllglg",
+            "ag sg a(kl) a(jl) g 'g sfk dddh g g",
+            "galkahj'gdlgalkahjg",
+            "gfg''gg",
+            "g ag 'ag l g g g",
+            include_str!("../assets/vimmy.vms"),
+        ] {
+            let mut expected = Vec::new();
+            let mut motion = Motion::default();
+            for command in command::parse(source).unwrap() {
+                let input = command.input(&mut motion);
+                motion.handle_input(input, 0., true, MotionMode::Full, Vec2::ONE);
+                loop {
+                    if let Some(step) = motion.step.take() {
+                        expected.push(Step {
+                            from: point(step.from),
+                            to: point(step.endpoint()),
+                            ink: u8::from(step.ink.draw)
+                                | (u8::from(step.ink.mark_start) << 1)
+                                | (u8::from(step.ink.mark_end) << 2),
+                        });
+                        motion.settle_step(step);
+                    }
+                    if !motion.replaying() {
+                        break;
+                    }
+                    motion.tick_mode(0., &[], [false; 4], true, MotionMode::Full, Vec2::ONE);
+                }
+            }
+            let mut actual = Vec::new();
+            trace(source, usize::MAX, |step| actual.push(step)).unwrap();
+            assert_eq!(actual, expected, "{source}");
         }
     }
 

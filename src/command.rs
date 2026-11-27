@@ -85,61 +85,37 @@ impl Command {
     }
 }
 
-fn direction(c: char) -> Option<Direction> {
-    match c {
-        'h' => Some(Direction::Left),
-        'j' => Some(Direction::Down),
-        'k' => Some(Direction::Up),
-        'l' => Some(Direction::Right),
-        _ => None,
-    }
-}
+pub use vimmer_script::MAX_TEXT_BYTES;
 
-pub const MAX_TEXT_BYTES: usize = 1024 * 1024;
-
-/// Validate the entire text before exposing any command. Only the four specified
-/// whitespace characters are ignored; Unicode whitespace is not silently accepted.
+/// Validate the entire text before exposing any command, without requiring
+/// the live interpreter's recording to be closed at the end of a paste.
 pub fn parse(text: &str) -> Option<Vec<Command>> {
-    if text.len() > MAX_TEXT_BYTES {
-        return None;
-    }
-    let mut chars = text
-        .chars()
-        .filter(|c| !matches!(c, ' ' | '\t' | '\r' | '\n'));
-    let mut commands = Vec::new();
-    while let Some(c) = chars.next() {
-        commands.push(match c {
-            'a' => Command::Charge(1),
-            's' => Command::Charge(3),
-            'd' => Command::Charge(5),
-            'f' => Command::MinusHalf,
-            '\'' => Command::ReverseInk,
-            'g' => Command::Cycle,
-            '(' => {
-                let mut directions = Vec::new();
-                loop {
-                    let c = chars.next()?;
-                    if c == ')' {
-                        break;
-                    }
-                    let d = direction(c)?;
-                    if directions.contains(&d) {
-                        return None;
-                    }
-                    directions.push(d);
-                }
-                // A group is exactly one diagonal, never an ambiguous sequence,
-                // duplicate direction or cancelling pair of opposite keys.
-                if directions.len() != 2 || directions[0].delta().dot(directions[1].delta()) != 0.0
-                {
-                    return None;
-                }
-                Command::Move(directions)
-            }
-            c => Command::Move(vec![direction(c)?]),
-        });
-    }
-    Some(commands)
+    use vimmer_script::{Action, Direction as ScriptDirection};
+
+    let direction = |d| match d {
+        ScriptDirection::Left => Direction::Left,
+        ScriptDirection::Down => Direction::Down,
+        ScriptDirection::Up => Direction::Up,
+        ScriptDirection::Right => Direction::Right,
+    };
+    Some(
+        vimmer_script::parse(text)
+            .ok()?
+            .into_iter()
+            .map(|token| match token.action {
+                Action::Charge(amount) => Command::Charge(amount),
+                Action::MinusHalf => Command::MinusHalf,
+                Action::ReverseInk => Command::ReverseInk,
+                Action::Cycle => Command::Cycle,
+                Action::Move(first, second) => Command::Move(
+                    std::iter::once(first)
+                        .chain(second)
+                        .map(direction)
+                        .collect(),
+                ),
+            })
+            .collect(),
+    )
 }
 
 pub fn write_charge(text: &mut String, charge: u32) {

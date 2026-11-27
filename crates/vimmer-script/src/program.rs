@@ -1,0 +1,308 @@
+use crate::{Action, Diagnostic, MAX_TEXT_BYTES, Point, parse, syntax::Token};
+
+pub const MAX_COUNTER: u32 = 999;
+pub const MAX_BATCH_MOVES: usize = 1024;
+const MAX_REPLAY_MOVES: usize = 262_144;
+
+#[derive(Clone, Copy)]
+enum Op {
+    Move {
+        delta: Point,
+        reverse: bool,
+    },
+    Open {
+        count: u32,
+        reverse: bool,
+        end: usize,
+        has_moves: bool,
+    },
+    Close {
+        start: usize,
+    },
+}
+
+struct Instruction {
+    op: Op,
+    token: usize,
+}
+
+struct Program {
+    tokens: Vec<Token>,
+    instructions: Vec<Instruction>,
+}
+
+impl Program {
+    fn read(source: &str) -> Result<Self, Diagnostic> {
+        let tokens = parse(source)?;
+        let mut instructions: Vec<Instruction> = Vec::new();
+        let mut stack = Vec::new();
+        let mut distance = 2u32;
+        let mut counter_pending = false;
+        let mut reverse = false;
+        let mut authored = 0;
+        let mut move_count = 0;
+        for (token, t) in tokens.iter().enumerate() {
+            match t.action {
+                Action::Charge(n) => {
+                    counter_pending = true;
+                    distance = (distance + n * 2).min(MAX_COUNTER * 2);
+                    continue;
+                }
+                Action::MinusHalf => {
+                    counter_pending = true;
+                    distance = (distance - 1).max(1);
+                    continue;
+                }
+                Action::ReverseInk => {
+                    reverse = !reverse;
+                    continue;
+                }
+                _ => {}
+            }
+            let op = match t.action {
+                Action::Cycle if stack.is_empty() || counter_pending || reverse => {
+                    let count = distance.div_ceil(2);
+                    if stack.is_empty() {
+                        authored = usize::from(count > 1);
+                    } else {
+                        authored += 1;
+                    }
+                    stack.push((instructions.len(), move_count));
+                    Op::Open {
+                        count,
+                        reverse,
+                        end: 0,
+                        has_moves: false,
+                    }
+                }
+                Action::Cycle => {
+                    let (start, before) = stack.pop().expect("inside a cycle");
+                    let end = instructions.len();
+                    let Op::Open {
+                        end: target,
+                        has_moves,
+                        ..
+                    } = &mut instructions[start].op
+                    else {
+                        unreachable!()
+                    };
+                    *target = end;
+                    *has_moves = move_count != before;
+                    Op::Close { start }
+                }
+                Action::Move(first, second) => {
+                    if !stack.is_empty() {
+                        authored += 1;
+                    }
+                    move_count += 1;
+                    let a = first.delta();
+                    let b = second.map_or([0, 0], |d| d.delta());
+                    let delta = std::array::from_fn(|i| (a[i] + b[i]) * i64::from(distance));
+                    Op::Move { delta, reverse }
+                }
+                _ => unreachable!(),
+            };
+            if !stack.is_empty() && authored > MAX_BATCH_MOVES {
+                return Err(Diagnostic::new(
+                    "cycle exceeds the 1024-instruction recording limit",
+                    t.span.clone(),
+                    Some("split the drawing into shorter cycles or use plain moves"),
+                ));
+            }
+            instructions.push(Instruction { op, token });
+            (distance, counter_pending, reverse) = (2, false, false);
+        }
+        if let Some((start, _)) = stack.pop() {
+            let token = instructions[start].token;
+            return Err(Diagnostic::new(
+                "unclosed cycle",
+                tokens[token].span.clone(),
+                Some(
+                    "add an unprefixed `g` to close this cycle; use plain moves if you don't need a cycle",
+                ),
+            ));
+        }
+        Ok(Self {
+            tokens,
+            instructions,
+        })
+    }
+}
+
+/// One move or delimiter per line, with its modifiers attached. Whitespace is
+/// the only thing that changes: even redundant modifiers are retained.
+pub fn format(source: &str) -> Result<String, Diagnostic> {
+    let program = Program::read(source)?;
+    let mut out = String::new();
+    let mut from = 0;
+    let mut depth = 0;
+    for Instruction { op, token } in program.instructions {
+        if matches!(op, Op::Close { .. }) {
+            depth -= 1;
+        }
+        out.extend(std::iter::repeat_n(' ', depth * 2));
+        for t in &program.tokens[from..=token] {
+            out.extend(
+                source[t.span.clone()]
+                    .chars()
+                    .filter(|&c| !matches!(c, ' ' | '\t' | '\r' | '\n')),
+            );
+        }
+        out.push('\n');
+        if matches!(op, Op::Open { .. }) {
+            depth += 1;
+        }
+        from = token + 1;
+    }
+    if from != program.tokens.len() {
+        for token in &program.tokens[from..] {
+            out.push_str(&source[token.span.clone()]);
+        }
+        out.push('\n');
+    }
+    if out.len() > MAX_TEXT_BYTES {
+        return Err(Diagnostic::new(
+            "formatted script would exceed the 1 MiB limit",
+            0..0,
+            Some("split the source into smaller drawings before formatting"),
+        ));
+    }
+    Ok(out)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Step {
+    pub from: Point,
+    pub to: Point,
+    /// Bit 0: draw a line; bit 1: mark the start; bit 2: mark the end.
+    pub ink: u8,
+}
+
+struct Scope {
+    remaining: u32,
+    draw: bool,
+    mark_edges: bool,
+    seen: bool,
+}
+
+/// Walk the script on empty terrain in signed half-cells. A single step is
+/// buffered so closing an inkless scope can mark its last actual destination.
+pub fn trace(
+    source: &str,
+    max_steps: usize,
+    mut visit: impl FnMut(Step),
+) -> Result<(), Diagnostic> {
+    let program = Program::read(source)?;
+    let mut scopes: Vec<Scope> = Vec::new();
+    let mut pc = 0;
+    let mut totals = 0;
+    let mut replay_moves = 0;
+    let mut from = [0, 0];
+    let mut last: Option<Step> = None;
+    while let Some(instruction) = program.instructions.get(pc) {
+        pc += 1;
+        match instruction.op {
+            Op::Move { delta, reverse } => {
+                totals += 1;
+                replay_moves += usize::from(!scopes.is_empty());
+                if totals > max_steps || replay_moves > MAX_REPLAY_MOVES {
+                    return Err(Diagnostic::new(
+                        "movement expansion exceeds the drawing limit",
+                        program.tokens[instruction.token].span.clone(),
+                        Some("reduce the number of movements or cycle repetitions"),
+                    ));
+                }
+                if let Some(step) = last.take() {
+                    visit(step);
+                }
+                let draw = scopes.last().is_none_or(|s| s.draw) ^ reverse;
+                let edges = reverse && !draw;
+                let mut start = edges;
+                for scope in &mut scopes {
+                    start |= !scope.seen && scope.mark_edges;
+                    scope.seen = true;
+                }
+                let to = std::array::from_fn(|i| from[i] + delta[i]);
+                last = Some(Step {
+                    from,
+                    to,
+                    ink: u8::from(draw) | (u8::from(start) << 1) | (u8::from(edges) << 2),
+                });
+                from = to;
+            }
+            Op::Open {
+                count,
+                reverse,
+                end,
+                has_moves,
+            } => {
+                if !has_moves {
+                    pc = end + 1;
+                } else {
+                    let draw = scopes.last().is_none_or(|s| s.draw) ^ reverse;
+                    scopes.push(Scope {
+                        remaining: count,
+                        draw,
+                        mark_edges: reverse && !draw,
+                        seen: false,
+                    });
+                }
+            }
+            Op::Close { start } => {
+                let scope = scopes.last_mut().expect("closed program");
+                if scope.remaining > 1 {
+                    scope.remaining -= 1;
+                    pc = start + 1;
+                } else if scopes.pop().is_some_and(|s| s.mark_edges) {
+                    last.as_mut().expect("nonempty scope").ink |= 4;
+                }
+            }
+        }
+    }
+    if let Some(step) = last {
+        visit(step);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn formatter_preserves_tokens_and_is_idempotent() {
+        for (source, expected) in [
+            ("ljl k", "l\nj\nl\nk\n"),
+            (
+                "ag sg a( k l ) a(jl)g 'g sfk dddh gg",
+                "ag\n  sg\n    a(kl)\n    a(jl)\n  g\n  'g\n    sfk\n    dddh\n  g\ng\n",
+            ),
+            ("g l ''g f", "g\n  l\n''g\nf\n"),
+            (" \t\r\n", ""),
+        ] {
+            let formatted = format(source).unwrap();
+            assert_eq!(formatted, expected);
+            assert_eq!(format(&formatted).unwrap(), formatted);
+            let actions = |text| {
+                parse(text)
+                    .unwrap()
+                    .into_iter()
+                    .map(|t| t.action)
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(actions(source), actions(&formatted));
+        }
+    }
+
+    #[test]
+    fn expansion_budget_and_empty_cycles_are_bounded() {
+        let mut steps = Vec::new();
+        let charged = "d".repeat(200);
+        trace(&format!("{charged}g{charged}gggl"), 2, |step| {
+            steps.push(step)
+        })
+        .unwrap();
+        assert_eq!(steps.len(), 1);
+        assert!(trace(&format!("{charged}glg"), 2, |_| {}).is_err());
+    }
+}

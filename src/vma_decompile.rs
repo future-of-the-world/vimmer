@@ -1,6 +1,8 @@
 //! Reconstruct geometry, not the original pen path. Verified against the actual motion compiler.
 use super::*;
+use crate::command;
 use crate::motion::MAX_COUNTER;
+use bevy::prelude::Vec2;
 
 // A charge moves at most MAX_COUNTER cells; VMA lengths are in half-cells.
 fn movement(out: &mut String, mut halves: i64, direction: Point) -> Result<(), &'static str> {
@@ -51,7 +53,7 @@ pub(super) fn script(bytes: &[u8]) -> Result<String, &'static str> {
         out.push_str("'glhg");
     }
     out.push('\n');
-    if compile(&out)? != encode(&strokes) {
+    if compile(&out).map_err(|_| "generated invalid Vimmerscript")? != encode(&strokes) {
         return Err("cannot redraw this picture exactly from the origin");
     }
     Ok(out)

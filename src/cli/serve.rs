@@ -31,6 +31,18 @@ fn route(url: &str) -> Option<&'static Asset> {
         "/canvas" | "/canvas/index.html" => asset!("canvas/index.html", "text/html; charset=utf-8"),
         "/site.css" => asset!("site.css", "text/css; charset=utf-8"),
         "/vimmer-preview.mjs" => asset!("vimmer-preview.mjs", "text/javascript; charset=utf-8"),
+        "/vimmer-preview-core.mjs" => {
+            asset!("vimmer-preview-core.mjs", "text/javascript; charset=utf-8")
+        }
+        "/vimmer-preview-core.d.mts" => {
+            asset!("vimmer-preview-core.d.mts", "text/plain; charset=utf-8")
+        }
+        "/vimmer_preview_engine.js" => {
+            asset!("vimmer_preview_engine.js", "text/javascript; charset=utf-8")
+        }
+        "/vimmer_preview_engine_bg.wasm" => {
+            asset!("vimmer_preview_engine_bg.wasm", "application/wasm")
+        }
         "/assets/vimmy.svg" => asset!("assets/vimmy.svg", "image/svg+xml"),
         "/assets/fonts/FiraMono-Medium.ttf" => {
             asset!("assets/fonts/FiraMono-Medium.ttf", "font/ttf")

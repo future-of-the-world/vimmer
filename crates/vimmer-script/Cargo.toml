@@ -1,0 +1,18 @@
+[package]
+name = "vimmer-script"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95.0"
+publish = false
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[features]
+preview-wasm = ["dep:wasm-bindgen"]
+
+[dependencies]
+wasm-bindgen = { version = "=0.2.130", optional = true }
+
+[lints.rust]
+unsafe_code = "forbid"

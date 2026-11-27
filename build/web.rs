@@ -10,12 +10,21 @@ use std::{
 };
 
 const TARGET: &str = "wasm32-unknown-unknown";
-const PAGES: [&str; 5] = [
+const PAGES: [&str; 7] = [
     "index.html",
     "play/index.html",
     "canvas/index.html",
     "site.css",
     "vimmer-preview.mjs",
+    "vimmer-preview-core.mjs",
+    "vimmer-preview-core.d.mts",
+];
+
+const WASM_ASSETS: [&str; 4] = [
+    "vimmer.js",
+    "vimmer_bg.wasm",
+    "vimmer_preview_engine.js",
+    "vimmer_preview_engine_bg.wasm",
 ];
 
 const GAME_ASSETS: [&str; 3] = [
@@ -90,6 +99,35 @@ fn newest(path: &Path) -> io::Result<SystemTime> {
     Ok(time)
 }
 
+// Use separate locks/artifacts, and do not inherit native compiler flags or Clippy's wrapper.
+fn web_cargo(cache: &Path) -> Command {
+    let mut cargo = Command::new(env::var_os("CARGO").unwrap());
+    cargo
+        .args(["build", "--locked", "--target", TARGET, "--target-dir"])
+        .arg(cache)
+        .env("CARGO_BUILD_BUILD_DIR", cache)
+        .env_remove("CARGO_ENCODED_RUSTFLAGS")
+        .env_remove("RUSTC_WORKSPACE_WRAPPER");
+    cargo
+}
+
+fn bindgen(input: &Path, bundle: &Path, name: &str) -> io::Result<()> {
+    run(
+        Command::new("wasm-bindgen")
+            .args([
+                "--target",
+                "web",
+                "--no-typescript",
+                "--out-name",
+                name,
+                "--out-dir",
+            ])
+            .arg(bundle)
+            .arg(input),
+        "could not package the Wasm build",
+    )
+}
+
 pub fn build(out: &Path) -> io::Result<()> {
     let mut timestamp = SystemTime::UNIX_EPOCH;
     for input in [
@@ -98,6 +136,7 @@ pub fn build(out: &Path) -> io::Result<()> {
         "build.rs",
         "build/web.rs",
         "src",
+        "crates",
         "assets",
         "web",
     ] {
@@ -112,26 +151,14 @@ pub fn build(out: &Path) -> io::Result<()> {
     // compiler, bindgen and publication in one critical section.
     let bundle_lock = fs::File::create(cache.join("bundle.lock"))?;
     bundle_lock.lock()?;
-    let mut cargo = Command::new(env::var_os("CARGO").unwrap());
-    cargo
-        .args([
-            "build",
-            "--locked",
-            "--bin",
-            "vimmer",
-            "--target",
-            TARGET,
-            "--profile",
-            "wasm-release",
-            "--no-default-features",
-            "--target-dir",
-        ])
-        .arg(&cache);
-    // Use separate locks/artifacts, and don't pass native-only compiler flags or Clippy's wrapper to rustc.
-    cargo
-        .env("CARGO_BUILD_BUILD_DIR", &cache)
-        .env_remove("CARGO_ENCODED_RUSTFLAGS")
-        .env_remove("RUSTC_WORKSPACE_WRAPPER");
+    let mut cargo = web_cargo(&cache);
+    cargo.args([
+        "--bin",
+        "vimmer",
+        "--profile",
+        "wasm-release",
+        "--no-default-features",
+    ]);
     let mut features: Vec<_> = env::vars_os()
         .filter_map(|(key, _)| {
             key.to_str()?
@@ -148,23 +175,33 @@ pub fn build(out: &Path) -> io::Result<()> {
         "for a missing Wasm target, run: rustup target add wasm32-unknown-unknown",
     )?;
 
+    run(
+        web_cargo(&cache).args([
+            "-p",
+            "vimmer-script",
+            "--lib",
+            "--profile",
+            "preview-release",
+            "--features",
+            "preview-wasm",
+        ]),
+        "could not build the standalone picture engine",
+    )?;
+
     let bundle = out.join("web");
     for dir in ["play", "canvas"] {
         fs::create_dir_all(bundle.join(dir))?;
     }
-    run(
-        Command::new("wasm-bindgen")
-            .args([
-                "--target",
-                "web",
-                "--no-typescript",
-                "--out-name",
-                "vimmer",
-                "--out-dir",
-            ])
-            .arg(&bundle)
-            .arg(cache.join(TARGET).join("wasm-release/vimmer.wasm")),
-        "could not package the Wasm build",
+    let compiled = cache.join(TARGET);
+    bindgen(
+        &compiled.join("wasm-release/vimmer.wasm"),
+        &bundle,
+        "vimmer",
+    )?;
+    bindgen(
+        &compiled.join("preview-release/vimmer_script.wasm"),
+        &bundle,
+        "vimmer_preview_engine",
     )?;
     for page in PAGES {
         fs::copy(Path::new("web").join(page), bundle.join(page))?;
@@ -189,11 +226,7 @@ pub fn build(out: &Path) -> io::Result<()> {
         .arg("--version")
         .output()
         .is_ok_and(|o| o.status.success());
-    for name in PAGES
-        .into_iter()
-        .chain(["vimmer.js", "vimmer_bg.wasm"])
-        .chain(GAME_ASSETS)
-    {
+    for name in PAGES.into_iter().chain(WASM_ASSETS).chain(GAME_ASSETS) {
         fs::create_dir_all(public.join(name).parent().unwrap())?;
         let raw = bundle.join(name);
         let gz = format!("{name}.gz");

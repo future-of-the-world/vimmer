@@ -12,7 +12,9 @@ for (const name of names) {
   try {
     const page = await browser.newPage({ viewport: { width: 960, height: 640 } });
     const errors = [];
+    const requests = new Set();
     page.on('pageerror', error => errors.push(error.message));
+    page.on('request', request => requests.add(new URL(request.url()).pathname));
     await page.addInitScript(installProbe);
     await page.goto(base.href);
     const cards = page.locator('.guide');
@@ -56,6 +58,27 @@ for (const name of names) {
       const canvas = page.locator(`#fixture-${extension} canvas`);
       await page.waitForFunction(hasInk, await canvas.elementHandle(), { timeout: 30000 });
     }
+
+    const standalone = await page.evaluate(async () => {
+      const { createVmsPreview, createVmaPreview } = await import('/vimmer-preview-core.mjs');
+      const canvas = document.createElement('canvas');
+      const source = await createVmsPreview(canvas, 'ljlk');
+      source.render();
+      const initial = canvas.toDataURL();
+      source.render(0, true);
+      const drawing = await createVmaPreview(canvas, Uint8Array.of(86, 77, 65, 1, 0, 0, 13));
+      const drawingDuration = drawing.duration;
+      const changed = initial !== canvas.toDataURL();
+      drawing.render();
+      canvas.width = 100;
+      drawing.render();
+      const ink = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data.some(Boolean);
+      return { sourceDuration: source.duration, drawingDuration, changed, ink };
+    });
+    assert(standalone.sourceDuration > 0 && standalone.drawingDuration === 0);
+    assert(standalone.changed && standalone.ink);
+    assert(requests.has('/vimmer_preview_engine_bg.wasm'));
+    assert(!requests.has('/vimmer.js') && !requests.has('/vimmer_bg.wasm'), 'Landing previews must not fetch the game');
 
     // Click a real guide with an apostrophe and confirm play happened without a paste.
     const guide = cards.nth(7);

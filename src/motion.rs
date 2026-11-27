@@ -9,6 +9,7 @@ use bevy::{math::DVec2, prelude::*};
 use num_bigint::BigUint;
 use std::{collections::VecDeque, f32::consts::PI};
 
+#[cfg(not(target_arch = "wasm32"))]
 #[path = "vma.rs"]
 pub(crate) mod vma;
 
@@ -39,10 +40,10 @@ const REPEAT: f32 = 0.200;
 const STALL_SECONDS: f32 = 0.25;
 const BASE_CHARGE_HALVES: u32 = 2;
 const MIN_CHARGE_HALVES: u32 = 1;
-pub const MAX_COUNTER: u32 = 999;
+use vimmer_script::MAX_BATCH_MOVES;
+pub use vimmer_script::MAX_COUNTER;
 const MAX_CHARGE_HALVES: u32 = MAX_COUNTER * 2;
 const REBASE_DISTANCE: i64 = 4096;
-const MAX_BATCH_MOVES: usize = 1024;
 const TELEPORT_STEPS_PER_UPDATE: usize = 1024;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

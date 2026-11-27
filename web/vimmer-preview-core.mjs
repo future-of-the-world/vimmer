@@ -1,0 +1,110 @@
+// Standalone Canvas 2D previews. No DOM globals, WebGL, audio, or game runtime.
+let engine;
+function loadEngine() {
+  return engine ??= import('./vimmer_preview_engine.js').then(async wasm => {
+    await wasm.default();
+    return wasm;
+  });
+}
+
+const stride = 5;
+
+function layout(records, width, height) {
+  const unit = Math.min(width, height) / 270;
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  let total = 0;
+  const times = [];
+  for (let i = 0; i < records.length; i += stride) {
+    const [x, y, u, v] = records.subarray(i, i + 4);
+    minX = Math.min(minX, x, u); maxX = Math.max(maxX, x, u);
+    minY = Math.min(minY, y, v); maxY = Math.max(maxY, y, v);
+    total += 1 + Math.min(3, Math.hypot(u - x, v - y) / 8);
+    times.push(total);
+  }
+  if (!times.length) return { points: new Float64Array(), times, duration: 0 };
+  const scale = Math.min((width - 76 * unit) / Math.max(1, maxX - minX),
+    (height - 76 * unit) / Math.max(1, maxY - minY), 56 * unit);
+  const duration = Math.max(1300, Math.min(7200, total * 210));
+  const xToPixel = x => width / 2 + (x - (minX + maxX) / 2) * scale;
+  const yToPixel = y => height / 2 - (y - (minY + maxY) / 2) * scale;
+  const points = records.slice();
+  for (let i = 0; i < points.length; i += stride) {
+    points[i] = xToPixel(records[i]);
+    points[i + 1] = yToPixel(records[i + 1]);
+    points[i + 2] = xToPixel(records[i + 2]);
+    points[i + 3] = yToPixel(records[i + 3]);
+  }
+  return { points, times: times.map(t => t / total * duration), duration };
+}
+
+function dot(ctx, x, y, r) {
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, 2 * Math.PI);
+  ctx.fill();
+}
+
+function paint(ctx, { points, times }, width, height, elapsed, showPen, ink, pen) {
+  const unit = Math.min(width, height) / 270;
+  ctx.save();
+  ctx.resetTransform();
+  ctx.clearRect(0, 0, width, height);
+  ctx.strokeStyle = ctx.fillStyle = ink;
+  ctx.lineWidth = 5 * unit;
+  ctx.lineCap = 'round';
+  let tip;
+  for (let i = 0, t = 0; i < points.length; i += stride, t++) {
+    const [x, y, u, v, flags] = points.subarray(i, i + stride);
+    const start = times[t - 1] ?? 0;
+    const p = Math.min(1, (elapsed - start) / (times[t] - start));
+    tip = [x + p * (u - x), y + p * (v - y)];
+    if (flags & 1) {
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(...tip);
+      ctx.stroke();
+    }
+    if (flags & 2) dot(ctx, x, y, 2.5 * unit);
+    if (p === 1 && (flags & 4)) dot(ctx, u, v, 2.5 * unit);
+    if (p < 1) break;
+  }
+  if (showPen && tip) {
+    ctx.fillStyle = pen;
+    dot(ctx, ...tip, 8 * unit);
+  }
+  ctx.restore();
+}
+
+function createRenderer(canvas, records, still, { ink = '#424940', pen = '#596e50' } = {}) {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('A Canvas 2D context is required');
+  let width, height, picture;
+  const measure = () => {
+    if (width !== canvas.width || height !== canvas.height) {
+      ({ width, height } = canvas);
+      picture = layout(records, width, height);
+    }
+  };
+  return {
+    get duration() {
+      measure();
+      return still ? 0 : picture.duration;
+    },
+    render(elapsedMs = Infinity, showPen = false) {
+      measure();
+      if (!width || !height) return;
+      paint(ctx, picture, width, height, still ? Infinity : Math.max(0, elapsedMs), !still && showPen, ink, pen);
+    },
+  };
+}
+
+/** Make an ordered, seekable preview of inline Vimmerscript on a caller-owned canvas. */
+export async function createVmsPreview(canvas, source, options) {
+  const { preview_vms } = await loadEngine();
+  return createRenderer(canvas, preview_vms(source), false, options);
+}
+
+/** Render a compiled still picture; VMA does not store movement order or timing. */
+export async function createVmaPreview(canvas, bytes, options) {
+  const { preview_vma } = await loadEngine();
+  return createRenderer(canvas, preview_vma(bytes), true, options);
+}
