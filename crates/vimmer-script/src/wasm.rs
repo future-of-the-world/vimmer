@@ -1,6 +1,16 @@
 use crate::{Point, decode_vma, program::trace_with_offsets};
 use wasm_bindgen::prelude::wasm_bindgen;
 
+#[wasm_bindgen]
+pub fn compile_vms(source: &str) -> Result<Vec<u8>, String> {
+    crate::compile_vms(source).map_err(|e| e.message)
+}
+
+#[wasm_bindgen]
+pub fn validate_mint_vma(bytes: &[u8], max_bytes: usize, max_strokes: usize) -> Result<(), String> {
+    crate::validate_mint_vma(bytes, max_bytes, max_strokes).map_err(str::to_string)
+}
+
 const MAX_PREVIEW_STROKES: usize = 8192;
 
 // x0, y0, x1, y1, then line/start-dot/end-dot bits in a Float64Array.

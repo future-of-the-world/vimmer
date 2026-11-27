@@ -22,15 +22,7 @@ fn movement(out: &mut String, mut halves: i64, direction: Point) -> Result<(), &
 }
 
 pub(super) fn script(bytes: &[u8]) -> Result<String, &'static str> {
-    let mut picture = Picture::default();
-    for stroke in decode(bytes)? {
-        if stroke.len == 0 {
-            picture.dots.insert(stroke.start);
-        } else {
-            picture.line(stroke.start, stroke.end());
-        }
-    }
-    let strokes = picture.finish()?;
+    let strokes = canonical_strokes(bytes, usize::MAX)?;
     // Treat the pen origin as the first ink point, not the bounding-box corner.
     // Traveling from an empty corner would introduce an unwanted dot there.
     let mut pos = strokes.first().map_or([0, 0], |stroke| stroke.start);
