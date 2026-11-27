@@ -3,6 +3,7 @@
 !/assets/vimmy.vma
 __pycache__/
 /tools/browser/node_modules/
+/tools/ton/node_modules/
 /web/node_modules/
 /.pi/npm/
 /.pi/subagents/
