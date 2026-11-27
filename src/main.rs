@@ -173,8 +173,8 @@ fn main() {}
 
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen]
-pub fn start(script: Option<String>, delay_ms: Option<u32>) -> Result<(), wasm_bindgen::JsValue> {
-    let startup = script.and_then(|text| web_start::StartupScript::new(text, delay_ms));
+pub fn start(script: Option<String>) -> Result<(), wasm_bindgen::JsValue> {
+    let startup = script.and_then(web_start::StartupScript::new);
     run(startup).map_err(|error| wasm_bindgen::JsValue::from_str(&error.to_string()))
 }
 

@@ -19,10 +19,11 @@ use std::{
     time::Duration,
 };
 
+const STARTUP_DELAY: Duration = Duration::from_millis(500);
+
 #[derive(Resource)]
 pub(crate) struct StartupScript {
     text: String,
-    delay: Duration,
     first_frame: Arc<OnceLock<Instant>>,
 }
 
@@ -30,13 +31,12 @@ pub(crate) struct StartupScript {
 struct FirstCanvasFrame(Arc<OnceLock<Instant>>);
 
 impl StartupScript {
-    pub(crate) fn new(text: String, delay_ms: Option<u32>) -> Option<Self> {
+    pub(crate) fn new(text: String) -> Option<Self> {
         if text.is_empty() || text.len() > crate::command::MAX_TEXT_BYTES {
             return None;
         }
         Some(Self {
             text,
-            delay: Duration::from_millis(u64::from(delay_ms.unwrap_or(500))),
             first_frame: Arc::default(),
         })
     }
@@ -96,7 +96,7 @@ fn play_startup_script(
     if startup
         .first_frame
         .get()
-        .is_none_or(|first| first.elapsed() < startup.delay)
+        .is_none_or(|first| first.elapsed() < STARTUP_DELAY)
         || buffer.pending()
         || motion.replaying()
         || motion.moving()
