@@ -7,14 +7,12 @@
 :root { color-scheme: light; font: 100%/1.6 ui-monospace, monospace; color: #353b34; background: #d4d6d1; }
 * { box-sizing: border-box; }
 body { max-width: 56rem; margin: auto; padding: 0 clamp(1.2rem, 5vw, 4rem) 4rem; }
-header { padding: 1.3rem 0; border-bottom: 1px solid #abb0a6; }
 a { color: inherit; text-underline-offset: .25em; }
 a:focus-visible { outline: 2px solid currentColor; outline-offset: 4px; }
-.mark { text-decoration: none; }
 main { margin-top: clamp(3rem, 9vw, 7rem); }
 h1, h2 { line-height: 1.12; }
 h1 { font-size: clamp(2.8rem, 9vw, 5rem); letter-spacing: -.07em; margin: .3em 0; }
-.mark, .wordmark { font-family: "Fira Mono", ui-monospace, monospace; font-weight: 500; letter-spacing: normal; }
+.wordmark { font-family: "Fira Mono", ui-monospace, monospace; font-weight: 500; letter-spacing: normal; }
 h2 { font-size: 1.35rem; }
 p { max-width: 64ch; }
 .lead { font: 1.45rem/1.45 Georgia, serif; max-width: 37ch; }
