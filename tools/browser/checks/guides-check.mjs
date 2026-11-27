@@ -79,22 +79,32 @@ for (const name of names) {
     await page.waitForFunction(([canvas, image]) => canvas.toDataURL() === image,
       [await preview.elementHandle(), finished]);
 
-    // Practice accepts keyboard and buttons, keeps wrong keys out, and resets the actual drawing.
+    // Practice accepts keys only, keeps wrong keys out, and undoes accepted input one key at a time.
     await first.getByRole('button', { name: 'Try the keys' }).click();
     const practice = first.getByRole('region', { name: 'First steps practice' });
     const practiceCanvas = first.locator('.guide-practice-canvas');
+    assert.equal(await practice.getByRole('button').count(), 0);
     await page.waitForFunction(hasInk, await practiceCanvas.elementHandle());
     const starting = await practiceCanvas.evaluate(canvas => canvas.toDataURL());
     await page.keyboard.press('h');
     assert.match(await practice.getByRole('status').textContent(), /^Not quite.*Step 1/);
     assert.equal(await practiceCanvas.evaluate(canvas => canvas.toDataURL()), starting);
-    await practice.getByRole('button', { name: 'l (right)', exact: true }).click();
+    await practiceCanvas.click();
+    await page.keyboard.press('l');
     assert.match(await practice.getByRole('status').textContent(), /^Step 2/);
-    await page.waitForFunction(([canvas, image]) => canvas.toDataURL() !== image,
-      [await practiceCanvas.elementHandle(), starting]);
+    const firstMove = await practiceCanvas.evaluate(canvas => canvas.toDataURL());
+    assert.notEqual(firstMove, starting);
     await page.keyboard.type('jlk');
     assert.equal(await practice.getByRole('status').textContent(), 'Lesson complete.');
-    await practice.getByRole('button', { name: 'Reset' }).click();
+    await page.keyboard.press('Delete');
+    assert.match(await practice.getByRole('status').textContent(), /^Step 4/);
+    await page.keyboard.press('Backspace');
+    assert.match(await practice.getByRole('status').textContent(), /^Step 3/);
+    await page.keyboard.press('Delete');
+    assert.match(await practice.getByRole('status').textContent(), /^Step 2/);
+    assert.equal(await practiceCanvas.evaluate(canvas => canvas.toDataURL()), firstMove);
+    await page.keyboard.press('Delete');
+    await page.keyboard.press('Delete');
     assert.match(await practice.getByRole('status').textContent(), /^Step 1/);
     assert.equal(await practiceCanvas.evaluate(canvas => canvas.toDataURL()), starting);
     await page.keyboard.press('l');
@@ -102,7 +112,20 @@ for (const name of names) {
     await first.getByRole('button', { name: 'Watch example' }).click();
     assert(await practiceCanvas.isHidden());
 
-    // Diagonals, modifiers, and nested cycles are practised on the same canvas.
+    // A half-entered diagonal is retained in the sequence, but not drawn.
+    const diamond = cards.nth(3);
+    await diamond.getByRole('button', { name: 'Try the keys' }).click();
+    const diamondCanvas = diamond.locator('.guide-practice-canvas');
+    await page.waitForFunction(hasInk, await diamondCanvas.elementHandle());
+    const beforeDiagonal = await diamondCanvas.evaluate(canvas => canvas.toDataURL());
+    await page.keyboard.type('a(kl)');
+    assert.notEqual(await diamondCanvas.evaluate(canvas => canvas.toDataURL()), beforeDiagonal);
+    await page.keyboard.press('Backspace');
+    assert.match(await diamond.getByRole('status').textContent(), /closing parenthesis/);
+    assert.equal(await diamondCanvas.evaluate(canvas => canvas.toDataURL()), beforeDiagonal);
+    await diamond.getByRole('button', { name: 'Watch example' }).click();
+
+    // Undoing the final g returns to the state before the outer cycle played.
     const nested = cards.last();
     await nested.getByRole('button', { name: 'Try the keys' }).click();
     const nestedCanvas = nested.locator('.guide-practice-canvas');
@@ -115,6 +138,12 @@ for (const name of names) {
     assert.equal(await nested.getByRole('status').textContent(), 'Lesson complete.');
     await page.waitForFunction(([canvas, image]) => canvas.toDataURL() !== image,
       [await nestedCanvas.elementHandle(), recording]);
+    await page.keyboard.press('Delete');
+    assert.match(await nested.getByRole('status').textContent(), /press g/);
+    assert.equal(await nestedCanvas.evaluate(canvas => canvas.toDataURL()), recording);
+    await page.keyboard.press('g');
+    assert.equal(await nested.getByRole('status').textContent(), 'Lesson complete.');
+    assert.notEqual(await nestedCanvas.evaluate(canvas => canvas.toDataURL()), recording);
     await nested.getByRole('button', { name: 'Watch example' }).click();
 
     const fixture = new URL('/preview-fixture.vma', base);
@@ -197,7 +226,7 @@ for (const name of names) {
     for (const asset of gameAssets) assert(requests.has(asset), `Canvas did not load ${asset}`);
     for (const asset of previewAssets) assert(!requests.has(asset), `Canvas loaded ${asset}`);
     assert.deepEqual(errors, []);
-    console.log(`${name}: PASS (single-column lessons, keyboard/button practice, previews, route-specific Wasm, canvas autoplay)`);
+    console.log(`${name}: PASS (single-column lessons, keyboard practice and undo, previews, route-specific Wasm, canvas autoplay)`);
   } finally {
     await browser.close();
   }

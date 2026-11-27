@@ -8,17 +8,12 @@ const keys = {
 };
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
-function button(label, className) {
-  const control = document.createElement('button');
-  control.type = 'button';
-  control.textContent = label;
-  if (className) control.className = className;
-  return control;
-}
-
 function addPractice(guide, source, index) {
   const demo = guide.querySelector('.guide-demo');
-  const toggle = button('Try the keys', 'guide-try');
+  const toggle = document.createElement('button');
+  toggle.type = 'button';
+  toggle.className = 'guide-try';
+  toggle.textContent = 'Try the keys';
   const panel = document.createElement('section');
   panel.id = `practice-${index + 1}`;
   panel.className = 'practice';
@@ -32,9 +27,8 @@ function addPractice(guide, source, index) {
 
   panel.innerHTML = `
     <p class="practice-task"></p>
-    <p class="practice-hint">Type the highlighted key or use the buttons.</p>
+    <p class="practice-hint">Type the highlighted key. Use <kbd>Delete</kbd> or <kbd>Backspace</kbd> to undo one key.</p>
     <div class="practice-sequence" aria-hidden="true"></div>
-    <div class="practice-keys" role="group" aria-label="Practice keys"></div>
     <p class="practice-status" role="status"></p>
   `;
   panel.querySelector('.practice-task').textContent = guide.dataset.task;
@@ -49,28 +43,13 @@ function addPractice(guide, source, index) {
     sequence.append(element);
     return element;
   });
-  const controls = panel.querySelector('.practice-keys');
-  const focusAfterClick = event => {
-    if (event.detail) panel.focus({ preventScroll: true });
-  };
-  for (const key of new Set(source)) {
-    const control = button(key);
-    control.setAttribute('aria-label', keys[key]);
-    control.addEventListener('click', event => {
-      enter(key);
-      focusAfterClick(event);
-    });
-    controls.append(control);
-  }
-  const reset = button('Reset', 'practice-reset');
-  controls.append(reset);
-
   const canvas = document.createElement('canvas');
   canvas.className = 'guide-practice-canvas';
   canvas.width = 960;
   canvas.height = 540;
   canvas.hidden = true;
   canvas.setAttribute('aria-label', 'Your drawing');
+  canvas.addEventListener('click', () => panel.focus({ preventScroll: true }));
   demo.after(canvas);
 
   let load, picture, frame;
@@ -91,8 +70,9 @@ function addPractice(guide, source, index) {
     if (to === target) return;
     cancelAnimationFrame(frame);
     const from = shown;
+    const undoing = to < target;
     target = to;
-    if (reducedMotion.matches) {
+    if (undoing || reducedMotion.matches) {
       picture.render(shown = to, true);
       return;
     }
@@ -126,13 +106,18 @@ function addPractice(guide, source, index) {
   }
 
   panel.addEventListener('keydown', event => {
-    if (event.key.length !== 1 || event.key === ' ' || event.ctrlKey || event.metaKey || event.altKey) return;
-    event.preventDefault();
-    if (!event.repeat) enter(event.key);
-  });
-  reset.addEventListener('click', event => {
-    restart();
-    focusAfterClick(event);
+    if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
+    if (event.key === 'Delete' || event.key === 'Backspace') {
+      event.preventDefault();
+      if (!event.repeat && entered > 0) {
+        entered--;
+        updateStatus();
+        draw();
+      }
+    } else if (event.key.length === 1 && event.key !== ' ') {
+      event.preventDefault();
+      if (!event.repeat) enter(event.key);
+    }
   });
   toggle.addEventListener('click', () => {
     const open = panel.hidden;
