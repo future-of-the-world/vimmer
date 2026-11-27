@@ -36,7 +36,10 @@ impl Program {
         let tokens = parse(source)?;
         let mut instructions: Vec<Instruction> = Vec::new();
         let mut stack = Vec::new();
+        // Source is bounded to 1 MiB; each token adds at most ten half-cells.
         let mut distance = 2u32;
+        // Cycle counts retain the live counter's per-modifier saturation.
+        let mut cycle_distance = 2u32;
         let mut counter_pending = false;
         let mut reverse = false;
         let mut authored = 0;
@@ -45,12 +48,14 @@ impl Program {
             match t.action {
                 Action::Charge(n) => {
                     counter_pending = true;
-                    distance = (distance + n * 2).min(MAX_COUNTER * 2);
+                    distance += n * 2;
+                    cycle_distance = (cycle_distance + n * 2).min(MAX_COUNTER * 2);
                     continue;
                 }
                 Action::MinusHalf => {
                     counter_pending = true;
                     distance = (distance - 1).max(1);
+                    cycle_distance = (cycle_distance - 1).max(1);
                     continue;
                 }
                 Action::ReverseInk => {
@@ -61,7 +66,7 @@ impl Program {
             }
             let op = match t.action {
                 Action::Cycle if stack.is_empty() || counter_pending || reverse => {
-                    let count = distance.div_ceil(2);
+                    let count = cycle_distance.div_ceil(2);
                     if stack.is_empty() {
                         authored = usize::from(count > 1);
                     } else {
@@ -110,7 +115,7 @@ impl Program {
                 ));
             }
             instructions.push(Instruction { op, token });
-            (distance, counter_pending, reverse) = (2, false, false);
+            (distance, cycle_distance, counter_pending, reverse) = (2, 2, false, false);
         }
         if let Some((start, _)) = stack.pop() {
             let token = instructions[start].token;
@@ -234,6 +239,13 @@ pub(crate) fn trace_with_offsets(
                     scope.seen = true;
                 }
                 let to = std::array::from_fn(|i| from[i] + delta[i]);
+                if to.iter().any(|&n| i32::try_from(n).is_err()) {
+                    return Err(Diagnostic::new(
+                        "endpoint outside VMA range",
+                        program.tokens[instruction.token].span.clone(),
+                        None,
+                    ));
+                }
                 last = Some((
                     Step {
                         from,
@@ -332,6 +344,22 @@ mod tests {
                 "l ( k l ) ag 'g l g k g",
                 source,
             ]
+        );
+    }
+
+    #[test]
+    fn charged_cycle_still_saturates_before_half_modifiers() {
+        let mut moves = 0;
+        trace(&format!("{}ffglg", "d".repeat(200)), 999, |_| moves += 1).unwrap();
+        assert_eq!(moves, 998);
+    }
+
+    #[test]
+    fn rejects_long_moves_beyond_signed_half_cell_coordinates() {
+        let source = format!("{}g{}lg", "d".repeat(200), "d".repeat(300_000));
+        assert_eq!(
+            trace(&source, 999, |_| {}).unwrap_err().message,
+            "endpoint outside VMA range"
         );
     }
 

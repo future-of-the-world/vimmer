@@ -1,5 +1,5 @@
 use super::Result;
-use crate::{command, motion::MAX_COUNTER};
+use crate::command;
 use image::{
     ImageFormat, ImageReader,
     imageops::{FilterType, resize},
@@ -30,17 +30,18 @@ impl Options {
     }
 }
 fn movement(s: &mut String, delta: i64, negative: char, positive: char) {
-    let mut n = delta.unsigned_abs();
-    while n > 0 {
-        let part = n.min(2 * u64::from(MAX_COUNTER)) as u32;
-        command::write_charge(s, part.div_ceil(2));
-        if part % 2 == 1 {
-            s.push('f')
-        }
-        s.push(if delta < 0 { negative } else { positive });
-        n -= u64::from(part)
+    if delta == 0 {
+        return;
     }
+    // Grid dimensions are u32 and the raster is limited to four million samples.
+    let halves = u32::try_from(delta.unsigned_abs()).expect("raster delta fits u32");
+    command::write_charge(s, halves.div_ceil(2));
+    if halves % 2 == 1 {
+        s.push('f');
+    }
+    s.push(if delta < 0 { negative } else { positive });
 }
+
 pub(super) fn render(bytes: &[u8], options: Options) -> Result<String> {
     let reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
     if !matches!(reader.format(), Some(ImageFormat::Jpeg | ImageFormat::Png)) {
@@ -102,4 +103,18 @@ pub(super) fn render(bytes: &[u8], options: Options) -> Result<String> {
     }
     script.push('\n');
     Ok(script)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_raster_span_uses_one_move() {
+        let mut source = String::new();
+        movement(&mut source, -4001, 'h', 'l');
+        let mut endpoints = Vec::new();
+        vimmer_script::trace(&source, 1, |step| endpoints.push(step.to)).unwrap();
+        assert_eq!(endpoints, [[-4001, 0]]);
+    }
 }

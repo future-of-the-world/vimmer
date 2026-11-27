@@ -284,17 +284,19 @@ mod tests {
     #[test]
     fn large_lengths_and_negative_coordinates_round_trip() {
         let bytes = compile(&format!("{}h'k", "d".repeat(200))).unwrap();
+        let split = format!("{}hah'k", "d".repeat(199) + "s"); // 999 + 2 cells
+        assert_eq!(bytes, compile(&split).unwrap());
         let records = decode(&bytes).unwrap();
         assert_eq!(
             records,
             vec![
                 Stroke {
-                    start: [-1998, 0],
+                    start: [-2002, 0],
                     axis: 0,
-                    len: 1998
+                    len: 2002
                 },
                 Stroke {
-                    start: [-1998, 2],
+                    start: [-2002, 2],
                     axis: 0,
                     len: 0
                 },
