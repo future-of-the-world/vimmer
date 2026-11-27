@@ -5,14 +5,13 @@ header, nav, .actions, figure { display: flex; align-items: center; gap: 1.5rem;
 header { justify-content: space-between; padding: 1.3rem 0; border-bottom: 1px solid #abb0a6; }
 header, nav { align-items: baseline; }
 nav { gap: clamp(.75rem, 3vw, 1.5rem); }
-.pending { color: #575e55; }
 a { color: inherit; text-underline-offset: .25em; }
 a:focus-visible { outline: 2px solid currentColor; outline-offset: 4px; }
-.mark { font-weight: 700; text-decoration: none; }
+.mark { text-decoration: none; }
 main { margin-top: clamp(3rem, 9vw, 7rem); }
 h1, h2 { line-height: 1.12; }
 h1 { font-size: clamp(2.8rem, 9vw, 5rem); letter-spacing: -.07em; margin: .3em 0; }
-.wordmark { letter-spacing: .06em; }
+.mark, .wordmark { font-family: system-ui, sans-serif; font-weight: 500; letter-spacing: normal; }
 h2 { font-size: 1.35rem; }
 p { max-width: 64ch; }
 .lead { font: 1.45rem/1.45 Georgia, serif; max-width: 37ch; }
