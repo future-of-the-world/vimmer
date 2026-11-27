@@ -417,7 +417,7 @@ fn accepted_fullmap_paste_draws_identically_while_unfocused_without_live_input()
         advance(&mut app, 0.0);
         assert!(app.world().resource::<map_view::MapState>().active);
         // More than three dispatch budgets: focus changes inside a still-open paste cycle.
-        paste(&mut app, &format!("g{}l(kl)hg;kfj", "f".repeat(600)));
+        paste(&mut app, &format!("g{}l(kl)hg'kfj", "f".repeat(600)));
         assert!(app.world().resource::<Motion>().recording());
         if lose_focus {
             window_mut(&mut app).focused = false;
@@ -946,7 +946,7 @@ fn physical_and_text_commands_share_counter_cycle_and_half_distance_semantics() 
                     command::Command::Charge(5) => vec![KeyCode::KeyD],
                     command::Command::Charge(_) => unreachable!(),
                     command::Command::MinusHalf => vec![KeyCode::KeyF],
-                    command::Command::ReverseInk => vec![KeyCode::Semicolon],
+                    command::Command::ReverseInk => vec![KeyCode::Quote],
                     command::Command::Cycle => vec![KeyCode::KeyG],
 
                     command::Command::Move(directions) => directions
@@ -1191,7 +1191,7 @@ fn native_clipboard_transport_round_trip() {
 
 #[test]
 fn palette_physical_and_pasted_scoped_ink_copy_and_replay_the_same_picture() {
-    let program = ";g;ll;lg";
+    let program = "'g'll'lg";
     for mode in [MotionMode::Full, MotionMode::Reduced, MotionMode::None] {
         for physical in [true, false] {
             let mut app = with_clipboard(mode_app(Mode::Palette));
@@ -1199,10 +1199,10 @@ fn palette_physical_and_pasted_scoped_ink_copy_and_replay_the_same_picture() {
             advance(&mut app, 0.0);
             if physical {
                 for keys in [
-                    &[KeyCode::Semicolon, KeyCode::KeyG][..],
-                    &[KeyCode::Semicolon, KeyCode::KeyL],
+                    &[KeyCode::Quote, KeyCode::KeyG][..],
+                    &[KeyCode::Quote, KeyCode::KeyL],
                     &[KeyCode::KeyL],
-                    &[KeyCode::Semicolon, KeyCode::KeyL],
+                    &[KeyCode::Quote, KeyCode::KeyL],
                     &[KeyCode::KeyG],
                 ] {
                     tap(&mut app, keys);
@@ -1231,22 +1231,33 @@ fn palette_physical_and_pasted_scoped_ink_copy_and_replay_the_same_picture() {
 }
 
 #[test]
-fn a_same_frame_semicolon_opens_a_nested_cycle_before_its_direction() {
+fn only_the_quote_key_reverses_live_ink() {
     let mut app = app(MotionMode::Full);
-    tap(
-        &mut app,
-        &[KeyCode::Semicolon, KeyCode::KeyG, KeyCode::KeyL],
+    tap(&mut app, &[KeyCode::Semicolon]);
+    tap(&mut app, &[KeyCode::KeyL]);
+    settle(&mut app);
+    assert_eq!(app.world().resource::<Motion>().last_move_text(), Some("l"));
+
+    tap(&mut app, &[KeyCode::Quote]);
+    tap(&mut app, &[KeyCode::KeyL]);
+    settle(&mut app);
+    assert_eq!(
+        app.world().resource::<Motion>().last_move_text(),
+        Some("'l")
     );
-    tap(
-        &mut app,
-        &[KeyCode::Semicolon, KeyCode::KeyG, KeyCode::KeyK],
-    );
+}
+
+#[test]
+fn a_same_frame_apostrophe_opens_a_nested_cycle_before_its_direction() {
+    let mut app = app(MotionMode::Full);
+    tap(&mut app, &[KeyCode::Quote, KeyCode::KeyG, KeyCode::KeyL]);
+    tap(&mut app, &[KeyCode::Quote, KeyCode::KeyG, KeyCode::KeyK]);
     assert_eq!(app.world().resource::<Motion>().nested_cycle_depth(), 1);
     tap(&mut app, &[KeyCode::KeyG]);
     tap(&mut app, &[KeyCode::KeyG]);
     settle(&mut app);
     let m = app.world().resource::<Motion>();
-    assert_eq!(m.last_move_text(), Some(";gl;gkgg"));
+    assert_eq!(m.last_move_text(), Some("'gl'gkgg"));
     assert_eq!(m.cell, [1, 1]);
     assert!(m.counter_draws_ink());
     let marks = m.ink.segments([0, 0], [-3, 3, -3, 3]);
@@ -1255,14 +1266,14 @@ fn a_same_frame_semicolon_opens_a_nested_cycle_before_its_direction() {
 }
 
 #[test]
-fn queued_text_owns_semicolon_and_invalid_paste_never_applies_valid_prefix() {
+fn queued_text_owns_apostrophe_and_invalid_paste_never_applies_valid_prefix() {
     let mut app = app(MotionMode::Full);
-    paste(&mut app, ";l!");
+    paste(&mut app, "'l!");
     settle(&mut app);
     assert!(app.world().resource::<Motion>().counter_draws_ink());
     paste(&mut app, "ldl");
     assert!(app.world().resource::<TextBuffer>().pending());
-    tap(&mut app, &[KeyCode::Semicolon]);
+    tap(&mut app, &[KeyCode::Quote]);
     settle(&mut app);
     let m = app.world().resource::<Motion>();
     assert!(m.counter_draws_ink());

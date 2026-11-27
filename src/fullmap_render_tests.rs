@@ -2122,12 +2122,7 @@ fn pen_on_dots_do_not_consume_fullmap_lattice_edge_allowance() {
 fn live_sampler_pen_on_dot_falls_back_to_exact_reference_meshes() {
     let mut app = warm_live(Mode::Palette);
     app.world_mut().resource_mut::<Preferences>().motion = crate::motion::MotionMode::None;
-    for key in [
-        KeyCode::Semicolon,
-        KeyCode::KeyF,
-        KeyCode::KeyL,
-        KeyCode::Semicolon,
-    ] {
+    for key in [KeyCode::Quote, KeyCode::KeyF, KeyCode::KeyL, KeyCode::Quote] {
         crate::tests::tap(&mut app, &[key]);
     }
     let point = Vec2::new(0.5, 0.0);
@@ -2172,7 +2167,7 @@ fn live_sampler_none_pen_on_stamps_stay_private_until_public_commit() {
         tap(&mut app, &[KeyCode::KeyG]);
         app.world_mut().resource_mut::<Motion>().add_speed(998);
         tap(&mut app, &[KeyCode::KeyG]);
-        tap(&mut app, &[KeyCode::Semicolon]);
+        tap(&mut app, &[KeyCode::Quote]);
         tap(&mut app, &[KeyCode::KeyJ]);
         tap(&mut app, &[KeyCode::KeyG]);
         tap(&mut app, &[KeyCode::KeyG]);
@@ -2266,7 +2261,7 @@ fn live_sampler_retires_on_clear_and_automatic_level_retry() {
             }
             assert_eq!(app.world().resource::<Game>().revision, generation);
         } else {
-            crate::tests::tap(&mut app, &[KeyCode::Semicolon]); // Pen up keeps banks warm until retry.
+            crate::tests::tap(&mut app, &[KeyCode::Quote]); // Pen up keeps banks warm until retry.
             app.world_mut().resource_mut::<Preferences>().motion = crate::motion::MotionMode::None;
             crate::tests::tap(&mut app, &[KeyCode::KeyL]);
             assert_eq!(
@@ -2646,12 +2641,12 @@ mod settled_payload {
         let ids = assert_pair(&app, Arm::Compact);
         let before = counts(&app);
         let public = app.world().resource::<Layers>().ink_key;
-        tap(&mut app, &[KeyCode::Semicolon]);
+        tap(&mut app, &[KeyCode::Quote]);
         tap(&mut app, &[KeyCode::KeyL]);
         assert_eq!(app.world().resource::<Motion>().cell, [1, 0]);
         assert!(app.world().resource::<Layers>().ink_key == public);
         assert_eq!(counts(&app), before);
-        tap(&mut app, &[KeyCode::Semicolon]);
+        tap(&mut app, &[KeyCode::Quote]);
         // The live transition to pen-down publishes a dot immediately. Use
         // that public state as the baseline for private playback and cancel.
         let stamped = app.world().resource::<Layers>().ink_key;

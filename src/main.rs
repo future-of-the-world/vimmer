@@ -248,7 +248,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 #[cfg(not(target_arch = "wasm32"))]
                 cli::print_index();
                 println!(
-                    "vimmer — a quiet place between thoughts\n\n  h j k l  move left / down / up / right\n  a s d    add +1 / +3 / +5 to the counter\n  g        open a cycle; a counter or ; before g opens a nested cycle\n           unprefixed g closes; closing the outer cycle plays it\n  c        interrupt movement / playback / recording\n  f        subtract half from the counter (minimum 0.5)\n  ;        reverse ink for the next move or cycle\n  Cmd/Ctrl+C  copy last movement as command text\n  Cmd/Ctrl+V  execute clipboard command text (diagonal: (kl))\n  Tab      hide / restore control overlays (keep minimap)\n  m        mute / unmute\n  + / -    enlarge / shrink minimap; + restores a hidden panel\n  hold -   at minimum normal size, hide minimap (one second)\n  hold +   open the full map at maximum minimap size\n  Esc      return from full map to minimap\n  hold Backspace/Delete  stop drawing and clear Palette ink (one second; Backspace is Mac Delete)\n  - / +    zoom full map; arrows pan; \\ toggle follow / free pan\n\nDirection tiles and sound/Tab labels are clickable.\nHold notes are keyboard-only.\n\nOptions:\n  --seed <number>          reproducible procedural world\n  --mute\n  --screenshot <path.png>   capture first launch, then exit\n  --smoke-test              scripted Journey input + screenshot, then exit\n  --smoke-levels            select Levels, batch-solve the pack, return to spawn\n  --smoke-hud <directory>   resize and verify solid HUD islands, then exit\n  --smoke-ink <directory>   verify rendered K/J ink retracing, then exit\n  --smoke-ink-offscreen <directory>  same GPU poses using a matched image target\n  --smoke-fullmap <directory>  injected-key full map observations, then exit\n  --smoke-palette <directory>  focused Palette drawing / map / return observations, then exit\n  --smoke-minimap <directory>  focused minimap hide / restore observations, then exit\n  --smoke-level-return <directory>  verify Levels / Palette single Esc indicators and return, then exit"
+                    "vimmer — a quiet place between thoughts\n\n  h j k l  move left / down / up / right\n  a s d    add +1 / +3 / +5 to the counter\n  g        open a cycle; a counter or ' before g opens a nested cycle\n           unprefixed g closes; closing the outer cycle plays it\n  c        interrupt movement / playback / recording\n  f        subtract half from the counter (minimum 0.5)\n  '        reverse ink for the next move or cycle\n  Cmd/Ctrl+C  copy last movement as command text\n  Cmd/Ctrl+V  execute clipboard command text (diagonal: (kl))\n  Tab      hide / restore control overlays (keep minimap)\n  m        mute / unmute\n  + / -    enlarge / shrink minimap; + restores a hidden panel\n  hold -   at minimum normal size, hide minimap (one second)\n  hold +   open the full map at maximum minimap size\n  Esc      return from full map to minimap\n  hold Backspace/Delete  stop drawing and clear Palette ink (one second; Backspace is Mac Delete)\n  - / +    zoom full map; arrows pan; \\ toggle follow / free pan\n\nDirection tiles and sound/Tab labels are clickable.\nHold notes are keyboard-only.\n\nOptions:\n  --seed <number>          reproducible procedural world\n  --mute\n  --screenshot <path.png>   capture first launch, then exit\n  --smoke-test              scripted Journey input + screenshot, then exit\n  --smoke-levels            select Levels, batch-solve the pack, return to spawn\n  --smoke-hud <directory>   resize and verify solid HUD islands, then exit\n  --smoke-ink <directory>   verify rendered K/J ink retracing, then exit\n  --smoke-ink-offscreen <directory>  same GPU poses using a matched image target\n  --smoke-fullmap <directory>  injected-key full map observations, then exit\n  --smoke-palette <directory>  focused Palette drawing / map / return observations, then exit\n  --smoke-minimap <directory>  focused minimap hide / restore observations, then exit\n  --smoke-level-return <directory>  verify Levels / Palette single Esc indicators and return, then exit"
                 );
                 return Ok(());
             }
@@ -517,7 +517,7 @@ fn setup(
     spawn_text(
         &mut commands,
         SceneNode::PenLabel,
-        "; / ink",
+        "' / ink",
         12.0,
         Anchor::CENTER_LEFT,
     );
@@ -912,7 +912,7 @@ fn drive(
     if (g_pressed && !motion.recording()) || motion.replaying() {
         chords.clear();
     }
-    let reverse_ink = focused && keyboard && input_allowed && keys.just_pressed(KeyCode::Semicolon);
+    let reverse_ink = focused && keyboard && input_allowed && keys.just_pressed(KeyCode::Quote);
     let boundary = (g_pressed || reverse_ink) && motion.recording();
     // Commit an older tap before G, and keep fresh same-frame taps on the
     // inside of the boundary: after an open, or before a close.

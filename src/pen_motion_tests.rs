@@ -46,14 +46,14 @@ fn reversed_cycle_stamps_only_its_outer_endpoints() {
     for mode in MODES {
         let mut m = Motion::default();
         m.clear_ink();
-        script(&mut m, ";gll", mode);
+        script(&mut m, "'gll", mode);
         assert!(m.recording() && !m.counter_draws_ink());
         assert!(segments(&m).is_empty());
         script(&mut m, "g", mode);
         assert_eq!(settle(&mut m, mode), [[2, 0]]);
         assert_eq!(m.cell, [2, 0]);
         assert_eq!(m.moves(), 1);
-        assert_eq!(m.last_move_text(), Some(";gllg"));
+        assert_eq!(m.last_move_text(), Some("'gllg"));
         assert_marks(&m, &[(0, 0), (2, 2)]);
         assert!(m.counter_draws_ink());
         script(&mut m, "l", mode);
@@ -65,10 +65,10 @@ fn reversed_cycle_stamps_only_its_outer_endpoints() {
 #[test]
 fn nested_and_simple_reversals_inherit_the_cycle_not_the_last_leg() {
     for (text, destination, marks) in [
-        (";g;ll;lg", 3, &[(0, 0), (0, 1), (2, 3), (3, 3)][..]),
-        (";glll;glllgg", 6, &[(0, 0), (3, 4), (4, 5), (5, 6), (6, 6)]),
-        (";gl;glglg", 3, &[(0, 0), (1, 2), (3, 3)]),
-        ("gl;gllglg", 4, &[(0, 0), (0, 1), (1, 1), (3, 3), (3, 4)]),
+        ("'g'll'lg", 3, &[(0, 0), (0, 1), (2, 3), (3, 3)][..]),
+        ("'glll'glllgg", 6, &[(0, 0), (3, 4), (4, 5), (5, 6), (6, 6)]),
+        ("'gl'glglg", 3, &[(0, 0), (1, 2), (3, 3)]),
+        ("gl'gllglg", 4, &[(0, 0), (0, 1), (1, 1), (3, 3), (3, 4)]),
     ] {
         for mode in MODES {
             let mut m = Motion::default();
@@ -84,9 +84,9 @@ fn nested_and_simple_reversals_inherit_the_cycle_not_the_last_leg() {
 fn repeat_bodies_do_not_carry_ink_changes_or_stamp_at_repeat_boundaries() {
     for mode in MODES {
         let mut m = Motion::default();
-        script(&mut m, ";ag;llg", mode);
+        script(&mut m, "'ag'llg", mode);
         assert_eq!(settle(&mut m, mode), [[4, 0]]);
-        assert_eq!(m.last_move_text(), Some(";ag;llg"));
+        assert_eq!(m.last_move_text(), Some("'ag'llg"));
         assert_marks(&m, &[(0, 0), (0, 1), (2, 3), (4, 4)]);
     }
 }
@@ -99,14 +99,14 @@ fn live_modifier_waits_for_the_next_move_and_copies_with_the_counter() {
     m.tick_mode(STEP_SECONDS * 0.5, &[], NONE, true, mode, VIEW);
     let tip = m.trace_tip([0, 0]);
     assert!(tip.is_some());
-    script(&mut m, ";", mode);
+    script(&mut m, "'", mode);
     assert_eq!(m.trace_tip([0, 0]), tip);
     assert!(!m.counter_draws_ink());
     assert_eq!(m.last_move_text(), Some("l"));
     settle(&mut m, mode);
     script(&mut m, "al", mode);
     settle(&mut m, mode);
-    assert_eq!(m.last_move_text(), Some(";al"));
+    assert_eq!(m.last_move_text(), Some("'al"));
     assert_marks(&m, &[(0, 0), (0, 1), (1, 1), (3, 3)]);
     assert!(m.counter_draws_ink());
 }
@@ -115,7 +115,7 @@ fn live_modifier_waits_for_the_next_move_and_copies_with_the_counter() {
 fn two_reversals_cancel_and_do_not_open_a_nested_cycle() {
     for mode in MODES {
         let mut m = Motion::default();
-        script(&mut m, "gl;;g", mode);
+        script(&mut m, "gl''g", mode);
         settle(&mut m, mode);
         assert_eq!(m.last_move_text(), Some("glg"));
         assert!(!m.recording());
@@ -131,7 +131,7 @@ fn empty_or_blocked_inkless_operations_do_not_stamp_or_replace_copy() {
         settle(&mut m, mode);
         m.clear_ink();
         m.cell = [0, 0];
-        for text in [";l", ";gg", ";gllg", ";dglg"] {
+        for text in ["'l", "'gg", "'gllg", "'dglg"] {
             script(&mut m, text, mode);
             assert!(settle(&mut m, mode).is_empty());
             assert!(segments(&m).is_empty(), "{text}");
@@ -145,11 +145,11 @@ fn empty_or_blocked_inkless_operations_do_not_stamp_or_replace_copy() {
 fn clipped_and_fractional_moves_stamp_the_exact_landing() {
     for mode in MODES {
         let mut m = Motion::new(Terrain::blocks([[3, 0]]));
-        script(&mut m, ";dl", mode);
+        script(&mut m, "'dl", mode);
         settle(&mut m, mode);
         assert_eq!(m.cell, [2, 0]);
         assert_marks(&m, &[(0, 0), (2, 2)]);
-        script(&mut m, ";fh", mode);
+        script(&mut m, "'fh", mode);
         settle(&mut m, mode);
         assert!(segments(&m).contains(&(Vec2::new(1.5, 0.0), Vec2::new(1.5, 0.0))));
     }
@@ -159,7 +159,7 @@ fn clipped_and_fractional_moves_stamp_the_exact_landing() {
 fn interruption_never_stamps_the_unreached_end_of_a_scope() {
     let mut m = Motion::default();
     m.clear_ink();
-    script(&mut m, ";gllg", MotionMode::Full);
+    script(&mut m, "'gllg", MotionMode::Full);
     m.tick_mode(STEP_SECONDS * 0.5, &[], NONE, true, MotionMode::Full, VIEW);
     m.interrupt();
     assert_marks(&m, &[(0, 0)]);
@@ -173,13 +173,13 @@ fn instant_large_scope_keeps_its_dots_private_and_preserves_a_new_prefix() {
     for cancel in [false, true] {
         let mut m = Motion::default();
         m.clear_ink();
-        let text = format!(";{charge}g{charge}glgg");
+        let text = format!("'{charge}g{charge}glgg");
         script(&mut m, &text, MotionMode::None);
         assert!(m.replaying() && m.teleport.is_some());
         assert!(segments(&m).is_empty());
         assert_eq!(m.cell, [0, 0]);
         assert_eq!(m.last_move_text(), Some(text.as_str()));
-        script(&mut m, ";", MotionMode::None);
+        script(&mut m, "'", MotionMode::None);
         if cancel {
             m.interrupt();
             assert_marks(&m, &[]);
@@ -194,7 +194,7 @@ fn instant_large_scope_keeps_its_dots_private_and_preserves_a_new_prefix() {
                     .contains(&(Vec2::ZERO, Vec2::ZERO))
             );
             script(&mut m, "l", MotionMode::None);
-            assert_eq!(m.last_move_text(), Some(";l"));
+            assert_eq!(m.last_move_text(), Some("'l"));
         }
     }
 }
@@ -204,7 +204,7 @@ fn a_live_prefix_does_not_change_later_legs_in_an_active_replay() {
     let mode = MotionMode::Full;
     let mut m = Motion::default();
     script(&mut m, "gllg", mode);
-    script(&mut m, ";", mode);
+    script(&mut m, "'", mode);
     settle(&mut m, mode);
     assert_marks(&m, &[(0, 0), (0, 1), (1, 2)]);
     assert!(!m.counter_draws_ink());
@@ -220,7 +220,7 @@ fn a_cycle_end_dot_survives_a_yield_during_successor_lookahead() {
     m.clear_ink();
     // The inkless cycle ends at x=1. Each later blocked body takes three
     // instructions to scan, so the next live leg can't be found in one update.
-    let text = format!("g;glg{}lg", "fgjg".repeat(400));
+    let text = format!("g'glg{}lg", "fgjg".repeat(400));
     script(&mut m, &text, mode);
     assert!(m.replaying() && m.batch.scan_end_dot && !m.moving());
     assert!(segments(&m).is_empty());
@@ -231,7 +231,7 @@ fn a_cycle_end_dot_survives_a_yield_during_successor_lookahead() {
 #[test]
 fn a_modifier_is_recognized_as_its_own_token() {
     assert_eq!(
-        parse("; ;"),
+        parse("' '"),
         Some(vec![Command::ReverseInk, Command::ReverseInk])
     );
 }

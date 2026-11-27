@@ -58,10 +58,10 @@ fn pipe_geometry_and_formats() {
 fn decompile_round_trip_through_pipes() {
     for script in [
         "",
-        ";glhg",
-        ";glkg",
+        "'glhg",
+        "'glkg",
         "gkljhg",
-        "f(hj)f(kl);gssjlhgfl",
+        "f(hj)f(kl)'gssjlhgfl",
         include_str!("../assets/vimmy.vms"),
     ] {
         let pic = success(run(&["vma", "compile"], script.as_bytes()));

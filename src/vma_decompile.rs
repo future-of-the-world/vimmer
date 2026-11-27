@@ -34,7 +34,7 @@ pub(super) fn script(bytes: &[u8]) -> Result<String, &'static str> {
     for s in &strokes {
         if pos != s.start {
             // A single reversed cycle marks the two ends, never the corner between axes.
-            out.push_str(";g");
+            out.push_str("'g");
             for (axis, (a, b)) in pos.into_iter().zip(s.start).enumerate() {
                 let delta = b - a;
                 let mut direction = [0; 2];
@@ -48,7 +48,7 @@ pub(super) fn script(bytes: &[u8]) -> Result<String, &'static str> {
     }
     // When the origin is the only dot there was neither travel nor drawing.
     if out.is_empty() && !strokes.is_empty() {
-        out.push_str(";glhg");
+        out.push_str("'glhg");
     }
     out.push('\n');
     if compile(&out)? != encode(&strokes) {

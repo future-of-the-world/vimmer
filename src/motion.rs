@@ -98,7 +98,7 @@ struct RecordedMove {
 impl RecordedMove {
     fn write_text(self, text: &mut String) {
         if self.reverse_ink {
-            text.push(';');
+            text.push('\'');
         }
         write_charge(text, self.halves.div_ceil(2));
         if !self.halves.is_multiple_of(2) {
@@ -972,7 +972,7 @@ impl Motion {
         let mut text = String::new();
         if !self.batch.repeated_root {
             if self.batch.reverse_root_ink {
-                text.push(';');
+                text.push('\'');
             }
             text.push('g');
         }
@@ -983,7 +983,7 @@ impl Motion {
                     times, reverse_ink, ..
                 } => {
                     if *reverse_ink {
-                        text.push(';');
+                        text.push('\'');
                     }
                     if *times == 1 && !reverse_ink {
                         // An explicit half-cell prefix opens a one-pass nested cycle.

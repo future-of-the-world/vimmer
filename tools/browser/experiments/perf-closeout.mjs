@@ -247,7 +247,7 @@ async function runCloseout() {
     await zoomOut();
     assert((await snapshot()).rust.map_view.pitch >= 9 && (await snapshot()).rust.map_view.pitch < 10);
     await pixelPair('wide');
-    await paste(';flfk;');
+    await paste("'flfk'");
     assert.deepEqual((await snapshot()).rust.public.half, [1, 1]);
     await pixelPair('wide-half');
     const narrow = [440, 320];

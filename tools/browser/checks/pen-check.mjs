@@ -1,4 +1,4 @@
-// Production-browser regression for executable semicolons (no Rust diagnostic hooks).
+// Production-browser regression for the apostrophe ink key (no Rust diagnostic hooks).
 // npm --prefix tools/browser ci; node tools/browser/checks/pen-check.mjs chrome firefox webkit
 // Shipping Safari additionally needs an operator-enabled safaridriver on port 4445.
 import assert from 'node:assert/strict';
@@ -105,10 +105,10 @@ for (const name of names) {
     await page.evaluate(() => {
       window.__penKeys = [];
       for (const type of ['keydown', 'keyup']) addEventListener(type, event => {
-        if (event.code === 'Semicolon') window.__penKeys.push({ type, key: event.key, trusted: event.isTrusted });
+        if (event.code === 'Quote') window.__penKeys.push({ type, key: event.key, trusted: event.isTrusted });
       });
     });
-    const initial = ';gdl;kg';
+    const initial = "'gdl'kg";
     await paste(initial);
     assert.equal(await copied(), initial, 'scoped script round-trip');
     await shot('script-world');
@@ -128,7 +128,7 @@ for (const name of names) {
     assert(base.circleBottom !== null && base.insetDot, 'Ink dot appears inside a light circle');
     assert(Math.abs((base.cardTop - base.circleBottom - 1) - (base.digitTop - base.cardTop)) <= 1.5,
       `The outer circle edge mirrors the digit-to-card gap: ${JSON.stringify(base)}`);
-    await tap(';');
+    await tap("'");
     assert.equal(await copied(), initial, 'Arming ink alone cannot replace the last copied picture');
     const armed = await worldShot('ink-armed');
     assert.deepEqual(armed.counter, base.counter, 'Counter card does not change color');
@@ -137,20 +137,20 @@ for (const name of names) {
     assert(base.bodyDark > 200 && Math.abs(base.bodyDark - armed.bodyDark) < 40,
       `Vimmy stays solid when ink is armed: ${JSON.stringify({ base, armed })}`);
     await tap('l');
-    assert.equal(await copied(), ';l', 'Copy retains the one-shot ink modifier');
+    assert.equal(await copied(), "'l", 'Copy retains the one-shot ink modifier');
     const consumed = await worldShot('ink-consumed');
     assert.deepEqual(consumed.counter, base.counter, 'Counter card stays the same after the move');
     assert.equal(consumed.circleBottom, base.circleBottom, 'Ink indicator returns at the same height after the move');
     assert(consumed.insetDot, 'Ink dot returns inside the light circle');
 
-    for (const program of [';g;ll;lg', ';glll;glllgg']) {
+    for (const program of ["'g'll'lg", "'glll'glllgg"]) {
       await paste(program);
       assert.equal(await copied(), program, 'Copy retains leg and nested-cycle ink modifiers');
     }
     await page.waitForTimeout(300);
     await page.setViewportSize({ width: 440, height: 320 });
     await page.waitForTimeout(350); await shot('small-note');
-    await tap('g'); await tap(';'); await tap('g');
+    await tap('g'); await tap("'"); await tap('g');
     await shot('small-recording-note');
     await tap('c');
     await tap('Tab'); await shot('small-hidden'); await tap('Tab');
@@ -158,7 +158,7 @@ for (const name of names) {
     assert.equal(keys.filter(event => event.type === 'keydown' && event.trusted).length, 2);
     assert.equal(keys.filter(event => event.type === 'keyup' && event.trusted).length, 2);
     assert.deepEqual(await page.evaluate(() => window.__vimmerProbe.runtimeErrors), []);
-    report.cases.push({ admission, landmarks, base, armed, consumed, trustedSemicolonEdges: keys });
+    report.cases.push({ admission, landmarks, base, armed, consumed, trustedQuoteEdges: keys });
     assert.deepEqual(report.errors, []);
     report.passed = true;
     console.log(`${name}: PASS (scoped ink, literal clipboard, fixed Vimmy, centered ink dot, small HUD)`);

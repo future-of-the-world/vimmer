@@ -284,24 +284,24 @@ mod tests {
             ("flfl", "l"),
             ("ag(kl)g", "a(lk)"),
             ("gagllgg", "sl"),
-            (";glkg", ";gklg"),
-            (";l;hl", "l"),
+            ("'glkg", "'gklg"),
+            ("'l'hl", "l"),
             ("(hj)(lk)(hj)", "(jh)"),
         ] {
             assert_eq!(compile(a), compile(b), "{a} vs {b}");
         }
-        let dots = decode(&compile(";glkg").unwrap()).unwrap();
+        let dots = decode(&compile("'glkg").unwrap()).unwrap();
         assert_eq!(
             dots.iter().map(|s| (s.start, s.len)).collect::<Vec<_>>(),
             vec![([0, 0], 0), ([2, 2], 0)]
         );
-        assert_ne!(compile(";l"), compile("l"));
+        assert_ne!(compile("'l"), compile("l"));
         assert!(compile("gkl").is_err());
         assert!(compile("lc").is_err());
     }
     #[test]
     fn large_lengths_and_negative_coordinates_round_trip() {
-        let bytes = compile(&format!("{}h;k", "d".repeat(200))).unwrap();
+        let bytes = compile(&format!("{}h'k", "d".repeat(200))).unwrap();
         let records = decode(&bytes).unwrap();
         assert_eq!(
             records,

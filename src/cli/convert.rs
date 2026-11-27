@@ -88,7 +88,7 @@ pub(super) fn render(bytes: &[u8], options: Options) -> Result<String> {
             let y = y as i64;
             // Reverse a whole travel cycle, not each axis: don't mark the corner in the white gap.
             if pos != (a, y) {
-                script.push_str(";g");
+                script.push_str("'g");
                 movement(&mut script, a - pos.0, 'h', 'l');
                 movement(&mut script, y - pos.1, 'k', 'j');
                 script.push('g')

@@ -718,7 +718,7 @@ fn counter_ink_indicator_keeps_its_gap_and_only_hides_the_dot_when_ink_is_off() 
                     .color
             };
             for draw in [true, false, true] {
-                assert_eq!(app.world().get::<Text2d>(pen).unwrap().0, "; / ink");
+                assert_eq!(app.world().get::<Text2d>(pen).unwrap().0, "' / ink");
                 assert_eq!(app.world().get::<Text2d>(counter).unwrap().0, "1");
                 let material = app
                     .world()
@@ -768,9 +768,9 @@ fn counter_ink_indicator_keeps_its_gap_and_only_hides_the_dot_when_ink_is_off() 
                         .color,
                     art::BODY_INK
                 );
-                crate::tests::tap(&mut app, &[KeyCode::Semicolon]);
+                crate::tests::tap(&mut app, &[KeyCode::Quote]);
             }
-            crate::tests::tap(&mut app, &[KeyCode::Semicolon]);
+            crate::tests::tap(&mut app, &[KeyCode::Quote]);
             for fullmap in [false, true] {
                 for hidden in [false, true] {
                     app.world_mut().resource_mut::<MapState>().active = fullmap;

@@ -113,7 +113,7 @@ pub fn parse(text: &str) -> Option<Vec<Command>> {
             's' => Command::Charge(3),
             'd' => Command::Charge(5),
             'f' => Command::MinusHalf,
-            ';' => Command::ReverseInk,
+            '\'' => Command::ReverseInk,
             'g' => Command::Cycle,
             '(' => {
                 let mut directions = Vec::new();
@@ -192,8 +192,9 @@ mod tests {
     #[test]
     fn invalid_suffixes_unicode_and_malformed_groups_reject_the_whole_input() {
         for text in [
-            "j!", "gjlgx", "r", "rrglg", "u", "p", "J", "G", "j\u{a0}", "j\u{b}", "j\u{c}", "j🦀",
-            "(kl", "kl)", "()", "(k)", "(kk)", "(hl)", "(jk)", "((kl))", "(kcl)", "(hjk)",
+            "j!", "gjlgx", ";l", "’l", "r", "rrglg", "u", "p", "J", "G", "j\u{a0}", "j\u{b}",
+            "j\u{c}", "j🦀", "(kl", "kl)", "()", "(k)", "(kk)", "(hl)", "(jk)", "((kl))", "(kcl)",
+            "(hjk)",
         ] {
             assert_eq!(parse(text), None, "{text:?}");
         }
@@ -204,7 +205,7 @@ mod tests {
     #[test]
     fn ink_and_counter_prefixes_can_precede_cycles_but_interrupt_is_live_only() {
         assert_eq!(
-            parse(";gfg"),
+            parse("'gfg"),
             Some(vec![
                 Command::ReverseInk,
                 Command::Cycle,

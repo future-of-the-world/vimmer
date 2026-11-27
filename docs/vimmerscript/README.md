@@ -27,9 +27,9 @@ The compiler starts at the origin on an empty canvas. For example, `gkljhg` and 
 | `a`, `s`, `d`, `f` | Adjust the movement counter. |
 | `g` | Start a cycle. Inside a cycle, `g` with a pending counter or ink reversal opens a nested cycle; otherwise it closes the current cycle. Closing the outer cycle plays it. |
 | `h`, `j`, `k`, `l` | Move left, down, up, or right. Group perpendicular directions, as in `(kl)`, for a diagonal. |
-| `;` | Reverse ink for the next move or cycle only. Use `;g` to apply the reversal to a cycle. |
+| `'` | Reverse ink for the next move or cycle only. Use `'g` to apply the reversal to a cycle. |
 
-The apostrophe (`'`) is reserved and has no assigned meaning.
+Only the straight apostrophe (`'`) is a command; typographic quotes are not.
 
 ## Language versus interpreter
 
