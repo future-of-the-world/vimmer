@@ -64,10 +64,6 @@ fn embedded_server_negotiates_only_shipped_assets() {
             include_bytes!("../web/canvas/index.html").as_slice(),
         ),
         (
-            "/docs/",
-            include_bytes!("../web/docs/index.html").as_slice(),
-        ),
-        (
             "/assets/vimmy.svg",
             include_bytes!("../assets/vimmy.svg").as_slice(),
         ),
@@ -78,10 +74,6 @@ fn embedded_server_negotiates_only_shipped_assets() {
         (
             "/assets/fonts/FiraMono-OFL.txt",
             include_bytes!("../assets/fonts/FiraMono-OFL.txt").as_slice(),
-        ),
-        (
-            "/docs/guides/",
-            include_bytes!("../web/docs/guides/index.html").as_slice(),
         ),
         ("/site.css", include_bytes!("../web/site.css").as_slice()),
     ] {
@@ -143,6 +135,8 @@ fn embedded_server_negotiates_only_shipped_assets() {
     );
     assert!(request(addr, "POST", "/", "").0.starts_with("http/1.1 405"));
     for path in [
+        "/docs/",
+        "/docs/guides/",
         "/Cargo.toml",
         "/../Cargo.toml",
         "/%2e%2e/Cargo.toml",

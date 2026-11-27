@@ -10,10 +10,8 @@ use std::{
 };
 
 const TARGET: &str = "wasm32-unknown-unknown";
-const PAGES: [&str; 6] = [
+const PAGES: [&str; 4] = [
     "index.html",
-    "docs/index.html",
-    "docs/guides/index.html",
     "play/index.html",
     "canvas/index.html",
     "site.css",
@@ -101,8 +99,6 @@ pub fn build(out: &Path) -> io::Result<()> {
         "src",
         "assets",
         "web/index.html",
-        "web/docs/index.html",
-        "web/docs/guides/index.html",
         "web/play/index.html",
         "web/canvas/index.html",
         "web/site.css",
@@ -155,7 +151,7 @@ pub fn build(out: &Path) -> io::Result<()> {
     )?;
 
     let bundle = out.join("web");
-    for dir in ["play", "docs/guides", "canvas"] {
+    for dir in ["play", "canvas"] {
         fs::create_dir_all(bundle.join(dir))?;
     }
     run(
@@ -182,6 +178,15 @@ pub fn build(out: &Path) -> io::Result<()> {
     }
     let public = target_dir.join("web");
     fs::create_dir_all(&public)?;
+    // Retire the generated pages from incremental static builds too.
+    for page in ["docs/index.html", "docs/guides/index.html"] {
+        for suffix in ["", ".gz", ".br"] {
+            let file = public.join(format!("{page}{suffix}"));
+            if file.try_exists()? {
+                fs::remove_file(file)?;
+            }
+        }
+    }
     let brotli = Command::new("brotli")
         .arg("--version")
         .output()

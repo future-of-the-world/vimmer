@@ -34,15 +34,5 @@ svg { width: clamp(5rem, 18vw, 9rem); fill: currentColor; }
 }
 code { font-family: inherit; }
 figcaption code { font-size: 1.3rem; }
-/* Reference and guides start with their content, not a landing-page hero. */
-.manual { margin-top: clamp(1.5rem, 5vw, 3rem); overflow-wrap: anywhere; }
-.manual h1 { font: 500 clamp(1.8rem, 5vw, 2.6rem)/1.15 "Fira Mono", monospace; }
-.manual section { border-top: 1px solid #abb0a6; padding-top: 1rem; }
-.manual dt { font-weight: 700; margin-top: .9rem; }
-.manual dd { margin: .2rem 0 0; max-width: 64ch; }
-.manual .contents { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: .45rem 1rem; list-style: none; padding: 0; }
-.manual li + li { margin-top: .3rem; }
-.manual .contents li { margin: 0; }
-.manual pre { white-space: pre-wrap; }
 figure svg { flex: none; }
 pre { overflow-x: auto; padding: 1rem; background: #e1e3dd; }
