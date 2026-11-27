@@ -32,6 +32,8 @@ mod scene;
 mod sound;
 #[cfg(any(target_arch = "wasm32", test))]
 mod web_input;
+#[cfg(target_arch = "wasm32")]
+mod web_start;
 mod world;
 
 use bevy::{
@@ -155,13 +157,7 @@ struct Capture {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> std::process::ExitCode {
-    match cli::dispatch().and_then(|handled| {
-        if handled {
-            Ok(())
-        } else {
-            run(buffer::TextBuffer::default())
-        }
-    }) {
+    match cli::dispatch().and_then(|handled| if handled { Ok(()) } else { run() }) {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("{error}");
@@ -177,15 +173,14 @@ fn main() {}
 
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen]
-pub fn start(script: Option<String>) -> Result<(), wasm_bindgen::JsValue> {
-    let mut text_buffer = buffer::TextBuffer::default();
-    if let Some(script) = script {
-        text_buffer.paste(&script);
-    }
-    run(text_buffer).map_err(|error| wasm_bindgen::JsValue::from_str(&error.to_string()))
+pub fn start(script: Option<String>, delay_ms: Option<u32>) -> Result<(), wasm_bindgen::JsValue> {
+    let startup = script.and_then(|text| web_start::StartupScript::new(text, delay_ms));
+    run(startup).map_err(|error| wasm_bindgen::JsValue::from_str(&error.to_string()))
 }
 
-fn run(text_buffer: buffer::TextBuffer) -> Result<(), Box<dyn std::error::Error>> {
+fn run(
+    #[cfg(target_arch = "wasm32")] startup: Option<web_start::StartupScript>,
+) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(feature = "perf")]
     profile::reset();
     let mut prefs = Preferences::default();
@@ -339,7 +334,7 @@ fn run(text_buffer: buffer::TextBuffer) -> Result<(), Box<dyn std::error::Error>
         .init_resource::<Pointer>()
         .init_resource::<map_view::MapState>()
         .init_resource::<DirectionChords>()
-        .insert_resource(text_buffer)
+        .init_resource::<buffer::TextBuffer>()
         .init_resource::<Arrival>()
         .insert_resource(ClearColor(Color::srgb_u8(0xD4, 0xD6, 0xD1)))
         // Keep animating when unfocused, subject to the platform's frame scheduling.
@@ -403,6 +398,10 @@ fn run(text_buffer: buffer::TextBuffer) -> Result<(), Box<dyn std::error::Error>
     #[cfg(feature = "perf")]
     app.add_systems(First, profile::begin_frame)
         .add_systems(Last, (profile::view, profile::end_frame).chain());
+    #[cfg(target_arch = "wasm32")]
+    if let Some(startup) = startup {
+        startup.install(&mut app);
+    }
     let exit = app.run();
     #[cfg(all(feature = "perf", not(target_arch = "wasm32")))]
     eprintln!("vimmer-perf {}", profile::snapshot());

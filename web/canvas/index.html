@@ -124,8 +124,12 @@
       const { default: init, start, admit_fullmap_menu, clear_web_input, queue_paste } = await import("./vimmer.js");
       await init();
       installInputDefaults(admit_fullmap_menu, clear_web_input, queue_paste);
-      const script = new URLSearchParams(location.search).get("start");
-      startWithSoundRecovery(() => start(script));
+      const params = new URLSearchParams(location.search);
+      const script = params.get("start");
+      // Temporary timing override in whole milliseconds; otherwise Rust uses the default.
+      const rawDelay = params.get("startDelay");
+      const delay = /^\d+$/.test(rawDelay ?? "") ? Number(rawDelay) : NaN;
+      startWithSoundRecovery(() => start(script, delay <= 0xFFFFFFFF ? delay : undefined));
       canvas.focus();
     } catch (error) {
       fail(error);

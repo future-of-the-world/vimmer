@@ -85,19 +85,29 @@ for (const name of names) {
     const expected = links[7].script;
     await guide.click();
     await page.waitForURL(links[7].url);
-    await page.waitForFunction(() => window.__vimmerProbe?.firstDrawMs != null, null, { timeout: 90000 });
-    assert(await page.locator('#error').isHidden());
-    const deadline = Date.now() + 15000;
-    let copied;
-    do {
-      await page.keyboard.press('Control+c');
-      copied = await page.evaluate(() => window.__vimmerClipboard);
-      if (copied === expected) break;
-      await page.waitForTimeout(150);
-    } while (Date.now() < deadline);
-    assert.equal(copied, expected, 'The linked picture played and became the last copyable move');
+    async function checkAutoplay(script, delay) {
+      await page.waitForFunction(() => window.__vimmerProbe?.firstDrawMs != null, null, { timeout: 90000 });
+      assert(await page.locator('#error').isHidden());
+      await page.locator('#vimmer').focus();
+      const deadline = Date.now() + 15000;
+      let state;
+      do {
+        await page.keyboard.press('Control+c', { delay: 50 });
+        state = await page.evaluate(() => ({ copied: window.__vimmerClipboard,
+          sinceFirstDraw: performance.now() - window.__vimmerProbe.firstDrawMs }));
+        if (state.copied === script) break;
+        await page.waitForTimeout(60);
+      } while (Date.now() < deadline);
+      assert.equal(state.copied, script, 'Autoplay became the last copyable move');
+      assert(state.sinceFirstDraw >= delay - 30,
+        `Autoplay became available after ${state.sinceFirstDraw.toFixed()} ms, expected at least ${delay} ms`);
+    }
+    await checkAutoplay(expected, 500);
+
+    await page.goto(new URL('/canvas?start=gjg&startDelay=1600', base).href);
+    await checkAutoplay('gjg', 1600);
     assert.deepEqual(errors, []);
-    console.log(`${name}: PASS (10 guide links, animated and reduced-motion previews, .vms/.vma files, canvas autoplay)`);
+    console.log(`${name}: PASS (10 guide links, animated and reduced-motion previews, .vms/.vma files, delayed canvas autoplay)`);
   } finally {
     await browser.close();
   }
