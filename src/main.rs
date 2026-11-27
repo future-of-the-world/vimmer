@@ -158,7 +158,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if cli::dispatch()? {
         return Ok(());
     }
-    run()
+    run(buffer::TextBuffer::default())
 }
 
 // Load/instantiate the large Wasm module asynchronously before starting Bevy.
@@ -168,11 +168,15 @@ fn main() {}
 
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen]
-pub fn start() -> Result<(), wasm_bindgen::JsValue> {
-    run().map_err(|error| wasm_bindgen::JsValue::from_str(&error.to_string()))
+pub fn start(script: Option<String>) -> Result<(), wasm_bindgen::JsValue> {
+    let mut text_buffer = buffer::TextBuffer::default();
+    if let Some(script) = script {
+        text_buffer.paste(&script);
+    }
+    run(text_buffer).map_err(|error| wasm_bindgen::JsValue::from_str(&error.to_string()))
 }
 
-fn run() -> Result<(), Box<dyn std::error::Error>> {
+fn run(text_buffer: buffer::TextBuffer) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(feature = "perf")]
     profile::reset();
     let mut prefs = Preferences::default();
@@ -326,7 +330,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .init_resource::<Pointer>()
         .init_resource::<map_view::MapState>()
         .init_resource::<DirectionChords>()
-        .init_resource::<buffer::TextBuffer>()
+        .insert_resource(text_buffer)
         .init_resource::<Arrival>()
         .insert_resource(ClearColor(Color::srgb_u8(0xD4, 0xD6, 0xD1)))
         // Keep animating when unfocused, subject to the platform's frame scheduling.

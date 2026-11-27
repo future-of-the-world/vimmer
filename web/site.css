@@ -23,3 +23,12 @@ p { max-width: 64ch; }
 .button { padding: .55rem .9rem; background: #353b34; color: #f2f3ee; text-decoration: none; }
 section { margin-top: 2.5rem; }
 pre { overflow-x: auto; padding: 1rem; background: #e1e3dd; }
+.guides { padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: 1rem; counter-reset: guide; }
+.guides li { min-width: 0; counter-increment: guide; }
+.guide { display: flex; flex-direction: column; gap: .5rem; height: 100%; padding: .75rem; border: 1px solid #abb0a6; text-decoration: none; }
+.guide:hover { border-color: currentColor; }
+.guide vimmer-preview { display: block; aspect-ratio: 16 / 9; background: #e1e3dd; }
+.guide h3, .guide p { margin: 0; }
+.guide h3::before { content: counter(guide, decimal-leading-zero) " / "; }
+.guide-script { background: #e1e3dd; padding: .3em .5em; overflow-wrap: anywhere; }
+.guide-play { margin-top: auto; padding-top: .5rem; text-decoration: underline; }

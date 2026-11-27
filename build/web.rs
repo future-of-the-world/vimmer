@@ -10,11 +10,12 @@ use std::{
 };
 
 const TARGET: &str = "wasm32-unknown-unknown";
-const PAGES: [&str; 4] = [
+const PAGES: [&str; 5] = [
     "index.html",
     "play/index.html",
     "canvas/index.html",
     "site.css",
+    "vimmer-preview.mjs",
 ];
 
 const GAME_ASSETS: [&str; 3] = [
@@ -98,10 +99,7 @@ pub fn build(out: &Path) -> io::Result<()> {
         "build/web.rs",
         "src",
         "assets",
-        "web/index.html",
-        "web/play/index.html",
-        "web/canvas/index.html",
-        "web/site.css",
+        "web",
     ] {
         println!("cargo:rerun-if-changed={input}");
         timestamp = timestamp.max(newest(Path::new(input))?);

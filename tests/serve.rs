@@ -76,6 +76,10 @@ fn embedded_server_negotiates_only_shipped_assets() {
             include_bytes!("../assets/fonts/FiraMono-OFL.txt").as_slice(),
         ),
         ("/site.css", include_bytes!("../web/site.css").as_slice()),
+        (
+            "/vimmer-preview.mjs",
+            include_bytes!("../web/vimmer-preview.mjs").as_slice(),
+        ),
     ] {
         let (head, body) = request(addr, "GET", path, "");
         assert!(head.starts_with("http/1.1 200"), "{path}");
@@ -86,6 +90,16 @@ fn embedded_server_negotiates_only_shipped_assets() {
         assert!(head.starts_with("http/1.1 308"));
         assert!(head.lines().any(|line| line == "location: /canvas"));
     }
+    let (head, _) = request(addr, "GET", "/canvas/?start=gdl%27kg", "");
+    assert!(head.starts_with("http/1.1 308"));
+    assert!(
+        head.lines()
+            .any(|line| line == "location: /canvas?start=gdl%27kg")
+    );
+    let (head, body) = request(addr, "GET", "/canvas?start=gdl%27kg", "");
+    assert!(head.starts_with("http/1.1 200"));
+    assert_eq!(body, include_bytes!("../web/canvas/index.html"));
+
     let (head, gz) = request(
         addr,
         "GET",

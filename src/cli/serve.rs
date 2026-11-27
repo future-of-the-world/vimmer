@@ -30,6 +30,7 @@ fn route(url: &str) -> Option<&'static Asset> {
         "/" | "/index.html" => asset!("index.html", "text/html; charset=utf-8"),
         "/canvas" | "/canvas/index.html" => asset!("canvas/index.html", "text/html; charset=utf-8"),
         "/site.css" => asset!("site.css", "text/css; charset=utf-8"),
+        "/vimmer-preview.mjs" => asset!("vimmer-preview.mjs", "text/javascript; charset=utf-8"),
         "/assets/vimmy.svg" => asset!("assets/vimmy.svg", "image/svg+xml"),
         "/assets/fonts/FiraMono-Medium.ttf" => {
             asset!("assets/fonts/FiraMono-Medium.ttf", "font/ttf")
@@ -91,7 +92,14 @@ fn respond(req: Request) -> io::Result<()> {
         req.url().split('?').next(),
         Some("/play" | "/play/" | "/play/index.html" | "/canvas/")
     ) {
-        return req.respond(Response::empty(308).with_header(header("Location", "/canvas")));
+        let query = req
+            .url()
+            .find('?')
+            .map(|i| &req.url()[i..])
+            .filter(|query| query.bytes().all(|byte| byte.is_ascii_graphic()))
+            .unwrap_or("");
+        let location = header("Location", &format!("/canvas{query}"));
+        return req.respond(Response::empty(308).with_header(location));
     }
     let Some(asset) = route(req.url()) else {
         return req.respond(Response::empty(404));

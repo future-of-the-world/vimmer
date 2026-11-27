@@ -1,0 +1,81 @@
+import assert from 'node:assert/strict';
+import { chromium, firefox, webkit } from 'playwright';
+import { installProbe } from '../lib/browser-probe.mjs';
+import { resolveCheckBrowsers } from '../lib/check-browsers.mjs';
+
+const base = new URL('/', process.env.VIMMER_URL || 'http://127.0.0.1:8000');
+const { names } = resolveCheckBrowsers(process.argv.slice(2), '1', []);
+
+for (const name of names) {
+  const engine = { chrome: chromium, firefox, webkit }[name];
+  const browser = await engine.launch({ headless: true, ...(name === 'chrome' ? { channel: 'chrome' } : {}) });
+  try {
+    const page = await browser.newPage({ viewport: { width: 960, height: 640 } });
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.addInitScript(installProbe);
+    await page.goto(base.href);
+    const cards = page.locator('.guide');
+    const links = await cards.evaluateAll(links => links.map(link => ({
+      script: link.querySelector('.guide-script').textContent,
+      url: link.href,
+    })));
+    assert.equal(links.length, 10);
+    for (const { script, url } of links) {
+      const link = new URL(url);
+      assert.equal(link.pathname, '/canvas');
+      assert.equal(link.searchParams.get('start'), script);
+    }
+
+    const first = cards.first();
+    await first.scrollIntoViewIfNeeded();
+    const preview = first.locator('canvas');
+    const hasInk = canvas => canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data.some(Boolean);
+    await page.waitForFunction(hasInk, await preview.elementHandle(), { timeout: 30000 });
+    const initial = await preview.evaluate(canvas => canvas.toDataURL());
+    await page.waitForFunction(([canvas, before]) => canvas.toDataURL() !== before,
+      [await preview.elementHandle(), initial]);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.waitForFunction((canvas) => !canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height)
+      .data.some((channel, i) => i % 4 === 1 && channel === 110), await preview.elementHandle());
+    const reduced = await preview.evaluate(canvas => canvas.toDataURL());
+    assert.notEqual(reduced, initial);
+
+    const fixture = new URL('/preview-fixture.vma', base);
+    // One 4-half-cell horizontal stroke: header, origin delta, then length and axis.
+    await page.route(fixture.href, route => route.fulfill({ body: Buffer.from([86, 77, 65, 1, 0, 0, 13]) }));
+    await page.route(new URL('/preview-fixture.vms', base).href, route => route.fulfill({ body: 'kl' }));
+    for (const extension of ['vma', 'vms']) {
+      await page.evaluate(extension => {
+        const preview = document.createElement('vimmer-preview');
+        preview.id = `fixture-${extension}`;
+        preview.setAttribute('src', `/preview-fixture.${extension}`);
+        document.body.append(preview);
+        preview.scrollIntoView();
+      }, extension);
+      const canvas = page.locator(`#fixture-${extension} canvas`);
+      await page.waitForFunction(hasInk, await canvas.elementHandle(), { timeout: 30000 });
+    }
+
+    // Click a real guide with an apostrophe and confirm play happened without a paste.
+    const guide = cards.nth(7);
+    const expected = links[7].script;
+    await guide.click();
+    await page.waitForURL(links[7].url);
+    await page.waitForFunction(() => window.__vimmerProbe?.firstDrawMs != null, null, { timeout: 90000 });
+    assert(await page.locator('#error').isHidden());
+    const deadline = Date.now() + 15000;
+    let copied;
+    do {
+      await page.keyboard.press('Control+c');
+      copied = await page.evaluate(() => window.__vimmerClipboard);
+      if (copied === expected) break;
+      await page.waitForTimeout(150);
+    } while (Date.now() < deadline);
+    assert.equal(copied, expected, 'The linked picture played and became the last copyable move');
+    assert.deepEqual(errors, []);
+    console.log(`${name}: PASS (10 guide links, animated and reduced-motion previews, .vms/.vma files, canvas autoplay)`);
+  } finally {
+    await browser.close();
+  }
+}

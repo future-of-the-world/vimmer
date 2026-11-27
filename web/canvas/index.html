@@ -124,7 +124,8 @@
       const { default: init, start, admit_fullmap_menu, clear_web_input, queue_paste } = await import("./vimmer.js");
       await init();
       installInputDefaults(admit_fullmap_menu, clear_web_input, queue_paste);
-      startWithSoundRecovery(start);
+      const script = new URLSearchParams(location.search).get("start");
+      startWithSoundRecovery(() => start(script));
       canvas.focus();
     } catch (error) {
       fail(error);
