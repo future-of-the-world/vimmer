@@ -438,7 +438,7 @@ fn palette_return_does_not_duplicate_progress_in_the_header_or_add_world_guidanc
                         let expected = match node {
                             WorldNode::MissionLabel | WorldNode::MissionCoordinates => "",
                             WorldNode::Clock => "",
-                            WorldNode::ModeLabel => "Canvas",
+                            WorldNode::ModeLabel => "canvas",
                             _ => unreachable!(),
                         };
                         assert_eq!(text.unwrap().0, expected);

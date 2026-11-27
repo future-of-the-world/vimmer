@@ -333,7 +333,7 @@ impl Game {
         match self.mode {
             Mode::Hub => "choose mode".into(),
             Mode::Journey => "journey".into(),
-            Mode::Palette => "Canvas".into(),
+            Mode::Palette => "canvas".into(),
             Mode::Level(index) => format!("levels {}/{}", index + 1, levels.0.len()),
         }
     }
