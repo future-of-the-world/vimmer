@@ -11,13 +11,16 @@ cargo build --locked           # target/debug/vimmer and target/web/
 cargo build --release --locked # target/release/vimmer and target/web/
 ```
 
-The release binary is written to `target/release/` by default. Desktop builds read the levels from the checkout at runtime; see [targets](../targets/README.md#desktop) before moving the executable elsewhere.
-
-See the [CLI reference](../cli.md) or print the native controls and command-line options:
+To use the CLI as `vimmer` from any directory, install the executable in a directory on your `PATH`. For example:
 
 ```sh
-cargo run --locked -- --help
+mkdir -p "$HOME/.local/bin"
+install -m 755 target/debug/vimmer "$HOME/.local/bin/vimmer"
+export PATH="$HOME/.local/bin:$PATH"  # If this directory is not already on your PATH.
+vimmer --help
 ```
+
+Use `target/release/vimmer` instead if you built with `--release`. The data commands and `vimmer serve` only need the executable. Desktop mode still reads levels from the checkout used to build it, so keep that checkout available. See [desktop targets](../targets/README.md#desktop) and the [CLI reference](../cli.md).
 
 ## Browser
 
@@ -26,8 +29,12 @@ Install the Wasm target and the `wasm-bindgen` CLI version pinned in `Cargo.lock
 ```sh
 rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.130 --locked
-cargo build --locked
-cargo run --locked -- serve
+```
+
+After [building and installing `vimmer`](#desktop), start the local server:
+
+```sh
+vimmer serve
 ```
 
 Open <http://127.0.0.1:8000/>. A native Cargo build compiles the Wasm edition using the `wasm-release` profile and the same package features. The nested build has its own `target/web-cargo/` cache and does not recursively build the desktop edition. If you change the target directory, the cache and `web/` move with it. With unchanged inputs Cargo skips this work.

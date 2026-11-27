@@ -8,17 +8,18 @@ These are working design notes, not a released specification. See the [implement
 
 **Vimmerscript (`.vms`)** is editable text. Paste its contents into Vimmer to replay the drawing. **VimmerAssembly (`.vma`)** is a compiled binary still picture. It stores the resulting dots and strokes, not the original commands, their order, or their timing.
 
-To try the native compiler from the repository root without opening a window:
+With [`vimmer` installed](../build/README.md), you can format and compile a script without opening a window:
 
 ```sh
 dir=$(mktemp -d)
-printf '%s\n' 'gkljhg' > "$dir/square.vms"
-cargo run --locked -- vma compile "$dir/square.vms" "$dir/square.vma"
-cargo run --locked -- vma dump "$dir/square.vma"
-cargo run --locked -- vma decompile "$dir/square.vma" "$dir/redrawn.vms"
+printf '%s\n' 'kljh' > "$dir/square.vms"
+vimmer vms fmt "$dir/square.vms"
+vimmer vms compile "$dir/square.vms" "$dir/square.vma"
+vimmer vma dump "$dir/square.vma"
+vimmer vma decompile "$dir/square.vma" "$dir/redrawn.vms"
 ```
 
-The compiler starts at the origin on an empty canvas. For example, `gkljhg` and `glkhjg` trace the same square in opposite directions and compile to identical bytes. `vma decompile` generates a new script and verifies that it redraws the same geometry. `vma dump` prints one pair of endpoints per line (`x1 y1 x2 y2`, in half-cells); it does not reconstruct the script. Keep the `.vms` if you want to edit or replay it. Generated `.vma` files are ignored by Git.
+The compiler starts at the origin on an empty canvas. Plain moves like `kljh` are complete scripts. For example, `kljh` and `lkhj` trace the same square in opposite directions and compile to identical bytes. `vma decompile` generates a new script and verifies that it redraws the same geometry. `vma dump` prints one pair of endpoints per line (`x1 y1 x2 y2`, in half-cells); it does not reconstruct the script. Keep the `.vms` if you want to edit or replay it. Generated `.vma` files are ignored by Git.
 
 ## Language controls
 

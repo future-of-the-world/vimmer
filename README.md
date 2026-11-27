@@ -6,14 +6,12 @@
 
 ## Run locally
 
-From the repository root, with Rust 1.95 or newer and the [web build tools](docs/build/README.md#browser):
+[Build and install `vimmer`](docs/build/README.md) on your `PATH`, then run:
 
 ```sh
-cargo build --locked        # Builds the desktop binary and matching static site.
-cargo run --locked          # Launch desktop, or add: -- serve
+vimmer        # Launch the desktop app.
+vimmer serve  # Serve the web app at http://127.0.0.1:8000/.
 ```
-
-For the browser version, follow the [web build instructions](docs/build/README.md#browser).
 
 ## Documentation
 
