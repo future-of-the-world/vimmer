@@ -48,7 +48,7 @@ impl Picture {
             .or_default()
             .push((t.min(u), t.max(u)));
     }
-    fn finish(mut self) -> Vec<Stroke> {
+    fn finish(mut self) -> Result<Vec<Stroke>, &'static str> {
         let mut out = Vec::new();
         for (&(axis, b), spans) in &mut self.lines {
             spans.sort_unstable();
@@ -86,8 +86,26 @@ impl Picture {
                 });
             }
         }
+        if !out.is_empty() {
+            let mut min = [i64::MAX; 2];
+            let mut max = [i64::MIN; 2];
+            for stroke in &out {
+                for p in [stroke.start, stroke.end()] {
+                    for i in 0..2 {
+                        min[i] = min[i].min(p[i]);
+                        max[i] = max[i].max(p[i]);
+                    }
+                }
+            }
+            if (0..2).any(|i| max[i] - min[i] > i64::from(i32::MAX)) {
+                return Err("anchored drawing exceeds VMA coordinate range");
+            }
+            for stroke in &mut out {
+                stroke.start = std::array::from_fn(|i| stroke.start[i] - min[i]);
+            }
+        }
         out.sort_unstable();
-        out
+        Ok(out)
     }
 }
 
@@ -104,7 +122,10 @@ pub(crate) fn compile(source: &str) -> Result<Vec<u8>, Diagnostic> {
             picture.dots.insert(step.to);
         }
     })?;
-    Ok(encode(&picture.finish()))
+    let strokes = picture
+        .finish()
+        .map_err(|message| Diagnostic::new(message, 0..0, None))?;
+    Ok(encode(&strokes))
 }
 
 // Header, then records until EOF. Each contains two zigzag delta varints from
@@ -249,7 +270,7 @@ mod tests {
     #[test]
     fn square_has_one_encoding() {
         let bytes = compile("gkljhg").unwrap();
-        for source in ["glkhjg", "k ljh", "gkljhkljhg"] {
+        for source in ["glkhjg", "gjhklg", "k ljh", "gkljhkljhg"] {
             assert_eq!(compile(source).unwrap(), bytes);
         }
         // Half-cell side length 2. Record order is start, then axis.
@@ -291,18 +312,89 @@ mod tests {
             records,
             vec![
                 Stroke {
-                    start: [-2002, 0],
+                    start: [0, 0],
                     axis: 0,
                     len: 2002
                 },
                 Stroke {
-                    start: [-2002, 2],
+                    start: [0, 2],
                     axis: 0,
                     len: 0
                 },
             ]
         );
         assert_eq!(encode(&records), bytes);
+    }
+
+    // Start a closed walk at another vertex. This changes both the pen order and
+    // the drawing's absolute canvas coordinates, but none of its final ink.
+    fn assert_all_starts(moves: &[&str]) {
+        let expected = compile(&moves.concat()).unwrap();
+        for start in 1..moves.len() {
+            let source = [moves[start..].concat(), moves[..start].concat()].concat();
+            assert_eq!(compile(&source).unwrap(), expected, "{source}");
+        }
+        assert_eq!(compile(&decompile(&expected).unwrap()).unwrap(), expected);
+    }
+
+    #[test]
+    fn closed_walks_from_different_vertices_preserve_the_exact_bytes() {
+        assert_all_starts(&["l", "k", "h", "j"]);
+        // Both diagonal slopes, half steps, cycles, retracing, and disconnected
+        // ink: the reversed travel cycle marks its endpoints but not its corner.
+        assert_all_starts(&[
+            "f(kl)", "aglkg", "'gsljg", "(jl)", "fh", "fl", "(kh)", "'gkshg", "aghjg", "f(hj)",
+        ]);
+        assert_all_starts(&["'galkg", "'gfhjg", "'gfhhg"]);
+    }
+
+    #[test]
+    fn anchor_uses_all_ink_not_the_first_stroke_or_pen_endpoint() {
+        let diagonal = compile("(jl)").unwrap();
+        assert_eq!(dump_text(&diagonal).unwrap(), b"0 2 2 0\n");
+        assert_eq!(compile(&decompile(&diagonal).unwrap()).unwrap(), diagonal);
+        assert_eq!(compile("").unwrap(), MAGIC);
+        assert_eq!(compile("'glhg").unwrap(), b"VMA\x01\0\0\0");
+        assert_eq!(compile("'l").unwrap(), compile("'h").unwrap());
+        for (a, b) in [("(jl)", "(kl)"), ("l", "k"), ("'l", "'al"), ("'l", "l")] {
+            assert_ne!(compile(a).unwrap(), compile(b).unwrap(), "{a} vs {b}");
+        }
+        assert_ne!(compile("lkhj").unwrap(), compile("llkkhhjj").unwrap());
+    }
+
+    #[test]
+    fn anchored_extent_must_fit_even_if_original_endpoints_fit() {
+        for axis in 0..2 {
+            for extra in [0, 1] {
+                let mut picture = Picture::default();
+                let mut lo = [0; 2];
+                let mut hi = [0; 2];
+                lo[axis] = i64::from(i32::MIN);
+                hi[axis] = -1 + extra;
+                picture.line(lo, hi);
+                if extra == 0 {
+                    let strokes = picture.finish().unwrap();
+                    assert_eq!(strokes[0].len, i64::from(i32::MAX));
+                    assert_eq!(decode(&encode(&strokes)).unwrap(), strokes);
+                } else {
+                    assert_eq!(
+                        picture.finish(),
+                        Err("anchored drawing exceeds VMA coordinate range")
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn large_staircases_from_opposite_ends_match_byte_for_byte() {
+        let steps = 131_072;
+        let bytes = compile(&"kl".repeat(steps)).unwrap();
+        // Start at the far end, reverse traversal, and split every move.
+        let other = "fhfhfjfj".repeat(steps);
+        assert_eq!(other.len(), vimmer_script::MAX_TEXT_BYTES);
+        assert_eq!(bytes, compile(&other).unwrap());
+        assert_eq!(decode(&bytes).unwrap().len(), steps * 2);
     }
 
     #[test]

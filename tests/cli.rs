@@ -53,7 +53,7 @@ fn pipe_geometry_and_formats() {
                 c[..2] != c[2..]
             })
             .collect();
-        assert_eq!(lines, ["-2 1 -1 1", "1 1 2 1"]);
+        assert_eq!(lines, ["0 1 1 1", "3 1 4 1"]);
     }
 }
 #[test]
@@ -70,10 +70,11 @@ fn decompile_round_trip_through_pipes() {
         let redraw = success(run(&["vma", "decompile", "-", "-"], &pic));
         assert_eq!(success(run(&["vms", "compile"], &redraw)), pic);
     }
-    // A dot away from the origin cannot be visited without also marking the origin.
-    let impossible = run(&["vma", "decompile"], b"VMA\x01\x02\x02\x00");
-    assert!(!impossible.status.success());
-    assert!(impossible.stdout.is_empty());
+    // Dump remains literal; recompiling the decompiled isolated dot anchors it.
+    let dot = b"VMA\x01\x02\x02\x00";
+    assert_eq!(success(run(&["vma", "dump"], dot)), b"1 1 1 1\n");
+    let redraw = success(run(&["vma", "decompile"], dot));
+    assert_eq!(success(run(&["vms", "compile"], &redraw)), b"VMA\x01\0\0\0");
 }
 #[test]
 fn plain_actions_compile_under_vms_without_a_cycle() {

@@ -30,8 +30,10 @@ pub(super) fn script(bytes: &[u8]) -> Result<String, &'static str> {
             picture.line(stroke.start, stroke.end());
         }
     }
-    let strokes = picture.finish();
-    let mut pos = [0, 0];
+    let strokes = picture.finish()?;
+    // Treat the pen origin as the first ink point, not the bounding-box corner.
+    // Traveling from an empty corner would introduce an unwanted dot there.
+    let mut pos = strokes.first().map_or([0, 0], |stroke| stroke.start);
     let mut out = String::new();
     for s in &strokes {
         if pos != s.start {
