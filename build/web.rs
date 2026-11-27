@@ -10,10 +10,11 @@ use std::{
 };
 
 const TARGET: &str = "wasm32-unknown-unknown";
-const PAGES: [&str; 7] = [
+const PAGES: [&str; 8] = [
     "index.html",
     "play/index.html",
     "canvas/index.html",
+    "guides/index.html",
     "site.css",
     "vimmer-preview.mjs",
     "vimmer-preview-core.mjs",
@@ -189,7 +190,7 @@ pub fn build(out: &Path) -> io::Result<()> {
     )?;
 
     let bundle = out.join("web");
-    for dir in ["play", "canvas"] {
+    for dir in ["play", "canvas", "guides"] {
         fs::create_dir_all(bundle.join(dir))?;
     }
     let compiled = cache.join(TARGET);

@@ -161,14 +161,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn all_landing_guide_scripts_are_complete_and_draw_ink() {
-        let landing = include_str!("../web/index.html");
-        let guides: Vec<_> = landing
+    fn all_guide_scripts_are_complete_and_draw_ink() {
+        let page = include_str!("../web/guides/index.html");
+        let guides: Vec<_> = page
             .match_indices(r#"<code class="guide-script">"#)
             .collect();
         assert_eq!(guides.len(), 10);
         for (index, (offset, opening)) in guides.into_iter().enumerate() {
-            let (source, _) = landing[offset + opening.len()..]
+            let (source, _) = page[offset + opening.len()..]
                 .split_once("</code>")
                 .unwrap();
             let mut ink = Vec::new();

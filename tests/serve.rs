@@ -93,6 +93,12 @@ fn embedded_server_negotiates_only_shipped_assets() {
         assert!(head.starts_with("http/1.1 200"), "{path}");
         assert_eq!(body, expected);
     }
+    for path in ["/guides", "/guides/", "/guides/index.html"] {
+        let (head, body) = request(addr, "GET", path, "");
+        assert!(head.starts_with("http/1.1 200"), "{path}");
+        assert!(head.contains("content-type: text/html"), "{path}");
+        assert_eq!(body, include_bytes!("../web/guides/index.html"));
+    }
     for path in ["/play", "/play/", "/play/index.html", "/canvas/"] {
         let (head, _) = request(addr, "GET", path, "");
         assert!(head.starts_with("http/1.1 308"));

@@ -17,6 +17,13 @@ for (const name of names) {
     page.on('request', request => requests.add(new URL(request.url()).pathname));
     await page.addInitScript(installProbe);
     await page.goto(base.href);
+    assert.equal(await page.locator('h1').textContent(), 'Vimmer');
+    assert.deepEqual(await page.locator('a').evaluateAll(links => links.map(link => link.getAttribute('href'))), ['/canvas']);
+    assert.equal(await page.locator('vimmer-preview').count(), 0);
+    assert(!requests.has('/vimmer-preview.mjs'), 'The landing page must not fetch the preview module');
+
+    await page.goto(new URL('/guides', base).href);
+    assert.equal(await page.locator('h1').textContent(), 'Vimmerscript guides');
     const cards = page.locator('.guide');
     const links = await cards.evaluateAll(links => links.map(link => ({
       script: link.querySelector('.guide-script').textContent,
