@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import vm from 'node:vm';
 
-const html = await readFile(new URL('../../../web/play/index.html', import.meta.url), 'utf8');
+const html = await readFile(new URL('../../../web/canvas/index.html', import.meta.url), 'utf8');
 const install = html.match(/^    function installInputDefaults\(admitFullmapMenu, clearWebInput, queuePaste\) \{[\s\S]*?^    \}/m)?.[0];
 assert(install, 'Canvas default policy missing from the shipped bootstrap');
 

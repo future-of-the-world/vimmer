@@ -10,10 +10,11 @@ use std::{
 };
 
 const TARGET: &str = "wasm32-unknown-unknown";
-const PAGES: [&str; 4] = [
+const PAGES: [&str; 5] = [
     "index.html",
     "docs/index.html",
     "play/index.html",
+    "canvas/index.html",
     "site.css",
 ];
 
@@ -101,6 +102,7 @@ pub fn build(out: &Path) -> io::Result<()> {
         "web/index.html",
         "web/docs/index.html",
         "web/play/index.html",
+        "web/canvas/index.html",
         "web/site.css",
     ] {
         println!("cargo:rerun-if-changed={input}");
@@ -151,7 +153,7 @@ pub fn build(out: &Path) -> io::Result<()> {
     )?;
 
     let bundle = out.join("web");
-    for dir in ["play", "docs"] {
+    for dir in ["play", "docs", "canvas"] {
         fs::create_dir_all(bundle.join(dir))?;
     }
     run(
@@ -164,7 +166,7 @@ pub fn build(out: &Path) -> io::Result<()> {
                 "vimmer",
                 "--out-dir",
             ])
-            .arg(bundle.join("play"))
+            .arg(&bundle)
             .arg(cache.join(TARGET).join("wasm-release/vimmer.wasm")),
         "could not package the Wasm build",
     )?;
@@ -172,7 +174,7 @@ pub fn build(out: &Path) -> io::Result<()> {
         fs::copy(Path::new("web").join(page), bundle.join(page))?;
     }
     for asset in GAME_ASSETS {
-        let dest = bundle.join("play").join(asset);
+        let dest = bundle.join(asset);
         fs::create_dir_all(dest.parent().unwrap())?;
         fs::copy(asset, dest)?;
     }
@@ -182,11 +184,10 @@ pub fn build(out: &Path) -> io::Result<()> {
         .arg("--version")
         .output()
         .is_ok_and(|o| o.status.success());
-    let game_paths = GAME_ASSETS.map(|asset| format!("play/{asset}"));
     for name in PAGES
         .into_iter()
-        .chain(["play/vimmer.js", "play/vimmer_bg.wasm"])
-        .chain(game_paths.iter().map(String::as_str))
+        .chain(["vimmer.js", "vimmer_bg.wasm"])
+        .chain(GAME_ASSETS)
     {
         fs::create_dir_all(public.join(name).parent().unwrap())?;
         let raw = bundle.join(name);

@@ -40,7 +40,7 @@ impl Mode {
 // but has no player-facing admission path.
 pub const PORTALS: [(Mode, Cell, &str); 2] = [
     (Mode::Level(0), LEVELS_PORTAL, "Levels"),
-    (Mode::Palette, PALETTE_PORTAL, "Palette"),
+    (Mode::Palette, PALETTE_PORTAL, "Canvas"),
 ];
 
 #[derive(Clone, Copy, Debug)]
@@ -333,7 +333,7 @@ impl Game {
         match self.mode {
             Mode::Hub => "choose mode".into(),
             Mode::Journey => "journey".into(),
-            Mode::Palette => "palette".into(),
+            Mode::Palette => "Canvas".into(),
             Mode::Level(index) => format!("levels {}/{}", index + 1, levels.0.len()),
         }
     }

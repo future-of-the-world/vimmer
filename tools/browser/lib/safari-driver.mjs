@@ -85,7 +85,7 @@ export async function launchWebDriver({ output, run, headless, browserName,
         browser: () => browser,
         fixtureUrl: () => origin,
         async addInitScript(probe, options = {}) {
-          const upstream = process.env.VIMMER_URL || 'http://127.0.0.1:8000/play/';
+          const upstream = process.env.VIMMER_URL || 'http://127.0.0.1:8000/canvas';
           const response = await fetch(upstream, { signal: AbortSignal.timeout(10000) });
           if (!response.ok) throw new Error(`Cannot fetch fixture HTML from ${upstream}: HTTP ${response.status}`);
           const original = await response.text();

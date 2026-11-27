@@ -29,18 +29,17 @@ fn route(url: &str) -> Option<&'static Asset> {
     Some(match url.split('?').next()? {
         "/" | "/index.html" => asset!("index.html", "text/html; charset=utf-8"),
         "/docs/" | "/docs/index.html" => asset!("docs/index.html", "text/html; charset=utf-8"),
-        "/play/" | "/play/index.html" => asset!("play/index.html", "text/html; charset=utf-8"),
+        "/canvas" | "/canvas/index.html" => asset!("canvas/index.html", "text/html; charset=utf-8"),
         "/site.css" => asset!("site.css", "text/css; charset=utf-8"),
-        "/play/assets/vimmy.svg" => asset!("play/assets/vimmy.svg", "image/svg+xml"),
-        "/play/assets/fonts/FiraMono-Medium.ttf" => {
-            asset!("play/assets/fonts/FiraMono-Medium.ttf", "font/ttf")
+        "/assets/vimmy.svg" => asset!("assets/vimmy.svg", "image/svg+xml"),
+        "/assets/fonts/FiraMono-Medium.ttf" => {
+            asset!("assets/fonts/FiraMono-Medium.ttf", "font/ttf")
         }
-        "/play/assets/fonts/FiraMono-OFL.txt" => asset!(
-            "play/assets/fonts/FiraMono-OFL.txt",
-            "text/plain; charset=utf-8"
-        ),
-        "/play/vimmer.js" => asset!("play/vimmer.js", "text/javascript; charset=utf-8"),
-        "/play/vimmer_bg.wasm" => asset!("play/vimmer_bg.wasm", "application/wasm"),
+        "/assets/fonts/FiraMono-OFL.txt" => {
+            asset!("assets/fonts/FiraMono-OFL.txt", "text/plain; charset=utf-8")
+        }
+        "/vimmer.js" => asset!("vimmer.js", "text/javascript; charset=utf-8"),
+        "/vimmer_bg.wasm" => asset!("vimmer_bg.wasm", "application/wasm"),
         _ => return None,
     })
 }
@@ -88,6 +87,12 @@ fn header(name: &str, value: &str) -> Header {
 fn respond(req: Request) -> io::Result<()> {
     if !matches!(req.method(), Method::Get | Method::Head) {
         return req.respond(Response::empty(405).with_header(header("Allow", "GET, HEAD")));
+    }
+    if matches!(
+        req.url().split('?').next(),
+        Some("/play" | "/play/" | "/play/index.html" | "/canvas/")
+    ) {
+        return req.respond(Response::empty(308).with_header(header("Location", "/canvas")));
     }
     let Some(asset) = route(req.url()) else {
         return req.respond(Response::empty(404));

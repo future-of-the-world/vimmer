@@ -15,7 +15,7 @@ assert(engine, 'Expected chrome, firefox or webkit');
 const output = path.resolve(process.env.VIMMER_RESULTS || 'target/map-reference');
 await mkdir(output, { recursive: true });
 const endpoints = [process.env.VIMMER_REFERENCE_URL || 'http://127.0.0.1:8001/',
-  process.env.VIMMER_URL || 'http://127.0.0.1:8000/play/'];
+  process.env.VIMMER_URL || 'http://127.0.0.1:8000/canvas'];
 const hashes = await Promise.all(endpoints.map(servedBuild));
 requireDistinct(...hashes);
 const browser = await engine.launch({ headless: process.env.VIMMER_HEADLESS === '1',
