@@ -2,7 +2,13 @@ use crate::{Action, Diagnostic, MAX_TEXT_BYTES, Point, parse, syntax::Token};
 
 pub const MAX_COUNTER: u32 = 999;
 pub const MAX_BATCH_MOVES: usize = 1024;
-const MAX_REPLAY_MOVES: usize = 262_144;
+pub const DEFAULT_COMPILE_MOVES: usize = MAX_TEXT_BYTES + 262_144;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    Offline,
+    Preview,
+}
 
 #[derive(Clone, Copy)]
 enum Op {
@@ -32,7 +38,7 @@ struct Program {
 }
 
 impl Program {
-    fn read(source: &str) -> Result<Self, Diagnostic> {
+    fn read(source: &str, mode: Mode) -> Result<Self, Diagnostic> {
         let tokens = parse(source)?;
         let mut instructions: Vec<Instruction> = Vec::new();
         let mut stack = Vec::new();
@@ -66,7 +72,12 @@ impl Program {
             }
             let op = match t.action {
                 Action::Cycle if stack.is_empty() || counter_pending || reverse => {
-                    let count = cycle_distance.div_ceil(2);
+                    let count = (if mode == Mode::Offline {
+                        distance
+                    } else {
+                        cycle_distance
+                    })
+                    .div_ceil(2);
                     if stack.is_empty() {
                         authored = usize::from(count > 1);
                     } else {
@@ -107,7 +118,7 @@ impl Program {
                 }
                 _ => unreachable!(),
             };
-            if !stack.is_empty() && authored > MAX_BATCH_MOVES {
+            if mode == Mode::Preview && !stack.is_empty() && authored > MAX_BATCH_MOVES {
                 return Err(Diagnostic::new(
                     "cycle exceeds the 1024-instruction recording limit",
                     t.span.clone(),
@@ -137,13 +148,20 @@ impl Program {
 /// One move or delimiter per line, with its modifiers attached. Whitespace is
 /// the only thing that changes: even redundant modifiers are retained.
 pub fn format(source: &str) -> Result<String, Diagnostic> {
-    let program = Program::read(source)?;
+    let program = Program::read(source, Mode::Offline)?;
     let mut out = String::new();
     let mut from = 0;
     let mut depth = 0;
     for Instruction { op, token } in program.instructions {
         if matches!(op, Op::Close { .. }) {
             depth -= 1;
+        }
+        if out.len() + depth * 2 + 1 > MAX_TEXT_BYTES {
+            return Err(Diagnostic::new(
+                "formatted script would exceed the 1 MiB limit",
+                0..0,
+                None,
+            ));
         }
         out.extend(std::iter::repeat_n(' ', depth * 2));
         for t in &program.tokens[from..=token] {
@@ -197,22 +215,32 @@ pub fn trace(
     max_steps: usize,
     mut visit: impl FnMut(Step),
 ) -> Result<(), Diagnostic> {
-    trace_with_offsets(source, max_steps, |step, _| visit(step))
+    walk(source, max_steps, Mode::Offline, |step, _| visit(step))
 }
 
 /// Offset at which the step can play: the end of the move, or the closing
 /// delimiter of its outermost recording. Offsets are UTF-8 byte positions.
+#[cfg(any(test, feature = "preview-wasm"))]
 pub(crate) fn trace_with_offsets(
     source: &str,
     max_steps: usize,
     mut visit: impl FnMut(Step, usize),
 ) -> Result<(), Diagnostic> {
-    let program = Program::read(source)?;
+    walk(source, max_steps, Mode::Preview, &mut visit)
+}
+
+fn walk(
+    source: &str,
+    max_steps: usize,
+    mode: Mode,
+    mut visit: impl FnMut(Step, usize),
+) -> Result<(), Diagnostic> {
+    let program = Program::read(source, mode)?;
     let mut scopes: Vec<Scope> = Vec::new();
     let mut batch_end = None;
     let mut pc = 0;
     let mut totals = 0;
-    let mut replay_moves = 0;
+    let mut seen_scopes = 0;
     let mut from = [0, 0];
     let mut last: Option<(Step, usize)> = None;
     while let Some(instruction) = program.instructions.get(pc) {
@@ -220,10 +248,9 @@ pub(crate) fn trace_with_offsets(
         match instruction.op {
             Op::Move { delta, reverse } => {
                 totals += 1;
-                replay_moves += usize::from(!scopes.is_empty());
-                if totals > max_steps || replay_moves > MAX_REPLAY_MOVES {
+                if totals > max_steps {
                     return Err(Diagnostic::new(
-                        "movement expansion exceeds the drawing limit",
+                        format!("movement expansion exceeds the {max_steps}-move execution budget"),
                         program.tokens[instruction.token].span.clone(),
                         Some("reduce the number of movements or cycle repetitions"),
                     ));
@@ -234,10 +261,11 @@ pub(crate) fn trace_with_offsets(
                 let draw = scopes.last().is_none_or(|s| s.draw) ^ reverse;
                 let edges = reverse && !draw;
                 let mut start = edges;
-                for scope in &mut scopes {
+                for scope in &mut scopes[seen_scopes..] {
                     start |= !scope.seen && scope.mark_edges;
                     scope.seen = true;
                 }
+                seen_scopes = scopes.len();
                 let to = std::array::from_fn(|i| from[i] + delta[i]);
                 if to.iter().any(|&n| i32::try_from(n).is_err()) {
                     return Err(Diagnostic::new(
@@ -286,6 +314,7 @@ pub(crate) fn trace_with_offsets(
                     if scopes.pop().is_some_and(|s| s.mark_edges) {
                         last.as_mut().expect("nonempty scope").0.ink |= 4;
                     }
+                    seen_scopes = seen_scopes.min(scopes.len());
                     if scopes.is_empty() {
                         batch_end = None;
                     }
@@ -350,7 +379,7 @@ mod tests {
     #[test]
     fn charged_cycle_still_saturates_before_half_modifiers() {
         let mut moves = 0;
-        trace(&format!("{}ffglg", "d".repeat(200)), 999, |_| moves += 1).unwrap();
+        trace_with_offsets(&format!("{}ffglg", "d".repeat(200)), 999, |_, _| moves += 1).unwrap();
         assert_eq!(moves, 998);
     }
 

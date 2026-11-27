@@ -88,6 +88,28 @@ fn plain_actions_compile_under_vms_without_a_cycle() {
 }
 
 #[test]
+fn offline_cycles_are_exact_or_fail_the_execution_budget() {
+    for (source, moves) in [
+        (format!("{}glg", "d".repeat(200)), 1001),
+        (format!("g{}g", "l".repeat(1025)), 1025),
+        (
+            format!("{}g{}glgg", "d".repeat(200), "d".repeat(60)),
+            301301,
+        ),
+    ] {
+        let expected = success(run(&["vms", "compile"], &vec![b'l'; moves]));
+        let args = ["vms", "compile", "--max-moves", &moves.to_string()];
+        assert_eq!(success(run(&args, source.as_bytes())), expected);
+        let fail = run(
+            &["vms", "compile", "--max-moves", &(moves - 1).to_string()],
+            source.as_bytes(),
+        );
+        assert!(!fail.status.success() && fail.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&fail.stderr).contains("execution budget"));
+    }
+}
+
+#[test]
 fn compile_explains_bad_syntax_with_a_source_excerpt() {
     for (source, message, location, snippet, help) in [
         (

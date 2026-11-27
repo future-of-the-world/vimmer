@@ -15,7 +15,7 @@ const STREAMS: &str = "Paths are positional: omitted INPUT or - reads stdin; omi
 const VMS: &str = "vimmer vms compile [INPUT [OUTPUT]]   Compile UTF-8 Vimmerscript to binary VMA\nvimmer vms fmt [INPUT [OUTPUT]]       Format Vimmerscript (a single named file is updated in place)";
 const FMT: &str = "vimmer vms fmt [INPUT [OUTPUT]]\nNamed paths must end in .vms. A single named INPUT is formatted in place. Use INPUT - to print it without changing the file.";
 const VMA: &str = "vimmer vma decompile [INPUT [OUTPUT]] Generate verified replayable Vimmerscript\nvimmer vma dump [INPUT [OUTPUT]]    Print stroke endpoints as text";
-const COMPILE: &str = "vimmer vms compile [INPUT [OUTPUT]]\nNamed paths must end in .vms and .vma respectively. Binary output needs a file or pipe, not a terminal.\nExample: printf 'kljh\\n' | vimmer vms compile - square.vma";
+const COMPILE: &str = "vimmer vms compile [INPUT [OUTPUT]] [--max-moves N]\nN is the maximum number of executed moves (default 1310720); exceeding it rejects the drawing.\nNamed paths must end in .vms and .vma respectively. Binary output needs a file or pipe, not a terminal.\nExample: printf 'kljh\\n' | vimmer vms compile - square.vma";
 const DECOMPILE: &str = "vimmer vma decompile [INPUT [OUTPUT]]\nRead binary VMA and write editable Vimmerscript. Recompilation must reproduce the geometry exactly.\nExample: vimmer vma decompile portrait.vma > portrait.vms";
 const DUMP: &str = "vimmer vma dump [INPUT [OUTPUT]]\nWrite x1 y1 x2 y2, one stroke per line in signed half-cells, not the original script.\nExample: vimmer vma dump < square.vma > strokes.txt";
 pub fn print_index() {
@@ -97,9 +97,15 @@ fn data(op: Op, args: &[OsString]) -> Result<()> {
     }
     let mut paths = Vec::new();
     let mut opts = convert::Options::default();
+    let mut budget = vimmer_script::DEFAULT_COMPILE_MOVES;
     let mut i = 0;
     while i < args.len() {
         match args[i].to_str() {
+            Some("--max-moves") if op == Op::Compile => {
+                budget = value(args, &mut i, "--max-moves")?
+                    .parse()
+                    .map_err(|_| "--max-moves requires a nonnegative integer")?;
+            }
             Some("--fit") if op == Op::Convert => opts.set_fit(value(args, &mut i, "--fit")?)?,
             Some("--threshold") if op == Op::Convert => {
                 opts.threshold = value(args, &mut i, "--threshold")?
@@ -156,7 +162,7 @@ fn data(op: Op, args: &[OsString]) -> Result<()> {
                     .render(&name, prefix)
             })?;
             let output = if op == Op::Compile {
-                vma::compile(source)
+                vma::compile_with_budget(source, budget)
             } else {
                 vimmer_script::format(source).map(String::into_bytes)
             };

@@ -110,8 +110,12 @@ impl Picture {
 }
 
 pub(crate) fn compile(source: &str) -> Result<Vec<u8>, Diagnostic> {
+    compile_with_budget(source, vimmer_script::DEFAULT_COMPILE_MOVES)
+}
+
+pub(crate) fn compile_with_budget(source: &str, budget: usize) -> Result<Vec<u8>, Diagnostic> {
     let mut picture = Picture::default();
-    trace(source, usize::MAX, |step| {
+    trace(source, budget, |step| {
         if step.ink & 1 != 0 {
             picture.line(step.from, step.to);
         }
