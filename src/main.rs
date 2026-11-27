@@ -154,11 +154,20 @@ struct Capture {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    if cli::dispatch()? {
-        return Ok(());
+fn main() -> std::process::ExitCode {
+    match cli::dispatch().and_then(|handled| {
+        if handled {
+            Ok(())
+        } else {
+            run(buffer::TextBuffer::default())
+        }
+    }) {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::ExitCode::FAILURE
+        }
     }
-    run(buffer::TextBuffer::default())
 }
 
 // Load/instantiate the large Wasm module asynchronously before starting Bevy.

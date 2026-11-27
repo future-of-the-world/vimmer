@@ -6,7 +6,7 @@ use image::{
 };
 use std::io::Cursor;
 
-pub(super) const HELP: &str = "vimmer convert [INPUT [OUTPUT]] [--fit WIDTHxHEIGHT] [--threshold N]\nRead JPEG or PNG by content and write centered editable Vimmerscript. Flatten transparency on white.\n--fit WIDTHxHEIGHT   Positive bounding box in cells (default 90x90); preserve aspect ratio.\n--threshold N        Draw samples darker than N, 0..255 (default 139).\nExample: vimmer convert portrait.jpeg | vimmer vma compile - portrait.vma";
+pub(super) const HELP: &str = "vimmer convert [INPUT [OUTPUT]] [--fit WIDTHxHEIGHT] [--threshold N]\nRead JPEG or PNG by content and write centered editable Vimmerscript. Flatten transparency on white.\n--fit WIDTHxHEIGHT   Positive bounding box in cells (default 90x90); preserve aspect ratio.\n--threshold N        Draw samples darker than N, 0..255 (default 139).\nExample: vimmer convert portrait.jpeg | vimmer vms compile - portrait.vma";
 pub(super) struct Options {
     fit: (u32, u32),
     pub threshold: u8,

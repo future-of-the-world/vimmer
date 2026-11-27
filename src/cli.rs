@@ -12,13 +12,15 @@ use std::{
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 const STREAMS: &str = "Paths are positional: omitted INPUT or - reads stdin; omitted OUTPUT or - writes stdout. A single path is INPUT. Named outputs replace existing files. Diagnostics go to stderr.";
-const VMA: &str = "vimmer vma compile [INPUT [OUTPUT]]   Compile UTF-8 Vimmerscript to binary VMA\nvimmer vma decompile [INPUT [OUTPUT]] Generate verified replayable Vimmerscript\nvimmer vma dump [INPUT [OUTPUT]]    Print stroke endpoints as text";
-const COMPILE: &str = "vimmer vma compile [INPUT [OUTPUT]]\nNamed paths must end in .vms and .vma respectively. Binary output needs a file or pipe, not a terminal.\nExample: printf 'gkljhg\\n' | vimmer vma compile - square.vma";
+const VMS: &str = "vimmer vms compile [INPUT [OUTPUT]]   Compile UTF-8 Vimmerscript to binary VMA\nvimmer vms fmt [INPUT [OUTPUT]]       Format Vimmerscript (a single named file is updated in place)";
+const FMT: &str = "vimmer vms fmt [INPUT [OUTPUT]]\nNamed paths must end in .vms. A single named INPUT is formatted in place. Use INPUT - to print it without changing the file.";
+const VMA: &str = "vimmer vma decompile [INPUT [OUTPUT]] Generate verified replayable Vimmerscript\nvimmer vma dump [INPUT [OUTPUT]]    Print stroke endpoints as text";
+const COMPILE: &str = "vimmer vms compile [INPUT [OUTPUT]]\nNamed paths must end in .vms and .vma respectively. Binary output needs a file or pipe, not a terminal.\nExample: printf 'kljh\\n' | vimmer vms compile - square.vma";
 const DECOMPILE: &str = "vimmer vma decompile [INPUT [OUTPUT]]\nRead binary VMA and write editable Vimmerscript. Recompilation must reproduce the geometry exactly.\nExample: vimmer vma decompile portrait.vma > portrait.vms";
 const DUMP: &str = "vimmer vma dump [INPUT [OUTPUT]]\nWrite x1 y1 x2 y2, one stroke per line in signed half-cells, not the original script.\nExample: vimmer vma dump < square.vma > strokes.txt";
 pub fn print_index() {
     println!(
-        "vimmer [DESKTOP_OPTIONS]   Launch the desktop app\nvimmer serve [OPTIONS]     Serve the embedded web app\nvimmer convert [INPUT [OUTPUT]] [OPTIONS]   Interpret a JPEG/PNG as Vimmerscript\n{VMA}\nUse -h or --help at any command level."
+        "vimmer [DESKTOP_OPTIONS]   Launch the desktop app\nvimmer serve [OPTIONS]     Serve the embedded web app\nvimmer convert [INPUT [OUTPUT]] [OPTIONS]   Interpret a JPEG/PNG as Vimmerscript\n{VMS}\n{VMA}\nUse -h or --help at any command level."
     );
     #[cfg(feature = "palette-grid-trial")]
     println!("--perf-compact-palette-grid   Enable compact palette grid trial");
@@ -38,6 +40,7 @@ fn value<'a>(args: &'a [OsString], i: &mut usize, flag: &str) -> Result<&'a str>
 enum Op {
     Convert,
     Compile,
+    Format,
     Decompile,
     Dump,
 }
@@ -54,8 +57,16 @@ pub fn dispatch() -> Result<bool> {
             }
         }
         Some("convert") => data(Op::Convert, &args)?,
-        Some("vma") => match args.split_first() {
+        Some("vms") => match args.split_first() {
             Some((cmd, rest)) if cmd == "compile" => data(Op::Compile, rest)?,
+            Some((cmd, rest)) if cmd == "fmt" => data(Op::Format, rest)?,
+            Some((cmd, _)) if cmd == "-h" || cmd == "--help" => println!("{VMS}"),
+            _ => return Err(VMS.into()),
+        },
+        Some("vma") => match args.split_first() {
+            Some((cmd, _)) if cmd == "compile" => {
+                return Err("use `vimmer vms compile` to compile Vimmerscript".into());
+            }
             Some((cmd, rest)) if cmd == "dump" => data(Op::Dump, rest)?,
             Some((cmd, rest)) if cmd == "decompile" => data(Op::Decompile, rest)?,
             Some((cmd, _)) if cmd == "-h" || cmd == "--help" => println!("{VMA}\n{STREAMS}"),
@@ -68,12 +79,18 @@ pub fn dispatch() -> Result<bool> {
 fn data(op: Op, args: &[OsString]) -> Result<()> {
     if help(args) {
         println!(
-            "{}\n{STREAMS}",
+            "{}\n{}",
             match op {
                 Op::Convert => convert::HELP,
                 Op::Compile => COMPILE,
+                Op::Format => FMT,
                 Op::Dump => DUMP,
                 Op::Decompile => DECOMPILE,
+            },
+            if op == Op::Format {
+                "Omit INPUT or use - to read stdin; use - for stdout. Diagnostics go to stderr."
+            } else {
+                STREAMS
             }
         );
         return Ok(());
@@ -107,20 +124,16 @@ fn data(op: Op, args: &[OsString]) -> Result<()> {
     {
         return Err("input and output are the same file".into());
     }
-    if op == Op::Compile {
+    if matches!(op, Op::Compile | Op::Format) {
+        let extension = if op == Op::Compile { "vma" } else { "vms" };
         if src.is_some_and(|p| p.extension().is_none_or(|e| e != "vms"))
-            || dst.is_some_and(|p| p.extension().is_none_or(|e| e != "vma"))
+            || dst.is_some_and(|p| p.extension().is_none_or(|e| e != extension))
         {
-            return Err("expected INPUT.vms OUTPUT.vma".into());
-        }
-        if dst.is_none() && io::stdout().is_terminal() {
-            return Err(
-                "refusing binary output to terminal: name an output file or redirect stdout".into(),
-            );
+            return Err(format!("expected INPUT.vms OUTPUT.{extension}").into());
         }
     }
     let limit = match op {
-        Op::Compile => command::MAX_TEXT_BYTES,
+        Op::Compile | Op::Format => command::MAX_TEXT_BYTES,
         Op::Dump | Op::Decompile => vma::MAX_BINARY,
         Op::Convert => 64 << 20,
     };
@@ -134,12 +147,35 @@ fn data(op: Op, args: &[OsString]) -> Result<()> {
         return Err("input too large".into());
     }
     let output = match op {
-        Op::Compile => vma::compile(std::str::from_utf8(&input)?)?,
+        Op::Compile | Op::Format => {
+            let name = src.map_or_else(|| "<stdin>".into(), Path::to_string_lossy);
+            let source = std::str::from_utf8(&input).map_err(|err| {
+                let offset = err.valid_up_to();
+                let prefix = std::str::from_utf8(&input[..offset]).expect("valid UTF-8 prefix");
+                vimmer_script::Diagnostic::new("source is not valid UTF-8", offset..offset, None)
+                    .render(&name, prefix)
+            })?;
+            let output = if op == Op::Compile {
+                vma::compile(source)
+            } else {
+                vimmer_script::format(source).map(String::into_bytes)
+            };
+            output.map_err(|error| error.render(&name, source))?
+        }
         Op::Dump => vma::dump_text(&input)?,
         Op::Decompile => vma::decompile(&input)?.into_bytes(),
         Op::Convert => convert::render(&input, opts)?.into_bytes(),
     };
-    match dst {
+    if op == Op::Compile && dst.is_none() && io::stdout().is_terminal() {
+        return Err(
+            "refusing binary output to terminal: name an output file or redirect stdout".into(),
+        );
+    }
+    let in_place = op == Op::Format && paths.len() == 1 && src.is_some();
+    if in_place && output == input {
+        return Ok(());
+    }
+    match dst.or(if in_place { src } else { None }) {
         Some(p) => fs::write(p, output)?,
         None => {
             let mut out = io::stdout().lock();

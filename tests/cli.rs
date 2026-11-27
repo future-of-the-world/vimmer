@@ -24,7 +24,9 @@ fn help_aliases() {
         &["serve"],
         &["convert"],
         &["vma"],
-        &["vma", "compile"],
+        &["vms"],
+        &["vms", "compile"],
+        &["vms", "fmt"],
         &["vma", "dump"],
         &["vma", "decompile"],
     ] {
@@ -41,7 +43,7 @@ fn pipe_geometry_and_formats() {
         let mut data = Cursor::new(Vec::new());
         im.write_to(&mut data, fmt).unwrap();
         let script = success(run(&["convert", "--fit", "2x1"], data.get_ref()));
-        let bin = success(run(&["vma", "compile", "-", "-"], &script));
+        let bin = success(run(&["vms", "compile", "-", "-"], &script));
         assert!(bin.starts_with(b"VMA\x01"));
         let strokes = String::from_utf8(success(run(&["vma", "dump"], &bin))).unwrap();
         let lines: Vec<_> = strokes
@@ -64,15 +66,107 @@ fn decompile_round_trip_through_pipes() {
         "f(hj)f(kl)'gssjlhgfl",
         include_str!("../assets/vimmy.vms"),
     ] {
-        let pic = success(run(&["vma", "compile"], script.as_bytes()));
+        let pic = success(run(&["vms", "compile"], script.as_bytes()));
         let redraw = success(run(&["vma", "decompile", "-", "-"], &pic));
-        assert_eq!(success(run(&["vma", "compile"], &redraw)), pic);
+        assert_eq!(success(run(&["vms", "compile"], &redraw)), pic);
     }
     // A dot away from the origin cannot be visited without also marking the origin.
     let impossible = run(&["vma", "decompile"], b"VMA\x01\x02\x02\x00");
     assert!(!impossible.status.success());
     assert!(impossible.stdout.is_empty());
 }
+#[test]
+fn plain_actions_compile_under_vms_without_a_cycle() {
+    let plain = success(run(&["vms", "compile"], b"kljh"));
+    let batched = success(run(&["vms", "compile"], b"gkljhg"));
+    assert_eq!(plain, batched);
+
+    let old = run(&["vma", "compile"], b"");
+    assert!(!old.status.success());
+    assert!(String::from_utf8_lossy(&old.stderr).contains("vimmer vms compile"));
+}
+
+#[test]
+fn compile_explains_bad_syntax_with_a_source_excerpt() {
+    for (source, message, location, snippet, help) in [
+        (
+            "l\r\n  (kj)\r\n",
+            "diagonal directions must be perpendicular",
+            "<stdin>:2:5",
+            "2  |   (kj)",
+            "pair a horizontal direction",
+        ),
+        (
+            "l\n 'g\n kl",
+            "unclosed cycle",
+            "<stdin>:2:3",
+            "2  |  'g",
+            "unprefixed `g`",
+        ),
+        (
+            "l;h",
+            "unknown command ';'",
+            "<stdin>:1:2",
+            "1  | l;h",
+            "use a straight apostrophe",
+        ),
+        (
+            "(kl",
+            "unclosed diagonal",
+            "<stdin>:1:1",
+            "1  | (kl",
+            "close the pair",
+        ),
+    ] {
+        let output = run(&["vms", "compile"], source.as_bytes());
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        for expected in [message, location, snippet, "^", help] {
+            assert!(
+                stderr.contains(expected),
+                "{expected:?} missing from {stderr}"
+            );
+        }
+    }
+
+    let invalid_utf8 = run(&["vms", "compile"], b"l\n \xff");
+    assert!(!invalid_utf8.status.success());
+    let diagnostic = String::from_utf8(invalid_utf8.stderr).unwrap();
+    assert!(diagnostic.contains("not valid UTF-8"));
+    assert!(diagnostic.contains("<stdin>:2:2"));
+}
+
+#[test]
+fn fmt_uses_stdio_or_formats_one_named_file_in_place() {
+    let input = b"ag ag l g k g";
+    let formatted = b"ag\n  ag\n    l\n  g\n  k\ng\n";
+    assert_eq!(success(run(&["vms", "fmt"], input)), formatted);
+
+    let dir = std::env::temp_dir().join(format!("vimmer-fmt-test-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    struct Temp(std::path::PathBuf);
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let temp = Temp(dir);
+    let file = temp.0.join("example.vms");
+    let name = file.to_str().unwrap();
+    std::fs::write(&file, input).unwrap();
+    assert_eq!(success(run(&["vms", "fmt", name, "-"], b"")), formatted);
+    assert_eq!(std::fs::read(&file).unwrap(), input);
+    assert!(success(run(&["vms", "fmt", name], b"")).is_empty());
+    assert_eq!(std::fs::read(&file).unwrap(), formatted);
+
+    std::fs::write(&file, b"l\n(kj)").unwrap();
+    let output = run(&["vms", "fmt", name], b"");
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains(&format!("{name}:2:3")));
+    assert_eq!(std::fs::read(&file).unwrap(), b"l\n(kj)");
+}
+
 #[test]
 fn invalid_input_fails_cleanly() {
     for (args, input) in [
@@ -81,7 +175,7 @@ fn invalid_input_fails_cleanly() {
         (&["vma", "dump"], b"invalid"),
         (&["vma", "decompile"], b"invalid"),
         (&["vma", "decode"], b"VMA\x01"),
-        (&["vma", "compile"], b"invalid"),
+        (&["vms", "compile"], b"invalid"),
     ] {
         let o = run(args, input);
         assert!(!o.status.success());
