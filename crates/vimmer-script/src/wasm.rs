@@ -1,4 +1,4 @@
-use crate::{Point, decode_vma, trace};
+use crate::{Point, decode_vma, program::trace_with_offsets};
 use wasm_bindgen::prelude::wasm_bindgen;
 
 const MAX_PREVIEW_STROKES: usize = 8192;
@@ -9,13 +9,16 @@ fn push(out: &mut Vec<f64>, [x, y]: Point, [u, v]: Point, flags: u8) {
 }
 
 #[wasm_bindgen]
-pub fn preview_vms(source: &str) -> Result<Vec<f64>, String> {
+pub fn preview_vms(source: &str, with_offsets: bool) -> Result<Vec<f64>, String> {
     if source.len() > 64 * 1024 {
         return Err("Vimmerscript too large for a preview".into());
     }
     let mut out = Vec::new();
-    trace(source, MAX_PREVIEW_STROKES, |s| {
-        push(&mut out, s.from, s.to, s.ink)
+    trace_with_offsets(source, MAX_PREVIEW_STROKES, |s, offset| {
+        push(&mut out, s.from, s.to, s.ink);
+        if with_offsets {
+            out.push(offset as f64);
+        }
     })
     .map_err(|diagnostic| diagnostic.message)?;
     Ok(out)

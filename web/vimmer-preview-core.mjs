@@ -7,9 +7,7 @@ function loadEngine() {
   });
 }
 
-const stride = 5;
-
-function layout(records, width, height) {
+function layout(records, stride, width, height) {
   const unit = Math.min(width, height) / 270;
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
   let total = 0;
@@ -43,7 +41,7 @@ function dot(ctx, x, y, r) {
   ctx.fill();
 }
 
-function paint(ctx, { points, times }, width, height, elapsed, showPen, ink, pen) {
+function paint(ctx, { points, times }, stride, width, height, elapsed, showPen, ink, pen) {
   const unit = Math.min(width, height) / 270;
   ctx.save();
   ctx.resetTransform();
@@ -74,17 +72,17 @@ function paint(ctx, { points, times }, width, height, elapsed, showPen, ink, pen
   ctx.restore();
 }
 
-function createRenderer(canvas, records, still, { ink = '#424940', pen = ink } = {}) {
+function createRenderer(canvas, records, still, { ink = '#424940', pen = ink } = {}, stride = 5) {
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('A Canvas 2D context is required');
   let width, height, picture;
   const measure = () => {
     if (width !== canvas.width || height !== canvas.height) {
       ({ width, height } = canvas);
-      picture = layout(records, width, height);
+      picture = layout(records, stride, width, height);
     }
   };
-  return {
+  const renderer = {
     get duration() {
       measure();
       return still ? 0 : picture.duration;
@@ -92,15 +90,30 @@ function createRenderer(canvas, records, still, { ink = '#424940', pen = ink } =
     render(elapsedMs = Infinity, showPen = false) {
       measure();
       if (!width || !height) return;
-      paint(ctx, picture, width, height, still ? Infinity : Math.max(0, elapsedMs), !still && showPen, ink, pen);
+      paint(ctx, picture, stride, width, height, still ? Infinity : Math.max(0, elapsedMs), !still && showPen, ink, pen);
     },
   };
+  if (stride === 6) {
+    renderer.timeAtOffset = offset => {
+      measure();
+      let i = 0;
+      while (i < picture.times.length && records[i * stride + 5] <= offset) i++;
+      return picture.times[i - 1] ?? 0;
+    };
+  }
+  return renderer;
 }
 
 /** Make an ordered, seekable preview of inline Vimmerscript on a caller-owned canvas. */
 export async function createVmsPreview(canvas, source, options) {
   const { preview_vms } = await loadEngine();
-  return createRenderer(canvas, preview_vms(source), false, options);
+  return createRenderer(canvas, preview_vms(source, false), false, options);
+}
+
+// For guided input: the sixth field is the source offset that releases each move.
+export async function createVmsPractice(canvas, source) {
+  const { preview_vms } = await loadEngine();
+  return createRenderer(canvas, preview_vms(source, true), false, undefined, 6);
 }
 
 /** Render a compiled still picture; VMA does not store movement order or timing. */

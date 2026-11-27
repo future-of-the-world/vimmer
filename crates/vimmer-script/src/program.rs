@@ -192,13 +192,24 @@ pub fn trace(
     max_steps: usize,
     mut visit: impl FnMut(Step),
 ) -> Result<(), Diagnostic> {
+    trace_with_offsets(source, max_steps, |step, _| visit(step))
+}
+
+/// Offset at which the step can play: the end of the move, or the closing
+/// delimiter of its outermost recording. Offsets are UTF-8 byte positions.
+pub(crate) fn trace_with_offsets(
+    source: &str,
+    max_steps: usize,
+    mut visit: impl FnMut(Step, usize),
+) -> Result<(), Diagnostic> {
     let program = Program::read(source)?;
     let mut scopes: Vec<Scope> = Vec::new();
+    let mut batch_end = None;
     let mut pc = 0;
     let mut totals = 0;
     let mut replay_moves = 0;
     let mut from = [0, 0];
-    let mut last: Option<Step> = None;
+    let mut last: Option<(Step, usize)> = None;
     while let Some(instruction) = program.instructions.get(pc) {
         pc += 1;
         match instruction.op {
@@ -212,8 +223,8 @@ pub fn trace(
                         Some("reduce the number of movements or cycle repetitions"),
                     ));
                 }
-                if let Some(step) = last.take() {
-                    visit(step);
+                if let Some((step, offset)) = last.take() {
+                    visit(step, offset);
                 }
                 let draw = scopes.last().is_none_or(|s| s.draw) ^ reverse;
                 let edges = reverse && !draw;
@@ -223,11 +234,14 @@ pub fn trace(
                     scope.seen = true;
                 }
                 let to = std::array::from_fn(|i| from[i] + delta[i]);
-                last = Some(Step {
-                    from,
-                    to,
-                    ink: u8::from(draw) | (u8::from(start) << 1) | (u8::from(edges) << 2),
-                });
+                last = Some((
+                    Step {
+                        from,
+                        to,
+                        ink: u8::from(draw) | (u8::from(start) << 1) | (u8::from(edges) << 2),
+                    },
+                    batch_end.unwrap_or(program.tokens[instruction.token].span.end),
+                ));
                 from = to;
             }
             Op::Open {
@@ -239,6 +253,9 @@ pub fn trace(
                 if !has_moves {
                     pc = end + 1;
                 } else {
+                    if scopes.is_empty() {
+                        batch_end = Some(program.tokens[program.instructions[end].token].span.end);
+                    }
                     let draw = scopes.last().is_none_or(|s| s.draw) ^ reverse;
                     scopes.push(Scope {
                         remaining: count,
@@ -253,14 +270,19 @@ pub fn trace(
                 if scope.remaining > 1 {
                     scope.remaining -= 1;
                     pc = start + 1;
-                } else if scopes.pop().is_some_and(|s| s.mark_edges) {
-                    last.as_mut().expect("nonempty scope").ink |= 4;
+                } else {
+                    if scopes.pop().is_some_and(|s| s.mark_edges) {
+                        last.as_mut().expect("nonempty scope").0.ink |= 4;
+                    }
+                    if scopes.is_empty() {
+                        batch_end = None;
+                    }
                 }
             }
         }
     }
-    if let Some(step) = last {
-        visit(step);
+    if let Some((step, offset)) = last {
+        visit(step, offset);
     }
     Ok(())
 }
@@ -292,6 +314,25 @@ mod tests {
             };
             assert_eq!(actions(source), actions(&formatted));
         }
+    }
+
+    #[test]
+    fn practice_offsets_wait_for_diagonals_and_outermost_cycle_closures() {
+        let source = "l ( k l ) ag 'g l g k g h";
+        let mut offsets = Vec::new();
+        trace_with_offsets(source, 10, |_, offset| offsets.push(&source[..offset])).unwrap();
+        assert_eq!(
+            offsets,
+            [
+                "l",
+                "l ( k l )",
+                "l ( k l ) ag 'g l g k g",
+                "l ( k l ) ag 'g l g k g",
+                "l ( k l ) ag 'g l g k g",
+                "l ( k l ) ag 'g l g k g",
+                source,
+            ]
+        );
     }
 
     #[test]

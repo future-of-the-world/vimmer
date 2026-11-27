@@ -14,6 +14,10 @@ export function createVmsPreview(
   canvas: HTMLCanvasElement | OffscreenCanvas, source: string, options?: PreviewOptions,
 ): Promise<Preview>;
 
+export function createVmsPractice(
+  canvas: HTMLCanvasElement | OffscreenCanvas, source: string,
+): Promise<Preview & { timeAtOffset(offset: number): number }>;
+
 export function createVmaPreview(
   canvas: HTMLCanvasElement | OffscreenCanvas, bytes: Uint8Array, options?: PreviewOptions,
 ): Promise<Preview>;
