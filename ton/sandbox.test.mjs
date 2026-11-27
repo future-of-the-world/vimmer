@@ -13,7 +13,7 @@ import { beginCell, Cell, contractAddress, toNano } from '@ton/core';
 import { runTolkCompiler } from '@ton/tolk-js';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
-const root = join(here, '../..');
+const root = join(here, '..');
 let engine, chain, alice, bob, collection, init, tmp;
 const MINT = 0x4d494e54, RETRY = 0x52545259, ACK = 0x41434b21;
 const art = bytes => beginCell().storeBuffer(Buffer.from(bytes)).endCell();
