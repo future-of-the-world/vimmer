@@ -3,7 +3,7 @@ import { Buffer } from 'buffer';
 
 // These are sandbox policy, not VMA format limits. packVma is also used by
 // tests with nonstandard cell boundaries; IDs are over the original bytes.
-export const mintBudget = { bytes: 1024, strokes: 256, cells: 32 };
+export const mintBudget = { bytes: 4096, strokes: 512, cells: 33 };
 export function packVma(bytes, chunkSize = 127) {
   if (!Number.isInteger(chunkSize) || chunkSize < 1 || chunkSize > 127 ||
       bytes.length === 0 || bytes.length > mintBudget.bytes || Math.ceil(bytes.length / chunkSize) > mintBudget.cells) {

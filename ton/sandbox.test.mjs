@@ -94,17 +94,33 @@ test('wallet submits only canonical bytes; reserve, deploy and authenticate item
   t.diagnostic(`square mint collection transaction: ${first.description.computePhase.gasUsed} gas, ${first.totalFees.coins} nanograms in transaction fees (sandbox)`);
 });
 
-test('full-mint cost ledger: square, 16 strokes and Vimmy; identity survives repacking', async t => {
+// Origin dot plus 511 sorted isolated dots. Each later x delta takes four
+// varint bytes; widening one y delta makes an exactly 4096-byte canonical VMA.
+function boundaryDots(wideYs = 1) {
+  const bytes = [0x56,0x4d,0x41,1,0,0,0];
+  for (let i = 0; i < 511; i++) {
+    bytes.push(128,128,128,2);
+    bytes.push(...(i < wideYs ? [128,128,128,2] : [128,128,1]), 0);
+  }
+  return Uint8Array.from(bytes);
+}
+
+test('full-mint cost ledger including the 512-stroke and 4096-byte boundaries', async t => {
   // Isolate from the retry/race scenarios; measure a normal complete wallet mint.
-  const net = await Blockchain.create(), payer = await net.treasury('cost');
+  const net = await Blockchain.create();
+  net.now = 1800000000; // isolate mint costs from rent accrued between test cases
+  const payer = await net.treasury('cost');
   await payer.send({to:collection,value:toNano('0.2'),init});
   const balance = async a => (await net.getContract(a)).balance;
   const gram = n => (Number(n) / 1e9).toFixed(9);
   for (const [name,source,attached] of [
     ['square','glkhjg','1.12'], ['16-stroke','kl'.repeat(8),'1.12'],
-    ['Vimmy',readFileSync(join(root,'assets/vimmy.vms'),'utf8'),'1.5']
+    ['Vimmy',readFileSync(join(root,'assets/vimmy.vms'),'utf8'),'1.5'],
+    ['512-stroke staircase','kl'.repeat(256),'3'], ['512 isolated dots',boundaryDots(),'3']
   ]) {
-    const mint = prepareSandboxMint(engine,source), id = fingerprint(mint.bytes);
+    const mint = typeof source === 'string' ? prepareSandboxMint(engine,source) : {bytes:source, body:body(MINT,packVma(source))};
+    engine.validate_mint_vma(mint.bytes,mintBudget.bytes,mintBudget.strokes);
+    const id = fingerprint(mint.bytes);
     const before = await balance(payer.address), oldRegistry = await balance(collection);
     const receipt = await payer.send({to:collection,value:toNano(attached),body:mint.body});
     let refunds = 0n, validationGas = 0n;
@@ -133,6 +149,22 @@ test('full-mint cost ledger: square, 16 strokes and Vimmy; identity survives rep
       const duplicate = await payer.send({to:collection,value:toNano(attached),body:alt.body});
       exit(accountTx(duplicate.transactions,collection),411);
     }
+  }
+});
+
+test('byte and cell limits apply independently to raw mint messages', async () => {
+  const bytes = boundaryDots(), over = boundaryDots(2);
+  assert.equal(bytes.length,4096); assert.equal(over.length,4097);
+  assert.throws(() => packVma(over));
+  assert.throws(() => packVma(bytes,124)); // 34 cells
+  for (const [data,width] of [[over,127],[bytes,124]]) {
+    let cell;
+    for (let i = Math.floor((data.length-1)/width)*width; i >= 0; i -= width) {
+      const chunk = beginCell().storeBuffer(Buffer.from(data.subarray(i,i+width)));
+      if (cell) chunk.storeRef(cell);
+      cell = chunk.endCell();
+    }
+    exit(accountTx((await send(bob,body(MINT,cell))).transactions,collection),410);
   }
 });
 
@@ -186,9 +218,9 @@ test('seeded differential fuzz: WASM reference vs TVM, including fragmented vari
     }
     await compare(Uint8Array.from(mut),width(mut.length),`${i}/mutation`);
   }
-  const limit = engine.compile_vms('kl'.repeat(128));
-  await compare(limit,31,'256 records');
-  await compare(engine.compile_vms('kl'.repeat(129)),31,'258 records');
+  const limit = engine.compile_vms('kl'.repeat(256));
+  await compare(limit,64,'512 records');
+  await compare(engine.compile_vms('kl'.repeat(256)+'k'),64,'513 records');
   // Valid at one cell per byte, even when the magic and every field are split.
   await compare(engine.compile_vms('ddddddddddddddddddddddddddl'),1,'single-byte chunks');
   assert(accepted >= 130 && rejected > 64);
