@@ -30,8 +30,6 @@ class VimmerPreview extends HTMLElement {
   constructor() {
     super();
     this.#canvas = document.createElement('canvas');
-    this.#canvas.width = width;
-    this.#canvas.height = height;
     this.#canvas.setAttribute('aria-hidden', 'true');
     const style = document.createElement('style');
     style.textContent = ':host{display:block} canvas{display:block;width:100%;height:auto}';
@@ -39,6 +37,11 @@ class VimmerPreview extends HTMLElement {
   }
 
   connectedCallback() {
+    const requestedWidth = Number(this.getAttribute('width'));
+    const backingWidth = Number.isInteger(requestedWidth) && requestedWidth >= width
+      ? Math.min(960, requestedWidth) : width;
+    this.#canvas.width = backingWidth;
+    this.#canvas.height = Math.round(backingWidth * height / width);
     reducedMotion.addEventListener('change', this.#render);
     visibility.observe(this);
   }

@@ -19,15 +19,79 @@ p { max-width: 64ch; }
 .label { display: block; font-size: .76rem; letter-spacing: .09em; text-transform: uppercase; }
 .actions { display: flex; flex-wrap: wrap; margin: 2rem 0; }
 .button { padding: .55rem .9rem; background: #353b34; color: #f2f3ee; text-decoration: none; }
-.guides-title { font-size: clamp(1.6rem, 6vw, 3rem); letter-spacing: -.04em; }
 pre { overflow-x: auto; padding: 1rem; background: #e1e3dd; }
-.guides { padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: 1rem; counter-reset: guide; }
-.guides li { min-width: 0; counter-increment: guide; }
-.guide { display: flex; flex-direction: column; gap: .5rem; height: 100%; padding: .75rem; border: 1px solid #abb0a6; text-decoration: none; }
-.guide:hover { border-color: currentColor; }
-.guide vimmer-preview { display: block; aspect-ratio: 16 / 9; background: #e1e3dd; }
-.guide h2, .guide p { margin: 0; }
-.guide h2 { font-size: 1.17em; line-height: 1.6; }
-.guide h2::before { content: counter(guide, decimal-leading-zero) " / "; }
-.guide-script { background: #e1e3dd; padding: .3em .5em; overflow-wrap: anywhere; }
-.guide-play { margin-top: auto; padding-top: .5rem; text-decoration: underline; }
+
+.guides-page { max-width: 77rem; }
+.guides-intro { max-width: 46rem; margin-bottom: clamp(2rem, 5vw, 4.5rem); }
+.guides-title { font-size: clamp(1.8rem, 6vw, 3.8rem); letter-spacing: -.055em; }
+.guides { padding: 0; list-style: none; counter-reset: guide; }
+.guides li { counter-increment: guide; }
+.guide {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: clamp(1.25rem, 3vw, 2.75rem);
+  align-items: start;
+  border-top: 1px solid #abb0a6;
+  padding: clamp(1.4rem, 4vw, 3rem) 0;
+}
+@media (min-width: 53rem) {
+  .guide { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+}
+.guide-stage {
+  border: 1px solid #bac0b6;
+  border-radius: .45rem;
+  overflow: hidden;
+  aspect-ratio: 16 / 9;
+  background: radial-gradient(circle at 1px 1px, #a5ad9e70 .8px, transparent 1px) 0 0 / 1rem 1rem, #e1e3dd;
+}
+.guide-stage canvas, .guide-stage vimmer-preview { display: block; width: 100%; height: auto; }
+.guide-stage [hidden] { display: none; }
+.guide-copy { min-width: 0; }
+.guide h2 { margin: 0 0 .7rem; font-size: clamp(1.25rem, 3vw, 1.9rem); letter-spacing: -.035em; }
+.guide h2::before {
+  display: block;
+  content: "Lesson " counter(guide, decimal-leading-zero);
+  color: #565e54;
+  font-size: .72rem;
+  font-weight: normal;
+  letter-spacing: .11em;
+  text-transform: uppercase;
+  margin-bottom: .6rem;
+}
+.guide-copy > p { margin: 0 0 .9rem; }
+.guide-script {
+  display: block;
+  background: #e1e3dd;
+  padding: .55em .75em;
+  border-left: 2px solid #9fa79a;
+  overflow-wrap: anywhere;
+}
+.guide.is-practising .guide-script, .guide.is-practising .guide-copy > p { display: none; }
+.guide-actions, .practice-keys, .practice-sequence { display: flex; flex-wrap: wrap; gap: .45rem; }
+.guide-actions { align-items: center; column-gap: 1rem; margin-top: 1rem; }
+.guide-try, .practice-keys button {
+  border: 1px solid #a2ab9d;
+  border-radius: .25rem;
+  padding: .4rem .65rem;
+  min-height: 2.5rem;
+  background: #e1e3dd;
+  color: #353b34;
+  font: inherit;
+  cursor: pointer;
+}
+.guide-try { background: #353b34; color: #f2f3ee; border-color: #353b34; }
+.guide-play { padding-block: .4rem; }
+.guide-try:hover { background: #4d574a; }
+.practice-keys button:hover { background: #f2f3ee; }
+.guides-page button:focus-visible, .practice:focus-visible { outline: 2px solid #424940; outline-offset: 3px; }
+.practice { margin-top: 1.1rem; padding-top: .85rem; border-top: 1px solid #abb0a6; }
+.practice p { margin: 0 0 .65rem; }
+.practice-task { font-weight: bold; }
+.practice-hint, .practice-status { font-size: .875rem; }
+.practice-sequence { gap: .25rem; margin-bottom: .65rem; }
+.practice-sequence kbd { font: inherit; text-align: center; min-width: 1.3rem; padding: 0 .15rem; background: #e1e3dd; }
+.practice-sequence .is-entered { background: #bfc7b9; }
+.practice-sequence .is-next { background: #353b34; color: #f2f3ee; }
+.practice-keys button { min-width: 2.5rem; }
+.practice-keys .practice-reset { font-size: .875rem; }
+.practice .practice-status { margin: .65rem 0 0; font-weight: bold; }

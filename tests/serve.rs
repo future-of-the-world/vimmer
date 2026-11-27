@@ -77,6 +77,10 @@ fn embedded_server_negotiates_only_shipped_assets() {
         ),
         ("/site.css", include_bytes!("../web/site.css").as_slice()),
         (
+            "/guides/lesson.mjs",
+            include_bytes!("../web/guides/lesson.mjs").as_slice(),
+        ),
+        (
             "/vimmer-preview.mjs",
             include_bytes!("../web/vimmer-preview.mjs").as_slice(),
         ),

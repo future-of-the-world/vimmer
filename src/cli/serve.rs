@@ -33,6 +33,7 @@ fn route(url: &str) -> Option<&'static Asset> {
             asset!("guides/index.html", "text/html; charset=utf-8")
         }
         "/site.css" => asset!("site.css", "text/css; charset=utf-8"),
+        "/guides/lesson.mjs" => asset!("guides/lesson.mjs", "text/javascript; charset=utf-8"),
         "/vimmer-preview.mjs" => asset!("vimmer-preview.mjs", "text/javascript; charset=utf-8"),
         "/vimmer-preview-core.mjs" => {
             asset!("vimmer-preview-core.mjs", "text/javascript; charset=utf-8")

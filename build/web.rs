@@ -10,11 +10,12 @@ use std::{
 };
 
 const TARGET: &str = "wasm32-unknown-unknown";
-const PAGES: [&str; 8] = [
+const PAGES: [&str; 9] = [
     "index.html",
     "play/index.html",
     "canvas/index.html",
     "guides/index.html",
+    "guides/lesson.mjs",
     "site.css",
     "vimmer-preview.mjs",
     "vimmer-preview-core.mjs",

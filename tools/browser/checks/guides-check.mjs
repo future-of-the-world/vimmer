@@ -20,14 +20,19 @@ for (const name of names) {
     assert.equal(await page.locator('h1').textContent(), 'Vimmer');
     assert.deepEqual(await page.locator('a').evaluateAll(links => links.map(link => link.getAttribute('href'))), ['/canvas']);
     assert.equal(await page.locator('vimmer-preview').count(), 0);
-    assert(!requests.has('/vimmer-preview.mjs'), 'The landing page must not fetch the preview module');
+    const gameAssets = ['/vimmer.js', '/vimmer_bg.wasm'];
+    const previewAssets = ['/vimmer-preview.mjs', '/vimmer-preview-core.mjs', '/vimmer_preview_engine.js', '/vimmer_preview_engine_bg.wasm'];
+    for (const asset of [...gameAssets, ...previewAssets, '/guides/lesson.mjs']) {
+      assert(!requests.has(asset), `Landing page loaded ${asset}`);
+    }
 
+    requests.clear();
     await page.goto(new URL('/guides', base).href);
     assert.equal(await page.locator('h1').textContent(), 'Vimmerscript guides');
     const cards = page.locator('.guide');
     const links = await cards.evaluateAll(links => links.map(link => ({
       script: link.querySelector('.guide-script').textContent,
-      url: link.href,
+      url: link.querySelector('.guide-play').href,
     })));
     assert.equal(links.length, 10);
     for (const { script, url } of links) {
@@ -37,8 +42,25 @@ for (const name of names) {
     }
 
     const first = cards.first();
+    const geometry = () => cards.evaluateAll(cards => {
+      const stage = cards[0].querySelector('.guide-stage').getBoundingClientRect();
+      const copy = cards[0].querySelector('.guide-copy').getBoundingClientRect();
+      return { previewWidth: stage.width, stageBottom: stage.bottom, copyTop: copy.top,
+        copyLeft: copy.left, stageRight: stage.right,
+        firstBottom: cards[0].getBoundingClientRect().bottom, secondTop: cards[1].getBoundingClientRect().top,
+        fits: document.documentElement.scrollWidth <= innerWidth };
+    });
+    const wide = await geometry();
+    assert(wide.previewWidth > 440 && wide.copyLeft > wide.stageRight && wide.secondTop + .5 >= wide.firstBottom,
+      `Expected large, side-by-side content in separate rows: ${JSON.stringify(wide)}`);
+    await page.setViewportSize({ width: 390, height: 700 });
+    const narrow = await geometry();
+    assert(narrow.stageBottom <= narrow.copyTop && narrow.secondTop + .5 >= narrow.firstBottom && narrow.fits,
+      `Expected stacked content without horizontal overflow: ${JSON.stringify(narrow)}`);
+    await page.setViewportSize({ width: 960, height: 640 });
+
     await first.scrollIntoViewIfNeeded();
-    const preview = first.locator('canvas');
+    const preview = first.locator('vimmer-preview canvas');
     const hasInk = canvas => canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data.some(Boolean);
     await page.waitForFunction(hasInk, await preview.elementHandle(), { timeout: 30000 });
     const initial = await preview.evaluate(canvas => canvas.toDataURL());
@@ -56,6 +78,44 @@ for (const name of names) {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.waitForFunction(([canvas, image]) => canvas.toDataURL() === image,
       [await preview.elementHandle(), finished]);
+
+    // Practice accepts keyboard and buttons, keeps wrong keys out, and resets the actual drawing.
+    await first.getByRole('button', { name: 'Try the keys' }).click();
+    const practice = first.getByRole('region', { name: 'First steps practice' });
+    const practiceCanvas = first.locator('.guide-practice-canvas');
+    await page.waitForFunction(hasInk, await practiceCanvas.elementHandle());
+    const starting = await practiceCanvas.evaluate(canvas => canvas.toDataURL());
+    await page.keyboard.press('h');
+    assert.match(await practice.getByRole('status').textContent(), /^Not quite.*Step 1/);
+    assert.equal(await practiceCanvas.evaluate(canvas => canvas.toDataURL()), starting);
+    await practice.getByRole('button', { name: 'l (right)', exact: true }).click();
+    assert.match(await practice.getByRole('status').textContent(), /^Step 2/);
+    await page.waitForFunction(([canvas, image]) => canvas.toDataURL() !== image,
+      [await practiceCanvas.elementHandle(), starting]);
+    await page.keyboard.type('jlk');
+    assert.equal(await practice.getByRole('status').textContent(), 'Lesson complete.');
+    await practice.getByRole('button', { name: 'Reset' }).click();
+    assert.match(await practice.getByRole('status').textContent(), /^Step 1/);
+    assert.equal(await practiceCanvas.evaluate(canvas => canvas.toDataURL()), starting);
+    await page.keyboard.press('l');
+    assert.match(await practice.getByRole('status').textContent(), /^Step 2/);
+    await first.getByRole('button', { name: 'Watch example' }).click();
+    assert(await practiceCanvas.isHidden());
+
+    // Diagonals, modifiers, and nested cycles are practised on the same canvas.
+    const nested = cards.last();
+    await nested.getByRole('button', { name: 'Try the keys' }).click();
+    const nestedCanvas = nested.locator('.guide-practice-canvas');
+    await page.waitForFunction(hasInk, await nestedCanvas.elementHandle());
+    const recording = await nestedCanvas.evaluate(canvas => canvas.toDataURL());
+    const sequence = links.at(-1).script.replaceAll(' ', '');
+    await page.keyboard.type(sequence.slice(0, -1));
+    assert.equal(await nestedCanvas.evaluate(canvas => canvas.toDataURL()), recording, 'Inner closes do not release the outer cycle');
+    await page.keyboard.press('g');
+    assert.equal(await nested.getByRole('status').textContent(), 'Lesson complete.');
+    await page.waitForFunction(([canvas, image]) => canvas.toDataURL() !== image,
+      [await nestedCanvas.elementHandle(), recording]);
+    await nested.getByRole('button', { name: 'Watch example' }).click();
 
     const fixture = new URL('/preview-fixture.vma', base);
     // One 4-half-cell horizontal stroke: header, origin delta, then length and axis.
@@ -108,12 +168,15 @@ for (const name of names) {
     assert.deepEqual(standalone.inheritedColor, [18, 52, 86]);
     assert.deepEqual(standalone.customPen, [118, 84, 50]);
     assert(requests.has('/vimmer_preview_engine_bg.wasm'));
-    assert(!requests.has('/vimmer.js') && !requests.has('/vimmer_bg.wasm'), 'Landing previews must not fetch the game');
+    for (const asset of gameAssets) {
+      assert(!requests.has(asset), `Guides loaded ${asset} while previewing or practising`);
+    }
+    requests.clear();
 
     // Click a real guide with an apostrophe and confirm play happened without a paste.
     const guide = cards.nth(7);
     const expected = links[7].script;
-    await guide.click();
+    await guide.locator('.guide-play').click();
     await page.waitForURL(links[7].url);
     await page.waitForFunction(() => window.__vimmerProbe?.firstDrawMs != null, null, { timeout: 90000 });
     assert(await page.locator('#error').isHidden());
@@ -131,8 +194,10 @@ for (const name of names) {
     const delay = 500;
     assert(state.sinceFirstDraw >= delay - 30,
       `Autoplay became available after ${state.sinceFirstDraw.toFixed()} ms, expected at least ${delay} ms`);
+    for (const asset of gameAssets) assert(requests.has(asset), `Canvas did not load ${asset}`);
+    for (const asset of previewAssets) assert(!requests.has(asset), `Canvas loaded ${asset}`);
     assert.deepEqual(errors, []);
-    console.log(`${name}: PASS (10 guide links, animated and reduced-motion previews, .vms/.vma files, delayed canvas autoplay)`);
+    console.log(`${name}: PASS (single-column lessons, keyboard/button practice, previews, route-specific Wasm, canvas autoplay)`);
   } finally {
     await browser.close();
   }
