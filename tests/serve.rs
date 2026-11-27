@@ -79,6 +79,10 @@ fn embedded_server_negotiates_only_shipped_assets() {
             "/assets/fonts/FiraMono-OFL.txt",
             include_bytes!("../assets/fonts/FiraMono-OFL.txt").as_slice(),
         ),
+        (
+            "/docs/guides/",
+            include_bytes!("../web/docs/guides/index.html").as_slice(),
+        ),
         ("/site.css", include_bytes!("../web/site.css").as_slice()),
     ] {
         let (head, body) = request(addr, "GET", path, "");

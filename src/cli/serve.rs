@@ -29,6 +29,9 @@ fn route(url: &str) -> Option<&'static Asset> {
     Some(match url.split('?').next()? {
         "/" | "/index.html" => asset!("index.html", "text/html; charset=utf-8"),
         "/docs/" | "/docs/index.html" => asset!("docs/index.html", "text/html; charset=utf-8"),
+        "/docs/guides/" | "/docs/guides/index.html" => {
+            asset!("docs/guides/index.html", "text/html; charset=utf-8")
+        }
         "/canvas" | "/canvas/index.html" => asset!("canvas/index.html", "text/html; charset=utf-8"),
         "/site.css" => asset!("site.css", "text/css; charset=utf-8"),
         "/assets/vimmy.svg" => asset!("assets/vimmy.svg", "image/svg+xml"),

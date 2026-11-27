@@ -10,9 +10,10 @@ use std::{
 };
 
 const TARGET: &str = "wasm32-unknown-unknown";
-const PAGES: [&str; 5] = [
+const PAGES: [&str; 6] = [
     "index.html",
     "docs/index.html",
+    "docs/guides/index.html",
     "play/index.html",
     "canvas/index.html",
     "site.css",
@@ -101,6 +102,7 @@ pub fn build(out: &Path) -> io::Result<()> {
         "assets",
         "web/index.html",
         "web/docs/index.html",
+        "web/docs/guides/index.html",
         "web/play/index.html",
         "web/canvas/index.html",
         "web/site.css",
@@ -153,7 +155,7 @@ pub fn build(out: &Path) -> io::Result<()> {
     )?;
 
     let bundle = out.join("web");
-    for dir in ["play", "docs", "canvas"] {
+    for dir in ["play", "docs/guides", "canvas"] {
         fs::create_dir_all(bundle.join(dir))?;
     }
     run(

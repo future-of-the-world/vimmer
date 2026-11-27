@@ -4,29 +4,57 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#d4d6d1">
-  <title>Field notes — Vimmer docs</title>
+  <title>Technical reference — Vimmer</title>
   <link rel="icon" type="image/svg+xml" href="/assets/vimmy.svg">
   <link rel="stylesheet" href="/site.css">
 </head>
 <body>
   <header><a class="mark" href="/">Vimmer</a><nav aria-label="Main navigation"><a href="/canvas">Canvas</a><a href="/docs/">Docs</a><a href="/docs/#source">Sources</a></nav></header>
-  <main>
-    <p class="label">Vimmer / Docs</p>
-    <h1>Field notes</h1>
-    <p class="lead">Guide Vimmy in four directions and see what takes shape.</p>
-    <section><h2>Your first square</h2>
-    <p>Copy the line below. <a href="/canvas">Open the canvas</a>, click a clear patch, and paste.</p>
-    <figure><svg viewBox="0 0 120 120" role="img" aria-label="Vimmy leaves a square trail of ink, starting at the bottom left"><path class="ink" pathLength="1" d="M30 90v-60h60v60z"/><circle cx="30" cy="90" r="3"/></svg><figcaption><span class="label">square.vms</span><code>gkljhg</code></figcaption></figure>
-    <p>The first <code>g</code> starts recording. <code>k l j h</code> goes up, right, down, then left. The last <code>g</code> closes the cycle and plays it. Try reversing the trip with <code>glkhjg</code>.</p></section>
-    <section><h2>Keep the movement · .vms</h2>
-    <p>Vimmerscript is plain text. Save your line in a file ending in <code>.vms</code> to edit or replay it. Spaces are ignored. Use <code>(kl)</code> for a diagonal, or <code>;</code> before a move to reverse its ink state for that move.</p></section>
-    <section><h2>Keep the picture · .vma</h2>
-    <p>VimmerAssembly is a binary still picture: dots and strokes, not the order you drew them. The native compiler starts on an empty canvas. From a checkout, with your script saved as <code>square.vms</code>, run:</p>
-    <pre><code>cargo run --locked -- vma compile square.vms square.vma
+  <main class="manual">
+    <h1>Technical reference</h1>
+    <p>Vimmerscript describes how Vimmy moves. VimmerAssembly stores the ink left behind. This reference describes the current implementation, not a frozen specification.</p>
+    <ul class="contents" aria-label="Contents">
+      <li><a href="#syntax">Vimmerscript syntax</a></li>
+      <li><a href="#behavior">Canvas behavior</a></li>
+      <li><a href="#format">VimmerAssembly format</a></li>
+      <li><a href="#implementation">Implementation notes</a></li>
+    </ul>
+    <p><strong>Drawing guides</strong> · <a href="/docs/guides/">Draw your first square</a></p>
+
+    <section aria-labelledby="syntax">
+      <h2 id="syntax">Vimmerscript syntax</h2>
+      <p>A <code>.vms</code> file is plain text. Commands are lowercase. ASCII spaces, tabs and line breaks are ignored.</p>
+      <dl>
+        <dt><code>h j k l</code> · Direction</dt><dd>Move left, down, up or right. Adjacent letters make separate moves; two perpendicular directions in parentheses, such as <code>(kl)</code>, make one diagonal move.</dd>
+        <dt><code>a s d f</code> · Distance</dt><dd>The default step is one cell. Add one, three or five cells with <code>a</code>, <code>s</code> or <code>d</code>; subtract half a cell with <code>f</code>. Distance is bounded between half a cell and 999 cells.</dd>
+        <dt><code>;</code> · Ink</dt><dd>Reverse the ink state for the next move or cycle, relative to its enclosing state.</dd>
+        <dt><code>g</code> · Cycle</dt><dd>Start recording a sequence. Its repeat count is the current distance rounded up. Inside a recording, a pending counter or ink reversal can open a nested cycle; otherwise <code>g</code> closes the current cycle. Closing the outer cycle runs it.</dd>
+      </dl>
+    </section>
+    <section aria-labelledby="behavior">
+      <h2 id="behavior">Canvas behavior</h2>
+      <p>A paste is checked as a whole before any command is queued. Unknown characters, malformed direction groups or input over 1 MiB reject the entire paste. An accepted paste waits for any active move or replay.</p>
+      <p>Moves start from Vimmy’s current position and respect the terrain. Pasting the end of a file does not close an open recording. Press <kbd>c</kbd> on the live canvas to interrupt movement; it is not a script command.</p>
+    </section>
+    <section aria-labelledby="format">
+      <h2 id="format">VimmerAssembly format</h2>
+      <p>A <code>.vma</code> file holds a still picture in half-cell coordinates. It preserves dots and strokes, not command order or timing. Two scripts can produce the same picture.</p>
+      <dl>
+        <dt>Header</dt><dd>The four bytes <code>56 4D 41 01</code> (hex) identify version 1. Records follow until end of file.</dd>
+        <dt>Record</dt><dd>Three unsigned, base-128 varints: the zigzag-encoded changes in start X and Y, then a drawing operation. The first start is relative to the origin; later starts are relative to the previous start, not its endpoint.</dd>
+        <dt>Operation</dt><dd>Zero draws a dot. For a stroke, subtract one: the low two bits select a direction, and the remaining bits plus one give its length in half-cells. Directions 0–3 are <code>(1,0)</code>, <code>(0,1)</code>, <code>(1,1)</code> and <code>(1,-1)</code>.</dd>
+      </dl>
+    </section>
+    <section aria-labelledby="implementation">
+      <h2 id="implementation">Implementation notes</h2>
+      <p><code>src/command.rs</code> parses the text. On the live canvas, <code>src/buffer.rs</code> queues it and <code>src/motion.rs</code> executes it. The native compiler in <code>src/vma.rs</code> uses the same motion rules but starts at the origin on empty terrain. Unlike live paste, compilation rejects an unclosed recording.</p>
+      <p>From a checkout, compile a saved script, then inspect its stroke endpoints:</p>
+      <pre><code>cargo run --locked -- vma compile square.vms square.vma
 cargo run --locked -- vma dump square.vma</code></pre>
-    <p>The dump lists stroke endpoints in half-cells. Keep the original script if the journey matters as much as the shape.</p></section>
+    </section>
     <section><h2 id="source">Sources</h2>
-    <p>The Vimmer source repository is not public yet. Its link will appear here when it is published.</p></section>
+      <p>The source repository is not public yet. Its link will appear here when it is published.</p>
+    </section>
   </main>
 </body>
 </html>
