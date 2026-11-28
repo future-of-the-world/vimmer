@@ -6,6 +6,17 @@ use bevy::prelude::*;
 
 pub const CHORD_SECONDS: f32 = 0.050;
 
+pub(crate) fn gameplay_modified(keys: &ButtonInput<KeyCode>) -> bool {
+    crate::buffer::modified(keys)
+        || (cfg!(target_arch = "wasm32") && keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]))
+}
+
+// On the web, Shift+Tab belongs to focus traversal and Shift+Escape belongs
+// to the browser outside Doom. Other Shift combinations keep their bindings.
+pub(crate) fn plain_key(keys: &ButtonInput<KeyCode>) -> bool {
+    !cfg!(target_arch = "wasm32") || !keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])
+}
+
 #[derive(Debug)]
 struct Chord {
     buttons: [bool; 4],

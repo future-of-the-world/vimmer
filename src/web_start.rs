@@ -90,7 +90,8 @@ fn play_startup_script(
     keys: Res<ButtonInput<KeyCode>>,
     window: Single<&Window, With<PrimaryWindow>>,
 ) {
-    if window.focused && !buffer::modified(&keys) && keys.just_pressed(KeyCode::KeyC) {
+    if window.focused && !crate::input::gameplay_modified(&keys) && keys.just_pressed(KeyCode::KeyC)
+    {
         commands.remove_resource::<StartupScript>();
         return;
     }

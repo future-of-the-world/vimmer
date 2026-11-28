@@ -190,11 +190,17 @@ pub fn input(
     #[cfg(target_arch = "wasm32")]
     {
         if keys.just_pressed(KeyCode::KeyC) {
-            if !modified(&keys) {
-                return;
-            }
-            if let Some(text) = motion.last_move_text() {
-                write_clipboard(&mut clipboard, text);
+            let command = keys.any_pressed([KeyCode::SuperLeft, KeyCode::SuperRight]);
+            let control = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
+            if command != control
+                && !keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight])
+                && crate::input::plain_key(&keys)
+            {
+                if let Some(text) = motion.last_move_text() {
+                    write_clipboard(&mut clipboard, text);
+                }
+            } else if !crate::input::gameplay_modified(&keys) {
+                return; // Plain C still cancels playback instead of admitting a paste.
             }
         }
         if !motion.replaying()

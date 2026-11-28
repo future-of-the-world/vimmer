@@ -383,14 +383,15 @@ pub fn update(
         time.delta_secs_f64()
     };
     let allowed = (capture.smoke || window.focused)
-        && !crate::buffer::modified(&keys)
+        && !crate::input::gameplay_modified(&keys)
         && !keys.just_pressed(KeyCode::KeyC)
         && !game.transitioning();
     // Backspace (Mac Delete) and forward Delete are aliases for one logical
     // clear hold. Overlap cannot double-trigger or rearm it without release.
     let clear_keys = [KeyCode::Backspace, KeyCode::Delete];
     // An Escape used to dismiss the full map cannot also start a hub hold.
-    let hub_key = !map.is_some_and(|map| map.active || map.just_closed);
+    let hub_key =
+        crate::input::plain_key(&keys) && !map.is_some_and(|map| map.active || map.just_closed);
     let action = game.hold_actions(
         seconds,
         [

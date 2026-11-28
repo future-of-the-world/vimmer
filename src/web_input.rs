@@ -88,13 +88,29 @@ impl MenuInput {
 #[cfg(target_arch = "wasm32")]
 mod browser {
     use super::*;
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use wasm_bindgen::prelude::wasm_bindgen;
 
     thread_local! {
         // DOM callbacks and Bevy's web update share the browser main thread.
         static MENU: RefCell<MenuInput> = const { RefCell::new(MenuInput { painted: None, pending: None }) };
         static PASTE: RefCell<Option<String>> = const { RefCell::new(None) };
+        static KEY_SCOPE: Cell<u8> = const { Cell::new(0) };
+    }
+
+    pub(crate) fn publish_key_scope(doom: bool, fullmap: bool, clear: bool, return_to_hub: bool) {
+        // The active binding groups used by the browser's default-action policy.
+        KEY_SCOPE.set(
+            u8::from(doom)
+                | (u8::from(fullmap) << 1)
+                | (u8::from(clear) << 2)
+                | (u8::from(return_to_hub) << 3),
+        );
+    }
+
+    #[wasm_bindgen]
+    pub fn canvas_key_scope() -> u8 {
+        KEY_SCOPE.get()
     }
 
     pub(crate) fn publish_fullmap(size: Vec2, map: Option<(MapScene, Projection)>) {
@@ -133,7 +149,7 @@ mod browser {
 #[cfg(all(target_arch = "wasm32", feature = "doom"))]
 pub(crate) use browser::clear_web_input;
 #[cfg(target_arch = "wasm32")]
-pub(crate) use browser::{publish_fullmap, take_inspect_intent, take_paste};
+pub(crate) use browser::{publish_fullmap, publish_key_scope, take_inspect_intent, take_paste};
 
 #[cfg(test)]
 mod tests {

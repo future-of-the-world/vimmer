@@ -795,7 +795,7 @@ fn drive(
     let size = Vec2::new(window.width(), window.height());
     let input_allowed = !game.as_ref().is_some_and(|game| game.transitioning());
     let focused = capture.smoke || window.focused;
-    let keyboard = !buffer::modified(&keys);
+    let keyboard = !input::gameplay_modified(&keys);
     let was_active = map.active;
     let context = minimap::fullmap::context(
         game.as_deref(),
@@ -843,7 +843,7 @@ fn drive(
         if keyboard && keys.just_pressed(KeyCode::KeyM) {
             prefs.muted = !prefs.muted;
         }
-        if keyboard && keys.just_pressed(KeyCode::Tab) {
+        if keyboard && input::plain_key(&keys) && keys.just_pressed(KeyCode::Tab) {
             prefs.controls_hidden = !prefs.controls_hidden;
         }
         if prefs.controls_hidden {

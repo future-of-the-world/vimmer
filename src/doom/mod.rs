@@ -172,7 +172,7 @@ fn hand_back_controls(
 fn input(keys: &ButtonInput<KeyCode>, mouse: &ButtonInput<MouseButton>) -> PlayerAction {
     use KeyCode::*;
     // In particular, the native paste chord itself isn't a game control.
-    if crate::buffer::modified(keys) {
+    if crate::input::gameplay_modified(keys) {
         return PlayerAction::default();
     }
     let axis = |positive: &[KeyCode], negative: &[KeyCode]| -> i8 {
@@ -226,13 +226,15 @@ fn update(
     if session.is_added() {
         return;
     }
-    let escape = keys.just_pressed(KeyCode::Escape);
+    let keyboard = !crate::input::gameplay_modified(&keys);
+    let commands_allowed = !cfg!(target_arch = "wasm32") || keyboard;
+    let escape = commands_allowed && keys.just_pressed(KeyCode::Escape);
     if escape && keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) {
         exit_keys.capture(&mut keys, &mut mouse);
         session.close(&mut commands, &mut meshes, &mut materials);
         return;
     }
-    if keys.just_pressed(KeyCode::Tab) && !crate::buffer::modified(&keys) {
+    if keyboard && crate::input::plain_key(&keys) && keys.just_pressed(KeyCode::Tab) {
         prefs.controls_hidden = !prefs.controls_hidden;
     }
     if escape {
@@ -240,16 +242,17 @@ fn update(
         session.play.reset_clock();
         return;
     }
-    if keys.just_pressed(KeyCode::KeyM) && !crate::buffer::modified(&keys) {
+    if keyboard && keys.just_pressed(KeyCode::KeyM) {
         prefs.muted = !prefs.muted;
     }
-    let restart = keys.just_pressed(KeyCode::KeyR)
+    let restart = commands_allowed
+        && keys.just_pressed(KeyCode::KeyR)
         && (session.paused || session.play.dead() || session.play.finished);
     let result = if restart {
         session.paused = false;
         session.play.restart().map(|_| true)
     } else if session.paused || session.play.finished {
-        if keys.just_pressed(KeyCode::KeyL) {
+        if commands_allowed && keys.just_pressed(KeyCode::KeyL) {
             info!("{LICENSES}");
         }
         return;

@@ -18,11 +18,12 @@ pub fn keys(input: &ButtonInput<KeyCode>) -> Keys {
     let down = |key| input.pressed(key);
     let fresh = |key| input.just_pressed(key);
     let edge = |a, b| (fresh(a) || fresh(b)) && !(down(a) && !fresh(a) || down(b) && !fresh(b));
+    let escape = crate::input::plain_key(input);
     Keys {
         down: [
             down(Equal) || down(NumpadAdd),
             down(Minus) || down(NumpadSubtract),
-            down(Escape),
+            escape && down(Escape),
             down(ArrowLeft),
             down(ArrowRight),
             down(ArrowDown),
@@ -32,7 +33,7 @@ pub fn keys(input: &ButtonInput<KeyCode>) -> Keys {
         fresh: [
             edge(Equal, NumpadAdd),
             edge(Minus, NumpadSubtract),
-            fresh(Escape),
+            escape && fresh(Escape),
             fresh(ArrowLeft),
             fresh(ArrowRight),
             fresh(ArrowDown),
@@ -919,12 +920,20 @@ pub fn paint(
         };
     }
     #[cfg(target_arch = "wasm32")]
-    crate::web_input::publish_fullmap(
-        size,
-        ctx.scene
-            .zip(projection)
-            .filter(|_| window.focused && !game.transitioning() && overlay.is_none()),
-    );
+    {
+        crate::web_input::publish_key_scope(
+            overlay.is_some(),
+            projection.is_some(),
+            palette && !game.transitioning(),
+            game.can_return_to_hub() && !game.transitioning(),
+        );
+        crate::web_input::publish_fullmap(
+            size,
+            ctx.scene
+                .zip(projection)
+                .filter(|_| window.focused && !game.transitioning() && overlay.is_none()),
+        );
+    }
     if map.active && smoke.directory.is_some() && layers.samples.len() < 100_000 {
         layers.samples.push(start.elapsed().as_secs_f64() * 1000.0);
     }
