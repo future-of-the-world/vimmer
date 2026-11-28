@@ -2,14 +2,14 @@ import "@stdlib/exotic-cells"
 
 // Sandbox work budgets, independent of the VMA file format.
 const BAD_VMA = 410
-const MAX_BYTES = 4096
-const MAX_CELLS = 33
-const MAX_RECORDS = 512
+const MAX_BYTES = 8192
+const MAX_CELLS = 66
+const MAX_RECORDS = 1024
 const MAX_COORD = 2147483647
 
 // EXPLODEVAR pushes the slices in tuple order followed by their actual count.
 // HASHEXT hashes their concatenated data bits, not cell hashes or references.
-fun digest(chunks: array<slice>): uint256 asm "33 PUSHINT" "EXPLODEVAR" "HASHEXT_SHA256"
+fun digest(chunks: array<slice>): uint256 asm "66 PUSHINT" "EXPLODEVAR" "HASHEXT_SHA256"
 fun checkChain(root: cell): uint256 {
     var c = root;
     var chunks: array<slice> = [];
