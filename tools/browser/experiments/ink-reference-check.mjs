@@ -29,7 +29,7 @@ const errors = [];
 page.on('pageerror', error => errors.push(error.message));
 const tap = async key => { await page.keyboard.press(key, { delay: 80 }); await page.waitForTimeout(250); };
 const snapshot = () => page.evaluate(async () => {
-  const wasm = await import('./vimmer.js');
+  const wasm = await import(document.querySelector('#vimmer')?.dataset.module || './vimmer.js');
   return JSON.parse(wasm.perf_snapshot());
 });
 const fixtures = [
@@ -51,7 +51,7 @@ try {
       await page.waitForTimeout(1000);
       await page.locator('canvas').click({ position: { x: 480, y: 320 } });
       await page.waitForFunction(async () => {
-        const wasm = await import('./vimmer.js');
+        const wasm = await import(document.querySelector('#vimmer')?.dataset.module || './vimmer.js');
         return JSON.parse(wasm.perf_snapshot()).public.mode === 'palette';
       }, null, { timeout: 5000 });
       if (program) {

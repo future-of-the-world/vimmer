@@ -1,5 +1,5 @@
 // WebDriver cannot preload the probe. Serve only the instrumented document;
-// relay the two module assets from the selected vimmer serve URL on the same origin.
+// relay the selected build's module and support assets from the same origin.
 import { createServer, request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { pipeline } from 'node:stream/promises';
@@ -13,12 +13,14 @@ export async function startFixture(html, upstream) {
       res.end(req.method === 'HEAD' ? undefined : html);
       return;
     }
-    if (!['/vimmer.js', '/vimmer_bg.wasm'].includes(path)) { res.writeHead(404).end(); return; }
+    const fingerprinted = /^\/_immutable\/[a-f0-9]{32}\/(?:vimmer\.js|vimmer_bg\.wasm|assets\/vimmy\.svg|assets\/doom\/freedoom1\.wad\.zlib)$/.test(path);
+    const fixed = ['/asset-manifest.json', '/vimmer.js', '/vimmer_bg.wasm', '/assets/vimmy.svg'].includes(path);
+    if (!fingerprinted && !fixed) { res.writeHead(404).end(); return; }
     const abort = new AbortController();
     res.on('close', () => abort.abort());
     try {
       // Relay the negotiated representation without buffering or decompressing Wasm.
-      const url = new URL(path.slice(1), upstream);
+      const url = new URL(fingerprinted ? path : path.slice(1), upstream);
       const request = url.protocol === 'https:' ? httpsRequest : httpRequest;
       const headers = {};
       for (const key of ['accept-encoding', 'if-none-match']) {

@@ -55,7 +55,7 @@ for (const name of browsers) {
     await page.waitForFunction(() => window.__vimmerProbe?.firstDrawMs != null, null, { timeout: 90000 });
     await page.locator('canvas').click({ position: { x: 480, y: 320 } });
     const wasmCall = (method, args = []) => page.evaluate(async ({ method, args }) => {
-      const wasm = window.__vimmerModule || await import('./vimmer.js');
+      const wasm = window.__vimmerModule || await import(document.querySelector('#vimmer')?.dataset.module || './vimmer.js');
       if (document.visibilityState !== 'visible' || !document.hasFocus()) throw new Error('replay lost foreground');
       return wasm[method](...args);
     }, { method, args });

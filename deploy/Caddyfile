@@ -1,0 +1,28 @@
+{$VIMMER_SITE:localhost} {
+	root * {$VIMMER_WEB_ROOT:target/web}
+
+	@legacy path /play /play/ /play/index.html
+	redir @legacy /canvas?{query} 308
+	rewrite /canvas /canvas/index.html
+	rewrite /guides /guides/index.html
+
+	@sidecar path *.br *.gz
+	respond @sidecar 404
+
+	@immutable {
+		path /_immutable/*
+		file
+	}
+	header @immutable Cache-Control "public, max-age=31536000, immutable"
+	@stable not path /_immutable/*
+	header @stable Cache-Control "no-cache"
+	@wasm path *.wasm
+	header @wasm Content-Type application/wasm
+	@wad path *.wad.zlib
+	header @wad Content-Type application/octet-stream
+
+	# Use Caddy 2.11+ for cacheable full responses from compression sidecars.
+	file_server {
+		precompressed br gzip
+	}
+}

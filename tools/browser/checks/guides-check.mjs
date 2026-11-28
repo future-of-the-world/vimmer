@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { chromium, firefox, webkit } from 'playwright';
+import { assetManifest } from '../lib/build-identity.mjs';
 import { installProbe } from '../lib/browser-probe.mjs';
 import { resolveCheckBrowsers } from '../lib/check-browsers.mjs';
 
 const base = new URL('/', process.env.VIMMER_URL || 'http://127.0.0.1:8000');
+const previewCore = (await assetManifest(base))['vimmer-preview-core.mjs'] || '/vimmer-preview-core.mjs';
 const { names } = resolveCheckBrowsers(process.argv.slice(2), '1', []);
 
 for (const name of names) {
@@ -14,7 +16,7 @@ for (const name of names) {
     const errors = [];
     const requests = new Set();
     page.on('pageerror', error => errors.push(error.message));
-    page.on('request', request => requests.add(new URL(request.url()).pathname));
+    page.on('request', request => requests.add(new URL(request.url()).pathname.replace(/^\/_immutable\/[a-f0-9]{32}/, '')));
     await page.addInitScript(installProbe);
     await page.goto(base.href);
     assert.equal(await page.locator('h1').textContent(), 'Vimmer');
@@ -79,14 +81,14 @@ for (const name of names) {
     const initial = await preview.evaluate(canvas => canvas.toDataURL());
     await page.waitForFunction(([canvas, before]) => canvas.toDataURL() !== before,
       [await preview.elementHandle(), initial]);
-    const finished = await preview.evaluate(async (canvas, script) => {
-      const { createVmsPreview } = await import('/vimmer-preview-core.mjs');
+    const finished = await preview.evaluate(async (canvas, { script, core }) => {
+      const { createVmsPreview } = await import(core);
       const reference = document.createElement('canvas');
       reference.width = canvas.width;
       reference.height = canvas.height;
       (await createVmsPreview(reference, script)).render();
       return reference.toDataURL();
-    }, links[0].script);
+    }, { script: links[0].script, core: previewCore });
     assert.notEqual(finished, initial);
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.waitForFunction(([canvas, image]) => canvas.toDataURL() === image,
@@ -175,8 +177,8 @@ for (const name of names) {
       await page.waitForFunction(hasInk, await canvas.elementHandle(), { timeout: 30000 });
     }
 
-    const standalone = await page.evaluate(async () => {
-      const { createVmsPreview, createVmaPreview } = await import('/vimmer-preview-core.mjs');
+    const standalone = await page.evaluate(async core => {
+      const { createVmsPreview, createVmaPreview } = await import(core);
       const canvas = document.createElement('canvas');
       const opaqueColor = () => {
         const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
@@ -221,7 +223,7 @@ for (const name of names) {
       const doubledLineWidth = centerInkWidth();
       return { sourceDuration: source.duration, drawingDuration, changed, ink,
         traceColor, penColor, inheritedColor, customPen, shortLineWidth, longLineWidth, doubledLineWidth };
-    });
+    }, previewCore);
     assert(standalone.sourceDuration > 0 && standalone.drawingDuration === 0);
     assert(standalone.changed && standalone.ink);
     assert.deepEqual(standalone.traceColor, [66, 73, 64]);

@@ -12,56 +12,34 @@ use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
 pub(super) const HELP: &str = "vimmer serve [--bind ADDRESS] [--port PORT]\nServe the embedded web app until Ctrl-C, without opening a browser. No asset directory required.\n--bind ADDRESS   IPv4 listening address (default 127.0.0.1).\n--port PORT      TCP port 0..65535 (default 8000); 0 selects a free port.\nExample: vimmer serve --bind 0.0.0.0 --port 8080 (use the computer's LAN IP in the browser)";
 struct Asset {
     mime: &'static str,
-    gzip: &'static [u8],
+    bytes: &'static [u8],
+    compressed: bool,
     fingerprint: OnceLock<u64>,
 }
 macro_rules! asset {
-    ($name:literal,$mime:literal) => {{
+    ($name:literal, $mime:literal) => {
+        asset!($name, $mime, ".gz", true)
+    };
+    ($name:literal, $mime:literal, identity) => {
+        asset!($name, $mime, "", false)
+    };
+    ($name:literal, $mime:literal, $suffix:literal, $compressed:literal) => {{
         static ASSET: Asset = Asset {
             mime: $mime,
-            gzip: include_bytes!(concat!(env!("VIMMER_WEB_DIR"), "/", $name, ".gz")),
+            bytes: include_bytes!(concat!(env!("VIMMER_WEB_DIR"), "/", $name, $suffix)),
+            compressed: $compressed,
             fingerprint: OnceLock::new(),
         };
         &ASSET
     }};
 }
-fn route(url: &str) -> Option<&'static Asset> {
-    Some(match url.split('?').next()? {
-        "/" | "/index.html" => asset!("index.html", "text/html; charset=utf-8"),
-        "/canvas" | "/canvas/index.html" => asset!("canvas/index.html", "text/html; charset=utf-8"),
-        "/guides" | "/guides/" | "/guides/index.html" => {
-            asset!("guides/index.html", "text/html; charset=utf-8")
-        }
-        "/site.css" => asset!("site.css", "text/css; charset=utf-8"),
-        "/guides/lesson.mjs" => asset!("guides/lesson.mjs", "text/javascript; charset=utf-8"),
-        "/vimmer-preview.mjs" => asset!("vimmer-preview.mjs", "text/javascript; charset=utf-8"),
-        "/vimmer-preview-core.mjs" => {
-            asset!("vimmer-preview-core.mjs", "text/javascript; charset=utf-8")
-        }
-        "/vimmer-preview-core.d.mts" => {
-            asset!("vimmer-preview-core.d.mts", "text/plain; charset=utf-8")
-        }
-        "/vimmer_preview_engine.js" => {
-            asset!("vimmer_preview_engine.js", "text/javascript; charset=utf-8")
-        }
-        "/vimmer_preview_engine_bg.wasm" => {
-            asset!("vimmer_preview_engine_bg.wasm", "application/wasm")
-        }
-        "/assets/vimmy.svg" => asset!("assets/vimmy.svg", "image/svg+xml"),
-        "/assets/fonts/FiraMono-Medium.ttf" => {
-            asset!("assets/fonts/FiraMono-Medium.ttf", "font/ttf")
-        }
-        "/assets/fonts/FiraMono-OFL.txt" => {
-            asset!("assets/fonts/FiraMono-OFL.txt", "text/plain; charset=utf-8")
-        }
-        "/vimmer.js" => asset!("vimmer.js", "text/javascript; charset=utf-8"),
-        "/vimmer_bg.wasm" => asset!("vimmer_bg.wasm", "application/wasm"),
-        _ => return None,
-    })
+
+fn route(path: &str) -> Option<&'static Asset> {
+    Some(include!(concat!(env!("VIMMER_WEB_DIR"), "/routes.rs")))
 }
 
 // No negotiation header: preserve the plain representation. Explicit entries override '*'.
-fn choose_gzip<'a>(lines: impl Iterator<Item = &'a str>) -> Option<bool> {
+fn choose_gzip<'a>(lines: impl Iterator<Item = &'a str>, available: bool) -> Option<bool> {
     let (mut gzip, mut identity, mut wildcard) = (None, None, None);
     for item in lines.flat_map(|s| s.split(',')) {
         let mut fields = item.split(';');
@@ -89,7 +67,7 @@ fn choose_gzip<'a>(lines: impl Iterator<Item = &'a str>) -> Option<bool> {
     }
     let gz = gzip.or(wildcard).unwrap_or(0.);
     let plain = identity.unwrap_or(if wildcard == Some(0.) { 0. } else { 1. });
-    if gz > 0. && gz >= plain {
+    if available && gz > 0. && gz >= plain {
         Some(true)
     } else if plain > 0. {
         Some(false)
@@ -117,7 +95,8 @@ fn respond(req: Request) -> io::Result<()> {
         let location = header("Location", &format!("/canvas{query}"));
         return req.respond(Response::empty(308).with_header(location));
     }
-    let Some(asset) = route(req.url()) else {
+    let path = req.url().split('?').next().unwrap_or("");
+    let Some(asset) = route(path) else {
         return req.respond(Response::empty(404));
     };
     let values = |name| {
@@ -127,16 +106,23 @@ fn respond(req: Request) -> io::Result<()> {
             .map(|h| h.value.as_str())
     };
     let vary = header("Vary", "Accept-Encoding");
-    let Some(gzip) = choose_gzip(values("Accept-Encoding")) else {
+    let Some(gzip) = choose_gzip(values("Accept-Encoding"), asset.compressed) else {
         return req.respond(Response::empty(406).with_header(vary));
     };
     let hash = asset.fingerprint.get_or_init(|| {
         let mut h = DefaultHasher::new();
-        asset.gzip.hash(&mut h);
+        asset.bytes.hash(&mut h);
         h.finish()
     });
     let tag = format!("\"{hash:x}-{}\"", if gzip { "gzip" } else { "identity" });
-    let cache = header("Cache-Control", "no-cache");
+    let cache = header(
+        "Cache-Control",
+        if path.starts_with("/_immutable/") {
+            "public, max-age=31536000, immutable"
+        } else {
+            "no-cache"
+        },
+    );
     let etag = header("ETag", &tag);
     if values("If-None-Match")
         .flat_map(|s| s.split(','))
@@ -153,12 +139,14 @@ fn respond(req: Request) -> io::Result<()> {
     let mut headers = vec![header("Content-Type", asset.mime), vary, cache, etag];
     let (body, len): (Box<dyn Read>, usize) = if gzip {
         headers.push(header("Content-Encoding", "gzip"));
-        (Box::new(asset.gzip), asset.gzip.len())
+        (Box::new(asset.bytes), asset.bytes.len())
+    } else if !asset.compressed {
+        (Box::new(asset.bytes), asset.bytes.len())
     } else {
         // Single-member gzip files from build.rs; all assets fit in 32 bits.
-        let trailer = asset.gzip.last_chunk::<4>().expect("gzip trailer");
+        let trailer = asset.bytes.last_chunk::<4>().expect("gzip trailer");
         (
-            Box::new(GzDecoder::new(asset.gzip)),
+            Box::new(GzDecoder::new(asset.bytes)),
             u32::from_le_bytes(*trailer) as usize,
         )
     };

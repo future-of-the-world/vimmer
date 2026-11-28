@@ -1,15 +1,24 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 
-async function assetHash(url, name) {
-  const response = await fetch(new URL(name, url));
+export async function assetManifest(url) {
+  const response = await fetch(new URL('asset-manifest.json', url));
+  if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) return {};
+  return response.json();
+}
+
+async function assetHash(url, name, manifest) {
+  const response = await fetch(new URL(manifest[name] || name, url));
   assert(response.ok, `Cannot identify served ${name}`);
   return createHash('sha256').update(Buffer.from(await response.arrayBuffer())).digest('hex');
 }
-export function servedBuild(url) { return assetHash(url, 'vimmer_bg.wasm'); }
+export async function servedBuild(url) {
+  return assetHash(url, 'vimmer_bg.wasm', await assetManifest(url));
+}
 export async function servedAssets(url) {
+  const manifest = await assetManifest(url);
   const [wasmSha256, jsSha256] = await Promise.all([
-    servedBuild(url), assetHash(url, 'vimmer.js'),
+    assetHash(url, 'vimmer_bg.wasm', manifest), assetHash(url, 'vimmer.js', manifest),
   ]);
   return { wasmSha256, jsSha256 };
 }

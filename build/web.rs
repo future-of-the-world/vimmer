@@ -9,31 +9,10 @@ use std::{
     time::SystemTime,
 };
 
+#[path = "assets.rs"]
+mod assets;
+
 const TARGET: &str = "wasm32-unknown-unknown";
-const PAGES: [&str; 9] = [
-    "index.html",
-    "play/index.html",
-    "canvas/index.html",
-    "guides/index.html",
-    "guides/lesson.mjs",
-    "site.css",
-    "vimmer-preview.mjs",
-    "vimmer-preview-core.mjs",
-    "vimmer-preview-core.d.mts",
-];
-
-const WASM_ASSETS: [&str; 4] = [
-    "vimmer.js",
-    "vimmer_bg.wasm",
-    "vimmer_preview_engine.js",
-    "vimmer_preview_engine_bg.wasm",
-];
-
-const GAME_ASSETS: [&str; 3] = [
-    "assets/vimmy.svg",
-    "assets/fonts/FiraMono-Medium.ttf",
-    "assets/fonts/FiraMono-OFL.txt",
-];
 
 fn run(command: &mut Command, hint: &str) -> io::Result<()> {
     let status = command
@@ -120,6 +99,7 @@ fn bindgen(input: &Path, bundle: &Path, name: &str) -> io::Result<()> {
                 "--target",
                 "web",
                 "--no-typescript",
+                "--remove-name-section",
                 "--out-name",
                 name,
                 "--out-dir",
@@ -136,7 +116,7 @@ pub fn build(out: &Path) -> io::Result<()> {
         "Cargo.toml",
         "Cargo.lock",
         "build.rs",
-        "build/web.rs",
+        "build",
         "src",
         "crates",
         "assets",
@@ -191,9 +171,7 @@ pub fn build(out: &Path) -> io::Result<()> {
     )?;
 
     let bundle = out.join("web");
-    for dir in ["play", "canvas", "guides"] {
-        fs::create_dir_all(bundle.join(dir))?;
-    }
+    fs::create_dir_all(&bundle)?;
     let compiled = cache.join(TARGET);
     bindgen(
         &compiled.join("wasm-release/vimmer.wasm"),
@@ -205,51 +183,42 @@ pub fn build(out: &Path) -> io::Result<()> {
         &bundle,
         "vimmer_preview_engine",
     )?;
-    for page in PAGES {
-        fs::copy(Path::new("web").join(page), bundle.join(page))?;
-    }
-    for asset in GAME_ASSETS {
-        let dest = bundle.join(asset);
-        fs::create_dir_all(dest.parent().unwrap())?;
-        fs::copy(asset, dest)?;
-    }
+    let assets = assets::prepare(&bundle, features.iter().any(|f| f == "doom"))?;
     let public = target_dir.join("web");
     fs::create_dir_all(&public)?;
-    // Retire the generated pages from incremental static builds too.
-    for page in ["docs/index.html", "docs/guides/index.html"] {
-        for suffix in ["", ".gz", ".br"] {
-            let file = public.join(format!("{page}{suffix}"));
-            if file.try_exists()? {
-                fs::remove_file(file)?;
-            }
-        }
-    }
     let brotli = Command::new("brotli")
         .arg("--version")
         .output()
         .is_ok_and(|o| o.status.success());
-    for name in PAGES.into_iter().chain(WASM_ASSETS).chain(GAME_ASSETS) {
+    // New immutable assets are published first; never remove older hashes here.
+    for name in &assets.files {
         fs::create_dir_all(public.join(name).parent().unwrap())?;
         let raw = bundle.join(name);
         let gz = format!("{name}.gz");
-        let mut encoder = GzEncoder::new(fs::File::create(bundle.join(&gz))?, Compression::best());
-        io::copy(&mut fs::File::open(&raw)?, &mut encoder)?;
-        encoder.finish()?;
         let br = format!("{name}.br");
-        let mut files = vec![name, gz.as_str()];
-        if brotli {
-            run(
-                Command::new("brotli")
-                    .args(["-q", "6", "-f", "-n", "-o"])
-                    .arg(bundle.join(&br))
-                    .arg(&raw),
-                "could not compress web asset",
-            )?;
-            files.push(&br);
-        } else if public.join(&br).try_exists()? {
-            fs::remove_file(public.join(&br))?;
+        let mut variants = vec![name.as_str()];
+        // The IWAD is already zlib-compressed; don't wrap it in HTTP compression.
+        if !name.ends_with(".zlib") {
+            let mut encoder =
+                GzEncoder::new(fs::File::create(bundle.join(&gz))?, Compression::best());
+            io::copy(&mut fs::File::open(&raw)?, &mut encoder)?;
+            encoder.finish()?;
+            variants.push(&gz);
+            if brotli {
+                run(
+                    Command::new("brotli")
+                        .args(["-q", "6", "-f", "-n", "-o"])
+                        .arg(bundle.join(&br))
+                        .arg(&raw),
+                    "could not compress web asset",
+                )?;
+                variants.push(&br);
+            } else if !name.starts_with("_immutable/") && public.join(&br).try_exists()? {
+                fs::remove_file(public.join(&br))?;
+            }
         }
-        for file in files {
+        // Install encoded representations before publishing each canonical URL.
+        for file in variants.into_iter().rev() {
             let dest = public.join(file);
             let tmp = dest.with_extension(format!("{}.tmp", std::process::id()));
             fs::copy(bundle.join(file), &tmp)?;
@@ -260,6 +229,20 @@ pub fn build(out: &Path) -> io::Result<()> {
             fs::rename(tmp, &dest)?;
             // Recover deleted static output, and republish if another feature build replaced it.
             println!("cargo:rerun-if-changed={}", dest.display());
+        }
+    }
+    // Old builds published these fixed URLs. Don't include stale duplicate
+    // payloads in new static uploads. Never remove previous immutable URLs.
+    for name in assets
+        .legacy_paths
+        .into_iter()
+        .chain(["docs/index.html", "docs/guides/index.html"])
+    {
+        for suffix in ["", ".gz", ".br"] {
+            let file = public.join(format!("{name}{suffix}"));
+            if file.try_exists()? {
+                fs::remove_file(file)?;
+            }
         }
     }
     // Switching back to an already cached feature set must republish that

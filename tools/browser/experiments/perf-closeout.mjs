@@ -78,7 +78,7 @@ async function runCloseout() {
   assert(focused, 'could not focus the benchmark canvas');
   if (combinedTrial) {
     report.frozenReplay = await page.evaluate(async () => {
-      const wasm = window.__vimmerModule || await import('./vimmer.js');
+      const wasm = window.__vimmerModule || await import(document.querySelector('#vimmer')?.dataset.module || './vimmer.js');
       for (const name of ['perf_live_sampler', 'perf_set_live_sampler',
         'perf_compact_palette_grid_active', 'perf_set_compact_palette_grid']) {
         if (typeof wasm[name] !== 'function') throw new Error(`combined trial requires ${name}`);
@@ -89,7 +89,7 @@ async function runCloseout() {
   }
   if (liveArm !== undefined) {
     await page.evaluate(async arm => {
-      const wasm = window.__vimmerModule || await import('./vimmer.js');
+      const wasm = window.__vimmerModule || await import(document.querySelector('#vimmer')?.dataset.module || './vimmer.js');
       if (!wasm.perf_live_sampler) throw new Error('requires sampler-live');
       if (JSON.parse(wasm.perf_live_sampler()).enabled) throw new Error('candidate enabled by default');
       // R intentionally leaves startup defaults intact.
@@ -97,14 +97,14 @@ async function runCloseout() {
     }, liveArm);
   }
   const requestGrid = (enabled, startup = false) => page.evaluate(async ([enabled, startup]) => {
-    const wasm = window.__vimmerModule || await import('./vimmer.js');
+    const wasm = window.__vimmerModule || await import(document.querySelector('#vimmer')?.dataset.module || './vimmer.js');
     if (!wasm.perf_compact_palette_grid_active) throw new Error('requires palette-grid-trial');
     if (startup && wasm.perf_compact_palette_grid_active()) throw new Error('compact grid active at startup');
     if (!startup || enabled) wasm.perf_set_compact_palette_grid(enabled);
   }, [enabled, startup]);
   if (gridTrial !== undefined) await requestGrid(gridTrial === 'compact', true);
   const snapshot = (reset = false, checkpoint) => page.evaluate(async ([reset, checkpoint]) => {
-    const wasm = window.__vimmerModule || await import('./vimmer.js');
+    const wasm = window.__vimmerModule || await import(document.querySelector('#vimmer')?.dataset.module || './vimmer.js');
     if (!wasm.perf_snapshot) throw new Error('closeout requires perf diagnostics');
     const p = window.__vimmerProbe;
     const focused = document.hasFocus(), visibility = document.visibilityState;

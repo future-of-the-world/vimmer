@@ -4877,8 +4877,10 @@ name = "vimmer"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "blake3",
  "flate2",
  "image",
+ "js-sys",
  "lyon_tessellation",
  "midly",
  "miniz_oxide 0.9.1",
@@ -4892,6 +4894,8 @@ dependencies = [
  "tiny_http",
  "vimmer-script",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
  "winit",
 ]
 

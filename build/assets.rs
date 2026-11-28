@@ -1,0 +1,206 @@
+//! Package a dependency-ordered, content-addressed static site and its embedded routes.
+use std::{collections::BTreeMap, fmt::Write as _, fs, io, path::Path};
+
+pub const DOOM: &str = "assets/doom/freedoom1.wad.zlib";
+
+fn mime(name: &str) -> &'static str {
+    match name.rsplit('.').next().unwrap() {
+        "html" => "text/html; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "js" | "mjs" => "text/javascript; charset=utf-8",
+        "wasm" => "application/wasm",
+        "svg" => "image/svg+xml",
+        "ttf" => "font/ttf",
+        "json" => "application/json",
+        "zlib" => "application/octet-stream",
+        "txt" | "mts" => "text/plain; charset=utf-8",
+        _ => unreachable!("asset MIME for {name}"),
+    }
+}
+
+struct Site<'a> {
+    root: &'a Path,
+    urls: BTreeMap<&'static str, String>,
+    files: Vec<String>,
+}
+
+impl Site<'_> {
+    fn asset(&mut self, name: &'static str, bytes: &[u8]) -> io::Result<()> {
+        let hash = blake3::hash(bytes).to_hex();
+        let file = format!("_immutable/{}/{name}", &hash[..32]);
+        self.write(&file, bytes)?;
+        self.urls.insert(name, format!("/{file}"));
+        Ok(())
+    }
+
+    fn write(&mut self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        let dest = self.root.join(name);
+        fs::create_dir_all(dest.parent().unwrap())?;
+        fs::write(dest, bytes)?;
+        self.files.push(name.into());
+        Ok(())
+    }
+
+    fn linked(&self, source: impl AsRef<Path>, links: &[(&str, &str)]) -> io::Result<String> {
+        let mut text = fs::read_to_string(source)?;
+        for &(token, name) in links {
+            replace(&mut text, token, &self.urls[name])?;
+        }
+        Ok(text)
+    }
+
+    fn routes(&self) -> io::Result<()> {
+        let mut source = String::from("match path {\n");
+        for (alias, path) in [
+            ("/", "index.html"),
+            ("/canvas", "canvas/index.html"),
+            ("/guides", "guides/index.html"),
+            ("/guides/", "guides/index.html"),
+        ] {
+            writeln!(source, "{alias:?} => asset!({path:?}, {:?}),", mime(path)).unwrap();
+        }
+        for path in self
+            .files
+            .iter()
+            .filter(|path| !path.starts_with("_immutable/"))
+        {
+            writeln!(
+                source,
+                "{:?} => asset!({path:?}, {:?}),",
+                format!("/{path}"),
+                mime(path)
+            )
+            .unwrap();
+        }
+        for (name, path) in &self.urls {
+            let kind = if *name == DOOM { ", identity" } else { "" };
+            // Preserve fixed asset aliases in the local server for older tooling.
+            // The published HTML references only the immutable URLs.
+            writeln!(
+                source,
+                "{:?} | {path:?} => asset!({:?}, {:?}{kind}),",
+                format!("/{name}"),
+                &path[1..],
+                mime(name)
+            )
+            .unwrap();
+        }
+        source += "_ => return None,\n}";
+        fs::write(self.root.join("routes.rs"), source)
+    }
+}
+
+fn replace(text: &mut String, token: &str, value: &str) -> io::Result<()> {
+    if !text.contains(token) {
+        return Err(io::Error::other(format!(
+            "missing web asset reference {token}"
+        )));
+    }
+    *text = text.replace(token, value);
+    Ok(())
+}
+
+pub struct Artifacts {
+    pub files: Vec<String>,
+    pub legacy_paths: Vec<&'static str>,
+}
+
+pub fn prepare(root: &Path, doom: bool) -> io::Result<Artifacts> {
+    let mut site = Site {
+        root,
+        urls: BTreeMap::new(),
+        files: Vec::new(),
+    };
+    for name in [
+        "assets/vimmy.svg",
+        "assets/fonts/FiraMono-Medium.ttf",
+        "assets/fonts/FiraMono-OFL.txt",
+    ] {
+        site.asset(name, &fs::read(name)?)?;
+    }
+    if doom {
+        site.asset(DOOM, &fs::read("src/doom/data/freedoom1.wad.zlib")?)?;
+        for (name, source) in [
+            (
+                "assets/doom/Freedoom-LICENSE.txt",
+                "src/doom/data/Freedoom-LICENSE",
+            ),
+            (
+                "assets/doom/NeuroDoom-LICENSE.txt",
+                "src/doom/data/NeuroDoom-LICENSE",
+            ),
+        ] {
+            site.asset(name, &fs::read(source)?)?;
+        }
+    }
+    for (wasm, js) in [
+        ("vimmer_bg.wasm", "vimmer.js"),
+        ("vimmer_preview_engine_bg.wasm", "vimmer_preview_engine.js"),
+    ] {
+        site.asset(wasm, &fs::read(root.join(wasm))?)?;
+        let glue = site.linked(root.join(js), &[(wasm, wasm)])?;
+        site.asset(js, glue.as_bytes())?;
+    }
+    for (name, links) in [
+        (
+            "site.css",
+            &[(
+                "/assets/fonts/FiraMono-Medium.ttf",
+                "assets/fonts/FiraMono-Medium.ttf",
+            )][..],
+        ),
+        ("vimmer-preview-core.d.mts", &[][..]),
+        (
+            "vimmer-preview-core.mjs",
+            &[("./vimmer_preview_engine.js", "vimmer_preview_engine.js")][..],
+        ),
+        (
+            "vimmer-preview.mjs",
+            &[("./vimmer-preview-core.mjs", "vimmer-preview-core.mjs")][..],
+        ),
+        (
+            "guides/lesson.mjs",
+            &[
+                ("../vimmer-preview-core.mjs", "vimmer-preview-core.mjs"),
+                ("../vimmer-preview.mjs", "vimmer-preview.mjs"),
+            ][..],
+        ),
+    ] {
+        let text = site.linked(Path::new("web").join(name), links)?;
+        site.asset(name, text.as_bytes())?;
+    }
+    site.write(
+        "asset-manifest.json",
+        &serde_json::to_vec_pretty(&site.urls)?,
+    )?;
+    let icon = ("/assets/vimmy.svg", "assets/vimmy.svg");
+    let css = ("/site.css", "site.css");
+    for (name, links) in [
+        ("index.html", &[icon, css][..]),
+        (
+            "guides/index.html",
+            &[icon, css, ("/guides/lesson.mjs", "guides/lesson.mjs")][..],
+        ),
+        (
+            "canvas/index.html",
+            &[icon, ("./vimmer.js", "vimmer.js")][..],
+        ),
+        ("play/index.html", &[][..]),
+    ] {
+        let mut text = site.linked(Path::new("web").join(name), links)?;
+        if name == "canvas/index.html" {
+            let doom_url = site.urls.get(DOOM).map(serde_json::to_string).transpose()?;
+            replace(
+                &mut text,
+                "/* DOOM_ASSET */ null",
+                doom_url.as_deref().unwrap_or("null"),
+            )?;
+        }
+        site.write(name, text.as_bytes())?;
+    }
+    site.routes()?;
+    Ok(Artifacts {
+        files: site.files,
+        legacy_paths: site.urls.into_keys().collect(),
+    })
+}

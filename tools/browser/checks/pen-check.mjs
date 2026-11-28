@@ -92,7 +92,7 @@ for (const name of names) {
     assert(await page.locator('#error').isHidden());
     assert.equal(await page.locator('#welcome, button').count(), 0);
     const admission = await page.evaluate(async () => {
-      const wasm = await import('./vimmer.js');
+      const wasm = await import(document.querySelector('#vimmer')?.dataset.module || './vimmer.js');
       return { url: location.href, size: [innerWidth, innerHeight],
         backing: [document.querySelector('canvas').width, document.querySelector('canvas').height],
         dpr: devicePixelRatio, focused: document.hasFocus(), visibility: document.visibilityState,

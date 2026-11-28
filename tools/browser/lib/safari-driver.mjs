@@ -93,9 +93,10 @@ export async function launchWebDriver({ output, run, headless, browserName,
           // Marionette script evaluation has a separate module map. Export the
           // page's initialized module only in this generated diagnostic fixture;
           // a fresh sandbox import would have uninitialized wasm-bindgen state.
+          const asset = original.match(/data-module="(\/_immutable\/[a-f0-9]{32}\/vimmer\.js)"/)?.[1] || './vimmer.js';
           const html = original.replace('<script type="module">',
             `<script>(${probe.toString()})(${JSON.stringify(options)});</script>\n` +
-            '<script type="module">import * as wasm from "./vimmer.js"; window.__vimmerModule = wasm;</script>\n' +
+            `<script type="module">import * as wasm from ${JSON.stringify(asset)}; window.__vimmerModule = wasm;</script>\n` +
             '<script type="module">');
           await writeFile(path.join(fixture, 'index.html'), html);
           const server = await startFixture(html, upstream);

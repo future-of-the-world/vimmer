@@ -88,7 +88,7 @@ async function startup(page, report) {
   await page.waitForTimeout(1200); // Exclude shader/pipeline warmup from steady-state phases.
   await page.locator('canvas').click({ position: { x: 480, y: 320 } });
   result.renderView = await page.evaluate(async overlap => {
-    const wasm = window.__vimmerModule || await import('./vimmer.js');
+    const wasm = window.__vimmerModule || await import(document.querySelector('#vimmer')?.dataset.module || './vimmer.js');
     if (overlap !== null) wasm.perf_set_anchor_overlap(overlap);
     const canvas = document.querySelector('canvas');
     const rect = canvas.getBoundingClientRect();
@@ -104,7 +104,7 @@ async function startup(page, report) {
 
 async function phase(page, name, action) {
   const before = await page.evaluate(async () => {
-    const wasm = window.__vimmerModule || await import('./vimmer.js');
+    const wasm = window.__vimmerModule || await import(document.querySelector('#vimmer')?.dataset.module || './vimmer.js');
     wasm.perf_reset?.();
     window.__vimmerProbe.beginPhase();
     return wasm.perf_snapshot ? JSON.parse(wasm.perf_snapshot()) : null;
@@ -113,7 +113,7 @@ async function phase(page, name, action) {
   else await page.waitForTimeout(name.endsWith('-idle') || name.endsWith('-settled') ? idleMs : sampleMs);
   const raw = await page.evaluate(async () => {
     const p = window.__vimmerProbe; p.phase = false;
-    const wasm = window.__vimmerModule || await import('./vimmer.js');
+    const wasm = window.__vimmerModule || await import(document.querySelector('#vimmer')?.dataset.module || './vimmer.js');
     return { frames: p.frameSamples(), droppedFrames: Math.max(0, p.frameCount - 8192),
       gl: p.gl, gpuMs: p.gpuMs, gpuTimerAvailable: p.gpuTimerAvailable,
       gpuError: p.gpuError, gpuDisjoint: p.gpuDisjoint,
@@ -157,7 +157,7 @@ async function exercise(page, browserName, report) {
     await tap('Control+v'); // Avoid OS-reserved Meta chords in WebDriver automation.
   };
   const publicState = () => page.evaluate(async () => {
-    const wasm = window.__vimmerModule || await import('./vimmer.js');
+    const wasm = window.__vimmerModule || await import(document.querySelector('#vimmer')?.dataset.module || './vimmer.js');
     return wasm.perf_snapshot ? JSON.parse(wasm.perf_snapshot()).public : null;
   });
   const phases = report.phases ||= [];

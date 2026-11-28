@@ -57,11 +57,20 @@ fn embedded_server_negotiates_only_shipped_assets() {
         .unwrap();
     let (plain, html) = request(addr, "GET", "/", "");
     assert!(plain.starts_with("http/1.1 200"));
-    assert_eq!(html, include_bytes!("../web/index.html"));
+    assert_eq!(
+        html,
+        include_bytes!(concat!(env!("VIMMER_WEB_DIR"), "/index.html"))
+    );
+    assert!(plain.contains("cache-control: no-cache"));
+    let (head, manifest) = request(addr, "GET", "/asset-manifest.json", "");
+    assert!(head.contains("cache-control: no-cache"));
+    let manifest: std::collections::BTreeMap<String, String> =
+        serde_json::from_slice(&manifest).unwrap();
+    let immutable = "cache-control: public, max-age=31536000, immutable";
     for (path, expected) in [
         (
             "/canvas",
-            include_bytes!("../web/canvas/index.html").as_slice(),
+            include_bytes!(concat!(env!("VIMMER_WEB_DIR"), "/canvas/index.html")).as_slice(),
         ),
         (
             "/assets/vimmy.svg",
@@ -74,19 +83,6 @@ fn embedded_server_negotiates_only_shipped_assets() {
         (
             "/assets/fonts/FiraMono-OFL.txt",
             include_bytes!("../assets/fonts/FiraMono-OFL.txt").as_slice(),
-        ),
-        ("/site.css", include_bytes!("../web/site.css").as_slice()),
-        (
-            "/guides/lesson.mjs",
-            include_bytes!("../web/guides/lesson.mjs").as_slice(),
-        ),
-        (
-            "/vimmer-preview.mjs",
-            include_bytes!("../web/vimmer-preview.mjs").as_slice(),
-        ),
-        (
-            "/vimmer-preview-core.mjs",
-            include_bytes!("../web/vimmer-preview-core.mjs").as_slice(),
         ),
         (
             "/vimmer-preview-core.d.mts",
@@ -101,7 +97,11 @@ fn embedded_server_negotiates_only_shipped_assets() {
         let (head, body) = request(addr, "GET", path, "");
         assert!(head.starts_with("http/1.1 200"), "{path}");
         assert!(head.contains("content-type: text/html"), "{path}");
-        assert_eq!(body, include_bytes!("../web/guides/index.html"));
+        assert_eq!(
+            body,
+            include_bytes!(concat!(env!("VIMMER_WEB_DIR"), "/guides/index.html"))
+        );
+        assert!(String::from_utf8_lossy(&body).contains(&manifest["guides/lesson.mjs"]));
     }
     for path in ["/play", "/play/", "/play/index.html", "/canvas/"] {
         let (head, _) = request(addr, "GET", path, "");
@@ -116,7 +116,43 @@ fn embedded_server_negotiates_only_shipped_assets() {
     );
     let (head, body) = request(addr, "GET", "/canvas?start=gdl%27kg", "");
     assert!(head.starts_with("http/1.1 200"));
-    assert_eq!(body, include_bytes!("../web/canvas/index.html"));
+    assert_eq!(
+        body,
+        include_bytes!(concat!(env!("VIMMER_WEB_DIR"), "/canvas/index.html"))
+    );
+    let canvas = String::from_utf8(body).unwrap();
+    assert!(canvas.contains(&manifest["vimmer.js"]));
+    assert!(String::from_utf8_lossy(&html).contains(&manifest["site.css"]));
+    let (glue_head, glue) = request(addr, "GET", &manifest["vimmer.js"], "");
+    assert!(glue_head.contains(immutable));
+    assert!(String::from_utf8_lossy(&glue).contains(&manifest["vimmer_bg.wasm"]));
+    for (name, url) in &manifest {
+        let Some((hash, logical)) = url
+            .strip_prefix("/_immutable/")
+            .and_then(|s| s.split_once('/'))
+        else {
+            panic!("unexpected manifest URL {url}");
+        };
+        assert_eq!(hash.len(), 32);
+        assert!(hash.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert_eq!(logical, name);
+        let (head, body) = request(addr, "HEAD", url, "Accept-Encoding: br, gzip\r\n");
+        assert!(
+            head.starts_with("http/1.1 200") && head.contains(immutable),
+            "{url}"
+        );
+        assert!(body.is_empty());
+        if name.ends_with(".zlib") {
+            assert!(canvas.contains(url));
+            assert!(
+                head.contains("content-length: 10225680") && !head.contains("content-encoding:")
+            );
+        }
+    }
+    assert_eq!(
+        manifest.contains_key("assets/doom/freedoom1.wad.zlib"),
+        cfg!(feature = "doom")
+    );
 
     let (head, gz) = request(
         addr,
@@ -149,7 +185,7 @@ fn embedded_server_negotiates_only_shipped_assets() {
     let (preview_head, preview_wasm) = request(
         addr,
         "GET",
-        "/vimmer_preview_engine_bg.wasm",
+        &manifest["vimmer_preview_engine_bg.wasm"],
         "Accept-Encoding: gzip\r\n",
     );
     assert!(preview_head.contains("content-type: application/wasm"));
@@ -171,7 +207,13 @@ fn embedded_server_negotiates_only_shipped_assets() {
         "standalone preview library must stay under 50 KiB gzipped"
     );
 
-    let (head, body) = request(addr, "HEAD", "/vimmer_bg.wasm", "Accept-Encoding: gzip\r\n");
+    let (head, body) = request(
+        addr,
+        "HEAD",
+        &manifest["vimmer_bg.wasm"],
+        "Accept-Encoding: gzip\r\n",
+    );
+    assert!(head.contains(immutable));
     assert!(head.contains("content-type: application/wasm"));
     assert!(head.contains("content-length:"));
     assert!(body.is_empty());
