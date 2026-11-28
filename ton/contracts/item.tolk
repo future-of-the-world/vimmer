@@ -1,12 +1,38 @@
 import "messages"
 
-// Immutable ownership for the validation sandbox; transfer/sale is out of scope.
 fun onInternalMessage(in: InMessage) {
-    val data = ItemData.fromCell(contract.getData());
-    assert (in.senderAddress == data.collection) throw 413;
-    Initialize.fromSlice(in.body);
-    createMessage({dest: data.collection, value: grams("0.01"), bounce: BounceMode.NoBounce,
-        body: Ack {id: data.id}}).send(SEND_MODE_PAY_FEES_SEPARATELY);
+    var data = ItemData.fromCell(contract.getData());
+    val op = in.body.preloadUint(32);
+    if (op == 0x494e4954) {
+        assert (in.senderAddress == data.collection) throw 413;
+        Initialize.fromSlice(in.body);
+        createMessage({dest: data.collection, value: grams("0.01"), bounce: BounceMode.NoBounce,
+            body: Ack {id: data.id}}).send(SEND_MODE_PAY_FEES_SEPARATELY);
+        return;
+    }
+    assert (op == 0x5fcc3d14) throw 414;
+    assert (in.senderAddress == data.owner) throw 413;
+    val transfer = Transfer.fromSlice(in.body);
+    var payload = transfer.forwardPayload;
+    if (payload.loadBool()) {
+        payload.loadRef();
+        payload.assertEnd();
+    }
+    assert (in.valueCoins > transfer.forwardAmount) throw 412;
+    // Spend only the incoming transfer budget. Do not ignore action errors:
+    // if notification or change cannot be sent, ownership must not change.
+    reserveGramsOnBalance(0, RESERVE_MODE_INCREASE_BY_ORIGINAL_BALANCE);
+    if (transfer.forwardAmount > 0) {
+        createMessage({dest: transfer.newOwner, value: transfer.forwardAmount, bounce: BounceMode.NoBounce,
+            body: OwnershipAssigned {queryId: transfer.queryId, previousOwner: data.owner,
+                forwardPayload: transfer.forwardPayload}}).send(SEND_MODE_PAY_FEES_SEPARATELY);
+    }
+    if (transfer.responseDestination != null) {
+        createMessage({dest: transfer.responseDestination!, value: 0, bounce: BounceMode.NoBounce,
+            body: Excesses {queryId: transfer.queryId}}).send(SEND_MODE_CARRY_ALL_BALANCE);
+    }
+    data.owner = transfer.newOwner;
+    contract.setData(data.toCell());
 }
 
 get fun get_nft_data(): (int, int, address, address, cell) {

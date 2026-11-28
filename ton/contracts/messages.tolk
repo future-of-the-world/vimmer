@@ -3,4 +3,20 @@ struct (0x4d494e54) Mint { art: cell }
 struct (0x52545259) Retry { art: cell }
 struct (0x494e4954) Initialize {}
 struct (0x41434b21) Ack { id: uint256 }
+// TEP-62 transfer messages. The final slice includes the Either discriminator.
+struct (0x5fcc3d14) Transfer {
+    queryId: uint64
+    newOwner: address
+    responseDestination: address?
+    customPayload: cell?
+    forwardAmount: coins
+    forwardPayload: RemainingBitsAndRefs
+}
+struct (0x05138d91) OwnershipAssigned {
+    queryId: uint64
+    previousOwner: address
+    forwardPayload: RemainingBitsAndRefs
+}
+struct (0xd53276db) Excesses { queryId: uint64 }
+
 struct ItemData { id: uint256; collection: address; owner: address; art: cell }

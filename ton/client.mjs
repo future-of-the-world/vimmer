@@ -18,6 +18,14 @@ export function packVma(bytes, chunkSize = 127) {
   return next;
 }
 
+// TEP-62 gift: attached value pays execution and change returns to the sender.
+// No marketplace, sale price, or royalty recipient participates.
+export function giftBody(newOwner, responseDestination, queryId = 0n) {
+  return beginCell().storeUint(0x5fcc3d14,32).storeUint(queryId,64)
+    .storeAddress(newOwner).storeAddress(responseDestination).storeBit(0)
+    .storeCoins(0n).storeBit(0).endCell();
+}
+
 export function prepareSandboxMint(engine, vms, chunkSize = 127) {
   const bytes = engine.compile_vms(vms);
   engine.validate_mint_vma(bytes, mintBudget.bytes, mintBudget.strokes);

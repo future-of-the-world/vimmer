@@ -1,4 +1,4 @@
-import { prepareSandboxMint, packVma, mintBudget } from './client.mjs';
+import { prepareSandboxMint, packVma, mintBudget, giftBody } from './client.mjs';
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -92,6 +92,59 @@ test('wallet submits only canonical bytes; reserve, deploy and authenticate item
   assert.equal(await status(fingerprint(complex.bytes)),2);
   t.diagnostic(`16-stroke mint collection transaction: ${accountTx(receipt.transactions,collection).description.computePhase.gasUsed} gas`);
   t.diagnostic(`square mint collection transaction: ${first.description.computePhase.gasUsed} gas, ${first.totalFees.coins} nanograms in transaction fees (sandbox)`);
+});
+
+test('gift changes the owner, not the scratch ID, item address, artwork or collection claim', async () => {
+  const net = await Blockchain.create();
+  net.now = 1800000000;
+  const a = await net.treasury('gift-alice'), b = await net.treasury('gift-bob');
+  await a.send({to:collection, value:toNano('0.2'), init});
+  const mint = prepareSandboxMint(engine,'glkhjg');
+  const args = [{type:'int',value:fingerprint(mint.bytes)}];
+  const receipt = await a.send({to:collection,value:toNano('1.12'),body:mint.body});
+  exit(accountTx(receipt.transactions,collection),0);
+  const lookup = async () => (await net.runGetMethod(collection,'item_address',args)).stackReader.readAddress();
+  const item = await lookup();
+  async function verify(owner) {
+    assert((await lookup()).equals(item));
+    const {stackReader:s} = await net.runGetMethod(item,'get_nft_data');
+    assert.equal(s.readNumber(),-1); assert.equal(s.readBigNumber(),args[0].value);
+    assert(s.readAddress().equals(collection)); assert(s.readAddress().equals(owner));
+    assert(s.readCell().equals(packVma(mint.bytes)));
+  }
+  const sendItem = (user,msg) => user.send({to:item,value:toNano('0.05'),bounce:true,body:msg});
+  const gift = giftBody(b.address,a.address,7n);
+  await verify(a.address);
+  exit(accountTx((await sendItem(b,gift)).transactions,item),413);
+  const given = accountTx((await sendItem(a,gift)).transactions,item);
+  exit(given,0);
+  const changes = given.outMessages.values();
+  assert.equal(changes.length,1); // no sale fee and no unsolicited notification
+  assert(changes[0].info.dest.equals(a.address));
+  assert(changes[0].info.value.coins > 0n);
+  const excess = changes[0].body.beginParse();
+  assert.equal(excess.loadUint(32),0xd53276db); assert.equal(excess.loadUintBig(64),7n);
+  await verify(b.address);
+  exit(accountTx((await sendItem(a,gift)).transactions,item),413);
+  for (const wallet of [a,b]) {
+    const duplicate = await wallet.send({to:collection,value:toNano('1.12'),body:prepareSandboxMint(engine,'gjhklg').body});
+    exit(accountTx(duplicate.transactions,collection),411);
+  }
+  // Bob can send it back, with a referenced payload and a funded notification.
+  const memo = beginCell().storeUint(1234,16).endCell();
+  const notifiedGift = amount => beginCell().storeUint(0x5fcc3d14,32).storeUint(8,64)
+    .storeAddress(a.address).storeAddress(b.address).storeMaybeRef(null)
+    .storeCoins(toNano(amount)).storeBit(1).storeRef(memo).endCell();
+  exit(accountTx((await sendItem(b,notifiedGift('0.06'))).transactions,item),412);
+  await verify(b.address);
+  const back = accountTx((await sendItem(b,notifiedGift('0.01'))).transactions,item);
+  exit(back,0);
+  const notice = back.outMessages.values().find(msg => msg.info.dest.equals(a.address));
+  assert.equal(notice.info.value.coins,toNano('0.01'));
+  const s = notice.body.beginParse();
+  assert.equal(s.loadUint(32),0x05138d91); assert.equal(s.loadUintBig(64),8n);
+  assert(s.loadAddress().equals(b.address)); assert(s.loadBit()); assert(s.loadRef().equals(memo));
+  await verify(a.address);
 });
 
 // Identical record positions and varint widths in all three fixtures. Only the
