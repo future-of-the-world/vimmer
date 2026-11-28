@@ -921,16 +921,17 @@ fn drive(
     let (frame, bias) = minimap::movement_frame(size, rectangle);
     motion.set_camera_bias(bias);
     #[cfg(target_arch = "wasm32")]
-    if web_playback::advance(
-        &mut text_buffer,
-        &mut motion,
-        dt,
+    if web_playback::prepare(
+        &text_buffer,
+        &motion,
         input_allowed && !interrupt,
-        prefs.motion,
-        frame,
-        game.as_ref().is_some_and(|game| game.mode == Mode::Palette),
+        web_playback::PlaybackFrame {
+            mode: prefs.motion,
+            viewport: frame,
+            bias,
+            focused,
+        },
     ) {
-        motion.focused = focused;
         pointer.captured = None;
         chords.clear();
         arrival.0 = false;

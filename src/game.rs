@@ -418,6 +418,16 @@ pub fn update(
             arrival.0 = false;
             false
         }
+        #[cfg(target_arch = "wasm32")]
+        None => crate::web_playback::finish_frame(
+            &mut game,
+            &levels,
+            &mut mission,
+            &mut text_buffer,
+            &mut motion,
+        )
+        .unwrap_or_else(|| game.tick(seconds, &levels, &mut motion, &mut mission)),
+        #[cfg(not(target_arch = "wasm32"))]
         None => game.tick(seconds, &levels, &mut motion, &mut mission),
     };
     if changed || game.transitioning() {
