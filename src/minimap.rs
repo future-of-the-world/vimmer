@@ -465,7 +465,7 @@ impl Geometry {
 
 /// Convex glyphs and edge tiles must stop at the fixed grid viewport while their
 /// cell centers translate continuously, including partially visible neighbors.
-fn clip_polygon(points: &[Vec2], rect: Rect) -> Vec<Vec2> {
+pub(crate) fn clip_polygon(points: &[Vec2], rect: Rect) -> Vec<Vec2> {
     let mut polygon = points.to_vec();
     for (axis, boundary, minimum) in [
         (0, rect.min.x, true),

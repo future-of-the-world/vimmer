@@ -2,8 +2,12 @@
 use super::{Session, plot::Plot};
 use crate::{art::BODY_INK, map_view::Projection, minimap::fullmap::FullmapPaper};
 use bevy::{
-    asset::RenderAssetUsages, mesh::VertexAttributeValues, prelude::*,
-    render::render_resource::PrimitiveTopology, text::FontSize, window::PrimaryWindow,
+    asset::RenderAssetUsages,
+    mesh::{Indices, VertexAttributeValues},
+    prelude::*,
+    render::render_resource::PrimitiveTopology,
+    text::FontSize,
+    window::PrimaryWindow,
 };
 
 #[derive(Component)]
@@ -38,7 +42,8 @@ impl Screen {
                 PrimitiveTopology::TriangleList,
                 RenderAssetUsages::default(),
             )
-            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0; 3]; 3]),
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0; 3]; 3])
+            .with_inserted_indices(Indices::U32(vec![0, 1, 2])),
         );
         let material = materials.add(BODY_INK);
         // Paper is at 115. Put temporary marks above it but BELOW the user's ink,
@@ -103,18 +108,25 @@ pub(super) fn paint(
     } = &mut *session;
     if screen.dirty || screen.projection != Some(p) {
         let mut mesh = meshes.get_mut(&screen.mesh).expect("live ink mesh");
+        let Some(Indices::U32(mut indices)) = mesh.remove_indices() else {
+            unreachable!("ink index buffer")
+        };
         let Some(VertexAttributeValues::Float32x3(positions)) =
             mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION)
         else {
             unreachable!("ink position buffer")
         };
-        screen
-            .plot
-            .get_or_insert_with(|| Plot::new(p))
-            .draw(play.pixels(), p, positions);
+        screen.plot.get_or_insert_with(|| Plot::new(p)).draw(
+            play.pixels(),
+            p,
+            positions,
+            &mut indices,
+        );
         if positions.is_empty() {
             positions.resize(3, [0.0; 3]);
+            indices.extend([0, 1, 2]);
         }
+        mesh.insert_indices(Indices::U32(indices));
         screen.dirty = false;
         screen.projection = Some(p);
     }
