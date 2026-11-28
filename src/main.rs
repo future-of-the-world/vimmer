@@ -34,6 +34,8 @@ mod scene;
 mod sound;
 #[cfg(any(target_arch = "wasm32", test))]
 mod web_input;
+#[cfg(any(target_arch = "wasm32", test))]
+mod web_playback;
 #[cfg(target_arch = "wasm32")]
 mod web_start;
 mod world;
@@ -414,6 +416,13 @@ fn run(
     #[cfg(feature = "perf")]
     app.add_systems(First, profile::begin_frame)
         .add_systems(Last, (profile::view, profile::end_frame).chain());
+    #[cfg(target_arch = "wasm32")]
+    app.add_systems(First, web_playback::tick).add_systems(
+        Update,
+        web_playback::arm
+            .after(game::update)
+            .in_set(CanvasSystems::Play),
+    );
     #[cfg(target_arch = "wasm32")]
     if let Some(startup) = startup {
         startup.install(&mut app);
@@ -827,7 +836,8 @@ fn drive(
     } else if !focused {
         text_buffer.cancel_clipboard_read();
     }
-    if focused && keyboard && keys.just_pressed(KeyCode::KeyC) {
+    let interrupt = focused && keyboard && keys.just_pressed(KeyCode::KeyC);
+    if interrupt {
         text_buffer.clear();
     }
     if !focused || capture.smoke {
@@ -897,6 +907,9 @@ fn drive(
         input_allowed
             && ((keyboard && keys.pressed(KEY_CODES[d.index()])) || pointer.captured == Some(d))
     });
+    #[cfg(target_arch = "wasm32")]
+    let dt = web_playback::frame_delta();
+    #[cfg(not(target_arch = "wasm32"))]
     let dt = if capture.smoke {
         1.0 / 60.0
     } else {
@@ -907,6 +920,22 @@ fn drive(
         .and_then(|game| minimap::panel(size, prefs.minimap_size, game.mode));
     let (frame, bias) = minimap::movement_frame(size, rectangle);
     motion.set_camera_bias(bias);
+    #[cfg(target_arch = "wasm32")]
+    if web_playback::advance(
+        &mut text_buffer,
+        &mut motion,
+        dt,
+        input_allowed && !interrupt,
+        prefs.motion,
+        frame,
+        game.as_ref().is_some_and(|game| game.mode == Mode::Palette),
+    ) {
+        motion.focused = focused;
+        pointer.captured = None;
+        chords.clear();
+        arrival.0 = false;
+        return;
+    }
     if input_allowed && text_buffer.pending() {
         pointer.captured = None;
         chords.clear();
@@ -919,8 +948,7 @@ fn drive(
         && (!capture.smoke || capture.levels)
         && keys.just_pressed(KeyCode::KeyG)
         && !motion.replaying();
-    let c = focused && keyboard && input_allowed && keys.just_pressed(KeyCode::KeyC);
-    if c {
+    if input_allowed && interrupt {
         // C wins over same-update movement and cycle input.
         pointer.captured = None;
         chords.clear();

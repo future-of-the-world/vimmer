@@ -6,6 +6,8 @@ import vm from 'node:vm';
 const html = await readFile(new URL('../../../web/canvas/index.html', import.meta.url), 'utf8');
 const install = html.match(/^    function installInputDefaults\(admitFullmapMenu, clearWebInput, queuePaste, keyboardScope\) \{[\s\S]*?^    \}/m)?.[0];
 assert(install, 'Canvas default policy missing from the shipped bootstrap');
+const installVisibility = html.match(/^    function installPlaybackVisibility\(setPlaybackVisibility\) \{[\s\S]*?^    \}/m)?.[0];
+assert(installVisibility, 'Playback visibility handoff missing from the shipped bootstrap');
 
 function target(props = {}) {
   const listeners = new Map();
@@ -45,6 +47,20 @@ function fixture() {
   );
   return { canvas, document, window, calls, pastes, state };
 }
+
+test('playback receives the initial page visibility and tab transitions, not window blur', () => {
+  const document = target({ visibilityState: 'hidden' });
+  const window = target();
+  const reports = [];
+  vm.runInNewContext(`(${installVisibility})`, { document, window })(visible => reports.push(visible));
+  window.emit('blur');
+  document.visibilityState = 'visible';
+  document.emit('visibilitychange');
+  window.emit('focus');
+  document.visibilityState = 'hidden';
+  document.emit('visibilitychange');
+  assert.deepEqual(reports, [false, true, false]);
+});
 
 function shortcut(canvas, event, owned) {
   const { code } = event;

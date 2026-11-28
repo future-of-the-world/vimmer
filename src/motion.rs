@@ -265,6 +265,8 @@ struct Step {
     snapped: bool,
     sounded: bool,
     mission_landing: bool,
+    #[cfg(any(target_arch = "wasm32", test))]
+    scripted: bool,
 }
 
 impl Step {
@@ -569,6 +571,29 @@ impl Motion {
 
     pub fn moving(&self) -> bool {
         self.step.is_some()
+    }
+
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub(crate) fn mark_script_step(&mut self) {
+        if let Some(step) = &mut self.step {
+            step.scripted = true;
+        }
+    }
+
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub(crate) fn script_step(&self) -> bool {
+        self.step.as_ref().is_some_and(|step| step.scripted)
+    }
+
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub(crate) fn catch_up_slice(&self, credit: f32) -> f32 {
+        // Use the same integrator without invoking its long-frame stall policy
+        // or throwing away time beyond a movement boundary.
+        self.step.as_ref().map_or(0.0, |step| {
+            credit
+                .min(STALL_SECONDS)
+                .min((step.duration - step.elapsed).max(0.0))
+        })
     }
 
     /// Session total: one per actual live move or nonempty replayed batch.
@@ -1181,6 +1206,8 @@ impl Motion {
             snapped: reduced,
             sounded: reduced,
             mission_landing,
+            #[cfg(any(target_arch = "wasm32", test))]
+            scripted: false,
         });
         reduced
     }

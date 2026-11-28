@@ -125,7 +125,10 @@ fn open(
             chords.clear();
             pointer.captured = None;
             #[cfg(target_arch = "wasm32")]
-            crate::web_input::clear_web_input();
+            {
+                crate::web_input::clear_web_input();
+                crate::web_playback::pause();
+            }
             commands.insert_resource(OwnsControls);
             commands.insert_resource(SheetOverlay { label: "doom" });
             commands.insert_resource(Session {

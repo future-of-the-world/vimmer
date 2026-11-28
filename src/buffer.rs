@@ -85,6 +85,10 @@ impl TextBuffer {
             let boundary = matches!(command, Command::Move(_)) && !was_recording;
             let input = command.input(motion);
             let arrival = motion.handle_input(input, 0.0, source, mode, viewport);
+            #[cfg(any(target_arch = "wasm32", test))]
+            if boundary {
+                motion.mark_script_step();
+            }
             if boundary || (cycle && was_recording && !motion.recording()) {
                 return arrival;
             }

@@ -103,6 +103,12 @@
       document.addEventListener("visibilitychange", clear);
     }
 
+    function installPlaybackVisibility(setPlaybackVisibility) {
+      const report = () => setPlaybackVisibility(document.visibilityState === "visible");
+      document.addEventListener("visibilitychange", report);
+      report();
+    }
+
     function startWithSoundRecovery(start) {
       // Bevy/CPAL calls resume() synchronously in start(), before a gesture.
       // Observe that call to get its context; restore the method before any
@@ -148,9 +154,10 @@
 
     try {
       // Instantiate asynchronously: browsers limit synchronous Wasm module size.
-      const { default: init, start, admit_fullmap_menu, clear_web_input, queue_paste, canvas_key_scope } = await import("./vimmer.js");
+      const { default: init, start, admit_fullmap_menu, clear_web_input, queue_paste, canvas_key_scope, set_playback_visibility } = await import("./vimmer.js");
       await init();
       installInputDefaults(admit_fullmap_menu, clear_web_input, queue_paste, canvas_key_scope);
+      installPlaybackVisibility(set_playback_visibility);
       const script = new URLSearchParams(location.search).get("start");
       startWithSoundRecovery(() => start(script));
       canvas.focus();
