@@ -1,4 +1,6 @@
 //! Paste-only modal plug-in. The canvas's map, camera pose, recording and ink stay in place.
+mod audio;
+mod music;
 mod play;
 mod plot;
 mod screen;
@@ -6,7 +8,7 @@ mod screen;
 mod tests;
 
 use crate::{
-    CanvasSystems, DirectionChords, Game, Mode, Pointer,
+    CanvasSystems, DirectionChords, Game, Mode, Pointer, Preferences,
     buffer::TextBuffer,
     map_view::{Projection, SheetOverlay},
     minimap::fullmap,
@@ -65,6 +67,7 @@ impl ExitKeys {
 }
 
 pub(crate) fn plugin(app: &mut App) {
+    audio::install(app);
     app.init_resource::<ExitKeys>();
     app.configure_sets(
         Update,
@@ -212,7 +215,7 @@ fn update(
     ),
     window: Single<&Window, With<PrimaryWindow>>,
     mut session: ResMut<Session>,
-    mut exit_keys: ResMut<ExitKeys>,
+    (mut exit_keys, mut prefs): (ResMut<ExitKeys>, ResMut<Preferences>),
     (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<ColorMaterial>>),
 ) {
     if !window.focused {
@@ -233,6 +236,9 @@ fn update(
         session.paused = !session.paused;
         session.play.reset_clock();
         return;
+    }
+    if keys.just_pressed(KeyCode::KeyM) && !crate::buffer::modified(&keys) {
+        prefs.muted = !prefs.muted;
     }
     let restart = keys.just_pressed(KeyCode::KeyR)
         && (session.paused || session.play.dead() || session.play.finished);

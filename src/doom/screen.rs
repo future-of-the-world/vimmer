@@ -1,6 +1,6 @@
 //! Transient ink on the actual full-map paper; no second camera, image or background.
 use super::{Session, plot::Plot};
-use crate::{art::BODY_INK, map_view::Projection, minimap::fullmap::FullmapPaper};
+use crate::{Preferences, art::BODY_INK, map_view::Projection, minimap::fullmap::FullmapPaper};
 use bevy::{
     asset::RenderAssetUsages,
     mesh::{Indices, VertexAttributeValues},
@@ -96,6 +96,7 @@ pub(super) fn paint(
     mut session: ResMut<Session>,
     paper: Single<&FullmapPaper>,
     window: Single<&Window, With<PrimaryWindow>>,
+    prefs: Res<Preferences>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut labels: Query<(&Label, &mut Text2d, &mut Transform)>,
 ) {
@@ -140,28 +141,34 @@ pub(super) fn paint(
     } else {
         ""
     };
+    let sound = if prefs.muted {
+        "M sound off"
+    } else {
+        "M sound on"
+    };
     for (label, mut text, mut transform) in &mut labels {
-        let title;
         let (caption, y) = match label {
-            Label::Title => {
-                title = format!("Vimmerdoom / {}{state}", play.map_name);
-                (title.as_str(), (size.y * 0.5 + p.content.max.y) * 0.5)
-            }
+            Label::Title => (
+                format!("Vimmerdoom / {}{state}", play.map_name),
+                (size.y * 0.5 + p.content.max.y) * 0.5,
+            ),
             Label::Controls => {
+                let narrow = size.x < 820.0;
+                let join = if narrow { "\n" } else { "   " };
                 let caption = if play.finished || play.dead() {
-                    "R restart   Shift+Esc return"
+                    format!("R restart   {sound}   Shift+Esc return")
                 } else if *paused {
-                    "Esc resume   R restart   L licenses   Shift+Esc return"
-                } else if size.x < 700.0 {
-                    "WASD move   Left/Right turn   Space fire   E use\n1-8 weapon   Esc menu   Shift+Esc return"
+                    format!("Esc resume   R restart   L licenses{join}{sound}   Shift+Esc return")
                 } else {
-                    "WASD move   Left/Right turn   Space fire   E use   1-8 weapon   Esc menu   Shift+Esc return"
+                    format!(
+                        "WASD move   Left/Right turn   Space fire   E use{join}1-8 weapon   {sound}   Esc menu   Shift+Esc return"
+                    )
                 };
                 (caption, (p.content.min.y - size.y * 0.5) * 0.5)
             }
         };
         if text.0 != caption {
-            text.0 = caption.into();
+            text.0 = caption;
         }
         transform.translation = Vec3::new(0.0, y, 8.0);
         transform.scale = Vec3::splat((size.x / 380.0).clamp(0.4, 1.0));

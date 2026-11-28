@@ -7,10 +7,13 @@ use crate::{
     scene::{self, WorldNode},
     tests::{advance, mode_app, tap, window_mut},
 };
-use bevy::input::{
-    ButtonState, InputPlugin,
-    keyboard::{Key, KeyboardInput},
-    mouse::MouseButtonInput,
+use bevy::{
+    audio::{AudioSource, Decodable},
+    input::{
+        ButtonState, InputPlugin,
+        keyboard::{Key, KeyboardInput},
+        mouse::MouseButtonInput,
+    },
 };
 
 fn app() -> App {
@@ -290,6 +293,116 @@ fn repeated_paste_play_exit_and_move_without_waiting_for_unrelated_releases() {
     }
 }
 
+fn music_state(app: &mut App) -> (Entity, bool) {
+    let (entity, settings) = app
+        .world_mut()
+        .query_filtered::<(Entity, &PlaybackSettings), With<audio::Music>>()
+        .single(app.world())
+        .unwrap();
+    (entity, settings.paused)
+}
+
+fn voice_count(app: &mut App) -> usize {
+    app.world_mut()
+        .query::<&audio::Voice>()
+        .iter(app.world())
+        .count()
+}
+
+fn fire(app: &mut App) {
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::Space);
+    for _ in 0..16 {
+        advance(app, 1.0 / 60.0);
+    }
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .release(KeyCode::Space);
+}
+
+#[test]
+fn audio_plays_on_simulated_fire_and_follows_mute_pause_focus_restart_and_exit() {
+    let mut app = app();
+    // Inspect scheduled audio without opening a window or relying on a device.
+    app.init_resource::<Assets<AudioSource>>()
+        .init_resource::<Assets<music::Track>>();
+    app.world_mut().resource_mut::<Preferences>().muted = true;
+    widest_fullmap(&mut app);
+    paste(&mut app, "doom");
+    fire(&mut app);
+    assert_eq!(voice_count(&mut app), 0);
+    assert_eq!(
+        app.world_mut()
+            .query::<&audio::Music>()
+            .iter(app.world())
+            .count(),
+        0
+    );
+
+    tap(&mut app, &[KeyCode::KeyM]);
+    let (song, paused) = music_state(&mut app);
+    assert!(!paused);
+    assert_eq!(
+        voice_count(&mut app),
+        0,
+        "no queued effects from muted gameplay"
+    );
+    let source = app.world().get::<AudioPlayer<music::Track>>(song).unwrap();
+    let track = app
+        .world()
+        .resource::<Assets<music::Track>>()
+        .get(&source.0)
+        .unwrap();
+    assert!(
+        track
+            .decoder()
+            .take(66_150)
+            .any(|sample| sample.abs() > 0.005)
+    );
+    fire(&mut app);
+    assert!(
+        voice_count(&mut app) > 0,
+        "a real simulated shot schedules a sound"
+    );
+    tap(&mut app, &[KeyCode::KeyM]);
+    assert!(app.world().resource::<Preferences>().muted);
+    assert_eq!(music_state(&mut app), (song, true));
+    assert_eq!(voice_count(&mut app), 0);
+    tap(&mut app, &[KeyCode::KeyM]);
+    assert_eq!(music_state(&mut app), (song, false));
+
+    window_mut(&mut app).focused = false;
+    advance(&mut app, 0.02);
+    assert_eq!(music_state(&mut app), (song, true));
+    window_mut(&mut app).focused = true;
+    advance(&mut app, 0.02);
+    assert_eq!(music_state(&mut app), (song, true));
+    tap(&mut app, &[KeyCode::Escape]);
+    assert_eq!(music_state(&mut app), (song, false));
+    tap(&mut app, &[KeyCode::Escape]);
+    assert_eq!(music_state(&mut app), (song, true));
+    tap(&mut app, &[KeyCode::KeyR]);
+    let (new_song, paused) = music_state(&mut app);
+    assert_ne!(new_song, song);
+    assert!(!paused);
+    fire(&mut app);
+    assert!(voice_count(&mut app) > 0);
+
+    tap(&mut app, &[KeyCode::ShiftLeft, KeyCode::Escape]);
+    assert_eq!(voice_count(&mut app), 0);
+    assert_eq!(
+        app.world_mut()
+            .query::<&audio::Music>()
+            .iter(app.world())
+            .count(),
+        0
+    );
+    paste(&mut app, "doom");
+    assert_ne!(music_state(&mut app).0, new_song);
+    assert_eq!(voice_count(&mut app), 0);
+}
+
 #[test]
 fn only_the_transient_ink_changes_and_exit_restores_the_previous_view() {
     let mut first = None;
@@ -364,7 +477,6 @@ fn only_the_transient_ink_changes_and_exit_restores_the_previous_view() {
         for key in [
             KeyCode::KeyW,
             KeyCode::ArrowRight,
-            KeyCode::KeyM,
             KeyCode::Tab,
             KeyCode::KeyL,
             KeyCode::Delete,

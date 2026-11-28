@@ -1,7 +1,8 @@
 //! One in-memory run. The engine never sees the filesystem, a window, or Vimmer's world.
+use super::audio::Cues;
 use neurodoom::{
     Buttons, ClassicEngine, DoomError, EntityId, HasPose, LevelExit, PeerId, PlayerAction, Pose,
-    math::FRACUNIT,
+    math::FRACUNIT, wad::Wad,
 };
 
 // Unmodified freedoom1.wad from https://github.com/freedoom/freedoom/releases/tag/v0.13.0, zlib level 9.
@@ -37,7 +38,9 @@ pub(super) struct Play {
     wad: Vec<u8>,
     map: Map,
     pub map_name: String,
+    pub map_epoch: u64,
     pub finished: bool,
+    pub cues: Cues,
     player: EntityId,
     previous: Pose,
     tics: f64,
@@ -67,7 +70,9 @@ impl Play {
             wad,
             map: Map::FIRST,
             map_name,
+            map_epoch: 0,
             finished: false,
+            cues: Cues::default(),
             player,
             previous,
             tics: 0.0,
@@ -79,6 +84,10 @@ impl Play {
 
     pub fn pixels(&self) -> &[u8] {
         self.engine.framebuffer()
+    }
+
+    pub fn lump(&self, name: &str) -> Option<&[u8]> {
+        Wad::parse(&self.wad).ok()?.lump_by_name(name)
     }
 
     fn pose(&self) -> Pose {
@@ -140,7 +149,9 @@ impl Play {
         }
         self.map = map;
         self.map_name = name;
+        self.map_epoch += 1;
         self.finished = false;
+        self.cues = Cues::default();
         self.reset_clock();
         self.engine.render_for(PLAYER);
         Ok(())
@@ -153,6 +164,7 @@ impl Play {
     /// Simulate at Doom speed regardless of monitor refresh. Present at most one frame per
     /// update, interpolating only the camera; never feed the drawn pose back into simulation.
     pub fn advance(&mut self, seconds: f64, action: PlayerAction) -> Result<bool, DoomError> {
+        self.cues.effects.clear();
         if !(0.0..=0.25).contains(&seconds) {
             self.reset_clock();
             return Ok(false);
@@ -177,7 +189,14 @@ impl Play {
                 },
                 ..action
             };
+            let world = self.engine.world();
+            let health = world.get(self.player).map_or(0, |player| player.health);
+            let before = world.player_state(self.player).cloned();
             self.engine.simulate(&[(PLAYER, input)], &[]);
+            if let Some(before) = before {
+                self.cues
+                    .observe(self.engine.world(), self.player, health, &before);
+            }
             if self.engine.level_complete() {
                 if let Some(next) = self.map.next(self.engine.level_exit()) {
                     self.load(next, self.map.0 == next.0)?;
@@ -292,12 +311,48 @@ mod tests {
     }
 
     #[test]
-    fn all_bundled_maps_have_a_playable_start_and_secret_returns_follow_the_episode() {
+    fn pistol_sound_tracks_ammo_consumption_not_the_held_button() {
+        let mut play = Play::new().unwrap();
+        play.engine
+            .world_mut()
+            .player_state_mut(play.player)
+            .unwrap()
+            .ammo[0] = 3;
+        let fire = PlayerAction {
+            buttons: neurodoom::Button::Attack.into(),
+            ..Default::default()
+        };
+        let mut shots = 0;
+        for _ in 0..100 {
+            play.advance(1.0 / TICS_PER_SECOND, fire).unwrap();
+            shots += play
+                .cues
+                .effects
+                .iter()
+                .filter(|&&cue| cue == super::super::audio::Effect::Pistol)
+                .count();
+        }
+        assert_eq!(
+            play.engine.world().player_state(play.player).unwrap().ammo[0],
+            0
+        );
+        assert_eq!(shots, 3, "cooldown and empty attempts stay silent");
+    }
+
+    #[test]
+    fn all_bundled_maps_have_a_playable_start_and_music_and_secret_returns_follow_the_episode() {
         let mut play = Play::new().unwrap();
         for episode in 1..=4 {
             for level in 1..=9 {
                 play.load(Map(episode, level), false).unwrap();
                 assert!(!play.dead());
+                let name = format!("D_{}", play.map_name);
+                assert!(
+                    play.lump(&name)
+                        .and_then(super::super::music::Track::parse)
+                        .is_some(),
+                    "{name} must be a playable MIDI score"
+                );
             }
         }
         assert!(Map(4, 8).next(LevelExit::Normal).is_none());

@@ -17,7 +17,7 @@ path = "src/main.rs"
 [features]
 default = ["ink-primitives", "map-layers", "doom"]
 # Self-contained canvas plug-in (engine and IWAD are absent when disabled).
-doom = ["dep:neurodoom", "dep:miniz_oxide"]
+doom = ["dep:neurodoom", "dep:miniz_oxide", "dep:midly"]
 # Bounded stage/payload observations for diagnostic builds; no gameplay/UI changes.
 perf = []
 # Frozen public sampler replay, never used to render the game.
@@ -39,6 +39,7 @@ flate2 = "1"
 [dependencies]
 neurodoom = { version = "=0.6.7", default-features = false, optional = true }
 miniz_oxide = { version = "0.9", optional = true }
+midly = { version = "0.5.3", default-features = false, features = ["std"], optional = true }
 vimmer-script = { path = "crates/vimmer-script" }
 bevy = { version = "=0.19.1", default-features = false, features = [
     "default_app", "2d_bevy_render", "bevy_winit", "default_font",

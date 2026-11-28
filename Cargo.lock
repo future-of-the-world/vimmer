@@ -3200,6 +3200,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "midly"
+version = "0.5.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "207d755f4cb882d20c4da58d707ca9130a0c9bc5061f657a4f299b8e36362b7a"
+
+[[package]]
 name = "miniz_oxide"
 version = "0.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4874,6 +4880,7 @@ dependencies = [
  "flate2",
  "image",
  "lyon_tessellation",
+ "midly",
  "miniz_oxide 0.9.1",
  "neurodoom",
  "num-bigint",
