@@ -84,7 +84,6 @@ pub fn reconcile(
 }
 const PAN_ARROW_SCALE: f32 = 1.25;
 const GRID_LINE_WIDTH: f32 = 0.45;
-const RULER_MIN_SPACING: f32 = 40.0;
 const RULER_TOP_INSET: f32 = 11.0;
 const FULLMAP_FONT_SIZE: f32 = 12.0;
 const BASE_RULER_SLOTS: usize = 64;
@@ -622,13 +621,8 @@ pub fn paint(
     let compact = palette;
     let ruler = projection.map(|p| {
         let [low, high] = p.visible();
+        let stride = map_view::ruler_stride(p, ctx.scene);
         std::array::from_fn::<_, 2, _>(|axis| {
-            let span = high[axis] - low[axis] + 1;
-            let mut stride = (RULER_MIN_SPACING / p.pitch).ceil() as i64;
-            if !palette {
-                let budget = BASE_RULER_SLOTS as i64;
-                stride = stride.max((span + budget - 1) / budget);
-            }
             let origin = p.origin[axis].wrapping_sub(ctx.player.cell[axis]);
             let first = low[axis]
                 + (stride - origin.wrapping_add(low[axis]).rem_euclid(stride)).rem_euclid(stride);

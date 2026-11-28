@@ -205,11 +205,7 @@ impl Paths {
             let slots = self.edges.capacity() + self.tips.capacity() + self.dots.capacity();
             // At wide zoom stops, prefer sparse anchors when even scanning the
             // allocated buckets is cheaper than sampling all the empty cells.
-            if area
-                > (crate::map_view::JOURNEY_SAMPLE_COLUMNS * crate::map_view::JOURNEY_SAMPLE_ROWS)
-                    as u64
-                && slots as u64 <= area / 8
-            {
+            if area > 11_000 && slots as u64 <= area / 8 {
                 let mut anchors = Vec::new();
                 for cell in self
                     .edges

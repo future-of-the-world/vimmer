@@ -1218,18 +1218,17 @@ fn four_pan_arrow_nodes_reuse_one_ink_mesh_and_keep_rotation_scale_and_visibilit
 }
 
 #[test]
-fn conservative_journey_sample_guard_builds_terrain_and_ink_beyond_navigable_range() {
-    // Stress the retained conservative guard, not the now-smaller navigable zoom range.
+fn widest_journey_stop_builds_terrain_and_ink_at_the_sampling_limit() {
     let p = Projection {
-        content: Rect::from_center_size(Vec2::ZERO, Vec2::new(840.0, 600.0)),
+        content: Rect::from_center_size(Vec2::ZERO, Vec2::new(904.0, 600.0)),
         origin: [-(1_i64 << 59), 1_i64 << 58],
         center: Vec2::new(0.375, 0.625),
-        pitch: 10.0 / std::f32::consts::SQRT_2,
+        pitch: 4.0,
         dimensions: None,
     };
     let [low, high] = p.visible();
-    assert_eq!([high[0] - low[0] + 1, high[1] - low[1] + 1], [123, 89]);
-    assert_eq!(p.sample_count(), 123 * 89);
+    assert_eq!([high[0] - low[0] + 1, high[1] - low[1] + 1], [230, 154]);
+    assert_eq!(p.sample_count(), 230 * 154);
     let floor = terrain(
         p,
         Vec2::new(960.0, 800.0),
@@ -1393,11 +1392,12 @@ fn assert_public_ruler_frame(app: &mut App) {
             assert!((screen[axis] - expected).abs() < 0.001);
         }
     }
-    let [low, high] = p.visible();
+    let scene = scene(
+        app.world().resource::<Game>(),
+        app.world().resource::<Levels>(),
+    );
+    let stride = map_view::ruler_stride(p, scene);
     for axis in 0..2 {
-        let stride = ((40.0 / p.pitch).ceil() as i64)
-            .max((high[axis] - low[axis] + 64) / 64)
-            .max(1);
         assert!(values[axis].len() <= 64);
         for (v, _) in &values[axis] {
             assert_eq!(v.rem_euclid(stride), 0);
@@ -1642,10 +1642,10 @@ fn palette_zoom_uses_the_same_readable_grid_and_ruler_stops_across_window_sizes(
         set_size(&mut app, size);
         assert_eq!(pitch(&app), 16.0);
         for (key, expected_pitch, stride) in [
-            (KeyCode::Minus, 8.0 * std::f32::consts::SQRT_2, 4),
             (KeyCode::Minus, 9.0, 5),
-            (KeyCode::Minus, 9.0, 5),
-            (KeyCode::Equal, 8.0 * std::f32::consts::SQRT_2, 4),
+            (KeyCode::Minus, 4.0, 10),
+            (KeyCode::Minus, 4.0, 10),
+            (KeyCode::Equal, 9.0, 5),
             (KeyCode::Equal, 16.0, 3),
         ] {
             crate::tests::tap(&mut app, &[key]);
@@ -1654,68 +1654,60 @@ fn palette_zoom_uses_the_same_readable_grid_and_ruler_stops_across_window_sizes(
             for (axis, ticks) in on_screen_ruler_offsets(&mut app).into_iter().enumerate() {
                 assert!(ticks.contains(&0));
                 assert!(ticks.windows(2).all(|pair| pair[1] - pair[0] == stride));
-                if expected_pitch == 9.0 && (if axis == 0 { size.0 } else { size.1 }) == 3840.0 {
+                if expected_pitch == 4.0 && (if axis == 0 { size.0 } else { size.1 }) == 3840.0 {
                     assert!(ticks.len() > BASE_RULER_SLOTS);
-                    assert!(*ticks.first().unwrap() < -195 && *ticks.last().unwrap() > 195);
+                    assert!(*ticks.first().unwrap() < -425 && *ticks.last().unwrap() > 425);
                 }
             }
-            assert!(
+            assert_eq!(
                 mesh_positions(&app)[0].len() > 4,
-                "grid lines must stay visible"
+                expected_pitch >= GRID_MIN_PITCH
             );
         }
     }
     crate::tests::tap(&mut app, &[KeyCode::Minus]);
     crate::tests::tap(&mut app, &[KeyCode::Minus]);
     set_size(&mut app, (440.0, 320.0));
-    assert_eq!(pitch(&app), 9.0);
+    assert_eq!(pitch(&app), 4.0);
     set_size(&mut app, (3840.0, 2160.0));
-    assert_eq!(pitch(&app), 9.0);
+    assert_eq!(pitch(&app), 4.0);
 }
 
 #[test]
-fn journey_actual_ruler_deltas_stop_at_five_and_reverse_through_four_without_six() {
-    let mut app = app();
-    enter_mode(&mut app, Mode::Journey);
-    app.world_mut()
-        .insert_resource(half_position_motion([-11, -15]));
-    for _ in 0..20 {
-        crate::tests::tap(&mut app, &[KeyCode::Minus]);
-    }
-    let mut pitches = Vec::new();
-    for (key, expected) in [
-        (None, 5),
-        (Some(KeyCode::Equal), 4),
-        (Some(KeyCode::Minus), 5),
-        (Some(KeyCode::Minus), 5),
-        (Some(KeyCode::Minus), 5),
-    ] {
-        if let Some(key) = key {
-            crate::tests::tap(&mut app, &[key]);
+fn fullmap_ruler_intervals_follow_the_five_zoom_stops() {
+    for mode in [Mode::Journey, Mode::Level(0), Mode::Palette] {
+        let mut app = app();
+        enter_mode(&mut app, mode);
+        if matches!(mode, Mode::Level(_)) {
+            let cell = app.world().resource::<Motion>().cell;
+            app.world_mut().resource_mut::<Levels>().0[0].bounds =
+                [offset(cell, [-41, -29]), offset(cell, [42, 30])];
+            advance(&mut app, 0.0);
         }
-        assert_public_ruler_frame(&mut app);
-        pitches.push(
-            app.world()
-                .resource::<Layers>()
-                .terrain_key
-                .unwrap()
-                .1
-                .pitch,
-        );
-        for values in on_screen_ruler_offsets(&mut app) {
-            assert!(values.len() > 2);
-            assert!(values.windows(2).all(|pair| pair[1] - pair[0] == expected));
+        for _ in 0..6 {
+            crate::tests::tap(&mut app, &[KeyCode::Equal]);
+        }
+        for (key, expected) in [
+            (None, 1),
+            (Some(KeyCode::Minus), 2),
+            (Some(KeyCode::Minus), 3),
+            (Some(KeyCode::Minus), 5),
+            (Some(KeyCode::Minus), 10),
+            (Some(KeyCode::Minus), 10),
+            (Some(KeyCode::Equal), 5),
+            (Some(KeyCode::Equal), 3),
+            (Some(KeyCode::Equal), 2),
+            (Some(KeyCode::Equal), 1),
+        ] {
+            if let Some(key) = key {
+                crate::tests::tap(&mut app, &[key]);
+            }
+            for values in on_screen_ruler_offsets(&mut app) {
+                assert!(values.len() > 2);
+                assert!(values.windows(2).all(|pair| pair[1] - pair[0] == expected));
+            }
         }
     }
-    assert_eq!(pitches[0], pitches[4]);
-    assert_eq!(pitches[0], pitches[2]);
-    assert_eq!(pitches[0], pitches[3]);
-    assert_eq!(pitches[0], pitches[1] / 2.0_f32.powf(0.25));
-    assert!(
-        pitches
-            .iter()
-            .all(|pitch| *pitch > pitches[1] / std::f32::consts::SQRT_2)
-    );
 }
 
 fn hold_map_key(app: &mut App, key: KeyCode) {

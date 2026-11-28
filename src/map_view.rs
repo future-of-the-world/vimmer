@@ -2,38 +2,46 @@
 use crate::world::{Cell, offset};
 use bevy::prelude::*;
 
-// Retained conservative guard: ceil(84*sqrt(2)+2)+2 by ceil(60*sqrt(2)+2)+2.
-pub const JOURNEY_SAMPLE_COLUMNS: usize = 123;
-pub const JOURNEY_SAMPLE_ROWS: usize = 89;
+// Bound procedural terrain sampling even on very large Journey viewports.
+const JOURNEY_MAX_SPAN: Vec2 = Vec2::new(226.0, 150.0);
+// Floor/ceil plus two neighboring cells require up to five extra samples.
+const JOURNEY_SAMPLE_COLUMNS: usize = JOURNEY_MAX_SPAN.x as usize + 5;
+const JOURNEY_SAMPLE_ROWS: usize = JOURNEY_MAX_SPAN.y as usize + 5;
 
 pub const GRID_MIN_PITCH: f32 = 9.0;
-const PALETTE_DEFAULT_PITCH: f32 = 16.0;
-// Half-octave steps around the entry pitch, with literal endpoints. The smallest
-// stop is the last one that draws cell lines, not a limit on visible world area.
-const PALETTE_ZOOM: [f32; 8] = [
-    GRID_MIN_PITCH,
-    8.0 * std::f32::consts::SQRT_2,
-    PALETTE_DEFAULT_PITCH,
-    16.0 * std::f32::consts::SQRT_2,
-    32.0,
-    32.0 * std::f32::consts::SQRT_2,
-    64.0,
-    80.0,
+const DEFAULT_PITCH: f32 = 16.0;
+// (Cell pitch, ruler interval), widest to closest. Individual cell lines are
+// hidden below GRID_MIN_PITCH but terrain and ink are still drawn.
+const ZOOM: [(f32, i64); 5] = [
+    (4.0, 10),
+    (GRID_MIN_PITCH, 5),
+    (DEFAULT_PITCH, 3),
+    (24.0, 2),
+    (80.0, 1),
 ];
 
-fn palette_zoom(pitch: f32, direction: i32) -> f32 {
-    if direction < 0 {
-        PALETTE_ZOOM
-            .into_iter()
-            .rev()
-            .find(|&stop| stop < pitch)
-            .unwrap_or(PALETTE_ZOOM[0])
+fn zoom_scale(content: Rect, scene: Option<MapScene>) -> f32 {
+    if matches!(scene, Some(MapScene::Journey { .. })) {
+        (content.size() / (JOURNEY_MAX_SPAN * ZOOM[0].0))
+            .max_element()
+            .max(1.0)
     } else {
-        PALETTE_ZOOM
-            .into_iter()
-            .find(|&stop| stop > pitch)
-            .unwrap_or(PALETTE_ZOOM[7])
+        1.0
     }
+}
+
+pub fn ruler_stride(p: Projection, scene: Option<MapScene>) -> i64 {
+    stride_at_pitch(p.pitch, zoom_scale(p.content, scene))
+}
+
+fn stride_at_pitch(pitch: f32, scale: f32) -> i64 {
+    // Keep labels at least 40 logical pixels apart where possible, using only
+    // the five intervals. An exceptionally small finite level fit can use 10
+    // even below the normal widest pitch.
+    ZOOM.iter()
+        .rev()
+        .find_map(|&(_, stride)| (pitch >= (40.0 / stride as f32) * scale).then_some(stride))
+        .unwrap_or(ZOOM[0].1)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,6 +123,7 @@ pub struct MapState {
     pub active: bool,
     pub just_closed: bool,
     pub framing: Framing,
+    // Journey pitch is stored before viewport scaling so resize keeps the zoom stop.
     pitch: f32,
     center: MapPoint,
     anchor: MapPoint,
@@ -240,47 +249,32 @@ impl MapState {
             )),
         }
     }
-    // Retained old minimum stop, unchanged maximum and unchanged entry/default pitch.
-    fn zoom_range(&self, content: Rect) -> Option<(f32, f32, f32)> {
-        let size = content.size();
-        if self.scene.is_none() || !size.is_finite() || size.min_element() <= 0.0 {
-            return None;
+    fn entry_pitch(&self, content: Rect) -> f32 {
+        self.dimensions().map_or(DEFAULT_PITCH, |d| {
+            (content.size() / d).min_element().min(ZOOM[4].0)
+        })
+    }
+    fn zoom_stops(&self, content: Rect) -> [f32; 5] {
+        let mut stops = ZOOM.map(|(pitch, _)| pitch);
+        if self.dimensions().is_some() {
+            // A small window must still be able to fit the entire level with margin.
+            stops[0] = stops[0].min(self.entry_pitch(content) / 2.0_f32.powf(0.25));
         }
-        if let Some(d) = self.dimensions() {
-            let fit = (size / d).min_element().min(80.0);
-            Some((fit, 80.0, fit))
-        } else {
-            let mut min = (size / Vec2::new(84.0, 60.0)).max_element();
-            if (size / min).x > 84.0 || (size / min).y > 60.0 {
-                min = min.next_up();
-            }
-            Some((min, 80.0_f32.max(min), 16.0_f32.max(min)))
-        }
+        stops
     }
     pub fn projection(&self, context: Context) -> Option<Projection> {
-        if !self.active {
+        let size = context.content.size();
+        if !self.active || self.scene.is_none() || !size.is_finite() || size.min_element() <= 0.0 {
             return None;
         }
         let dimensions = self.dimensions();
-        let palette = matches!(self.scene, Some(MapScene::Palette { .. }));
-        let pitch = if palette {
-            let size = context.content.size();
-            if !size.is_finite() || size.min_element() <= 0.0 {
-                return None;
-            }
-            if self.pitch == 0.0 {
-                PALETTE_DEFAULT_PITCH
-            } else {
-                self.pitch
-            }
-        } else {
-            let (old_floor, max, default) = self.zoom_range(context.content)?;
+        let stops = self.zoom_stops(context.content);
+        let pitch =
             if self.pitch == 0.0 || self.framing == Framing::Overview && dimensions.is_some() {
-                default
+                self.entry_pitch(context.content)
             } else {
-                self.pitch.clamp(old_floor / 2.0_f32.powf(0.25), max)
-            }
-        };
+                self.pitch.clamp(stops[0], stops[4])
+            } * zoom_scale(context.content, self.scene);
         if let Some(d) = dimensions {
             let MapScene::Level { bounds, .. } = self.scene? else {
                 unreachable!()
@@ -319,7 +313,7 @@ impl MapState {
                 pitch,
                 dimensions: None,
             };
-            if !palette {
+            if matches!(self.scene, Some(MapScene::Journey { .. })) {
                 let [lo, hi] = projection.visible();
                 assert!(hi[0] - lo[0] < JOURNEY_SAMPLE_COLUMNS as i64);
                 assert!(hi[1] - lo[1] < JOURNEY_SAMPLE_ROWS as i64);
@@ -456,7 +450,12 @@ impl MapState {
             return normal;
         };
         self.center = p.center_point();
-        self.pitch = p.pitch;
+        let stops = self.zoom_stops(context.content);
+        if self.pitch == 0.0 || self.framing == Framing::Overview && p.dimensions.is_some() {
+            self.pitch = self.entry_pitch(context.content);
+        } else {
+            self.pitch = self.pitch.clamp(stops[0], stops[4]);
+        }
         if fresh[7] {
             self.framing = if self.framing == Framing::Follow {
                 Framing::Inspect
@@ -471,7 +470,10 @@ impl MapState {
             // Follow may already have moved past the projection the player clicked.
             self.framing = Framing::Inspect;
             self.center = inspect.center;
-            self.pitch = inspect.pitch;
+            if inspect.pitch != p.pitch {
+                self.pitch = (inspect.pitch / zoom_scale(context.content, self.scene))
+                    .clamp(stops[0], stops[4]);
+            }
         }
         let zoom = if was_active_in_scene && !conflict {
             i32::from(fresh[0]) - i32::from(fresh[1])
@@ -482,21 +484,22 @@ impl MapState {
             if self.framing == Framing::Overview {
                 self.framing = Framing::Inspect;
             }
-            self.pitch = if matches!(self.scene, Some(MapScene::Palette { .. })) {
-                palette_zoom(self.pitch, zoom)
+            // A fitted Level can start between stops. Skip any stop that would
+            // repeat its current ruler interval instead of advancing the ladder.
+            let stride = stride_at_pitch(self.pitch, 1.0);
+            self.pitch = if zoom < 0 {
+                stops
+                    .into_iter()
+                    .zip(ZOOM)
+                    .rev()
+                    .find_map(|(pitch, (_, interval))| (interval > stride).then_some(pitch))
+                    .unwrap_or(stops[0])
             } else {
-                let (old_floor, max, _) = self.zoom_range(context.content).unwrap();
-                if zoom < 0 {
-                    if self.pitch > old_floor {
-                        (self.pitch * 2.0_f32.powf(-0.5)).max(old_floor)
-                    } else {
-                        old_floor / 2.0_f32.powf(0.25)
-                    }
-                } else if self.pitch < old_floor {
-                    old_floor
-                } else {
-                    (self.pitch * std::f32::consts::SQRT_2).min(max)
-                }
+                stops
+                    .into_iter()
+                    .zip(ZOOM)
+                    .find_map(|(pitch, (_, interval))| (interval < stride).then_some(pitch))
+                    .unwrap_or(stops[4])
             };
         }
         if self.framing == Framing::Follow
@@ -536,7 +539,6 @@ impl MapState {
         }
         if let Some(p) = self.projection(context) {
             self.center = p.center_point();
-            self.pitch = p.pitch;
         }
         normal
     }
@@ -744,9 +746,7 @@ mod tests {
         ] {
             let mut s = enter_fullmap(c);
             // Save a public, non-default zoom before the next update's player point.
-            for _ in 0..3 {
-                s.advance(press(0), c, 3);
-            }
+            s.advance(press(0), c, 3);
             let clicked = s.projection(c).unwrap();
             let inspect = inspect_intent(c.scene, clicked);
             c.player = c.player.shifted(Vec2::new(5.5, -3.5));
@@ -909,18 +909,18 @@ mod tests {
         c.scene = Some(MapScene::Palette { revision: 5 });
         c.content = layout(Vec2::new(640.0, 480.0), c.scene);
         let mut map = enter_fullmap(c);
-        assert_eq!(map.projection(c).unwrap().pitch, PALETTE_DEFAULT_PITCH);
+        assert_eq!(map.projection(c).unwrap().pitch, DEFAULT_PITCH);
         for _ in 0..3 {
             map.advance(press(1), c, 3);
         }
         for direction in [0, 1] {
-            for i in 0..PALETTE_ZOOM.len() {
+            for i in 0..ZOOM.len() {
                 let index = if direction == 0 {
                     i
                 } else {
-                    PALETTE_ZOOM.len() - 1 - i
+                    ZOOM.len() - 1 - i
                 };
-                let expected = PALETTE_ZOOM[index];
+                let expected = ZOOM[index].0;
                 let small = map.projection(c).unwrap();
                 let mut big = c;
                 big.content = layout(Vec2::new(3840.0, 2160.0), c.scene);
@@ -931,7 +931,7 @@ mod tests {
                 map.advance(press(direction), c, 3);
             }
         }
-        assert_eq!(map.projection(c).unwrap().pitch, GRID_MIN_PITCH);
+        assert_eq!(map.projection(c).unwrap().pitch, 4.0);
     }
 
     #[test]
@@ -955,21 +955,15 @@ mod tests {
                 }
                 let p = s.projection(c).unwrap();
                 let span = p.content.size() / p.pitch;
-                assert!(
-                    span.x <= 84.0 * 2.0_f32.powf(0.25) + 0.0001
-                        && span.y <= 60.0 * 2.0_f32.powf(0.25) + 0.0001
-                );
+                assert!(span.cmple(JOURNEY_MAX_SPAN + Vec2::splat(0.0001)).all());
                 let [a, b] = p.visible();
                 assert!(
                     b[0] - a[0] < JOURNEY_SAMPLE_COLUMNS as i64
                         && b[1] - a[1] < JOURNEY_SAMPLE_ROWS as i64
                 );
                 assert!(p.sample_count() <= JOURNEY_SAMPLE_COLUMNS * JOURNEY_SAMPLE_ROWS);
-                assert!(b[0] - a[0] < 104 && b[1] - a[1] < 76);
                 assert_eq!(p.center_point(), c.player);
-                if size.x > 10000.0 {
-                    assert!(p.pitch > 80.0);
-                }
+                assert_eq!(ruler_stride(p, c.scene), 10);
             }
         }
     }
@@ -1112,175 +1106,73 @@ mod tests {
         assert_eq!(s.projection(c).unwrap(), p);
     }
     #[test]
-    fn zoom_ladder_retains_old_stop_and_caps_at_quarter_power_floor_in_both_directions() {
-        for size in [
-            Vec2::new(440.0, 320.0),
-            Vec2::new(639.0, 640.0),
-            Vec2::new(640.0, 640.0),
-            Vec2::new(641.0, 640.0),
-            Vec2::new(960.0, 640.0),
-            Vec2::new(1280.0, 900.0),
-            Vec2::new(20000.0, 14000.0),
+    fn zoom_stops_are_reversible_and_keep_their_interval_across_resize() {
+        for scene in [
+            context().scene,
+            Some(MapScene::Journey { revision: 3 }),
+            Some(MapScene::Palette { revision: 5 }),
         ] {
-            for frame in [Framing::Overview, Framing::Follow, Framing::Inspect] {
-                for scene in [
-                    context().scene,
-                    Some(MapScene::Level {
-                        revision: 2,
-                        index: 1,
-                        bounds: [
-                            [1_i64 << 58, -(1_i64 << 59)],
-                            [(1_i64 << 58) + 59, -(1_i64 << 59) + 83],
-                        ],
-                    }),
-                    Some(MapScene::Journey { revision: 3 }),
-                ] {
-                    let mut c = context();
-                    c.scene = scene;
-                    c.content = layout(size, scene);
-                    if matches!(scene, Some(MapScene::Journey { .. })) {
-                        c.player =
-                            MapPoint::new([-(1_i64 << 59), 1_i64 << 58], Vec2::new(0.375, 0.625));
-                    } else if let Some(MapScene::Level { bounds, .. }) = scene {
-                        c.player = MapPoint::new(offset(bounds[0], [10, 15]), Vec2::splat(0.5));
-                    }
-                    let mut s = MapState::default();
-                    s.advance(Keys::default(), c, 3);
-                    s.active = true;
-                    s.framing = frame;
-                    let (old_floor, max, default) = s.zoom_range(c.content).unwrap();
-                    if let Some(d) = s.dimensions() {
-                        assert_eq!(old_floor, (c.content.size() / d).min_element().min(80.0));
-                        assert_eq!((default, max), (old_floor, 80.0));
-                    } else {
-                        let raw = (c.content.size() / Vec2::new(84.0, 60.0)).max_element();
-                        assert!(old_floor == raw || old_floor == raw.next_up());
-                        assert_eq!(
-                            (default, max),
-                            (16.0_f32.max(old_floor), 80.0_f32.max(old_floor))
-                        );
-                    }
-                    assert_eq!(s.projection(c).unwrap().pitch, default);
-                    for _ in 0..40 {
-                        s.advance(press(0), c, 3);
-                    }
-                    assert_eq!(s.projection(c).unwrap().pitch, max);
-                    let mut expected = max;
-                    for _ in 0..40 {
-                        if expected == old_floor {
-                            break;
-                        }
-                        expected = (expected * 2.0_f32.powf(-0.5)).clamp(old_floor, max);
-                        s.advance(press(1), c, 3);
-                        assert_eq!(s.projection(c).unwrap().pitch, expected);
-                    }
-                    assert_eq!(expected, old_floor);
-                    let at_old = s.projection(c).unwrap();
-                    s.advance(press(1), c, 3);
-                    let extra = s.projection(c).unwrap();
-                    assert_eq!(extra.pitch, old_floor / 2.0_f32.powf(0.25));
-                    assert!(extra.pitch > old_floor / std::f32::consts::SQRT_2);
-                    for _ in 0..3 {
-                        s.advance(press(1), c, 3);
-                        assert_eq!(s.projection(c).unwrap(), extra);
-                    }
-                    if let Some(d) = extra.dimensions {
-                        assert!(
-                            extra
-                                .project(Vec2::splat(-0.5))
-                                .cmpgt(extra.content.min)
-                                .all()
-                        );
-                        assert!(
-                            extra
-                                .project(d - Vec2::splat(0.5))
-                                .cmplt(extra.content.max)
-                                .all()
-                        );
-                        let [low, high] = extra.visible();
-                        assert!(
-                            low[0] >= -1
-                                && low[1] >= -1
-                                && high[0] <= d.x as i64
-                                && high[1] <= d.y as i64
-                        );
-                    } else {
-                        assert_eq!(extra.center_point(), c.player);
-                        let old_span = at_old.content.size() / at_old.pitch;
-                        assert!(old_span.x <= 84.0 && old_span.y <= 60.0);
-                        assert!(at_old.sample_count() <= 88 * 64);
-                    }
-                    s.advance(press(0), c, 3);
-                    assert_eq!(s.projection(c).unwrap(), at_old);
-                    s.advance(press(1), c, 3);
-                    s.advance(press(1), c, 3);
-                    s.advance(Keys::default(), c, 3);
-                    s.advance(press(7), c, 3);
-                    assert_eq!(s.projection(c).unwrap().pitch, extra.pitch);
+            let mut c = context();
+            c.scene = scene;
+            c.content = layout(Vec2::new(960.0, 640.0), scene);
+            let mut map = enter_fullmap(c);
+            let mut big = c;
+            big.content = layout(Vec2::new(3840.0, 2160.0), scene);
+
+            for _ in 0..6 {
+                map.advance(press(0), c, 3);
+            }
+            for (key, strides) in [(1, [1, 2, 3, 5, 10]), (0, [10, 5, 3, 2, 1])] {
+                let mut pitches = Vec::new();
+                for stride in strides {
+                    let small = map.projection(c).unwrap();
+                    let large = map.projection(big).unwrap();
+                    assert_eq!(ruler_stride(small, scene), stride);
+                    assert_eq!(ruler_stride(large, scene), stride);
+                    map.advance(Keys::default(), big, 3);
+                    assert_eq!(map.projection(big).unwrap(), large);
+                    assert_eq!(map.projection(c).unwrap().pitch, small.pitch);
+                    pitches.push(small.pitch);
+                    map.advance(press(key), c, 3);
                 }
+                assert!(pitches.windows(2).all(|pair| if key == 1 {
+                    pair[0] > pair[1]
+                } else {
+                    pair[0] < pair[1]
+                }));
+                assert_eq!(map.projection(c).unwrap().pitch, *pitches.last().unwrap());
             }
         }
     }
+
     #[test]
-    fn resize_snaps_between_retained_stops_and_clamps_below_floor_including_removed_pitch() {
-        assert_eq!(Framing::default(), Framing::Follow);
-        assert_eq!(MapState::default().framing, Framing::Follow);
-        for original in [
-            context(),
-            journey(MapPoint::new(
-                [-(1_i64 << 59), 1_i64 << 58],
-                Vec2::splat(0.5),
-            )),
-        ] {
-            let mut initial = MapState::default();
-            initial.reconcile(original.scene, original.player);
-            let start = initial.zoom_range(original.content).unwrap().0 / 2.0_f32.powf(0.25);
-            for (size, upper_interval) in if initial.dimensions().is_some() {
-                [
-                    (Vec2::new(960.0, 576.0), true),
-                    (Vec2::new(960.0, 704.0), false),
-                ]
-            } else {
-                [
-                    (Vec2::new(880.0, 640.0), true),
-                    (Vec2::new(1040.0, 640.0), false),
-                ]
-            } {
-                let mut resized = original;
-                resized.content = layout(size, resized.scene);
-                let old = initial.zoom_range(resized.content).unwrap().0;
-                let floor = old / 2.0_f32.powf(0.25);
-                let removed_floor = old / std::f32::consts::SQRT_2;
-                assert!(if upper_interval {
-                    floor < start && start < old
-                } else {
-                    removed_floor < start && start < floor
-                });
-                for framing in [Framing::Follow, Framing::Inspect] {
-                    let mut legacy = MapState::default();
-                    legacy.reconcile(resized.scene, resized.player);
-                    legacy.active = true;
-                    legacy.framing = framing;
-                    legacy.advance(Keys::default(), resized, 3);
-                    legacy.pitch = removed_floor;
-                    assert_eq!(legacy.projection(resized).unwrap().pitch, floor);
-                    legacy.advance(press(1), resized, 3);
-                    assert_eq!(legacy.projection(resized).unwrap().pitch, floor);
-                    legacy.advance(press(0), resized, 3);
-                    assert_eq!(legacy.projection(resized).unwrap().pitch, old);
-                    for (key, expected) in [(1, floor), (0, old)] {
-                        let mut s = MapState::default();
-                        s.advance(Keys::default(), original, 3);
-                        s.active = true;
-                        s.framing = framing;
-                        s.pitch = start;
-                        assert_eq!(s.projection(resized).unwrap().pitch, start.max(floor));
-                        s.advance(press(key), resized, 3);
-                        assert_eq!(s.projection(resized).unwrap().pitch, expected);
-                        assert_eq!(s.framing, framing);
-                    }
-                }
-            }
-        }
+    fn widest_stop_can_still_fit_a_large_level_in_a_small_window() {
+        let scene = Some(MapScene::Level {
+            revision: 2,
+            index: 1,
+            bounds: [[0, 0], [59, 83]],
+        });
+        let mut c = context();
+        c.scene = scene;
+        c.content = layout(Vec2::new(440.0, 320.0), scene);
+        let mut map = enter_fullmap(c);
+        let entry = map.projection(c).unwrap();
+        map.advance(press(1), c, 3);
+        let widest = map.projection(c).unwrap();
+        let d = widest.dimensions.unwrap();
+        assert!(widest.pitch < entry.pitch);
+        assert_eq!(ruler_stride(widest, scene), 10);
+        assert!(
+            widest
+                .project(Vec2::splat(-0.5))
+                .cmpgt(widest.content.min)
+                .all()
+        );
+        assert!(
+            widest
+                .project(d - Vec2::splat(0.5))
+                .cmplt(widest.content.max)
+                .all()
+        );
     }
 }

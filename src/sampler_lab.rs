@@ -3,11 +3,15 @@ use super::{DIRECTIONS, Paths};
 use crate::world::{Cell, offset};
 use bevy::prelude::*;
 
-const MAX_Q: usize = crate::map_view::JOURNEY_SAMPLE_COLUMNS * crate::map_view::JOURNEY_SAMPLE_ROWS;
+// Keep the replay/live trial's fixed bank size. Wider windows use the reference sampler.
+const MAX_COLUMNS: i64 = 123;
+const MAX_ROWS: i64 = 89;
+const MAX_Q: usize = (MAX_COLUMNS * MAX_ROWS) as usize;
 const BANK_BYTES: usize = 4 * MAX_Q;
 const MIN_REUSE: usize = 512;
 type Trace = Vec<(Vec2, Vec2)>;
 type Fault = &'static str;
+const OUTSIDE_TRIAL_WINDOW: Fault = "sampling window exceeds the trial limit";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Window {
@@ -21,8 +25,11 @@ impl Window {
             i64::from(x1) - i64::from(x0) + 1,
             i64::from(y1) - i64::from(y0) + 1,
         ];
-        if size[0] < 1 || size[1] < 1 || size[0] > 123 || size[1] > 89 {
+        if size[0] < 1 || size[1] < 1 {
             return Err("invalid sampling bounds");
+        }
+        if size[0] > MAX_COLUMNS || size[1] > MAX_ROWS {
+            return Err(OUTSIDE_TRIAL_WINDOW);
         }
         Ok(Self {
             origin,
@@ -393,6 +400,7 @@ impl Live {
                         .max(out.capacity() * size_of::<(Vec2, Vec2)>());
                     return out;
                 }
+                Err(OUTSIDE_TRIAL_WINDOW) => self.release(),
                 Err(fault) => {
                     // Candidate output has unwound. Release both banks before
                     // allocating the reference output, and quarantine this arm
@@ -522,6 +530,35 @@ mod tests {
         )
         .unwrap();
         assert_eq!(live.hits, 0);
+    }
+
+    #[cfg(feature = "sampler-live")]
+    #[test]
+    fn wide_zoom_uses_reference_sampling_without_quarantining_the_trial() {
+        let mut ink = Paths::default();
+        for y in -13..=13 {
+            ink.record([-20, y], [40, 0]);
+        }
+        let mut live = Live::default();
+        live.set_enabled(true);
+        live.frame(true, 1, ink.revision());
+        let narrow = [-24, 24, -24, 24];
+        let wide = [-114, 115, -76, 77];
+        for (bounds, warm) in [
+            (narrow, false),
+            (narrow, true),
+            (wide, false),
+            (narrow, false),
+            (narrow, true),
+        ] {
+            assert_same(
+                &live.sample(&ink, [0, 0], bounds, 1),
+                &ink.segments([0, 0], bounds),
+            )
+            .unwrap();
+            assert_eq!(live.fault(), None);
+            assert_eq!(live.resident_bytes() > 0, warm);
+        }
     }
 
     #[test]
