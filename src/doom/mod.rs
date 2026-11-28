@@ -18,7 +18,7 @@ const LICENSES: &str = concat!(
 );
 
 pub(crate) fn is_trigger(text: &str) -> bool {
-    matches!(text, "doom" | "gdoomg")
+    text == "doom"
 }
 
 #[derive(Resource)]

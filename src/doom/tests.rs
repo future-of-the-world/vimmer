@@ -19,20 +19,16 @@ fn app() -> App {
 #[test]
 fn only_exact_interactive_pastes_launch() {
     let mut app = app();
-    for key in [
-        KeyCode::KeyG,
-        KeyCode::KeyD,
-        KeyCode::KeyO,
-        KeyCode::KeyO,
-        KeyCode::KeyM,
-        KeyCode::KeyG,
-    ] {
+    for key in [KeyCode::KeyD, KeyCode::KeyO, KeyCode::KeyO, KeyCode::KeyM] {
         tap(&mut app, &[key]);
         assert!(!app.world().contains_resource::<Session>());
     }
-    for text in ["doom\n", "Doom", "g doom g", " doom", "jdoom"] {
+    for text in ["gdoomg", "doom\n", "Doom", "g doom g", " doom", "jdoom"] {
         paste(&mut app, text);
-        assert!(!app.world().contains_resource::<Session>());
+        assert!(
+            !app.world().contains_resource::<Session>(),
+            "paste: {text:?}"
+        );
     }
     // URL/startup script playback deliberately bypasses the clipboard ingress.
     app.world_mut().resource_mut::<TextBuffer>().paste("doom");
@@ -58,9 +54,9 @@ fn modal_controls_restore_the_canvas_and_every_paste_gets_a_fresh_game() {
         .single(app.world())
         .unwrap();
     let mut first = None;
-    for (trigger, fullmap) in [("doom", false), ("gdoomg", true)] {
+    for fullmap in [false, true] {
         app.world_mut().resource_mut::<MapState>().active = fullmap;
-        paste(&mut app, trigger);
+        paste(&mut app, "doom");
         let initial = app.world().resource::<Session>().play.pixels().to_vec();
         assert_eq!(initial.len(), 320 * 200 * 4);
         if let Some(first) = &first {

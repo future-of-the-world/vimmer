@@ -109,15 +109,13 @@ fn command_and_control_copy_only_write_text_and_paste_repeats_one_move() {
 
 #[cfg(not(feature = "doom"))]
 #[test]
-fn without_the_plugin_both_spellings_are_ordinary_invalid_command_text() {
+fn without_the_plugin_doom_is_ordinary_invalid_command_text() {
     let mut app = with_clipboard(mode_app(Mode::Palette));
-    for text in ["doom", "gdoomg"] {
-        paste(&mut app, text);
-        let motion = app.world().resource::<Motion>();
-        assert_eq!(motion.moves(), 0);
-        assert!(!motion.recording());
-        assert!(!app.world().resource::<TextBuffer>().pending());
-    }
+    paste(&mut app, "doom");
+    let motion = app.world().resource::<Motion>();
+    assert_eq!(motion.moves(), 0);
+    assert!(!motion.recording());
+    assert!(!app.world().resource::<TextBuffer>().pending());
     paste(&mut app, "j");
     settle(&mut app);
     assert_eq!(app.world().resource::<Motion>().cell, [0, -1]);
