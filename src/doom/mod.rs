@@ -1,11 +1,18 @@
 //! Paste-only modal plug-in. The canvas's map, camera pose, recording and ink stay in place.
 mod play;
+mod plot;
 mod screen;
 #[cfg(test)]
 mod tests;
 
-use crate::{CanvasSystems, DirectionChords, Game, Mode, Pointer, buffer::TextBuffer};
-use bevy::{camera::visibility::RenderLayers, prelude::*, window::PrimaryWindow};
+use crate::{
+    CanvasSystems, DirectionChords, Game, Mode, Pointer,
+    buffer::TextBuffer,
+    map_view::{MapScene, MapState},
+    minimap::{fullmap, public_player},
+    motion::Motion,
+};
+use bevy::{prelude::*, window::PrimaryWindow};
 use neurodoom::{Button, PlayerAction};
 use play::Play;
 use screen::Screen;
@@ -25,7 +32,21 @@ pub(crate) fn is_trigger(text: &str) -> bool {
 struct Session {
     play: Play,
     screen: Screen,
+    prior_view: MapState,
     paused: bool,
+}
+
+impl Session {
+    fn close(
+        &mut self,
+        commands: &mut Commands,
+        meshes: &mut Assets<Mesh>,
+        materials: &mut Assets<ColorMaterial>,
+    ) {
+        self.screen.close(commands, meshes, materials);
+        commands.insert_resource(std::mem::take(&mut self.prior_view));
+        commands.remove_resource::<Self>();
+    }
 }
 
 // Outlives the session only until the exit chord and other held buttons are released.
@@ -41,10 +62,6 @@ pub(crate) fn plugin(app: &mut App) {
         Update,
         CanvasSystems::Play.run_if(not(resource_exists::<OwnsControls>)),
     )
-    .configure_sets(
-        PostUpdate,
-        CanvasSystems::Play.run_if(not(resource_exists::<OwnsControls>)),
-    )
     .add_systems(
         Update,
         release_controls
@@ -54,30 +71,31 @@ pub(crate) fn plugin(app: &mut App) {
     )
     .add_systems(
         Update,
-        open.after(CanvasSystems::Clipboard)
-            .before(CanvasSystems::Play)
-            .run_if(|buffer: Res<TextBuffer>| buffer.open_doom),
+        (
+            open.run_if(|buffer: Res<TextBuffer>| buffer.open_doom),
+            update.run_if(resource_exists::<Session>),
+        )
+            .chain()
+            .after(CanvasSystems::Clipboard)
+            .before(CanvasSystems::Play),
     )
     .add_systems(
         Update,
-        (
-            update.run_if(resource_exists::<Session>),
-            screen::paint.run_if(resource_exists::<Session>),
-        )
-            .chain()
-            .after(CanvasSystems::Play)
-            .after(open),
+        screen::paint
+            .after(update)
+            .after(fullmap::paint)
+            .run_if(resource_exists::<Session>),
     );
 }
 
 fn open(
     mut commands: Commands,
     mut buffer: ResMut<TextBuffer>,
-    game: Res<Game>,
-    camera: Single<(Entity, Option<&RenderLayers>), With<Camera2d>>,
-    mut images: ResMut<Assets<Image>>,
-    mut chords: ResMut<DirectionChords>,
-    mut pointer: ResMut<Pointer>,
+    (game, motion): (Res<Game>, Res<Motion>),
+    mut map: ResMut<MapState>,
+    paper: Single<Entity, With<fullmap::FullmapPaper>>,
+    (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<ColorMaterial>>),
+    (mut chords, mut pointer): (ResMut<DirectionChords>, ResMut<Pointer>),
 ) {
     buffer.open_doom = false;
     if game.mode != Mode::Palette || game.transitioning() {
@@ -85,8 +103,14 @@ fn open(
     }
     match Play::new() {
         Ok(play) => {
-            let (camera, layers) = *camera;
-            let screen = Screen::new(&mut commands, &mut images, camera, layers, play.pixels());
+            let view = map.drawing_view(
+                MapScene::Palette {
+                    revision: game.revision,
+                },
+                public_player(&motion),
+            );
+            let prior_view = std::mem::replace(&mut *map, view);
+            let screen = Screen::new(&mut commands, &mut meshes, &mut materials, *paper);
             chords.clear();
             pointer.captured = None;
             #[cfg(target_arch = "wasm32")]
@@ -95,6 +119,7 @@ fn open(
             commands.insert_resource(Session {
                 play,
                 screen,
+                prior_view,
                 paused: false,
             });
         }
@@ -160,7 +185,7 @@ fn update(
     mouse: Res<ButtonInput<MouseButton>>,
     window: Single<&Window, With<PrimaryWindow>>,
     mut session: ResMut<Session>,
-    mut images: ResMut<Assets<Image>>,
+    (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<ColorMaterial>>),
 ) {
     if !window.focused {
         session.paused = true;
@@ -172,8 +197,7 @@ fn update(
     }
     let escape = keys.just_pressed(KeyCode::Escape);
     if escape && keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) {
-        session.screen.close(&mut commands, &mut images);
-        commands.remove_resource::<Session>();
+        session.close(&mut commands, &mut meshes, &mut materials);
         return;
     }
     if escape {
@@ -197,12 +221,11 @@ fn update(
             .advance(time.delta_secs_f64(), input(&keys, &mouse))
     };
     match result {
-        Ok(true) => session.screen.upload(&mut images, session.play.pixels()),
+        Ok(true) => session.screen.dirty = true,
         Ok(false) => (),
         Err(e) => {
             error!("Leaving Freedoom: {e}");
-            session.screen.close(&mut commands, &mut images);
-            commands.remove_resource::<Session>();
+            session.close(&mut commands, &mut meshes, &mut materials);
         }
     }
 }

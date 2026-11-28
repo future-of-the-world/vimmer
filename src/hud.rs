@@ -32,7 +32,6 @@ pub fn plugin(app: &mut App) {
         PostUpdate,
         (paint, apply_visibility)
             .chain()
-            .in_set(crate::CanvasSystems::Play)
             .after(bevy::sprite::update_text2d_layout)
             // Publish resized meshes before extraction, in the same frame as
             // their new centers. Otherwise old geometry briefly shifts left/right.

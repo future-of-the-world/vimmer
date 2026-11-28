@@ -302,7 +302,7 @@ impl MapGrid {
 
 /// Shared normal/fullmap public endpoint. Private None calculation is never
 /// consulted, and animated fractions are normalized before projection/rebasing.
-fn public_player(motion: &Motion) -> MapPoint {
+pub(crate) fn public_player(motion: &Motion) -> MapPoint {
     motion.public_travel(motion.cell).map_or_else(
         || {
             MapPoint::new(

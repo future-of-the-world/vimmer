@@ -2,23 +2,63 @@ use super::*;
 use crate::{
     Preferences,
     buffer_tests::{paste, with_clipboard},
-    map_view::MapState,
-    motion::{Motion, MotionMode},
+    map_view::Projection,
+    motion::MotionMode,
     tests::{advance, mode_app, tap, window_mut},
 };
 
 fn app() -> App {
     let mut app = with_clipboard(mode_app(Mode::Palette));
     app.world_mut().spawn(Camera2d);
-    app.init_resource::<Assets<Image>>().add_plugins(plugin);
+    app.init_resource::<Assets<Mesh>>()
+        .init_resource::<Assets<ColorMaterial>>()
+        .init_resource::<fullmap::smoke::Smoke>()
+        .add_systems(
+            Startup,
+            |mut commands: Commands,
+             mut meshes: ResMut<Assets<Mesh>>,
+             mut mats: ResMut<Assets<ColorMaterial>>| {
+                fullmap::spawn(&mut commands, &mut meshes, &mut mats);
+            },
+        )
+        .add_systems(Update, fullmap::paint.after(CanvasSystems::Play))
+        .add_plugins(plugin);
     app.world_mut().resource_mut::<Preferences>().motion = MotionMode::None;
     advance(&mut app, 0.0);
     app
 }
 
+fn paper(app: &mut App) -> Option<Projection> {
+    app.world_mut()
+        .query::<&fullmap::FullmapPaper>()
+        .single(app.world())
+        .unwrap()
+        .0
+}
+
+fn drawing(app: &App) -> &[[f32; 3]] {
+    let handle = &app.world().resource::<Session>().screen.mesh;
+    app.world()
+        .resource::<Assets<Mesh>>()
+        .get(handle)
+        .unwrap()
+        .attribute(Mesh::ATTRIBUTE_POSITION)
+        .unwrap()
+        .as_float3()
+        .unwrap()
+}
+
+fn assets(app: &App) -> (usize, usize) {
+    (
+        app.world().resource::<Assets<Mesh>>().len(),
+        app.world().resource::<Assets<ColorMaterial>>().len(),
+    )
+}
+
 #[test]
 fn only_exact_interactive_pastes_launch() {
     let mut app = app();
+    let baseline = assets(&app);
     for key in [KeyCode::KeyD, KeyCode::KeyO, KeyCode::KeyO, KeyCode::KeyM] {
         tap(&mut app, &[key]);
         assert!(!app.world().contains_resource::<Session>());
@@ -34,11 +74,11 @@ fn only_exact_interactive_pastes_launch() {
     app.world_mut().resource_mut::<TextBuffer>().paste("doom");
     advance(&mut app, 0.05);
     assert!(!app.world().contains_resource::<Session>());
-    assert!(app.world().resource::<Assets<Image>>().is_empty());
+    assert_eq!(assets(&app), baseline);
 }
 
 #[test]
-fn modal_controls_restore_the_canvas_and_every_paste_gets_a_fresh_game() {
+fn only_the_transient_ink_changes_and_exit_restores_the_previous_view() {
     let mut app = app();
     paste(&mut app, "'lj");
     let motion = app.world().resource::<Motion>();
@@ -48,27 +88,62 @@ fn modal_controls_restore_the_canvas_and_every_paste_gets_a_fresh_game() {
         motion.last_move_text().map(str::to_owned),
         motion.ink.revision(),
     );
-    let camera = app
-        .world_mut()
-        .query_filtered::<Entity, With<Camera2d>>()
-        .single(app.world())
-        .unwrap();
+    let baseline = assets(&app);
     let mut first = None;
     for fullmap in [false, true] {
-        app.world_mut().resource_mut::<MapState>().active = fullmap;
-        paste(&mut app, "doom");
-        let initial = app.world().resource::<Session>().play.pixels().to_vec();
-        assert_eq!(initial.len(), 320 * 200 * 4);
-        if let Some(first) = &first {
-            assert_eq!(&initial, first);
-        } else {
-            first = Some(initial.clone());
+        if fullmap {
+            app.world_mut().resource_mut::<MapState>().active = true;
+            advance(&mut app, 0.0);
+            tap(&mut app, &[KeyCode::Backslash]);
+            tap(&mut app, &[KeyCode::Minus]);
+            tap(&mut app, &[KeyCode::ArrowRight]);
         }
-        assert_eq!(
-            app.world().get::<RenderLayers>(camera),
-            Some(&RenderLayers::layer(1))
+        let prior_projection = paper(&mut app);
+        assert_eq!(prior_projection.is_some(), fullmap);
+        paste(&mut app, "doom");
+        let p = paper(&mut app).expect("Doom uses the real active full-map projection");
+        if fullmap {
+            assert_eq!(Some(p), prior_projection);
+        }
+        assert_eq!(assets(&app), (baseline.0 + 1, baseline.1 + 1));
+        let (parent, material) = app
+            .world_mut()
+            .query_filtered::<(&ChildOf, &MeshMaterial2d<ColorMaterial>), With<screen::Frame>>()
+            .single(app.world())
+            .unwrap();
+        let parent = parent.parent();
+        let ink = app
+            .world()
+            .resource::<Assets<ColorMaterial>>()
+            .get(&material.0)
+            .unwrap();
+        assert_eq!(ink.color, crate::art::BODY_INK);
+        assert!(ink.texture.is_none());
+        assert!(app.world().get::<fullmap::FullmapPaper>(parent).is_some());
+        let initial = drawing(&app).to_vec();
+        assert!(
+            initial.len() > 6
+                && initial
+                    .iter()
+                    .all(|v| p.content.contains(Vec2::new(v[0], v[1])))
         );
-        // Held Vimmer shortcuts, pointer input and even another script paste belong to Doom.
+        let rgba = app.world().resource::<Session>().play.pixels();
+        if let Some(first) = &first {
+            assert!(rgba == first);
+        } else {
+            first = Some(rgba.to_vec());
+        }
+        let redraws = app.world().resource::<fullmap::Layers>().ink_rebuilds;
+        let mut nodes = app.world_mut().query::<(&fullmap::FullNode, &Transform)>();
+        assert!(
+            nodes
+                .iter(app.world())
+                .any(|(n, t)| matches!(n, fullmap::FullNode::Text(i) if *i >= 5)
+                    && t.scale != Vec3::ZERO),
+            "live rulers"
+        );
+        assert!(nodes.iter(app.world()).all(|(n, t)| !matches!(n, fullmap::FullNode::Text(3|4)) || t.scale == Vec3::ZERO), "no stale navigation hints");
+        // Simultaneous game movement, Vimmer shortcuts, a pointer and a script paste.
         for key in [
             KeyCode::KeyW,
             KeyCode::ArrowRight,
@@ -88,11 +163,18 @@ fn modal_controls_restore_the_canvas_and_every_paste_gets_a_fresh_game() {
         for _ in 0..70 {
             advance(&mut app, 1.0 / 60.0);
         }
-        assert_ne!(app.world().resource::<Session>().play.pixels(), initial);
+        assert!(
+            drawing(&app) != initial,
+            "the rendered ink, not just the engine, must animate"
+        );
+        assert_eq!(
+            app.world().resource::<fullmap::Layers>().ink_rebuilds,
+            redraws
+        );
         assert!(!app.world().resource::<Preferences>().muted);
         assert!(!app.world().resource::<Preferences>().controls_hidden);
         assert!(!app.world().resource::<TextBuffer>().pending());
-        assert_eq!(app.world().resource::<MapState>().active, fullmap);
+        assert_eq!(paper(&mut app), Some(p));
         window_mut(&mut app).focused = false;
         advance(&mut app, 1.0);
         assert!(app.world().resource::<Session>().paused);
@@ -103,8 +185,7 @@ fn modal_controls_restore_the_canvas_and_every_paste_gets_a_fresh_game() {
         assert!(app.world().resource::<Session>().paused);
         tap(&mut app, &[KeyCode::ShiftLeft, KeyCode::Escape]);
         assert!(!app.world().contains_resource::<Session>());
-        assert!(app.world().get::<RenderLayers>(camera).is_none());
-        assert!(app.world().resource::<Assets<Image>>().is_empty());
+        assert_eq!(assets(&app), baseline);
         assert!(
             app.world_mut()
                 .query_filtered::<Entity, With<screen::Frame>>()
@@ -112,10 +193,12 @@ fn modal_controls_restore_the_canvas_and_every_paste_gets_a_fresh_game() {
                 .next()
                 .is_none()
         );
-        assert!(
-            app.world().contains_resource::<OwnsControls>(),
-            "wait for held game keys"
+        assert_eq!(
+            paper(&mut app),
+            prior_projection,
+            "restore even before keys come up"
         );
+        assert!(app.world().contains_resource::<OwnsControls>());
         app.world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()
             .release_all();
@@ -134,9 +217,8 @@ fn modal_controls_restore_the_canvas_and_every_paste_gets_a_fresh_game() {
             ),
             before
         );
-        assert_eq!(app.world().resource::<MapState>().active, fullmap);
+        assert_eq!(paper(&mut app), prior_projection);
     }
-    // Normal input really is resumed, not just the presentation.
     tap(&mut app, &[KeyCode::KeyK]);
     assert_eq!(app.world().resource::<Motion>().moves(), before.1 + 1);
 }

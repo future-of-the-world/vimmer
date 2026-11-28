@@ -1,18 +1,10 @@
-//! The full-map viewport, on an exclusive layer of the existing canvas camera.
-use super::Session;
-use crate::map_view::{self, MapScene};
+//! Transient ink on the actual full-map paper; no second camera, image or background.
+use super::{Session, plot::Plot};
+use crate::{art::BODY_INK, map_view::Projection, minimap::fullmap::FullmapPaper};
 use bevy::{
-    asset::RenderAssetUsages,
-    camera::visibility::RenderLayers,
-    image::ImageSampler,
-    prelude::*,
-    render::render_resource::{Extent3d, TextureDimension, TextureFormat},
-    text::FontSize,
-    window::PrimaryWindow,
+    asset::RenderAssetUsages, mesh::VertexAttributeValues, prelude::*,
+    render::render_resource::PrimitiveTopology, text::FontSize, window::PrimaryWindow,
 };
-use neurodoom::{SCREENHEIGHT, SCREENWIDTH};
-
-const LAYER: RenderLayers = RenderLayers::layer(1);
 
 #[derive(Component)]
 pub(super) struct Frame;
@@ -21,58 +13,51 @@ pub(super) struct Frame;
 pub(super) enum Label {
     Title,
     Controls,
-    Menu,
 }
 
 pub(super) struct Screen {
     root: Entity,
-    camera: Entity,
-    previous_layers: Option<RenderLayers>,
-    image: Handle<Image>,
+    pub(super) mesh: Handle<Mesh>,
+    material: Handle<ColorMaterial>,
+    plot: Option<Plot>,
+    projection: Option<Projection>,
+    pub dirty: bool,
 }
 
 impl Screen {
     pub fn new(
         commands: &mut Commands,
-        images: &mut Assets<Image>,
-        camera: Entity,
-        previous_layers: Option<&RenderLayers>,
-        pixels: &[u8],
+        meshes: &mut Assets<Mesh>,
+        materials: &mut Assets<ColorMaterial>,
+        paper: Entity,
     ) -> Self {
-        let mut image = Image::new(
-            Extent3d {
-                width: SCREENWIDTH as u32,
-                height: SCREENHEIGHT as u32,
-                depth_or_array_layers: 1,
-            },
-            TextureDimension::D2,
-            pixels.to_vec(),
-            TextureFormat::Rgba8UnormSrgb,
-            RenderAssetUsages::default(),
+        // One untextured, position-only mesh for the whole run. A degenerate
+        // triangle keeps an all-paper frame valid on backends disallowing empty buffers.
+        let mesh = meshes.add(
+            Mesh::new(
+                PrimitiveTopology::TriangleList,
+                RenderAssetUsages::default(),
+            )
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0; 3]; 3]),
         );
-        image.sampler = ImageSampler::nearest();
-        let image = images.add(image);
-        commands.entity(camera).insert(LAYER);
+        let material = materials.add(BODY_INK);
+        // Paper is at 115. Put temporary marks above it but BELOW the user's ink,
+        // Vimmy's marker, axes, and rulers. Children follow its camera/visibility.
         let root = commands
-            .spawn((ChildOf(camera), Transform::default(), Visibility::Inherited))
+            .spawn((
+                ChildOf(paper),
+                Frame,
+                Mesh2d(mesh.clone()),
+                MeshMaterial2d(material.clone()),
+                Transform::from_xyz(0.0, 0.0, 0.5),
+            ))
             .id();
-        commands.spawn((
-            ChildOf(root),
-            LAYER,
-            Frame,
-            Sprite::from_image(image.clone()),
-        ));
-        for (label, color, font_size) in [
-            (Label::Title, crate::INK, 15.0),
-            (Label::Controls, crate::INK, 12.0),
-            (Label::Menu, Color::WHITE, 16.0),
-        ] {
+        for (label, font_size) in [(Label::Title, 14.0), (Label::Controls, 12.0)] {
             commands.spawn((
                 ChildOf(root),
-                LAYER,
                 label,
                 Text2d::default(),
-                TextColor(color),
+                TextColor(crate::INK),
                 TextFont {
                     font_size: FontSize::Px(font_size),
                     ..default()
@@ -82,82 +67,91 @@ impl Screen {
         }
         Self {
             root,
-            camera,
-            previous_layers: previous_layers.cloned(),
-            image,
+            mesh,
+            material,
+            plot: None,
+            projection: None,
+            dirty: true,
         }
     }
 
-    pub fn upload(&self, images: &mut Assets<Image>, pixels: &[u8]) {
-        images
-            .get_mut(&self.image)
-            .expect("live session image")
-            .data
-            .as_mut()
-            .expect("CPU framebuffer")
-            .copy_from_slice(pixels);
-    }
-
-    pub fn close(&self, commands: &mut Commands, images: &mut Assets<Image>) {
+    pub fn close(
+        &self,
+        commands: &mut Commands,
+        meshes: &mut Assets<Mesh>,
+        materials: &mut Assets<ColorMaterial>,
+    ) {
         commands.entity(self.root).despawn();
-        images.remove(self.image.id());
-        let mut camera = commands.entity(self.camera);
-        if let Some(layers) = &self.previous_layers {
-            camera.insert(layers.clone());
-        } else {
-            camera.remove::<RenderLayers>();
-        }
+        meshes.remove(self.mesh.id());
+        materials.remove(self.material.id());
     }
 }
 
 pub(super) fn paint(
-    session: Res<Session>,
+    mut session: ResMut<Session>,
+    paper: Single<&FullmapPaper>,
     window: Single<&Window, With<PrimaryWindow>>,
-    frame: Single<(&mut Sprite, &mut Transform), With<Frame>>,
-    mut labels: Query<(&Label, &mut Text2d, &mut Transform), Without<Frame>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut labels: Query<(&Label, &mut Text2d, &mut Transform)>,
 ) {
-    let size = Vec2::new(window.width(), window.height());
-    let rect = map_view::layout(size, Some(MapScene::Palette { revision: 0 }));
-    // Doom's 320x200 pixels were displayed at 4:3. Letterbox rather than distort on resize.
-    let aspect = Vec2::new(4.0, 3.0);
-    let (mut sprite, mut transform) = frame.into_inner();
-    sprite.custom_size = Some(aspect * (rect.size() / aspect).min_element().max(0.0));
-    transform.translation = rect.center().extend(0.0);
-    let menu = if session.play.finished {
-        "Phase 1 complete\n\nR  /  play again\nShift+Esc  /  return to canvas"
-    } else if session.paused {
-        "Paused\n\nEsc  /  resume\nR  /  restart level\nL  /  licenses in console\nShift+Esc  /  return to canvas"
-    } else if session.play.dead() {
-        "R  /  restart level"
+    let Some(p) = paper.0 else { return };
+    let Session {
+        screen,
+        play,
+        paused,
+        ..
+    } = &mut *session;
+    if screen.dirty || screen.projection != Some(p) {
+        let mut mesh = meshes.get_mut(&screen.mesh).expect("live ink mesh");
+        let Some(VertexAttributeValues::Float32x3(positions)) =
+            mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION)
+        else {
+            unreachable!("ink position buffer")
+        };
+        screen
+            .plot
+            .get_or_insert_with(|| Plot::new(p))
+            .draw(play.pixels(), p, positions);
+        if positions.is_empty() {
+            positions.resize(3, [0.0; 3]);
+        }
+        screen.dirty = false;
+        screen.projection = Some(p);
+    }
+    let size = window.size();
+    let state = if play.finished {
+        " / complete"
+    } else if *paused {
+        " / paused"
+    } else if play.dead() {
+        " / down"
     } else {
         ""
     };
-    sprite.color = if menu.is_empty() {
-        Color::WHITE
-    } else {
-        Color::srgb(0.32, 0.32, 0.32)
-    };
     for (label, mut text, mut transform) in &mut labels {
         let title;
-        let (caption, position) = match label {
+        let (caption, y) = match label {
             Label::Title => {
-                title = format!("Vimmy  /  Freedoom: Phase 1  /  {}", session.play.map_name);
-                (title.as_str(), Vec2::Y * (size.y * 0.5 + rect.max.y) * 0.5)
+                title = format!("Freedoom / {}{state}", play.map_name);
+                (title.as_str(), (size.y * 0.5 + p.content.max.y) * 0.5)
             }
             Label::Controls => {
-                let caption = if size.x < 700.0 {
+                let caption = if play.finished || play.dead() {
+                    "R restart   Shift+Esc return"
+                } else if *paused {
+                    "Esc resume   R restart   L licenses   Shift+Esc return"
+                } else if size.x < 700.0 {
                     "WASD move   Left/Right turn   Space fire   E use\n1-8 weapon   Esc menu   Shift+Esc return"
                 } else {
                     "WASD move   Left/Right turn   Space fire   E use   1-8 weapon   Esc menu   Shift+Esc return"
                 };
-                (caption, Vec2::Y * (rect.min.y - size.y * 0.5) * 0.5)
+                (caption, (p.content.min.y - size.y * 0.5) * 0.5)
             }
-            Label::Menu => (menu, rect.center()),
         };
         if text.0 != caption {
             text.0 = caption.into();
         }
-        transform.translation = position.extend(1.0);
+        transform.translation = Vec3::new(0.0, y, 8.0);
         transform.scale = Vec3::splat((size.x / 380.0).clamp(0.4, 1.0));
     }
 }

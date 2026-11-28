@@ -388,15 +388,16 @@ fn run(
                         .run_if(ink::smoke::inactive),
                     minimap::fullmap::reconcile,
                     audio,
-                    paint,
-                    scene::paint,
-                    ink::paint,
-                    minimap::paint,
-                    minimap::fullmap::paint,
-                    scene::world_visibility,
                 )
                     .chain()
                     .in_set(CanvasSystems::Play),
+                // A modal drawing can suspend gameplay without suspending the sheet it is drawn on.
+                paint,
+                scene::paint,
+                ink::paint,
+                minimap::paint,
+                minimap::fullmap::paint,
+                scene::world_visibility,
                 hud::smoke::capture,
                 ink::smoke::capture,
                 minimap::fullmap::smoke::capture,

@@ -116,6 +116,11 @@ pub(crate) enum FullNode {
 #[derive(Component)]
 pub(crate) struct FullmapRoot;
 
+/// Children of the paper inherit its camera offset. Draw in the projection
+/// actually painted this frame, including its clip rectangle and integer origin.
+#[derive(Component, Default)]
+pub(crate) struct FullmapPaper(pub Option<Projection>);
+
 #[derive(Clone, Copy, PartialEq)]
 struct DynamicKey {
     attempt: u64,
@@ -229,7 +234,7 @@ pub fn spawn(
     #[cfg(all(feature = "settled-payload-trial", not(target_arch = "wasm32")))]
     let mut settled_entities = [Entity::PLACEHOLDER; 2];
     for (i, mesh) in handles.iter().enumerate() {
-        let _node = commands.spawn((
+        let mut node = commands.spawn((
             ChildOf(root),
             match i {
                 0 => FullNode::Terrain,
@@ -244,10 +249,13 @@ pub fn spawn(
             MeshMaterial2d(material.clone()),
             Transform::default(),
         ));
+        if i == 0 {
+            node.insert(FullmapPaper::default());
+        }
         #[cfg(all(feature = "settled-payload-trial", not(target_arch = "wasm32")))]
         match i {
-            SETTLED_HALO => settled_entities[0] = _node.id(),
-            1 => settled_entities[1] = _node.id(),
+            SETTLED_HALO => settled_entities[0] = node.id(),
+            1 => settled_entities[1] = node.id(),
             _ => {}
         }
     }
@@ -631,6 +639,7 @@ pub fn paint(
         &mut MeshMaterial2d<ColorMaterial>,
     >,
     root: Single<(Entity, &mut Visibility), With<FullmapRoot>>,
+    mut paper: Single<&mut FullmapPaper>,
 ) {
     let _span = crate::profile::span(crate::profile::Stage::Fullmap);
     let start = bevy::platform::time::Instant::now();
@@ -638,6 +647,9 @@ pub fn paint(
     let footer = map_view::footer_layout(size);
     let ctx = context(Some(&game), Some(&levels), &motion, size, true, 0.0);
     let projection = map.projection(ctx);
+    if paper.0 != projection {
+        paper.0 = projection;
+    }
     // This runs even when no settled mesh is requested (e.g. fixed Inspect).
     #[cfg(feature = "sampler-live")]
     layers.live_sampler.frame(
@@ -657,7 +669,7 @@ pub fn paint(
     let compact = palette && grid_trial::requested(&prefs);
     #[cfg(not(feature = "palette-grid-trial"))]
     let compact = palette;
-    let show_guides = !prefs.controls_hidden;
+    let show_guides = map.drawing_sheet || !prefs.controls_hidden;
     let stride = projection
         .filter(|_| show_guides)
         .map(|p| map_view::ruler_stride(p, ctx.scene));
@@ -793,6 +805,15 @@ pub fn paint(
             transform.scale = Vec3::ZERO;
             continue;
         };
+        if map.drawing_sheet
+            && matches!(
+                node,
+                FullNode::Text(3 | 4) | FullNode::FollowHint | FullNode::PanArrow(_)
+            )
+        {
+            transform.scale = Vec3::ZERO;
+            continue;
+        }
         let (position, z, label, visible) = match *node {
             FullNode::Terrain => (Vec2::ZERO, 115.0, String::new(), true),
             FullNode::Ink => (
@@ -902,7 +923,7 @@ pub fn paint(
         size,
         ctx.scene
             .zip(projection)
-            .filter(|_| window.focused && !game.transitioning()),
+            .filter(|_| window.focused && !game.transitioning() && !map.drawing_sheet),
     );
     if map.active && smoke.directory.is_some() && layers.samples.len() < 100_000 {
         layers.samples.push(start.elapsed().as_secs_f64() * 1000.0);
