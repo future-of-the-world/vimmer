@@ -84,6 +84,7 @@ pub fn reconcile(
 }
 const PAN_ARROW_SCALE: f32 = 1.25;
 const GRID_LINE_WIDTH: f32 = 0.45;
+const FINE_GRID: Color = Color::srgb_u8(0xC5, 0xCA, 0xC0);
 const RULER_TOP_INSET: f32 = 11.0;
 const FULLMAP_FONT_SIZE: f32 = 12.0;
 const BASE_RULER_SLOTS: usize = 64;
@@ -122,6 +123,7 @@ struct DynamicKey {
     player: MapPoint,
     target: Option<Cell>,
     hub: bool,
+    crosshair: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -158,6 +160,7 @@ pub struct Layers {
     meshes: Vec<Handle<Mesh>>,
     ruler_slots: [usize; 2],
     terrain_key: Option<(u64, Projection)>,
+    grid_style: GridStyle,
     #[cfg(feature = "palette-grid-trial")]
     compact_grid: bool,
     #[cfg(all(feature = "settled-payload-trial", not(target_arch = "wasm32")))]
@@ -269,6 +272,7 @@ pub fn spawn(
         meshes: handles,
         ruler_slots: [BASE_RULER_SLOTS; 2],
         terrain_key: None,
+        grid_style: GridStyle::Hidden,
         #[cfg(feature = "palette-grid-trial")]
         compact_grid: false,
         #[cfg(all(feature = "settled-payload-trial", not(target_arch = "wasm32")))]
@@ -323,7 +327,14 @@ fn public_tip(motion: &Motion, p: Projection) -> Option<(Vec2, Vec2)> {
     let base = Vec2::new(dx as f32, dy as f32);
     Some((base + tip.0, base + tip.1))
 }
-fn terrain(p: Projection, size: Vec2, terrain: &Terrain) -> Geometry {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GridStyle {
+    Hidden,
+    Cells,
+    TenCell,
+}
+
+fn terrain(p: Projection, size: Vec2, terrain: &Terrain, style: GridStyle) -> Geometry {
     let mut g = Geometry::default();
     g.rect(-size * 0.5, size * 0.5, PAPER);
     g.clip = Some(p.content);
@@ -335,41 +346,60 @@ fn terrain(p: Projection, size: Vec2, terrain: &Terrain) -> Geometry {
             let max = p.project(point + Vec2::splat(0.5));
             let wall = terrain.blocked(offset(p.origin, [x, y]));
             g.rect(min, max, if wall { WALL } else { PAPER });
-            if p.pitch >= GRID_MIN_PITCH {
+            if style == GridStyle::Cells {
                 g.rect(min, Vec2::new(max.x, min.y + GRID_LINE_WIDTH), GRID);
                 g.rect(min, Vec2::new(min.x + GRID_LINE_WIDTH, max.y), GRID);
             }
         }
     }
+    if style == GridStyle::TenCell {
+        grid_strips(&mut g, p, style);
+    }
     g
 }
-fn palette_terrain(p: Projection, size: Vec2) -> Geometry {
+
+fn palette_terrain(p: Projection, size: Vec2, style: GridStyle) -> Geometry {
     let mut g = Geometry::default();
     g.rect(-size * 0.5, size * 0.5, PAPER);
-    if p.pitch < GRID_MIN_PITCH {
-        return g;
-    }
-    // Palette has no walls. One strip per row or column draws the same grid
-    // without the per-cell mesh cost when a large window shows more cells.
-    g.clip = Some(p.content);
-    let [lo, hi] = p.visible();
-    for x in lo[0]..=hi[0] {
-        let left = p.project(Vec2::new(x as f32 - 0.5, 0.0)).x;
-        g.rect(
-            Vec2::new(left, p.content.min.y),
-            Vec2::new(left + GRID_LINE_WIDTH, p.content.max.y),
-            GRID,
-        );
-    }
-    for y in lo[1]..=hi[1] {
-        let bottom = p.project(Vec2::new(0.0, y as f32 - 0.5)).y;
-        g.rect(
-            Vec2::new(p.content.min.x, bottom),
-            Vec2::new(p.content.max.x, bottom + GRID_LINE_WIDTH),
-            GRID,
-        );
+    if style != GridStyle::Hidden {
+        grid_strips(&mut g, p, style);
     }
     g
+}
+
+fn grid_strips(g: &mut Geometry, p: Projection, style: GridStyle) {
+    // One strip per visible row or column, rather than subdividing every tile.
+    let clip = if let Some(d) = p.dimensions {
+        p.content.intersect(Rect::from_corners(
+            p.project(Vec2::splat(-0.5)),
+            p.project(d - Vec2::splat(0.5)),
+        ))
+    } else {
+        p.content
+    };
+    g.clip = Some(clip);
+    let [lo, hi] = p.visible();
+    for axis in 0..2 {
+        for cell in lo[axis]..=hi[axis] {
+            let (width, color) = if style == GridStyle::TenCell {
+                // Phase the major boundaries in world cells so they stay put when panning.
+                let major = (p.origin[axis].rem_euclid(10) + cell).rem_euclid(10) == 0;
+                if major {
+                    (0.8_f32.min(p.pitch * 0.2), GRID)
+                } else {
+                    (0.5_f32.min(p.pitch * 0.12), FINE_GRID)
+                }
+            } else {
+                (GRID_LINE_WIDTH, GRID)
+            };
+            let point = if axis == 0 { Vec2::X } else { Vec2::Y } * (cell as f32 - 0.5);
+            let mut min = clip.min;
+            let mut max = clip.max;
+            min[axis] = p.project(point)[axis];
+            max[axis] = min[axis] + width;
+            g.rect(min, max, color);
+        }
+    }
 }
 
 fn marker(g: &mut Geometry, p: Projection, point: Vec2, color: Color, kind: u8) {
@@ -425,28 +455,36 @@ fn marker(g: &mut Geometry, p: Projection, point: Vec2, color: Color, kind: u8) 
         }
     }
 }
-fn dynamic(p: Projection, motion: &Motion, target: Option<Cell>, hub: bool) -> Geometry {
+fn dynamic(
+    p: Projection,
+    motion: &Motion,
+    target: Option<Cell>,
+    hub: bool,
+    crosshair: bool,
+) -> Geometry {
     let mut g = Geometry {
         clip: Some(p.content),
         ..default()
     };
     let public = public_player(motion);
     let player = p.marker_point(public);
-    // Crosshair axes are independent: a distant Y must not rescale a nearby X.
-    let q = p.project(public.relative(p.origin));
-    if q.x >= p.content.min.x - 0.4 && q.x <= p.content.max.x + 0.4 {
-        g.rect(
-            Vec2::new(q.x - 0.4, p.content.min.y),
-            Vec2::new(q.x + 0.4, p.content.max.y),
-            AXIS,
-        );
-    }
-    if q.y >= p.content.min.y - 0.4 && q.y <= p.content.max.y + 0.4 {
-        g.rect(
-            Vec2::new(p.content.min.x, q.y - 0.4),
-            Vec2::new(p.content.max.x, q.y + 0.4),
-            AXIS,
-        );
+    if crosshair {
+        // Crosshair axes are independent: a distant Y must not rescale a nearby X.
+        let q = p.project(public.relative(p.origin));
+        if q.x >= p.content.min.x - 0.4 && q.x <= p.content.max.x + 0.4 {
+            g.rect(
+                Vec2::new(q.x - 0.4, p.content.min.y),
+                Vec2::new(q.x + 0.4, p.content.max.y),
+                AXIS,
+            );
+        }
+        if q.y >= p.content.min.y - 0.4 && q.y <= p.content.max.y + 0.4 {
+            g.rect(
+                Vec2::new(p.content.min.x, q.y - 0.4),
+                Vec2::new(p.content.max.x, q.y + 0.4),
+                AXIS,
+            );
+        }
     }
     if hub {
         marker(
@@ -619,9 +657,12 @@ pub fn paint(
     let compact = palette && grid_trial::requested(&prefs);
     #[cfg(not(feature = "palette-grid-trial"))]
     let compact = palette;
-    let ruler = projection.map(|p| {
+    let show_guides = !prefs.controls_hidden;
+    let stride = projection
+        .filter(|_| show_guides)
+        .map(|p| map_view::ruler_stride(p, ctx.scene));
+    let ruler = projection.zip(stride).map(|(p, stride)| {
         let [low, high] = p.visible();
-        let stride = map_view::ruler_stride(p, ctx.scene);
         std::array::from_fn::<_, 2, _>(|axis| {
             let origin = p.origin[axis].wrapping_sub(ctx.player.cell[axis]);
             let first = low[axis]
@@ -646,16 +687,21 @@ pub fn paint(
     grid_trial::publish(compact && projection.is_some());
     if let Some(p) = projection {
         let terrain_key = (game.revision, p);
-        let dirty = layers.terrain_key != Some(terrain_key);
+        let grid_style = match stride {
+            Some(10) => GridStyle::TenCell,
+            Some(_) if p.pitch >= GRID_MIN_PITCH => GridStyle::Cells,
+            _ => GridStyle::Hidden,
+        };
+        let dirty = layers.terrain_key != Some(terrain_key) || layers.grid_style != grid_style;
         #[cfg(feature = "palette-grid-trial")]
         let dirty = dirty || layers.compact_grid != compact;
         if dirty {
             *meshes.get_mut(&layers.meshes[0]).unwrap() =
                 crate::profile::timed(crate::profile::Stage::FullmapTerrain, || {
                     let geometry = if compact {
-                        palette_terrain(p, size)
+                        palette_terrain(p, size, grid_style)
                     } else {
-                        terrain(p, size, motion.terrain())
+                        terrain(p, size, motion.terrain(), grid_style)
                     };
                     crate::profile::built(crate::profile::Stage::FullmapTerrain, nonempty(geometry))
                 });
@@ -664,6 +710,7 @@ pub fn paint(
                 layers.compact_grid = compact;
             }
             layers.terrain_key = Some(terrain_key);
+            layers.grid_style = grid_style;
             layers.terrain_rebuilds += 1;
         }
         let tip = public_tip(&motion, p);
@@ -711,13 +758,20 @@ pub fn paint(
             player: public_player(&motion),
             target: game.mode.has_mission().then_some(mission.target),
             hub: game.mode == Mode::Journey,
+            crosshair: show_guides,
         };
         if layers.dynamic_key != Some(dynamic_key) {
             *meshes.get_mut(&layers.meshes[2]).unwrap() =
                 crate::profile::timed(crate::profile::Stage::FullmapDynamic, || {
                     crate::profile::built(
                         crate::profile::Stage::FullmapDynamic,
-                        nonempty(dynamic(p, &motion, dynamic_key.target, dynamic_key.hub)),
+                        nonempty(dynamic(
+                            p,
+                            &motion,
+                            dynamic_key.target,
+                            dynamic_key.hub,
+                            dynamic_key.crosshair,
+                        )),
                     )
                 });
             layers.dynamic_key = Some(dynamic_key);
@@ -773,7 +827,11 @@ pub fn paint(
                 continue;
             }
             FullNode::Text(i) => {
-                let mut visible = !prefs.controls_hidden;
+                if !show_guides {
+                    transform.scale = Vec3::ZERO;
+                    continue;
+                }
+                let mut visible = true;
                 let (point, label) = match i {
                     3 => (footer.navigation, "- / + zoom".into()),
                     4 => (

@@ -126,7 +126,7 @@ fn palette_fullmap_has_no_mission_or_hub_markers_and_clears_cached_visit_ink() {
     let p = layers.terrain_key.unwrap().1;
     assert!(p.dimensions.is_none());
     let motion = app.world().resource::<Motion>();
-    let canvas = dynamic(p, motion, None, false);
+    let canvas = dynamic(p, motion, None, false, true);
     assert!(!canvas.colors.contains(&SAGE.to_linear().to_f32_array()));
     // Only the 16-sided player body uses dark ink, without a doorway glyph.
     assert_eq!(
@@ -137,10 +137,10 @@ fn palette_fullmap_has_no_mission_or_hub_markers_and_clears_cached_visit_ink() {
             .count(),
         16
     );
-    let player = dynamic(p, motion, Some([2, 2]), true);
+    let player = dynamic(p, motion, Some([2, 2]), true, true);
     assert!(player.colors.contains(&SAGE.to_linear().to_f32_array()));
     assert!(canvas.positions.len() < player.positions.len());
-    let level = dynamic(p, motion, Some([2, 2]), false);
+    let level = dynamic(p, motion, Some([2, 2]), false, true);
     assert!(level.colors.contains(&SAGE.to_linear().to_f32_array()));
     assert_eq!(
         level
@@ -401,7 +401,7 @@ fn map_mesh_layout_keeps_positions_colors_indices_and_omits_only_unused_attribut
 }
 
 #[test]
-fn dynamic_cache_tracks_public_markers_not_unrelated_ink_or_hidden_controls() {
+fn dynamic_cache_tracks_public_markers_and_crosshair_visibility_but_not_ink() {
     let mut app = app();
     let original = app.world().resource::<Layers>().dynamic_key;
     advance(&mut app, 0.0);
@@ -410,11 +410,20 @@ fn dynamic_cache_tracks_public_markers_not_unrelated_ink_or_hidden_controls() {
         .resource_mut::<Motion>()
         .ink
         .record([0, 0], [1, 0]);
+    advance(&mut app, 0.0);
+    assert!(app.world().resource::<Layers>().dynamic_key == original);
     app.world_mut()
         .resource_mut::<Preferences>()
         .controls_hidden = true;
     advance(&mut app, 0.0);
-    assert!(app.world().resource::<Layers>().dynamic_key == original);
+    let hidden = app.world().resource::<Layers>().dynamic_key.unwrap();
+    assert!(!hidden.crosshair);
+    assert!(
+        Some(DynamicKey {
+            crosshair: true,
+            ..hidden
+        }) == original
+    );
     app.world_mut().resource_mut::<Mission>().target = [3, 0];
     advance(&mut app, 0.0);
     assert_eq!(
@@ -661,6 +670,20 @@ fn mesh_positions(app: &App) -> Vec<Vec<[f32; 3]>> {
         })
         .collect()
 }
+fn mesh_colors(app: &App, layer: usize) -> Vec<[f32; 4]> {
+    let layers = app.world().resource::<Layers>();
+    let mesh = app
+        .world()
+        .resource::<Assets<Mesh>>()
+        .get(&layers.meshes[layer])
+        .unwrap();
+    let Some(bevy::mesh::VertexAttributeValues::Float32x4(colors)) =
+        mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+    else {
+        panic!("colors");
+    };
+    colors.clone()
+}
 fn rulers(app: &mut App) -> Vec<(usize, Vec3, String)> {
     let mut q = app.world_mut().query::<(&FullNode, &Transform, &Text2d)>();
     let mut result = q
@@ -674,7 +697,7 @@ fn rulers(app: &mut App) -> Vec<(usize, Vec3, String)> {
     result
 }
 #[test]
-fn tab_preserves_projection_meshes_keys_and_rulers_in_all_modes_framings_and_sizes() {
+fn tab_hides_and_restores_guides_without_changing_the_projection_or_ink() {
     for mode in [Mode::Journey, Mode::Level(0), Mode::Palette] {
         for size in [
             Vec2::new(440.0, 320.0),
@@ -705,31 +728,65 @@ fn tab_preserves_projection_meshes_keys_and_rulers_in_all_modes_framings_and_siz
                         crate::tests::tap(&mut app, &[KeyCode::Minus]);
                     }
                 }
-                let terrain_key = app.world().resource::<Layers>().terrain_key;
-                let ink_key = app.world().resource::<Layers>().ink_key;
-                let counts = (
-                    app.world().resource::<Layers>().terrain_rebuilds,
-                    app.world().resource::<Layers>().ink_rebuilds,
-                );
+                app.world_mut()
+                    .resource_mut::<Motion>()
+                    .ink
+                    .record([0, 0], [2, 0]);
+                advance(&mut app, 0.0);
+                let layers = app.world().resource::<Layers>();
+                let terrain_key = layers.terrain_key;
+                let ink_key = layers.ink_key;
+                let ink_rebuilds = layers.ink_rebuilds;
                 let positions = mesh_positions(&app);
                 let labels = rulers(&mut app);
+                let terrain = mesh_colors(&app, 0);
+                let markers = mesh_colors(&app, 2);
+                let grid = [GRID, FINE_GRID].map(|c| c.to_linear().to_f32_array());
+                let axis = AXIS.to_linear().to_f32_array();
+                assert!(markers.contains(&axis));
                 for hidden in [true, false] {
                     crate::tests::tap(&mut app, &[KeyCode::Tab]);
                     assert_eq!(
                         app.world().resource::<Preferences>().controls_hidden,
                         hidden
                     );
-                    assert!(app.world().resource::<Layers>().terrain_key == terrain_key);
-                    assert!(app.world().resource::<Layers>().ink_key == ink_key);
-                    assert_eq!(
-                        (
-                            app.world().resource::<Layers>().terrain_rebuilds,
-                            app.world().resource::<Layers>().ink_rebuilds
-                        ),
-                        counts
-                    );
-                    assert_eq!(mesh_positions(&app), positions);
-                    assert_eq!(rulers(&mut app), labels);
+                    let layers = app.world().resource::<Layers>();
+                    assert!(layers.terrain_key == terrain_key);
+                    assert!(layers.ink_key == ink_key);
+                    assert_eq!(layers.ink_rebuilds, ink_rebuilds);
+                    let current = mesh_positions(&app);
+                    if hidden {
+                        assert_eq!(
+                            mesh_colors(&app, 0),
+                            terrain
+                                .iter()
+                                .copied()
+                                .filter(|c| !grid.contains(c))
+                                .collect::<Vec<_>>()
+                        );
+                        assert_eq!(
+                            mesh_colors(&app, 2),
+                            markers
+                                .iter()
+                                .copied()
+                                .filter(|&c| c != axis)
+                                .collect::<Vec<_>>()
+                        );
+                        for i in [1].into_iter().chain(3..positions.len()) {
+                            assert_eq!(current[i], positions[i]);
+                        }
+                        assert!(on_screen_ruler_offsets(&mut app).iter().all(Vec::is_empty));
+                    } else {
+                        assert_eq!(current, positions);
+                        assert_eq!(mesh_colors(&app, 0), terrain);
+                        assert_eq!(mesh_colors(&app, 2), markers);
+                        assert_eq!(rulers(&mut app), labels);
+                        assert!(
+                            on_screen_ruler_offsets(&mut app)
+                                .iter()
+                                .all(|axis| !axis.is_empty())
+                        );
+                    }
                     let mut q = app.world_mut().query::<(&FullNode, &Transform)>();
                     for (node, t) in q.iter(app.world()) {
                         if matches!(
@@ -763,11 +820,13 @@ fn journey_terrain_and_rulers_are_local_exact_and_unbounded_by_initial_view() {
             p,
             Vec2::new(960.0, 640.0),
             app.world().resource::<Motion>().terrain(),
+            GridStyle::Cells,
         );
         let reference = terrain(
             p,
             Vec2::new(960.0, 640.0),
             &Terrain::new(crate::world::DEFAULT_SEED),
+            GridStyle::Cells,
         );
         assert_eq!(actual.positions, reference.positions);
         assert_eq!(actual.colors, reference.colors);
@@ -807,6 +866,7 @@ fn journey_terrain_and_rulers_are_local_exact_and_unbounded_by_initial_view() {
             p,
             Vec2::new(960.0, 640.0),
             &Terrain::new(crate::world::DEFAULT_SEED),
+            GridStyle::Cells,
         );
         let meshes = app.world().resource::<Assets<Mesh>>();
         let drawn = meshes
@@ -1233,6 +1293,7 @@ fn widest_journey_stop_builds_terrain_and_ink_at_the_sampling_limit() {
         p,
         Vec2::new(960.0, 800.0),
         &Terrain::new(crate::world::DEFAULT_SEED),
+        GridStyle::Hidden,
     );
     let mut visible_tiles = 0;
     for x in low[0]..=high[0] {
@@ -1347,6 +1408,7 @@ fn assert_public_ruler_frame(app: &mut App) {
         motion,
         Some(app.world().resource::<Mission>().target),
         false,
+        true,
     );
     let axis_color = AXIS.to_linear().to_f32_array();
     let axis_points = dynamic_geometry
@@ -1549,7 +1611,13 @@ fn inspect_crosshair_axes_stay_independent_when_only_one_player_axis_is_visible(
         advance(&mut app, 0.0);
         assert_public_ruler_frame(&mut app);
         let p = app.world().resource::<Layers>().terrain_key.unwrap().1;
-        let g = dynamic(p, app.world().resource::<Motion>(), Some([0, 0]), false);
+        let g = dynamic(
+            p,
+            app.world().resource::<Motion>(),
+            Some([0, 0]),
+            false,
+            true,
+        );
         assert_eq!(
             g.colors
                 .iter()
@@ -1659,9 +1727,11 @@ fn palette_zoom_uses_the_same_readable_grid_and_ruler_stops_across_window_sizes(
                     assert!(*ticks.first().unwrap() < -425 && *ticks.last().unwrap() > 425);
                 }
             }
+            let grid = mesh_colors(&app, 0);
+            assert!(grid.contains(&GRID.to_linear().to_f32_array()));
             assert_eq!(
-                mesh_positions(&app)[0].len() > 4,
-                expected_pitch >= GRID_MIN_PITCH
+                grid.contains(&FINE_GRID.to_linear().to_f32_array()),
+                stride == 10
             );
         }
     }
@@ -1983,7 +2053,7 @@ fn palette_grid_trial_switch_only_invalidates_projected_palette_terrain() {
 }
 
 #[test]
-fn compact_grid_is_bounded_clipped_and_keeps_the_exact_pitch_cutoff() {
+fn compact_grid_is_bounded_and_clipped_for_each_style() {
     let size = Vec2::new(960.0, 640.0);
     for center in [Vec2::ZERO, Vec2::splat(0.5), Vec2::new(-0.12898, 0.28211)] {
         for pitch in [
@@ -2000,7 +2070,16 @@ fn compact_grid_is_bounded_clipped_and_keeps_the_exact_pitch_cutoff() {
                 content: map_view::layout(size, Some(MapScene::Palette { revision: 0 })),
                 dimensions: None,
             };
-            let g = palette_terrain(p, size);
+            let style = if pitch < GRID_MIN_PITCH {
+                GridStyle::TenCell
+            } else {
+                GridStyle::Cells
+            };
+            let g = palette_terrain(p, size, style);
+            assert_eq!(
+                palette_terrain(p, size, GridStyle::Hidden).positions.len(),
+                4
+            );
             let [lo, hi] = p.visible();
             let bound = 1 + (hi[0] - lo[0] + 1) as usize + (hi[1] - lo[1] + 1) as usize;
             assert!(g.positions.len() <= 4 * bound);
@@ -2011,11 +2090,55 @@ fn compact_grid_is_bounded_clipped_and_keeps_the_exact_pitch_cutoff() {
                     .iter()
                     .all(|c| *c == PAPER.to_linear().to_f32_array())
             );
-            assert_eq!(g.positions.len() == 4, pitch < GRID_MIN_PITCH);
+            assert!(g.positions.len() > 4);
+            let major = GRID.to_linear().to_f32_array();
+            let minor = FINE_GRID.to_linear().to_f32_array();
             for (position, color) in g.positions[4..].iter().zip(&g.colors[4..]) {
                 assert!(p.content.contains(Vec2::new(position[0], position[1])));
-                assert_eq!(*color, GRID.to_linear().to_f32_array());
+                assert!(*color == major || (style == GridStyle::TenCell && *color == minor));
             }
+            assert!(g.colors.contains(&major));
+            assert_eq!(g.colors.contains(&minor), style == GridStyle::TenCell);
+        }
+    }
+}
+
+#[test]
+fn ten_cell_grid_keeps_major_lines_on_world_boundaries_when_panning() {
+    let size = Vec2::new(240.0, 200.0);
+    for origin in [[3, -4], [4, -3], [-(1 << 58), 1 << 59]] {
+        let p = Projection {
+            content: Rect::from_center_size(Vec2::ZERO, size),
+            origin,
+            center: Vec2::new(0.25, 0.75),
+            pitch: 4.0,
+            dimensions: None,
+        };
+        let g = palette_terrain(p, size, GridStyle::TenCell);
+        let mut major_lines = [Vec::new(), Vec::new()];
+        let (quads, []) = g.positions[4..].as_chunks::<4>() else {
+            panic!("grid geometry must contain whole strips");
+        };
+        for (quad, colors) in quads.iter().zip(g.colors[4..].as_chunks::<4>().0) {
+            let points = quad.iter().map(|p| Vec2::new(p[0], p[1]));
+            let min = points.clone().reduce(Vec2::min).unwrap();
+            let max = points.reduce(Vec2::max).unwrap();
+            let axis = usize::from((max - min).y < 1.0);
+            if min[axis] <= p.content.min[axis] {
+                continue; // This strip was clipped partway through its width.
+            }
+            let cell = (min[axis] / p.pitch + p.center[axis] + 0.5).round() as i64;
+            assert_eq!(min[axis], (cell as f32 - 0.5 - p.center[axis]) * p.pitch);
+            let major = (origin[axis] + cell).rem_euclid(10) == 0;
+            let color = if major { GRID } else { FINE_GRID };
+            assert_eq!(colors, &[color.to_linear().to_f32_array(); 4]);
+            if major {
+                major_lines[axis].push(cell);
+            }
+        }
+        for lines in major_lines {
+            assert!(lines.len() >= 4);
+            assert!(lines.windows(2).all(|pair| pair[1] - pair[0] == 10));
         }
     }
 }

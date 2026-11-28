@@ -10,8 +10,7 @@ const JOURNEY_SAMPLE_ROWS: usize = JOURNEY_MAX_SPAN.y as usize + 5;
 
 pub const GRID_MIN_PITCH: f32 = 9.0;
 const DEFAULT_PITCH: f32 = 16.0;
-// (Cell pitch, ruler interval), widest to closest. Individual cell lines are
-// hidden below GRID_MIN_PITCH but terrain and ink are still drawn.
+// (Cell pitch, ruler interval), widest to closest.
 const ZOOM: [(f32, i64); 5] = [
     (4.0, 10),
     (GRID_MIN_PITCH, 5),
