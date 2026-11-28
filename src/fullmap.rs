@@ -669,11 +669,10 @@ pub fn paint(
     let compact = palette && grid_trial::requested(&prefs);
     #[cfg(not(feature = "palette-grid-trial"))]
     let compact = palette;
-    let show_guides = overlay.is_some() || !prefs.controls_hidden;
-    let stride = projection
-        .filter(|_| show_guides)
-        .map(|p| map_view::ruler_stride(p, ctx.scene));
-    let ruler = projection.zip(stride).map(|(p, stride)| {
+    let show_guides = !prefs.controls_hidden;
+    let stride = projection.map(|p| map_view::ruler_stride(p, ctx.scene));
+    let label_stride = stride.filter(|_| show_guides);
+    let ruler = projection.zip(label_stride).map(|(p, stride)| {
         let [low, high] = p.visible();
         std::array::from_fn::<_, 2, _>(|axis| {
             let origin = p.origin[axis].wrapping_sub(ctx.player.cell[axis]);
@@ -699,7 +698,8 @@ pub fn paint(
     grid_trial::publish(compact && projection.is_some());
     if let Some(p) = projection {
         let terrain_key = (game.revision, p);
-        let grid_style = match stride {
+        // An overlay drawing treats the grid as part of the paper, not the HUD.
+        let grid_style = match stride.filter(|_| show_guides || overlay.is_some()) {
             Some(10) => GridStyle::TenCell,
             Some(_) if p.pitch >= GRID_MIN_PITCH => GridStyle::Cells,
             _ => GridStyle::Hidden,

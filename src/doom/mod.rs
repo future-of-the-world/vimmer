@@ -232,6 +232,9 @@ fn update(
         session.close(&mut commands, &mut meshes, &mut materials);
         return;
     }
+    if keys.just_pressed(KeyCode::Tab) && !crate::buffer::modified(&keys) {
+        prefs.controls_hidden = !prefs.controls_hidden;
+    }
     if escape {
         session.paused = !session.paused;
         session.play.reset_clock();

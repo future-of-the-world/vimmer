@@ -38,6 +38,7 @@ fn app() -> App {
                 .chain()
                 .after(CanvasSystems::Play),
         )
+        .add_systems(PostUpdate, crate::hud::apply_visibility)
         .add_plugins(plugin);
     app.world_mut().resource_mut::<Preferences>().motion = MotionMode::None;
     advance(&mut app, 0.0);
@@ -403,6 +404,90 @@ fn audio_plays_on_simulated_fire_and_follows_mute_pause_focus_restart_and_exit()
     assert_eq!(voice_count(&mut app), 0);
 }
 
+fn assert_sheet_interface(app: &mut App, hidden: bool) {
+    assert_eq!(
+        app.world().resource::<Preferences>().controls_hidden,
+        hidden
+    );
+    let mut nodes = app.world_mut().query::<(&WorldNode, &Visibility)>();
+    let (_, badge) = nodes
+        .iter(app.world())
+        .find(|(node, _)| matches!(node, WorldNode::ModeLabel))
+        .unwrap();
+    assert_eq!(*badge == Visibility::Hidden, hidden);
+    let mut nodes = app.world_mut().query::<(&fullmap::FullNode, &Transform)>();
+    assert_eq!(
+        !nodes.iter(app.world()).any(|(node, t)| {
+            matches!(node, fullmap::FullNode::Text(i) if *i >= 5) && t.scale != Vec3::ZERO
+        }),
+        hidden,
+        "map ruler labels follow the shared interface setting"
+    );
+}
+
+fn assert_doom_interface(app: &mut App, hidden: bool) {
+    assert_sheet_interface(app, hidden);
+    let mut labels = app.world_mut().query::<(&screen::Label, &Visibility)>();
+    assert_eq!(labels.iter(app.world()).count(), 2);
+    for (_, visibility) in labels.iter(app.world()) {
+        assert_eq!(*visibility == Visibility::Hidden, hidden);
+    }
+    let mut frame = app
+        .world_mut()
+        .query_filtered::<(&Visibility, &Transform), With<screen::Frame>>();
+    let (visibility, transform) = frame.single(app.world()).unwrap();
+    assert_eq!(*visibility, Visibility::Inherited);
+    assert_eq!(transform.scale, Vec3::ONE);
+}
+
+#[test]
+fn tab_hides_doom_interface_without_moving_the_drawing_or_removing_the_grid() {
+    let mut app = app();
+    widest_fullmap(&mut app);
+    let projection = paper(&mut app);
+    tap(&mut app, &[KeyCode::Tab]);
+    assert_sheet_interface(&mut app, true);
+    let gridless = app.world().resource::<fullmap::Layers>().terrain_rebuilds;
+
+    paste(&mut app, "doom");
+    assert_doom_interface(&mut app, true);
+    let grid = app.world().resource::<fullmap::Layers>().terrain_rebuilds;
+    assert!(
+        grid > gridless,
+        "Doom retains the grid even when opened with controls hidden"
+    );
+    tap(&mut app, &[KeyCode::Tab]);
+    assert_doom_interface(&mut app, false);
+    tap(&mut app, &[KeyCode::Escape]);
+    assert!(app.world().resource::<Session>().paused);
+    let paused_drawing = drawing(&app).to_vec();
+    tap(&mut app, &[KeyCode::Tab]);
+    assert_doom_interface(&mut app, true);
+    assert_eq!(paper(&mut app), projection);
+    assert_eq!(
+        app.world().resource::<fullmap::Layers>().terrain_rebuilds,
+        grid
+    );
+    assert_eq!(drawing(&app), paused_drawing);
+    tap(&mut app, &[KeyCode::Tab]);
+    assert_doom_interface(&mut app, false);
+    assert!(app.world().resource::<Session>().paused);
+    tap(&mut app, &[KeyCode::Tab]);
+    assert_doom_interface(&mut app, true);
+
+    tap(&mut app, &[KeyCode::KeyM]);
+    assert!(app.world().resource::<Preferences>().muted);
+    tap(&mut app, &[KeyCode::Escape]);
+    assert!(!app.world().resource::<Session>().paused);
+    assert_doom_interface(&mut app, true);
+    tap(&mut app, &[KeyCode::ShiftLeft, KeyCode::Escape]);
+    assert!(!app.world().contains_resource::<Session>());
+    assert_sheet_interface(&mut app, true);
+    assert_eq!(paper(&mut app), projection);
+    tap(&mut app, &[KeyCode::Tab]);
+    assert_sheet_interface(&mut app, false);
+}
+
 #[test]
 fn only_the_transient_ink_changes_and_exit_restores_the_previous_view() {
     let mut first = None;
@@ -477,7 +562,6 @@ fn only_the_transient_ink_changes_and_exit_restores_the_previous_view() {
         for key in [
             KeyCode::KeyW,
             KeyCode::ArrowRight,
-            KeyCode::Tab,
             KeyCode::KeyL,
             KeyCode::Delete,
         ] {

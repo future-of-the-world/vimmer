@@ -55,6 +55,7 @@ impl Screen {
                 Mesh2d(mesh.clone()),
                 MeshMaterial2d(material.clone()),
                 Transform::from_xyz(0.0, 0.0, 0.5),
+                Visibility::Inherited,
             ))
             .id();
         for (label, font_size) in [(Label::Title, 14.0), (Label::Controls, 12.0)] {
@@ -98,7 +99,7 @@ pub(super) fn paint(
     window: Single<&Window, With<PrimaryWindow>>,
     prefs: Res<Preferences>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut labels: Query<(&Label, &mut Text2d, &mut Transform)>,
+    mut labels: Query<(&Label, &mut Text2d, &mut Transform, &mut Visibility)>,
 ) {
     let Some(p) = paper.0 else { return };
     let Session {
@@ -146,22 +147,28 @@ pub(super) fn paint(
     } else {
         "M sound on"
     };
-    for (label, mut text, mut transform) in &mut labels {
+    for (label, mut text, mut transform, mut visibility) in &mut labels {
+        if prefs.controls_hidden {
+            visibility.set_if_neq(Visibility::Hidden);
+            continue;
+        }
+        visibility.set_if_neq(Visibility::Inherited);
         let (caption, y) = match label {
             Label::Title => (
                 format!("Vimmerdoom / {}{state}", play.map_name),
                 (size.y * 0.5 + p.content.max.y) * 0.5,
             ),
             Label::Controls => {
-                let narrow = size.x < 820.0;
-                let join = if narrow { "\n" } else { "   " };
+                let join = if size.x < 880.0 { "\n" } else { "   " };
                 let caption = if play.finished || play.dead() {
-                    format!("R restart   {sound}   Shift+Esc return")
+                    format!("R restart   Tab hide   {sound}   Shift+Esc return")
                 } else if *paused {
-                    format!("Esc resume   R restart   L licenses{join}{sound}   Shift+Esc return")
+                    format!(
+                        "Esc resume   R restart   L licenses   Tab hide{join}{sound}   Shift+Esc return"
+                    )
                 } else {
                     format!(
-                        "WASD move   Left/Right turn   Space fire   E use{join}1-8 weapon   {sound}   Esc menu   Shift+Esc return"
+                        "WASD move   Left/Right turn   Space fire   E use   Tab hide{join}1-8 weapon   {sound}   Esc menu   Shift+Esc return"
                     )
                 };
                 (caption, (p.content.min.y - size.y * 0.5) * 0.5)
