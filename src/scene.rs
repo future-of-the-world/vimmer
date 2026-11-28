@@ -472,6 +472,7 @@ pub fn paint(
     prefs: Res<Preferences>,
     window: Single<&Window, With<PrimaryWindow>>,
     map: Res<crate::map_view::MapState>,
+    overlay: Option<Res<crate::map_view::SheetOverlay>>,
     mut cache: ResMut<Scenery>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
@@ -585,7 +586,9 @@ pub fn paint(
             }
             WorldNode::ModeLabel => {
                 if let Some(mut text) = text {
-                    let label = game.mode_label(&levels);
+                    let label = overlay
+                        .as_ref()
+                        .map_or_else(|| game.mode_label(&levels), |sheet| sheet.label.into());
                     if text.0 != label {
                         text.0 = label;
                     }

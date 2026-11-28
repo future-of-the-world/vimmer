@@ -8,9 +8,8 @@ mod tests;
 use crate::{
     CanvasSystems, DirectionChords, Game, Mode, Pointer,
     buffer::TextBuffer,
-    map_view::{MapScene, MapState},
-    minimap::{fullmap, public_player},
-    motion::Motion,
+    map_view::{Projection, SheetOverlay},
+    minimap::fullmap,
 };
 use bevy::{prelude::*, window::PrimaryWindow};
 use neurodoom::{Button, PlayerAction};
@@ -32,7 +31,6 @@ pub(crate) fn is_trigger(text: &str) -> bool {
 struct Session {
     play: Play,
     screen: Screen,
-    prior_view: MapState,
     paused: bool,
 }
 
@@ -44,7 +42,7 @@ impl Session {
         materials: &mut Assets<ColorMaterial>,
     ) {
         self.screen.close(commands, meshes, materials);
-        commands.insert_resource(std::mem::take(&mut self.prior_view));
+        commands.remove_resource::<SheetOverlay>();
         commands.remove_resource::<Self>();
     }
 }
@@ -91,39 +89,36 @@ pub(crate) fn plugin(app: &mut App) {
 fn open(
     mut commands: Commands,
     mut buffer: ResMut<TextBuffer>,
-    (game, motion): (Res<Game>, Res<Motion>),
-    mut map: ResMut<MapState>,
-    paper: Single<Entity, With<fullmap::FullmapPaper>>,
+    game: Res<Game>,
+    paper: Single<(Entity, &fullmap::FullmapPaper)>,
     (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<ColorMaterial>>),
     (mut chords, mut pointer): (ResMut<DirectionChords>, ResMut<Pointer>),
 ) {
+    // Consume this paste against the already painted view, before navigation runs.
     buffer.open_doom = false;
-    if game.mode != Mode::Palette || game.transitioning() {
+    let (paper_entity, paper) = *paper;
+    if game.mode != Mode::Palette
+        || game.transitioning()
+        || !paper.0.is_some_and(Projection::at_widest_palette_zoom)
+    {
         return;
     }
     match Play::new() {
         Ok(play) => {
-            let view = map.drawing_view(
-                MapScene::Palette {
-                    revision: game.revision,
-                },
-                public_player(&motion),
-            );
-            let prior_view = std::mem::replace(&mut *map, view);
-            let screen = Screen::new(&mut commands, &mut meshes, &mut materials, *paper);
+            let screen = Screen::new(&mut commands, &mut meshes, &mut materials, paper_entity);
             chords.clear();
             pointer.captured = None;
             #[cfg(target_arch = "wasm32")]
             crate::web_input::clear_web_input();
             commands.insert_resource(OwnsControls);
+            commands.insert_resource(SheetOverlay { label: "doom" });
             commands.insert_resource(Session {
                 play,
                 screen,
-                prior_view,
                 paused: false,
             });
         }
-        Err(e) => error!("Cannot open Freedoom: {e}"),
+        Err(e) => error!("Cannot open Vimmerdoom: {e}"),
     }
 }
 
@@ -224,7 +219,7 @@ fn update(
         Ok(true) => session.screen.dirty = true,
         Ok(false) => (),
         Err(e) => {
-            error!("Leaving Freedoom: {e}");
+            error!("Leaving Vimmerdoom: {e}");
             session.close(&mut commands, &mut meshes, &mut materials);
         }
     }

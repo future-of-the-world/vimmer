@@ -2,8 +2,9 @@ use super::*;
 use crate::{
     Preferences,
     buffer_tests::{paste, with_clipboard},
-    map_view::Projection,
-    motion::MotionMode,
+    map_view::ruler_stride,
+    motion::{Motion, MotionMode},
+    scene::{self, WorldNode},
     tests::{advance, mode_app, tap, window_mut},
 };
 
@@ -18,10 +19,16 @@ fn app() -> App {
             |mut commands: Commands,
              mut meshes: ResMut<Assets<Mesh>>,
              mut mats: ResMut<Assets<ColorMaterial>>| {
+                scene::spawn(&mut commands, &mut meshes, &mut mats);
                 fullmap::spawn(&mut commands, &mut meshes, &mut mats);
             },
         )
-        .add_systems(Update, fullmap::paint.after(CanvasSystems::Play))
+        .add_systems(
+            Update,
+            (scene::paint, fullmap::paint)
+                .chain()
+                .after(CanvasSystems::Play),
+        )
         .add_plugins(plugin);
     app.world_mut().resource_mut::<Preferences>().motion = MotionMode::None;
     advance(&mut app, 0.0);
@@ -33,6 +40,41 @@ fn paper(app: &mut App) -> Option<Projection> {
         .query::<&fullmap::FullmapPaper>()
         .single(app.world())
         .unwrap()
+        .0
+}
+
+fn open_fullmap(app: &mut App) {
+    for _ in 0..3 {
+        tap(app, &[KeyCode::Equal]);
+    }
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::Equal);
+    advance(app, 0.0);
+    for _ in 0..4 {
+        advance(app, 0.25);
+    }
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .release(KeyCode::Equal);
+    advance(app, 0.0);
+    assert!(paper(app).is_some());
+}
+
+fn widest_fullmap(app: &mut App) {
+    open_fullmap(app);
+    tap(app, &[KeyCode::Minus]);
+    tap(app, &[KeyCode::Minus]);
+    assert_eq!(ruler_stride(paper(app).unwrap(), None), 10);
+}
+
+fn badge(app: &mut App) -> &str {
+    let mut nodes = app.world_mut().query::<(&WorldNode, &Text2d)>();
+    &nodes
+        .iter(app.world())
+        .find(|(node, _)| matches!(node, WorldNode::ModeLabel))
+        .unwrap()
+        .1
         .0
 }
 
@@ -56,8 +98,39 @@ fn assets(app: &App) -> (usize, usize) {
 }
 
 #[test]
+fn a_paste_cannot_open_or_zoom_the_map_or_arm_a_later_launch() {
+    let mut app = app();
+    let baseline = assets(&app);
+    paste(&mut app, "doom");
+    assert!(!app.world().contains_resource::<Session>());
+    assert!(paper(&mut app).is_none());
+    open_fullmap(&mut app);
+    // Exercise every closer stop, down to the one immediately before admission.
+    tap(&mut app, &[KeyCode::Equal]);
+    tap(&mut app, &[KeyCode::Equal]);
+    for stride in [1, 2, 3, 5] {
+        let before = paper(&mut app).unwrap();
+        assert_eq!(ruler_stride(before, None), stride);
+        paste(&mut app, "doom");
+        assert!(!app.world().contains_resource::<Session>());
+        assert_eq!(paper(&mut app), Some(before));
+        assert_eq!(badge(&mut app), "canvas");
+        tap(&mut app, &[KeyCode::Minus]);
+    }
+    assert_eq!(ruler_stride(paper(&mut app).unwrap(), None), 10);
+    assert!(!app.world().contains_resource::<Session>());
+    // A remembered widest zoom is not enough if the full map has since closed.
+    tap(&mut app, &[KeyCode::Escape]);
+    paste(&mut app, "doom");
+    assert!(paper(&mut app).is_none());
+    assert!(!app.world().contains_resource::<Session>());
+    assert_eq!(assets(&app), baseline);
+}
+
+#[test]
 fn only_exact_interactive_pastes_launch() {
     let mut app = app();
+    widest_fullmap(&mut app);
     let baseline = assets(&app);
     for key in [KeyCode::KeyD, KeyCode::KeyO, KeyCode::KeyO, KeyCode::KeyM] {
         tap(&mut app, &[key]);
@@ -89,22 +162,26 @@ fn only_the_transient_ink_changes_and_exit_restores_the_previous_view() {
         motion.ink.revision(),
     );
     let baseline = assets(&app);
+    widest_fullmap(&mut app);
     let mut first = None;
-    for fullmap in [false, true] {
-        if fullmap {
-            app.world_mut().resource_mut::<MapState>().active = true;
-            advance(&mut app, 0.0);
+    for inspect in [false, true] {
+        if inspect {
             tap(&mut app, &[KeyCode::Backslash]);
-            tap(&mut app, &[KeyCode::Minus]);
             tap(&mut app, &[KeyCode::ArrowRight]);
         }
         let prior_projection = paper(&mut app);
-        assert_eq!(prior_projection.is_some(), fullmap);
+        assert_eq!(badge(&mut app), "canvas");
         paste(&mut app, "doom");
-        let p = paper(&mut app).expect("Doom uses the real active full-map projection");
-        if fullmap {
-            assert_eq!(Some(p), prior_projection);
-        }
+        let p = paper(&mut app).unwrap();
+        assert_eq!(Some(p), prior_projection);
+        assert_eq!(badge(&mut app), "doom");
+        let mut labels = app.world_mut().query::<(&screen::Label, &Text2d)>();
+        assert!(
+            labels
+                .iter(app.world())
+                .any(|(label, text)| matches!(label, screen::Label::Title)
+                    && text.0 == "Vimmerdoom / E1M1")
+        );
         assert_eq!(assets(&app), (baseline.0 + 1, baseline.1 + 1));
         let (parent, material) = app
             .world_mut()
@@ -185,6 +262,7 @@ fn only_the_transient_ink_changes_and_exit_restores_the_previous_view() {
         assert!(app.world().resource::<Session>().paused);
         tap(&mut app, &[KeyCode::ShiftLeft, KeyCode::Escape]);
         assert!(!app.world().contains_resource::<Session>());
+        assert_eq!(badge(&mut app), "canvas");
         assert_eq!(assets(&app), baseline);
         assert!(
             app.world_mut()

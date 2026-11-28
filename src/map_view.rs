@@ -117,10 +117,14 @@ enum Hold {
     Hide(f32),
     Release,
 }
-#[derive(Resource, Clone, Default, Debug)]
+/// A temporary drawing supplies its own mode badge and controls, without changing navigation.
+#[derive(Resource)]
+pub(crate) struct SheetOverlay {
+    pub label: &'static str,
+}
+
+#[derive(Resource, Default, Debug)]
 pub struct MapState {
-    // A modal drawing supplies its own controls, not the map navigation footer.
-    pub(crate) drawing_sheet: bool,
     pub active: bool,
     pub just_closed: bool,
     pub framing: Framing,
@@ -143,6 +147,12 @@ pub struct Projection {
     pub dimensions: Option<Vec2>,
 }
 impl Projection {
+    #[cfg(feature = "doom")]
+    pub(crate) fn at_widest_palette_zoom(self) -> bool {
+        // Palette pitches are unscaled. Match the stop itself, not a rounded ruler interval.
+        self.pitch == ZOOM[0].0
+    }
+
     pub fn project(self, point: Vec2) -> Vec2 {
         self.content.center() + (point - self.center) * self.pitch
     }
@@ -223,24 +233,6 @@ pub fn layout(size: Vec2, scene: Option<MapScene>) -> Rect {
     }
 }
 impl MapState {
-    #[cfg(feature = "doom")]
-    pub(crate) fn drawing_view(&self, scene: MapScene, player: MapPoint) -> Self {
-        let mut view = self.clone();
-        view.reconcile(Some(scene), player);
-        if !view.active {
-            // Open a wide sheet from the minimap. An already-open sheet keeps its
-            // exact center, framing and zoom, including a panned Inspect view.
-            view.active = true;
-            view.anchor = player;
-            view.center = player;
-            view.framing = Framing::Follow;
-            view.pitch = ZOOM[0].0;
-        }
-        view.just_closed = false;
-        view.drawing_sheet = true;
-        view
-    }
-
     fn reset(&mut self) {
         self.framing = Framing::Follow;
         self.pitch = 0.0;

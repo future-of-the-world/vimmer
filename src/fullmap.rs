@@ -624,7 +624,7 @@ fn paint_ink_layers(
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn paint(
     mut commands: Commands,
-    map: Res<MapState>,
+    (map, overlay): (Res<MapState>, Option<Res<map_view::SheetOverlay>>),
     motion: Res<Motion>,
     mission: Res<Mission>,
     game: Res<Game>,
@@ -669,7 +669,7 @@ pub fn paint(
     let compact = palette && grid_trial::requested(&prefs);
     #[cfg(not(feature = "palette-grid-trial"))]
     let compact = palette;
-    let show_guides = map.drawing_sheet || !prefs.controls_hidden;
+    let show_guides = overlay.is_some() || !prefs.controls_hidden;
     let stride = projection
         .filter(|_| show_guides)
         .map(|p| map_view::ruler_stride(p, ctx.scene));
@@ -805,7 +805,7 @@ pub fn paint(
             transform.scale = Vec3::ZERO;
             continue;
         };
-        if map.drawing_sheet
+        if overlay.is_some()
             && matches!(
                 node,
                 FullNode::Text(3 | 4) | FullNode::FollowHint | FullNode::PanArrow(_)
@@ -923,7 +923,7 @@ pub fn paint(
         size,
         ctx.scene
             .zip(projection)
-            .filter(|_| window.focused && !game.transitioning() && !map.drawing_sheet),
+            .filter(|_| window.focused && !game.transitioning() && overlay.is_none()),
     );
     if map.active && smoke.directory.is_some() && layers.samples.len() < 100_000 {
         layers.samples.push(start.elapsed().as_secs_f64() * 1000.0);

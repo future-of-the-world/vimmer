@@ -132,7 +132,7 @@ pub(super) fn paint(
         let title;
         let (caption, y) = match label {
             Label::Title => {
-                title = format!("Freedoom / {}{state}", play.map_name);
+                title = format!("Vimmerdoom / {}{state}", play.map_name);
                 (title.as_str(), (size.y * 0.5 + p.content.max.y) * 0.5)
             }
             Label::Controls => {
