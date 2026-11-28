@@ -5,8 +5,71 @@ import { installProbe } from '../lib/browser-probe.mjs';
 import { resolveCheckBrowsers } from '../lib/check-browsers.mjs';
 
 const base = new URL('/', process.env.VIMMER_URL || 'http://127.0.0.1:8000');
-const previewCore = (await assetManifest(base))['vimmer-preview-core.mjs'] || '/vimmer-preview-core.mjs';
+const manifest = await assetManifest(base);
+const previewCore = manifest['vimmer-preview-core.mjs'] || '/vimmer-preview-core.mjs';
+const previewElement = manifest['vimmer-preview.mjs'] || '/vimmer-preview.mjs';
 const { names } = resolveCheckBrowsers(process.argv.slice(2), '1', []);
+
+async function checkPlaybackOptions(browser) {
+  const page = await browser.newPage({ reducedMotion: 'no-preference' });
+  try {
+    await page.addInitScript(() => {
+      let id = 0;
+      const pending = new Map();
+      window.requestAnimationFrame = callback => (pending.set(++id, callback), id);
+      window.cancelAnimationFrame = id => pending.delete(id);
+      window.previewClock = {
+        get pending() { return pending.size; },
+        tick(now) {
+          const callbacks = [...pending.values()];
+          pending.clear();
+          for (const callback of callbacks) callback(now);
+        },
+      };
+    });
+    const url = new URL('/preview-options-test', base);
+    await page.route(url.href, route => route.fulfill({ contentType: 'text/html', body: `
+      <!doctype html>
+      <script type="module" src="${previewElement}"></script>
+      <vimmer-preview script="kl'h" duration="20000" hide-pen></vimmer-preview>
+    ` }));
+    await page.goto(url.href);
+    await page.waitForFunction(() => window.previewClock.pending > 0, null, { polling: 30 });
+    const playback = await page.evaluate(async core => {
+      const { createVmsPreview } = await import(core);
+      const preview = document.querySelector('vimmer-preview');
+      const canvas = preview.shadowRoot.querySelector('canvas');
+      const reference = document.createElement('canvas');
+      reference.width = canvas.width;
+      reference.height = canvas.height;
+      const picture = await createVmsPreview(reference, preview.getAttribute('script'));
+      const matches = (time, pen) => {
+        picture.render(time, pen);
+        return canvas.toDataURL() === reference.toDataURL();
+      };
+      const clock = window.previewClock;
+      clock.tick(0);
+      clock.tick(10000);
+      const halfway = matches(picture.duration / 2, false);
+      const hiddenPen = !matches(picture.duration / 2, true);
+      clock.tick(20500);
+      const held = matches(Infinity, false);
+      clock.tick(21000);
+      const looped = matches(0, false);
+      preview.removeAttribute('hide-pen');
+      preview.setAttribute('duration', 'invalid');
+      clock.tick(22000);
+      clock.tick(22000 + picture.duration / 2);
+      const defaults = matches(picture.duration / 2, true);
+      preview.setAttribute('static', '');
+      const still = matches(Infinity, false) && clock.pending === 0;
+      return { halfway, hiddenPen, held, looped, defaults, still };
+    }, previewCore);
+    assert.deepEqual(playback, { halfway: true, hiddenPen: true, held: true, looped: true, defaults: true, still: true });
+  } finally {
+    await page.close();
+  }
+}
 
 for (const name of names) {
   const engine = { chrome: chromium, firefox, webkit }[name];
@@ -264,7 +327,8 @@ for (const name of names) {
     for (const asset of gameAssets) assert(requests.has(asset), `Canvas did not load ${asset}`);
     for (const asset of previewAssets) assert(!requests.has(asset), `Canvas loaded ${asset}`);
     assert.deepEqual(errors, []);
-    console.log(`${name}: PASS (single-column lessons, keyboard practice and undo, previews, route-specific Wasm, canvas autoplay)`);
+    await checkPlaybackOptions(browser);
+    console.log(`${name}: PASS (guides, preview playback options, route-specific Wasm, canvas autoplay)`);
   } finally {
     await browser.close();
   }
