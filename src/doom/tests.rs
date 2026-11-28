@@ -7,11 +7,17 @@ use crate::{
     scene::{self, WorldNode},
     tests::{advance, mode_app, tap, window_mut},
 };
+use bevy::input::{
+    ButtonState, InputPlugin,
+    keyboard::{Key, KeyboardInput},
+    mouse::MouseButtonInput,
+};
 
 fn app() -> App {
     let mut app = with_clipboard(mode_app(Mode::Palette));
     app.world_mut().spawn(Camera2d);
-    app.init_resource::<Assets<Mesh>>()
+    app.add_message::<KeyboardInput>()
+        .init_resource::<Assets<Mesh>>()
         .init_resource::<Assets<ColorMaterial>>()
         .init_resource::<fullmap::smoke::Smoke>()
         .add_systems(
@@ -150,21 +156,155 @@ fn only_exact_interactive_pastes_launch() {
     assert_eq!(assets(&app), baseline);
 }
 
+fn primary_window(app: &mut App) -> Entity {
+    app.world_mut()
+        .query_filtered::<Entity, With<PrimaryWindow>>()
+        .single(app.world())
+        .unwrap()
+}
+
+fn key(app: &mut App, key_code: KeyCode, state: ButtonState, repeat: bool) {
+    let window = primary_window(app);
+    let logical_key = match key_code {
+        KeyCode::ShiftLeft | KeyCode::ShiftRight => Key::Shift,
+        KeyCode::SuperLeft => Key::Super,
+        KeyCode::Escape => Key::Escape,
+        KeyCode::ArrowRight => Key::ArrowRight,
+        KeyCode::Backslash => Key::Character("\\".into()),
+        KeyCode::KeyK => Key::Character("k".into()),
+        KeyCode::KeyW => Key::Character("w".into()),
+        KeyCode::KeyV => Key::Character("v".into()),
+        _ => panic!("unsupported test key"),
+    };
+    app.world_mut().write_message(KeyboardInput {
+        key_code,
+        logical_key,
+        state,
+        repeat,
+        text: None,
+        window,
+    });
+}
+
+#[test]
+fn repeated_paste_play_exit_and_move_without_waiting_for_unrelated_releases() {
+    use ButtonState::{Pressed, Released};
+    use KeyCode::*;
+
+    let mut app = app();
+    widest_fullmap(&mut app);
+    paste(&mut app, "doom");
+    // The rest of the scenario goes through Bevy's input ingestion, including OS repeats.
+    app.add_plugins(InputPlugin);
+    let window = primary_window(&mut app);
+
+    for (cycle, shift) in [ShiftLeft, ShiftRight].into_iter().enumerate() {
+        assert_eq!(badge(&mut app), "doom");
+        let before = paper(&mut app).unwrap();
+        let initial = drawing(&app).to_vec();
+        key(&mut app, KeyW, Pressed, false);
+        key(&mut app, ArrowRight, Pressed, false);
+        app.world_mut().write_message(MouseButtonInput {
+            button: MouseButton::Left,
+            state: Pressed,
+            window,
+        });
+        for _ in 0..30 {
+            advance(&mut app, 1.0 / 60.0);
+        }
+        assert!(drawing(&app) != initial, "Doom ink must animate");
+        assert_eq!(paper(&mut app), Some(before));
+        assert_eq!(app.world().resource::<Motion>().moves(), cycle as u64);
+
+        key(&mut app, shift, Pressed, false);
+        key(&mut app, Escape, Pressed, false);
+        advance(&mut app, 0.0);
+        assert_eq!(badge(&mut app), "canvas");
+        assert_eq!(paper(&mut app), Some(before));
+        assert!(app.world().contains_resource::<OwnsControls>());
+
+        // Move immediately, while Doom keys and the fire button are still held.
+        // One cycle releases the exit chord in the very same frame as the move;
+        // the other simulates missing exit key-ups and continued OS key repeats.
+        if cycle == 0 {
+            key(&mut app, Escape, Released, false);
+            key(&mut app, shift, Released, false);
+        } else {
+            key(&mut app, Escape, Pressed, true);
+        }
+        key(&mut app, KeyK, Pressed, false);
+        key(&mut app, ArrowRight, Pressed, true);
+        advance(&mut app, 0.0);
+        key(&mut app, KeyK, Released, false);
+        for _ in 0..3 {
+            advance(&mut app, 0.15);
+        }
+        assert_eq!(app.world().resource::<Motion>().moves(), cycle as u64 + 1);
+        let followed = paper(&mut app).expect("the exit chord must not close the full map");
+        assert_eq!(
+            followed.center_point().cell[0],
+            before.center_point().cell[0]
+        );
+        assert_eq!(
+            followed.center_point().cell[1],
+            before.center_point().cell[1] + 1
+        );
+
+        // A deliberate re-press must work whether the release arrives in the
+        // same update or was never delivered at all.
+        if cycle == 0 {
+            key(&mut app, ArrowRight, Released, false);
+        }
+        key(&mut app, ArrowRight, Pressed, false);
+        advance(&mut app, 0.0);
+        assert_ne!(paper(&mut app), Some(followed));
+        key(&mut app, ArrowRight, Released, false);
+        advance(&mut app, 0.0);
+
+        if cycle == 0 {
+            // Recenter in follow mode and paste again without waiting for W or the mouse.
+            key(&mut app, Backslash, Pressed, false);
+            advance(&mut app, 0.0);
+            key(&mut app, Backslash, Released, false);
+            key(&mut app, SuperLeft, Pressed, false);
+            key(&mut app, KeyV, Pressed, false);
+            advance(&mut app, 0.0);
+            assert_eq!(badge(&mut app), "doom");
+            assert!(!app.world().resource::<ButtonInput<KeyCode>>().pressed(KeyW));
+            assert!(
+                !app.world()
+                    .resource::<ButtonInput<MouseButton>>()
+                    .pressed(MouseButton::Left)
+            );
+            key(&mut app, KeyV, Released, false);
+            key(&mut app, SuperLeft, Released, false);
+            advance(&mut app, 0.0);
+            key(&mut app, KeyW, Released, false);
+            app.world_mut().write_message(MouseButtonInput {
+                button: MouseButton::Left,
+                state: Released,
+                window,
+            });
+            advance(&mut app, 0.0);
+        }
+    }
+}
+
 #[test]
 fn only_the_transient_ink_changes_and_exit_restores_the_previous_view() {
-    let mut app = app();
-    paste(&mut app, "'lj");
-    let motion = app.world().resource::<Motion>();
-    let before = (
-        motion.exact_position(),
-        motion.moves(),
-        motion.last_move_text().map(str::to_owned),
-        motion.ink.revision(),
-    );
-    let baseline = assets(&app);
-    widest_fullmap(&mut app);
     let mut first = None;
     for inspect in [false, true] {
+        let mut app = app();
+        paste(&mut app, "'lj");
+        let motion = app.world().resource::<Motion>();
+        let before = (
+            motion.exact_position(),
+            motion.moves(),
+            motion.last_move_text().map(str::to_owned),
+            motion.ink.revision(),
+        );
+        let baseline = assets(&app);
+        widest_fullmap(&mut app);
         if inspect {
             tap(&mut app, &[KeyCode::Backslash]);
             tap(&mut app, &[KeyCode::ArrowRight]);
@@ -276,14 +416,6 @@ fn only_the_transient_ink_changes_and_exit_restores_the_previous_view() {
             prior_projection,
             "restore even before keys come up"
         );
-        assert!(app.world().contains_resource::<OwnsControls>());
-        app.world_mut()
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .release_all();
-        app.world_mut()
-            .resource_mut::<ButtonInput<MouseButton>>()
-            .release_all();
-        advance(&mut app, 0.05);
         assert!(!app.world().contains_resource::<OwnsControls>());
         let motion = app.world().resource::<Motion>();
         assert_eq!(
@@ -295,8 +427,5 @@ fn only_the_transient_ink_changes_and_exit_restores_the_previous_view() {
             ),
             before
         );
-        assert_eq!(paper(&mut app), prior_projection);
     }
-    tap(&mut app, &[KeyCode::KeyK]);
-    assert_eq!(app.world().resource::<Motion>().moves(), before.1 + 1);
 }

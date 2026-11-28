@@ -11,10 +11,11 @@ use crate::{
     map_view::{Projection, SheetOverlay},
     minimap::fullmap,
 };
-use bevy::{prelude::*, window::PrimaryWindow};
+use bevy::{input::keyboard::KeyboardInput, prelude::*, window::PrimaryWindow};
 use neurodoom::{Button, PlayerAction};
 use play::Play;
 use screen::Screen;
+use std::collections::HashSet;
 
 const LICENSES: &str = concat!(
     "Freedoom: Phase 1, v0.13.0\n",
@@ -47,11 +48,24 @@ impl Session {
     }
 }
 
-// Outlives the session only until the exit chord and other held buttons are released.
+// Keep the canvas suspended through the frame that closes Doom.
 #[derive(Resource)]
 struct OwnsControls;
 
+#[derive(Resource, Default)]
+struct ExitKeys(HashSet<KeyCode>);
+
+impl ExitKeys {
+    fn capture(&mut self, keys: &mut ButtonInput<KeyCode>, mouse: &mut ButtonInput<MouseButton>) {
+        self.0.extend(keys.get_pressed().copied());
+        keys.reset_all();
+        // Mouse buttons don't auto-repeat, so clearing their cached state is enough.
+        mouse.reset_all();
+    }
+}
+
 pub(crate) fn plugin(app: &mut App) {
+    app.init_resource::<ExitKeys>();
     app.configure_sets(
         Update,
         CanvasSystems::Clipboard.run_if(not(resource_exists::<OwnsControls>)),
@@ -62,10 +76,9 @@ pub(crate) fn plugin(app: &mut App) {
     )
     .add_systems(
         Update,
-        release_controls
+        hand_back_controls
             .before(CanvasSystems::Clipboard)
-            .before(open)
-            .run_if(resource_exists::<OwnsControls>),
+            .before(open),
     )
     .add_systems(
         Update,
@@ -122,17 +135,34 @@ fn open(
     }
 }
 
-fn release_controls(
+fn hand_back_controls(
     mut commands: Commands,
+    owns_controls: Option<Res<OwnsControls>>,
     session: Option<Res<Session>>,
-    keys: Res<ButtonInput<KeyCode>>,
-    mouse: Res<ButtonInput<MouseButton>>,
+    mut events: MessageReader<KeyboardInput>,
+    mut exit_keys: ResMut<ExitKeys>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
 ) {
-    // Drain DOM paste and context-menu handoffs even though clipboard/map systems are suspended.
+    // Drain DOM handoffs during Doom (including its exit frame), but keep any
+    // fresh paste queued for the first canvas frame.
     #[cfg(target_arch = "wasm32")]
-    crate::web_input::clear_web_input();
-    if session.is_none() && keys.get_pressed().len() == 0 && mouse.get_pressed().len() == 0 {
+    if session.is_some() {
+        crate::web_input::clear_web_input();
+    }
+    if owns_controls.is_some() && session.is_none() {
         commands.remove_resource::<OwnsControls>();
+    }
+    // Bevy treats a repeat after reset as a new press. Suppress repeats of
+    // Doom's held keys only; a release or a fresh press returns that key.
+    for event in events.read() {
+        if !event.repeat && !exit_keys.0.is_empty() {
+            exit_keys.0.remove(&event.key_code);
+        }
+    }
+    for &key in &exit_keys.0 {
+        if keys.pressed(key) {
+            keys.reset(key);
+        }
     }
 }
 
@@ -176,10 +206,13 @@ fn input(keys: &ButtonInput<KeyCode>, mouse: &ButtonInput<MouseButton>) -> Playe
 fn update(
     mut commands: Commands,
     time: Res<Time<Real>>,
-    keys: Res<ButtonInput<KeyCode>>,
-    mouse: Res<ButtonInput<MouseButton>>,
+    (mut keys, mut mouse): (
+        ResMut<ButtonInput<KeyCode>>,
+        ResMut<ButtonInput<MouseButton>>,
+    ),
     window: Single<&Window, With<PrimaryWindow>>,
     mut session: ResMut<Session>,
+    mut exit_keys: ResMut<ExitKeys>,
     (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<ColorMaterial>>),
 ) {
     if !window.focused {
@@ -192,6 +225,7 @@ fn update(
     }
     let escape = keys.just_pressed(KeyCode::Escape);
     if escape && keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) {
+        exit_keys.capture(&mut keys, &mut mouse);
         session.close(&mut commands, &mut meshes, &mut materials);
         return;
     }
@@ -220,6 +254,7 @@ fn update(
         Ok(false) => (),
         Err(e) => {
             error!("Leaving Vimmerdoom: {e}");
+            exit_keys.capture(&mut keys, &mut mouse);
             session.close(&mut commands, &mut meshes, &mut materials);
         }
     }
