@@ -94,13 +94,14 @@ test('wallet submits only canonical bytes; reserve, deploy and authenticate item
   t.diagnostic(`square mint collection transaction: ${first.description.computePhase.gasUsed} gas, ${first.totalFees.coins} nanograms in transaction fees (sandbox)`);
 });
 
-// Origin dot plus 1023 sorted isolated dots. Each later x delta takes four
-// varint bytes; widening one y delta makes an exactly 8192-byte canonical VMA.
-function boundaryDots(wideYs = 1) {
-  const bytes = [0x56,0x4d,0x41,1,0,0,0];
+// Identical record positions and varint widths in all three fixtures. Only the
+// opcode changes: 0 = isolated dot; 1 = horizontal line one half-cell long.
+function boundaryScratch(kind, wideYs = 1) {
+  const op = index => Number(kind === 'lines' || (kind === 'mixed' && index % 2 === 0));
+  const bytes = [0x56,0x4d,0x41,1,0,0,op(0)];
   for (let i = 0; i < 1023; i++) {
     bytes.push(128,128,128,2);
-    bytes.push(...(i < wideYs ? [128,128,128,2] : [128,128,1]), 0);
+    bytes.push(...(i < wideYs ? [128,128,128,2] : [128,128,1]), op(i+1));
   }
   return Uint8Array.from(bytes);
 }
@@ -111,16 +112,24 @@ test('full-mint cost ledger including the 1024-stroke and 8192-byte boundaries',
   net.now = 1800000000; // isolate mint costs from rent accrued between test cases
   const payer = await net.treasury('cost');
   await payer.send({to:collection,value:toNano('0.2'),init});
+  const initial = net.snapshot();
   const balance = async a => (await net.getContract(a)).balance;
   const gram = n => (Number(n) / 1e9).toFixed(9);
   for (const [name,source,attached] of [
     ['square','glkhjg','1.12'], ['16-stroke','kl'.repeat(8),'1.12'],
     ['Vimmy',readFileSync(join(root,'assets/vimmy.vms'),'utf8'),'1.5'],
-    ['1024-stroke staircase','kl'.repeat(512),'3'], ['1024 isolated dots',boundaryDots(),'3']
+    ['1024-stroke staircase','kl'.repeat(512),'3'],
+    ...['dots','lines','mixed'].map(kind => [`controlled/${kind}`,boundaryScratch(kind),'6'])
   ]) {
+    await net.loadFrom(initial);
     // Pack the boundary fixture into exactly 66 cells to exercise all three limits together.
     const width = typeof source === 'string' ? 127 : 125;
     const mint = typeof source === 'string' ? prepareSandboxMint(engine,source) : {bytes:source, body:body(MINT,packVma(source,width))};
+    if (name.startsWith('controlled/')) {
+      assert.equal(mint.bytes.length,8192);
+      assert.equal(Math.ceil(mint.bytes.length / width),66);
+      assert.throws(() => engine.validate_mint_vma(mint.bytes,8192,1023));
+    }
     engine.validate_mint_vma(mint.bytes,mintBudget.bytes,mintBudget.strokes);
     const id = fingerprint(mint.bytes);
     const before = await balance(payer.address), oldRegistry = await balance(collection);
@@ -155,7 +164,7 @@ test('full-mint cost ledger including the 1024-stroke and 8192-byte boundaries',
 });
 
 test('byte and cell limits apply independently to raw mint messages', async () => {
-  const bytes = boundaryDots(), over = boundaryDots(2);
+  const bytes = boundaryScratch('dots'), over = boundaryScratch('dots',2);
   assert.equal(bytes.length,8192); assert.equal(over.length,8193);
   assert.throws(() => packVma(over));
   assert.throws(() => packVma(bytes,124)); // 67 cells
