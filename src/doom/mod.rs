@@ -6,6 +6,10 @@ mod plot;
 mod screen;
 #[cfg(test)]
 mod tests;
+#[cfg(target_arch = "wasm32")]
+mod web;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use web::set_url as set_web_url;
 
 use crate::{
     CanvasSystems, DirectionChords, Game, Mode, Pointer, Preferences,
@@ -54,6 +58,10 @@ impl Session {
 #[derive(Resource)]
 struct OwnsControls;
 
+#[cfg(target_arch = "wasm32")]
+#[derive(Resource)]
+struct PendingDownload;
+
 #[derive(Resource, Default)]
 struct ExitKeys(HashSet<KeyCode>);
 
@@ -100,6 +108,14 @@ pub(crate) fn plugin(app: &mut App) {
             .after(fullmap::paint)
             .run_if(resource_exists::<Session>),
     );
+    #[cfg(target_arch = "wasm32")]
+    app.add_systems(
+        Update,
+        poll_download
+            .run_if(resource_exists::<PendingDownload>)
+            .after(open)
+            .before(update),
+    );
 }
 
 fn open(
@@ -107,37 +123,117 @@ fn open(
     mut buffer: ResMut<TextBuffer>,
     game: Res<Game>,
     paper: Single<(Entity, &fullmap::FullmapPaper)>,
-    (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<ColorMaterial>>),
+    #[cfg(not(target_arch = "wasm32"))] (mut meshes, mut materials): (
+        ResMut<Assets<Mesh>>,
+        ResMut<Assets<ColorMaterial>>,
+    ),
     (mut chords, mut pointer): (ResMut<DirectionChords>, ResMut<Pointer>),
 ) {
     // Consume this paste against the already painted view, before navigation runs.
     buffer.open_doom = false;
-    let (paper_entity, paper) = *paper;
+    let (_paper_entity, paper) = paper.into_inner();
     if game.mode != Mode::Palette
         || game.transitioning()
         || !paper.0.is_some_and(Projection::at_widest_palette_zoom)
     {
         return;
     }
-    match Play::new() {
-        Ok(play) => {
-            let screen = Screen::new(&mut commands, &mut meshes, &mut materials, paper_entity);
-            chords.clear();
-            pointer.captured = None;
-            #[cfg(target_arch = "wasm32")]
-            {
-                crate::web_input::clear_web_input();
-                crate::web_playback::pause();
-            }
-            commands.insert_resource(OwnsControls);
-            commands.insert_resource(SheetOverlay { label: "doom" });
-            commands.insert_resource(Session {
-                play,
-                screen,
-                paused: false,
-            });
+    #[cfg(not(target_arch = "wasm32"))]
+    let play = match Play::new() {
+        Ok(play) => play,
+        Err(e) => {
+            error!("Cannot open Vimmerdoom: {e}");
+            return;
         }
-        Err(e) => error!("Cannot open Vimmerdoom: {e}"),
+    };
+    chords.clear();
+    pointer.captured = None;
+    commands.insert_resource(OwnsControls);
+    #[cfg(not(target_arch = "wasm32"))]
+    enter(
+        play,
+        _paper_entity,
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+    );
+    #[cfg(target_arch = "wasm32")]
+    {
+        crate::web_input::clear_web_input();
+        crate::web_playback::pause();
+        commands.insert_resource(PendingDownload);
+        commands.insert_resource(SheetOverlay { label: "doom" });
+        start_download();
+    }
+}
+
+fn enter(
+    play: Play,
+    paper: Entity,
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<ColorMaterial>,
+) {
+    let screen = Screen::new(commands, meshes, materials, paper);
+    commands.insert_resource(SheetOverlay { label: "doom" });
+    commands.insert_resource(Session {
+        play,
+        screen,
+        paused: false,
+    });
+}
+
+#[cfg(target_arch = "wasm32")]
+fn start_download() {
+    match web::start() {
+        Ok(()) => web::status(Some("Doom loading · Shift+Esc return")),
+        Err(error) => download_failed(error),
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn download_failed(error: impl std::fmt::Display) {
+    warn!("Cannot open Vimmerdoom: {error}");
+    web::status(Some("Doom unavailable · R retry · Shift+Esc return"));
+}
+
+#[cfg(target_arch = "wasm32")]
+fn poll_download(
+    mut commands: Commands,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut mouse: ResMut<ButtonInput<MouseButton>>,
+    mut exit_keys: ResMut<ExitKeys>,
+    window: Single<&Window, With<PrimaryWindow>>,
+    paper: Single<Entity, With<fullmap::FullmapPaper>>,
+    (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<ColorMaterial>>),
+) {
+    if !window.focused {
+        return;
+    }
+    if !crate::input::gameplay_modified(&keys)
+        && keys.just_pressed(KeyCode::Escape)
+        && keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])
+    {
+        web::cancel();
+        web::status(None);
+        exit_keys.capture(&mut keys, &mut mouse);
+        commands.remove_resource::<PendingDownload>();
+        commands.remove_resource::<SheetOverlay>();
+        return;
+    }
+    if let Some(result) = web::poll() {
+        // Release the browser ArrayBuffer before allocating the live engine.
+        let wad = result.and_then(web::inflate);
+        match wad.map_err(Into::into).and_then(Play::from_wad) {
+            Ok(play) => {
+                web::status(None);
+                commands.remove_resource::<PendingDownload>();
+                enter(play, *paper, &mut commands, &mut meshes, &mut materials);
+            }
+            Err(error) => download_failed(error),
+        }
+    } else if keys.just_pressed(KeyCode::KeyR) && !web::busy() && crate::input::plain_key(&keys) {
+        start_download();
     }
 }
 
@@ -145,6 +241,7 @@ fn hand_back_controls(
     mut commands: Commands,
     owns_controls: Option<Res<OwnsControls>>,
     session: Option<Res<Session>>,
+    #[cfg(target_arch = "wasm32")] pending: Option<Res<PendingDownload>>,
     mut events: MessageReader<KeyboardInput>,
     mut exit_keys: ResMut<ExitKeys>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
@@ -152,10 +249,14 @@ fn hand_back_controls(
     // Drain DOM handoffs during Doom (including its exit frame), but keep any
     // fresh paste queued for the first canvas frame.
     #[cfg(target_arch = "wasm32")]
-    if session.is_some() {
+    let pending = pending.is_some();
+    #[cfg(not(target_arch = "wasm32"))]
+    let pending = false;
+    #[cfg(target_arch = "wasm32")]
+    if session.is_some() || pending {
         crate::web_input::clear_web_input();
     }
-    if owns_controls.is_some() && session.is_none() {
+    if owns_controls.is_some() && session.is_none() && !pending {
         commands.remove_resource::<OwnsControls>();
     }
     // Bevy treats a repeat after reset as a new press. Suppress repeats of

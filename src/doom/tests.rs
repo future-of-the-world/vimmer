@@ -392,6 +392,7 @@ fn audio_plays_on_simulated_fire_and_follows_mute_pause_focus_restart_and_exit()
 
     tap(&mut app, &[KeyCode::ShiftLeft, KeyCode::Escape]);
     assert_eq!(voice_count(&mut app), 0);
+    assert!(app.world().resource::<Assets<AudioSource>>().is_empty());
     assert_eq!(
         app.world_mut()
             .query::<&audio::Music>()

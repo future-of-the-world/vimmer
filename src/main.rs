@@ -183,7 +183,12 @@ fn main() {}
 
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen]
-pub fn start(script: Option<String>) -> Result<(), wasm_bindgen::JsValue> {
+pub fn start(
+    script: Option<String>,
+    _doom_url: Option<String>,
+) -> Result<(), wasm_bindgen::JsValue> {
+    #[cfg(feature = "doom")]
+    doom::set_web_url(_doom_url);
     let startup = script.and_then(web_start::StartupScript::new);
     run(startup).map_err(|error| wasm_bindgen::JsValue::from_str(&error.to_string()))
 }

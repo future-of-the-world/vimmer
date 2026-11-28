@@ -223,7 +223,16 @@ fn sync(
             active += 1;
         }
     }
-    let Some(mut session) = session else { return };
+    let Some(mut session) = session else {
+        // Release decoded effects with the session, even before asset GC.
+        if let Some(mut clips) = clips {
+            for (handle, _) in bank.0.values() {
+                clips.remove(handle.id());
+            }
+        }
+        bank.0.clear();
+        return;
+    };
     let play = &mut session.play;
     if quiet {
         play.cues.effects.clear();

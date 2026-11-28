@@ -7,7 +7,28 @@ use neurodoom::{
 
 // Unmodified freedoom1.wad from https://github.com/freedoom/freedoom/releases/tag/v0.13.0, zlib level 9.
 // Uncompressed SHA-256: 7323bcc168c5a45ff10749b339960e98314740a734c30d4b9f3337001f9e703d.
+#[cfg(not(target_arch = "wasm32"))]
 const IWAD: &[u8] = include_bytes!("data/freedoom1.wad.zlib");
+
+pub(super) const WAD_BYTES: usize = 28_795_076;
+
+#[cfg(not(target_arch = "wasm32"))]
+fn inflate(iwad: &[u8]) -> Result<Vec<u8>, &'static str> {
+    // This is one fixed IWAD. Avoid growing/copying a large output Vec and
+    // oversizing the Wasm heap while both allocations are live.
+    let mut wad = vec![0; WAD_BYTES];
+    let bytes = miniz_oxide::inflate::decompress_slice_iter_to_slice(
+        &mut wad,
+        std::iter::once(iwad),
+        true,
+        false,
+    )
+    .map_err(|_| "invalid Freedoom IWAD")?;
+    if bytes != wad.len() {
+        return Err("unexpected Freedoom IWAD size");
+    }
+    Ok(wad)
+}
 const PLAYER: PeerId = PeerId(0);
 const TICS_PER_SECOND: f64 = 35.0;
 const FRAMES_PER_SECOND: f64 = 60.0;
@@ -50,9 +71,12 @@ pub(super) struct Play {
 }
 
 impl Play {
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn new() -> Result<Self, Box<dyn std::error::Error>> {
-        let wad = miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(IWAD, 28_795_076)
-            .map_err(|_| "invalid bundled Freedoom IWAD")?;
+        Self::from_wad(inflate(IWAD)?)
+    }
+
+    pub fn from_wad(wad: Vec<u8>) -> Result<Self, Box<dyn std::error::Error>> {
         let map_name = Map::FIRST.name();
         let mut engine = ClassicEngine::new(&wad, &map_name)?;
         let player = engine
