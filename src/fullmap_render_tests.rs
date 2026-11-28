@@ -855,12 +855,12 @@ fn journey_terrain_and_rulers_are_local_exact_and_unbounded_by_initial_view() {
         let before = p.center_point();
         crate::tests::tap(&mut app, &[KeyCode::ArrowRight]);
         let after = app.world().resource::<Layers>().terrain_key.unwrap().1;
-        assert_eq!(after.center_point(), before.shifted(Vec2::X));
+        assert_eq!(after.center_point(), before.shifted(Vec2::X * 3.0));
         for _ in 0..100 {
             crate::tests::tap(&mut app, &[KeyCode::ArrowRight]);
         }
         let p = app.world().resource::<Layers>().terrain_key.unwrap().1;
-        assert_eq!(p.center_point(), before.shifted(Vec2::X * 101.0));
+        assert_eq!(p.center_point(), before.shifted(Vec2::X * (101.0 * 3.0)));
         assert!(p.sample_count() <= 88 * 64);
         let terrain_ref = terrain(
             p,

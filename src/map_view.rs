@@ -533,8 +533,10 @@ impl MapState {
             }
         }
         if pan != Vec2::ZERO {
+            // One tap pans one ruler interval. Use the new pitch if this frame also zoomed.
+            let cells_per_step = stride_at_pitch(self.pitch, 1.0) as f32;
             self.framing = Framing::Inspect;
-            self.center = self.center.shifted(pan);
+            self.center = self.center.shifted(pan * cells_per_step);
         }
         if let Some(p) = self.projection(context) {
             self.center = p.center_point();
@@ -676,6 +678,49 @@ mod tests {
         assert!(s.projection(c).is_none());
     }
     #[test]
+    fn arrow_taps_and_holds_pan_by_ruler_intervals_at_every_zoom() {
+        for size in [Vec2::new(960.0, 640.0), Vec2::new(3840.0, 2160.0)] {
+            let mut c = journey(MapPoint::new([1 << 58, -(1 << 59)], Vec2::splat(0.5)));
+            c.content = layout(size, c.scene);
+            c.seconds = 0.125;
+            let mut s = enter_fullmap(c);
+            for _ in 0..4 {
+                s.advance(press(0), c, 3);
+            }
+            for (i, stride) in [1.0, 2.0, 3.0, 5.0, 10.0].into_iter().enumerate() {
+                let before = s.projection(c).unwrap().center_point();
+                let mut tap = press(4);
+                if i > 0 {
+                    // A simultaneous zoom-out and arrow press uses the resulting zoom stop.
+                    tap.down[1] = true;
+                    tap.fresh[1] = true;
+                }
+                s.advance(tap, c, 3);
+                assert_eq!(s.framing, Framing::Inspect);
+                let p = s.projection(c).unwrap();
+                assert_eq!(ruler_stride(p, c.scene), stride as i64);
+                let after_tap = before.shifted(Vec2::X * stride);
+                assert_eq!(p.center_point(), after_tap);
+
+                let mut held = press(4);
+                held.fresh = [false; 8];
+                for _ in 0..2 {
+                    s.advance(held, c, 3);
+                }
+                assert_eq!(s.projection(c).unwrap().center_point(), after_tap);
+                for _ in 0..2 {
+                    s.advance(held, c, 3);
+                }
+                // A half-second hold pans for 0.2 s after the 0.3 s delay.
+                let center = s.projection(c).unwrap().center_point();
+                let expected = after_tap.fraction + Vec2::X * (0.2 * 12.0 * stride);
+                assert!(center.relative(after_tap.cell).abs_diff_eq(expected, 0.001));
+                s.advance(Keys::default(), c, 3);
+            }
+        }
+    }
+
+    #[test]
     fn pan_repeat_and_opposites_remain_deterministic_after_toggle() {
         let mut s = ready();
         s.active = true;
@@ -779,7 +824,9 @@ mod tests {
             let panned = s.projection(c).unwrap();
             assert_eq!(
                 panned.center_point(),
-                clicked.center_point().shifted(Vec2::X)
+                clicked
+                    .center_point()
+                    .shifted(Vec2::X * ruler_stride(clicked, c.scene) as f32)
             );
             assert_eq!(panned.pitch, clicked.pitch);
         }
@@ -872,7 +919,7 @@ mod tests {
             s.advance(press(4), c, 3);
             assert_eq!(
                 s.projection(c).unwrap().center_point(),
-                player.shifted(Vec2::X)
+                player.shifted(Vec2::X * 3.0)
             );
             c.player = player.shifted(Vec2::new(3.0, -2.0));
             s.advance(press(7), c, 3);
