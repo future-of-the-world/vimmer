@@ -200,8 +200,27 @@ for (const name of names) {
       canvas.width = 100;
       drawing.render();
       const ink = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data.some(Boolean);
+      const centerInkWidth = () => {
+        const ctx = canvas.getContext('2d');
+        const { data } = ctx.getImageData(canvas.width / 2, 0, 1, canvas.height);
+        let width = 0;
+        for (let i = 3; i < data.length; i += 4) width += data[i] / 255;
+        return width;
+      };
+      // Compare the sum of pixel coverage, including antialiased edges.
+      const longLine = await createVmsPreview(canvas, 'd'.repeat(20) + 'ffl');
+      canvas.width = 480;
+      canvas.height = 270;
+      drawing.render();
+      const shortLineWidth = centerInkWidth();
+      longLine.render();
+      const longLineWidth = centerInkWidth();
+      canvas.width = 960;
+      canvas.height = 540;
+      longLine.render();
+      const doubledLineWidth = centerInkWidth();
       return { sourceDuration: source.duration, drawingDuration, changed, ink,
-        traceColor, penColor, inheritedColor, customPen };
+        traceColor, penColor, inheritedColor, customPen, shortLineWidth, longLineWidth, doubledLineWidth };
     });
     assert(standalone.sourceDuration > 0 && standalone.drawingDuration === 0);
     assert(standalone.changed && standalone.ink);
@@ -209,6 +228,10 @@ for (const name of names) {
     assert.deepEqual(standalone.penColor, standalone.traceColor);
     assert.deepEqual(standalone.inheritedColor, [18, 52, 86]);
     assert.deepEqual(standalone.customPen, [118, 84, 50]);
+    assert(Math.abs(standalone.shortLineWidth - 5) < 0.2, 'Short previews keep their stroke-width cap');
+    // The 100-cell line fits into 404px of a 480px canvas with a 0.75-cell pen.
+    assert(Math.abs(standalone.longLineWidth - 3.03) < 0.2, 'Long previews use drawing-relative ink');
+    assert(Math.abs(standalone.doubledLineWidth - 6.06) < 0.2, 'Ink scales with the backing canvas');
     assert(requests.has('/vimmer_preview_engine_bg.wasm'));
     for (const asset of gameAssets) {
       assert(!requests.has(asset), `Guides loaded ${asset} while previewing or practising`);

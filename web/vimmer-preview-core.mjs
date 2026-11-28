@@ -1,4 +1,6 @@
 // Standalone Canvas 2D previews. No DOM globals, WebGL, audio, or game runtime.
+// Preview traces use half-cells: live ink diameter / half-cell size (2 * INK_RADIUS / (CELL / 2)).
+const worldInkWidth = 30 * 2 / (80 / 2);
 let engine;
 function loadEngine() {
   return engine ??= import('./vimmer_preview_engine.js').then(async wasm => {
@@ -19,7 +21,7 @@ function layout(records, stride, width, height) {
     total += 1 + Math.min(3, Math.hypot(u - x, v - y) / 8);
     times.push(total);
   }
-  if (!times.length) return { points: new Float64Array(), times, duration: 0 };
+  if (!times.length) return { points: new Float64Array(), times, duration: 0, inkWidth: 0 };
   const scale = Math.min((width - 76 * unit) / Math.max(1, maxX - minX),
     (height - 76 * unit) / Math.max(1, maxY - minY), 56 * unit);
   const duration = Math.max(1300, Math.min(7200, total * 210));
@@ -32,7 +34,9 @@ function layout(records, stride, width, height) {
     points[i + 2] = xToPixel(records[i + 2]);
     points[i + 3] = yToPixel(records[i + 3]);
   }
-  return { points, times: times.map(t => t / total * duration), duration };
+  // Keep short demos from growing a giant pen when they are zoomed in.
+  const inkWidth = Math.min(worldInkWidth * scale, 5 * unit);
+  return { points, times: times.map(t => t / total * duration), duration, inkWidth };
 }
 
 function dot(ctx, x, y, r) {
@@ -41,13 +45,13 @@ function dot(ctx, x, y, r) {
   ctx.fill();
 }
 
-function paint(ctx, { points, times }, stride, width, height, elapsed, showPen, ink, pen) {
+function paint(ctx, { points, times, inkWidth }, stride, width, height, elapsed, showPen, ink, pen) {
   const unit = Math.min(width, height) / 270;
   ctx.save();
   ctx.resetTransform();
   ctx.clearRect(0, 0, width, height);
   ctx.strokeStyle = ctx.fillStyle = ink;
-  ctx.lineWidth = 5 * unit;
+  if (inkWidth > 0) ctx.lineWidth = inkWidth;
   ctx.lineCap = 'round';
   let tip;
   for (let i = 0, t = 0; i < points.length; i += stride, t++) {
@@ -61,8 +65,8 @@ function paint(ctx, { points, times }, stride, width, height, elapsed, showPen, 
       ctx.lineTo(...tip);
       ctx.stroke();
     }
-    if (flags & 2) dot(ctx, x, y, 2.5 * unit);
-    if (p === 1 && (flags & 4)) dot(ctx, u, v, 2.5 * unit);
+    if (flags & 2) dot(ctx, x, y, inkWidth / 2);
+    if (p === 1 && (flags & 4)) dot(ctx, u, v, inkWidth / 2);
     if (p < 1) break;
   }
   if (showPen && tip) {
