@@ -53,6 +53,7 @@ impl StartupScript {
         app.insert_resource(self).add_systems(
             Update,
             play_startup_script
+                .in_set(crate::CanvasSystems::Play)
                 .after(buffer::input)
                 .before(crate::drive)
                 .run_if(resource_exists::<Self>),

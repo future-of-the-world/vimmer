@@ -41,9 +41,13 @@ fn clipboard_input(
     }
 }
 
-fn with_clipboard(mut app: App) -> App {
-    app.init_resource::<MemoryClipboard>()
-        .add_systems(Update, clipboard_input.before(drive));
+pub(super) fn with_clipboard(mut app: App) -> App {
+    app.init_resource::<MemoryClipboard>().add_systems(
+        Update,
+        clipboard_input
+            .in_set(CanvasSystems::Clipboard)
+            .before(drive),
+    );
     app
 }
 
@@ -53,7 +57,7 @@ fn app(mode: MotionMode) -> App {
     app
 }
 
-fn paste(app: &mut App, text: &str) {
+pub(super) fn paste(app: &mut App, text: &str) {
     app.world_mut().resource_mut::<MemoryClipboard>().text = text.to_owned();
     tap(app, &[KeyCode::SuperLeft, KeyCode::KeyV]);
 }
@@ -101,6 +105,22 @@ fn command_and_control_copy_only_write_text_and_paste_repeats_one_move() {
             assert_eq!(app.world().resource::<Motion>().moves(), 2);
         }
     }
+}
+
+#[cfg(not(feature = "doom"))]
+#[test]
+fn without_the_plugin_both_spellings_are_ordinary_invalid_command_text() {
+    let mut app = with_clipboard(mode_app(Mode::Palette));
+    for text in ["doom", "gdoomg"] {
+        paste(&mut app, text);
+        let motion = app.world().resource::<Motion>();
+        assert_eq!(motion.moves(), 0);
+        assert!(!motion.recording());
+        assert!(!app.world().resource::<TextBuffer>().pending());
+    }
+    paste(&mut app, "j");
+    settle(&mut app);
+    assert_eq!(app.world().resource::<Motion>().cell, [0, -1]);
 }
 
 #[test]

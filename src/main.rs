@@ -7,6 +7,8 @@ mod cli;
 mod command;
 #[cfg(test)]
 mod covered_render_tests;
+#[cfg(feature = "doom")]
+mod doom;
 #[cfg(test)]
 mod fullmap_tests;
 mod game;
@@ -89,6 +91,12 @@ enum SceneNode {
     KeyLabel(Direction),
     Arrow(Direction),
     SoundLabel,
+}
+
+#[derive(SystemSet, Clone, Copy, Debug, Hash, PartialEq, Eq)]
+enum CanvasSystems {
+    Clipboard,
+    Play,
 }
 
 #[derive(Resource, Default)]
@@ -368,22 +376,27 @@ fn run(
                 minimap::fullmap::smoke::drive,
                 scripted_input,
                 buffer::input
+                    .in_set(CanvasSystems::Clipboard)
                     .run_if(hud::smoke::inactive)
                     .run_if(ink::smoke::inactive),
-                drive
-                    .run_if(hud::smoke::inactive)
-                    .run_if(ink::smoke::inactive),
-                game::update
-                    .run_if(hud::smoke::inactive)
-                    .run_if(ink::smoke::inactive),
-                minimap::fullmap::reconcile,
-                audio,
-                paint,
-                scene::paint,
-                ink::paint,
-                minimap::paint,
-                minimap::fullmap::paint,
-                scene::world_visibility,
+                (
+                    drive
+                        .run_if(hud::smoke::inactive)
+                        .run_if(ink::smoke::inactive),
+                    game::update
+                        .run_if(hud::smoke::inactive)
+                        .run_if(ink::smoke::inactive),
+                    minimap::fullmap::reconcile,
+                    audio,
+                    paint,
+                    scene::paint,
+                    ink::paint,
+                    minimap::paint,
+                    minimap::fullmap::paint,
+                    scene::world_visibility,
+                )
+                    .chain()
+                    .in_set(CanvasSystems::Play),
                 hud::smoke::capture,
                 ink::smoke::capture,
                 minimap::fullmap::smoke::capture,
@@ -393,6 +406,8 @@ fn run(
         )
         .add_plugins(hud::plugin)
         .add_systems(PostUpdate, hud::smoke::measure.after(hud::apply_visibility));
+    #[cfg(feature = "doom")]
+    app.add_plugins(doom::plugin);
     #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
     app.add_plugins(modifier_input::plugin);
     #[cfg(feature = "perf")]
@@ -1532,7 +1547,7 @@ mod tests {
             .init_resource::<Motion>()
             .init_resource::<Arrival>()
             .init_resource::<Capture>()
-            .add_systems(Update, drive);
+            .add_systems(Update, drive.in_set(CanvasSystems::Play));
         app.world_mut().spawn((
             Window {
                 resolution: (960, 640).into(),
@@ -1603,7 +1618,10 @@ mod tests {
             .insert_resource(levels)
             .insert_resource(motion)
             .insert_resource(mission)
-            .add_systems(Update, game::update.after(drive));
+            .add_systems(
+                Update,
+                game::update.after(drive).in_set(CanvasSystems::Play),
+            );
         app
     }
 

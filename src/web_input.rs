@@ -130,6 +130,8 @@ mod browser {
     }
 }
 
+#[cfg(all(target_arch = "wasm32", feature = "doom"))]
+pub(crate) use browser::clear_web_input;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use browser::{publish_fullmap, take_inspect_intent, take_paste};
 

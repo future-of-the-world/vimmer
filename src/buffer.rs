@@ -14,6 +14,8 @@ use std::collections::VecDeque;
 #[derive(Resource, Default)]
 pub struct TextBuffer {
     pending: VecDeque<Command>,
+    #[cfg(feature = "doom")]
+    pub(crate) open_doom: bool,
     #[cfg(any(test, not(target_arch = "wasm32")))]
     clipboard_read: Option<ClipboardRead>,
 }
@@ -21,6 +23,10 @@ pub struct TextBuffer {
 impl TextBuffer {
     pub fn clear(&mut self) {
         self.pending.clear();
+        #[cfg(feature = "doom")]
+        {
+            self.open_doom = false;
+        }
         self.cancel_clipboard_read();
     }
 
@@ -33,6 +39,17 @@ impl TextBuffer {
 
     pub fn pending(&self) -> bool {
         !self.pending.is_empty()
+    }
+
+    // Only interactive clipboard transports go through this boundary. URL
+    // playback and typed commands must never open a modal plug-in.
+    fn clipboard_paste(&mut self, text: &str) {
+        #[cfg(feature = "doom")]
+        if !self.pending() && crate::doom::is_trigger(text) {
+            self.open_doom = true;
+            return;
+        }
+        self.paste(text);
     }
 
     pub fn paste(&mut self, text: &str) {
@@ -147,7 +164,7 @@ pub fn shortcuts(
     {
         buffer.clipboard_read = None;
         match result {
-            Ok(text) => buffer.paste(&text),
+            Ok(text) => buffer.clipboard_paste(&text),
             Err(error) => warn!("Clipboard read failed: {error}"),
         }
     }
@@ -183,7 +200,7 @@ pub fn input(
         if !motion.replaying()
             && let Some(text) = paste
         {
-            buffer.paste(&text);
+            buffer.clipboard_paste(&text);
         }
     }
 }
