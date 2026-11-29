@@ -26,6 +26,16 @@ export function giftBody(newOwner, responseDestination, queryId = 0n) {
     .storeCoins(0n).storeBit(0).endCell();
 }
 
+// Deployment state: the treasury is fixed in the collection StateInit.
+export function collectionData(itemCode, treasury) {
+  return beginCell().storeRef(itemCode).storeDict(null).storeAddress(treasury)
+    .storeCoins(0n).storeCoins(0n).endCell();
+}
+
+export function withdrawRevenueBody(amount) {
+  return beginCell().storeUint(0x57495448,32).storeCoins(amount).endCell();
+}
+
 export function prepareSandboxMint(engine, vms, chunkSize = 127) {
   const bytes = engine.compile_vms(vms);
   engine.validate_mint_vma(bytes, mintBudget.bytes, mintBudget.strokes);

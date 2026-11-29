@@ -1,4 +1,4 @@
-import { prepareSandboxMint, packVma, mintBudget, giftBody } from './client.mjs';
+import { prepareSandboxMint, packVma, mintBudget, giftBody, collectionData, withdrawRevenueBody } from './client.mjs';
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -40,10 +40,10 @@ before(async () => {
   cargo(['build','--locked','-p','vimmer-script','--lib','--profile','preview-release','--target','wasm32-unknown-unknown','--features','preview-wasm']);
   execFileSync('wasm-bindgen',[join(target_directory,'wasm32-unknown-unknown/preview-release/vimmer_script.wasm'),'--target','nodejs','--out-dir',tmp]);
   engine = createRequire(import.meta.url)(join(tmp,'vimmer_script.js'));
-  init = {code: await code('collection'), data:beginCell().storeRef(await code('item')).storeDict(null).endCell()};
-  collection = contractAddress(0,init);
   chain = await Blockchain.create();
   alice = await chain.treasury('alice'); bob = await chain.treasury('bob');
+  init = {code: await code('collection'), data:collectionData(await code('item'), alice.address)};
+  collection = contractAddress(0,init);
   const deployment = await alice.send({to:collection,value:toNano('0.2'),init});
   exit(accountTx(deployment.transactions,collection),0);
 });
@@ -102,6 +102,56 @@ test('wallet submits only canonical bytes; reserve, deploy and authenticate item
   assert.equal(await nextClaim(cursor),-1n);
   t.diagnostic(`16-stroke mint collection transaction: ${accountTx(receipt.transactions,collection).description.computePhase.gasUsed} gas`);
   t.diagnostic(`square mint collection transaction: ${first.description.computePhase.gasUsed} gas, ${first.totalFees.coins} nanograms in transaction fees (sandbox)`);
+});
+
+test('treasury withdraws only confirmed revenue while preserving pending prices and reserves', async () => {
+  const net = await Blockchain.create();
+  net.now = 1800000000;
+  const treasury = await net.treasury('alice'), minter = await net.treasury('payer');
+  await minter.send({to:collection,value:toNano('0.08'),init}); // deliberately below the reserve
+  const economics = async () => {
+    const s = (await net.runGetMethod(collection,'get_economics')).stackReader;
+    assert.equal(s.readBigNumber(),toNano('1'));
+    assert(s.readAddress().equals(treasury.address));
+    return s.readBigNumber();
+  };
+  const balance = async () => (await net.getContract(collection)).balance;
+  const withdraw = async (wallet,amount) => accountTx((await wallet.send({to:collection,
+    bounce:true,value:toNano('0.05'),body:withdrawRevenueBody(toNano(amount))})).transactions,collection);
+  assert.equal(await economics(),0n);
+  const first = prepareSandboxMint(engine,'glkhjg');
+  const delayed = await net.sendMessageIter(internal({from:minter.address,to:collection,
+    value:toNano('1.12'),body:first.body}), {allowParallel:true});
+  exit((await delayed.next()).value,0);
+  assert.equal(await economics(),0n);
+  exit(await withdraw(treasury,'1'),412);
+  const other = prepareSandboxMint(engine,'llkkhhjj');
+  await minter.send({to:collection,value:toNano('1.12'),body:other.body});
+  assert.equal(await economics(),toNano('1'));
+  exit(await withdraw(treasury,'1'),412); // the request itself cannot cover the rent floor
+  await minter.send({to:collection,value:toNano('0.2')}); // top-up, not revenue
+  exit(await withdraw(minter,'1'),413);
+  exit(await withdraw(treasury,'1.01'),412);
+  exit(await withdraw(treasury,'0'),412);
+  assert.equal(await economics(),toNano('1'));
+  for (const [amount,remaining] of [['0.25','0.75'],['0.75','0']]) {
+    const before = await balance();
+    const payout = await withdraw(treasury,amount);
+    exit(payout,0);
+    const [principal,change] = payout.outMessages.values();
+    assert(principal.info.dest.equals(treasury.address)); assert.equal(principal.info.value.coins,toNano(amount));
+    assert(change.info.dest.equals(treasury.address)); assert(change.info.value.coins > 0n);
+    assert.equal(await balance(),before - toNano(amount));
+    assert.equal(await economics(),toNano(remaining));
+  }
+  // Retry confirms the pending item; delivering its delayed original ack cannot earn a second price.
+  await minter.send({to:collection,value:toNano('0.12'),body:body(RETRY,packVma(first.bytes))});
+  assert.equal(await economics(),toNano('1'));
+  for await (const tx of delayed) exit(tx,0);
+  assert.equal(await economics(),toNano('1'));
+  exit(await withdraw(treasury,'1'),0);
+  assert.equal(await economics(),0n);
+  assert(await balance() >= toNano('0.1'));
 });
 
 test('gift changes the owner, not the scratch ID, item address, artwork or collection claim', async () => {
