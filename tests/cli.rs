@@ -32,10 +32,105 @@ fn help_aliases() {
     ] {
         let a = success(run(&[cmd, &["-h"]].concat(), &[]));
         let b = success(run(&[cmd, &["--help"]].concat(), &[]));
+        let topic = run(&[&["help"][..], cmd].concat(), &[]);
+        assert!(topic.stderr.is_empty());
         assert_eq!(a, b);
-        assert!(!a.is_empty());
+        assert_eq!(a, success(topic));
+        assert!(String::from_utf8(a).unwrap().contains("\nUsage:\n"));
     }
 }
+
+#[test]
+fn help_separates_desktop_controls_and_developer_flags() {
+    let root = String::from_utf8(success(run(&["--help"], &[]))).unwrap();
+    for heading in ["Commands:", "Desktop options:", "Help:", "Examples:"] {
+        assert!(root.contains(heading));
+    }
+    assert_eq!(root.as_bytes(), success(run(&["--mute", "--help"], &[])));
+    assert!(root.contains("help controls") && root.contains("help smoke"));
+    assert!(!root.contains("h j k l") && !root.contains("--smoke-test"));
+
+    let controls = String::from_utf8(success(run(&["help", "controls"], &[]))).unwrap();
+    assert!(controls.contains("h j k l") && controls.contains("Cmd/Ctrl+V"));
+    let smoke = String::from_utf8(success(run(&["help", "smoke"], &[]))).unwrap();
+    assert!(smoke.contains("--smoke-test") && smoke.contains("--smoke-ink-offscreen"));
+    #[cfg(feature = "palette-grid-trial")]
+    assert!(smoke.contains("--perf-compact-palette-grid"));
+    #[cfg(feature = "settled-payload-trial")]
+    assert!(smoke.contains("--perf-compact-settled-payload"));
+}
+
+#[test]
+fn help_explains_file_handling_and_compile_budget() {
+    let fmt = String::from_utf8(success(run(&["help", "vms", "fmt"], &[]))).unwrap();
+    assert!(fmt.contains("A single named input is modified in place."));
+    assert!(fmt.contains("vimmer vms fmt art.vms -"));
+
+    let compile = String::from_utf8(success(run(&["help", "vms", "compile"], &[]))).unwrap();
+    assert!(compile.contains("Binary output must go to a file or pipe"));
+    assert!(compile.contains("--max-moves <N>"));
+    assert!(compile.contains(&format!(
+        "Default: {} moves",
+        vimmer_script::DEFAULT_COMPILE_MOVES
+    )));
+}
+
+#[test]
+fn invalid_cli_usage_points_to_the_relevant_help_page() {
+    for (args, problem, hint) in [
+        (&["vms"][..], "requires a subcommand", "vimmer vms --help"),
+        (&["--bogus"], "Unknown option: --bogus", "vimmer --help"),
+        (
+            &["serve", "--port", "invalid"],
+            "--port requires",
+            "vimmer serve --help",
+        ),
+        (
+            &["convert", "--fit"],
+            "--fit requires a value",
+            "vimmer convert --help",
+        ),
+        (
+            &["vma", "bogus"],
+            "unknown subcommand: bogus",
+            "vimmer vma --help",
+        ),
+        (
+            &["serve", "--bogus"],
+            "unknown option: --bogus",
+            "vimmer serve --help",
+        ),
+        (
+            &["convert", "--bogus"],
+            "unknown option: --bogus",
+            "vimmer convert --help",
+        ),
+        (
+            &["vms", "compile", "--bogus"],
+            "unknown option: --bogus",
+            "vimmer vms compile --help",
+        ),
+        (
+            &["help", "vms", "bogus"],
+            "unknown help topic: bogus",
+            "vimmer vms --help",
+        ),
+        (
+            &["help", "bogus"],
+            "unknown help topic: bogus",
+            "vimmer --help",
+        ),
+    ] {
+        let out = run(args, &[]);
+        assert!(!out.status.success() && out.stdout.is_empty(), "{args:?}");
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert!(
+            stderr.contains(problem) && stderr.contains(hint),
+            "{stderr}"
+        );
+    }
+}
+
 #[test]
 fn pipe_geometry_and_formats() {
     let im = image::GrayImage::from_raw(4, 2, vec![0, 255, 255, 0, 255, 255, 255, 255]).unwrap();

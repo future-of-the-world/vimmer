@@ -1,5 +1,6 @@
 //! Native command dispatch. Data commands never initialize Bevy.
 mod convert;
+mod help;
 mod serve;
 use crate::{command, motion::vma};
 use std::{
@@ -11,30 +12,19 @@ use std::{
 };
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
-const STREAMS: &str = "Paths are positional: omitted INPUT or - reads stdin; omitted OUTPUT or - writes stdout. A single path is INPUT. Named outputs replace existing files. Diagnostics go to stderr.";
-const VMS: &str = "vimmer vms compile [INPUT [OUTPUT]]   Compile UTF-8 Vimmerscript to binary VMA\nvimmer vms fmt [INPUT [OUTPUT]]       Format Vimmerscript (a single named file is updated in place)";
-const FMT: &str = "vimmer vms fmt [INPUT [OUTPUT]]\nNamed paths must end in .vms. A single named INPUT is formatted in place. Use INPUT - to print it without changing the file.";
-const VMA: &str = "vimmer vma decompile [INPUT [OUTPUT]] Generate verified replayable Vimmerscript\nvimmer vma dump [INPUT [OUTPUT]]    Print stroke endpoints as text";
-const COMPILE: &str = "vimmer vms compile [INPUT [OUTPUT]] [--max-moves N]\nN is the maximum number of executed moves (default 1310720); exceeding it rejects the drawing.\nNamed paths must end in .vms and .vma respectively. Binary output needs a file or pipe, not a terminal.\nExample: printf 'kljh\\n' | vimmer vms compile - square.vma";
-const DECOMPILE: &str = "vimmer vma decompile [INPUT [OUTPUT]]\nRead binary VMA and write editable Vimmerscript. Recompilation must reproduce the geometry exactly.\nExample: vimmer vma decompile portrait.vma > portrait.vms";
-const DUMP: &str = "vimmer vma dump [INPUT [OUTPUT]]\nWrite x1 y1 x2 y2, one stroke per line in signed half-cells, not the original script.\nExample: vimmer vma dump < square.vma > strokes.txt";
 pub fn print_index() {
-    println!(
-        "vimmer [DESKTOP_OPTIONS]   Launch the desktop app\nvimmer serve [OPTIONS]     Serve the embedded web app\nvimmer convert [INPUT [OUTPUT]] [OPTIONS]   Interpret a JPEG/PNG as Vimmerscript\n{VMS}\n{VMA}\nUse -h or --help at any command level."
-    );
-    #[cfg(feature = "palette-grid-trial")]
-    println!("--perf-compact-palette-grid   Enable compact palette grid trial");
-    #[cfg(feature = "settled-payload-trial")]
-    println!("--perf-compact-settled-payload   Enable compact settled payload trial");
+    Command::Root.print_help();
 }
-fn help(args: &[OsString]) -> bool {
-    args.iter().any(|s| s == "-h" || s == "--help")
+
+fn is_help(arg: &OsString) -> bool {
+    arg == "-h" || arg == "--help"
 }
-fn value<'a>(args: &'a [OsString], i: &mut usize, flag: &str) -> Result<&'a str> {
+
+fn value<'a>(cmd: Command, args: &'a [OsString], i: &mut usize, flag: &str) -> Result<&'a str> {
     *i += 1;
     args.get(*i)
         .and_then(|s| s.to_str())
-        .ok_or_else(|| format!("{flag} requires a value").into())
+        .ok_or_else(|| cmd.usage_error(format_args!("{flag} requires a value")))
 }
 #[derive(PartialEq, Eq, Clone, Copy)]
 enum Op {
@@ -44,57 +34,99 @@ enum Op {
     Decompile,
     Dump,
 }
-pub fn dispatch() -> Result<bool> {
-    let mut iter = std::env::args_os().skip(1);
-    let first = iter.next();
-    let args: Vec<_> = iter.collect();
-    match first.as_deref().and_then(|s| s.to_str()) {
-        Some("serve") => {
-            if help(&args) {
-                println!("{}", serve::HELP)
-            } else {
-                serve::run(&args)?
-            }
+#[derive(PartialEq, Eq, Clone, Copy)]
+enum Command {
+    Root,
+    Serve,
+    Vms,
+    Vma,
+    Data(Op),
+}
+
+impl Command {
+    fn child(self, arg: &OsString) -> Option<Self> {
+        match (self, arg.to_str()?) {
+            (Self::Root, "serve") => Some(Self::Serve),
+            (Self::Root, "convert") => Some(Self::Data(Op::Convert)),
+            (Self::Root, "vms") => Some(Self::Vms),
+            (Self::Root, "vma") => Some(Self::Vma),
+            (Self::Vms, "compile") => Some(Self::Data(Op::Compile)),
+            (Self::Vms, "fmt") => Some(Self::Data(Op::Format)),
+            (Self::Vma, "decompile") => Some(Self::Data(Op::Decompile)),
+            (Self::Vma, "dump") => Some(Self::Data(Op::Dump)),
+            _ => None,
         }
-        Some("convert") => data(Op::Convert, &args)?,
-        Some("vms") => match args.split_first() {
-            Some((cmd, rest)) if cmd == "compile" => data(Op::Compile, rest)?,
-            Some((cmd, rest)) if cmd == "fmt" => data(Op::Format, rest)?,
-            Some((cmd, _)) if cmd == "-h" || cmd == "--help" => println!("{VMS}"),
-            _ => return Err(VMS.into()),
-        },
-        Some("vma") => match args.split_first() {
-            Some((cmd, _)) if cmd == "compile" => {
-                return Err("use `vimmer vms compile` to compile Vimmerscript".into());
-            }
-            Some((cmd, rest)) if cmd == "dump" => data(Op::Dump, rest)?,
-            Some((cmd, rest)) if cmd == "decompile" => data(Op::Decompile, rest)?,
-            Some((cmd, _)) if cmd == "-h" || cmd == "--help" => println!("{VMA}\n{STREAMS}"),
-            _ => return Err(VMA.into()),
-        },
-        _ => return Ok(false),
+    }
+
+    fn path(self) -> &'static str {
+        match self {
+            Self::Root => "vimmer",
+            Self::Serve => "vimmer serve",
+            Self::Vms => "vimmer vms",
+            Self::Vma => "vimmer vma",
+            Self::Data(Op::Convert) => "vimmer convert",
+            Self::Data(Op::Compile) => "vimmer vms compile",
+            Self::Data(Op::Format) => "vimmer vms fmt",
+            Self::Data(Op::Decompile) => "vimmer vma decompile",
+            Self::Data(Op::Dump) => "vimmer vma dump",
+        }
+    }
+
+    fn usage_error(self, message: impl std::fmt::Display) -> Box<dyn Error> {
+        format!("{message}\nTry `{} --help` for usage.", self.path()).into()
+    }
+}
+
+pub fn dispatch() -> Result<bool> {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let Some((first, rest)) = args.split_first() else {
+        return Ok(false);
+    };
+    if is_help(first) {
+        print_index();
+        return Ok(true);
+    }
+    if first == "help" {
+        help::show_topic(rest)?;
+        return Ok(true);
+    }
+    let Some(mut cmd) = Command::Root.child(first) else {
+        return Ok(false);
+    };
+    let mut args = rest;
+    if matches!(cmd, Command::Vms | Command::Vma) {
+        let (sub, rest) = args
+            .split_first()
+            .ok_or_else(|| cmd.usage_error(format_args!("{} requires a subcommand", cmd.path())))?;
+        if is_help(sub) {
+            cmd.print_help();
+            return Ok(true);
+        }
+        if cmd == Command::Vma && sub == "compile" {
+            return Err("use `vimmer vms compile` to compile Vimmerscript".into());
+        }
+        cmd = cmd.child(sub).ok_or_else(|| {
+            cmd.usage_error(format_args!(
+                "unknown subcommand: {}",
+                sub.to_string_lossy()
+            ))
+        })?;
+        args = rest;
+    }
+    if args.iter().any(is_help) {
+        cmd.print_help();
+    } else {
+        match cmd {
+            Command::Serve => serve::run(args)?,
+            Command::Data(op) => data(op, args)?,
+            _ => unreachable!("command groups are resolved above"),
+        }
     }
     Ok(true)
 }
+
 fn data(op: Op, args: &[OsString]) -> Result<()> {
-    if help(args) {
-        println!(
-            "{}\n{}",
-            match op {
-                Op::Convert => convert::HELP,
-                Op::Compile => COMPILE,
-                Op::Format => FMT,
-                Op::Dump => DUMP,
-                Op::Decompile => DECOMPILE,
-            },
-            if op == Op::Format {
-                "Omit INPUT or use - to read stdin; use - for stdout. Diagnostics go to stderr."
-            } else {
-                STREAMS
-            }
-        );
-        return Ok(());
-    }
+    let cmd = Command::Data(op);
     let mut paths = Vec::new();
     let mut opts = convert::Options::default();
     let mut budget = vimmer_script::DEFAULT_COMPILE_MOVES;
@@ -102,25 +134,28 @@ fn data(op: Op, args: &[OsString]) -> Result<()> {
     while i < args.len() {
         match args[i].to_str() {
             Some("--max-moves") if op == Op::Compile => {
-                budget = value(args, &mut i, "--max-moves")?
+                budget = value(cmd, args, &mut i, "--max-moves")?
                     .parse()
-                    .map_err(|_| "--max-moves requires a nonnegative integer")?;
+                    .map_err(|_| cmd.usage_error("--max-moves requires a nonnegative integer"))?;
             }
-            Some("--fit") if op == Op::Convert => opts.set_fit(value(args, &mut i, "--fit")?)?,
+            Some("--fit") if op == Op::Convert => {
+                opts.set_fit(value(cmd, args, &mut i, "--fit")?)
+                    .map_err(|error| cmd.usage_error(format_args!("invalid --fit: {error}")))?;
+            }
             Some("--threshold") if op == Op::Convert => {
-                opts.threshold = value(args, &mut i, "--threshold")?
+                opts.threshold = value(cmd, args, &mut i, "--threshold")?
                     .parse()
-                    .map_err(|_| "--threshold requires 0..255")?
+                    .map_err(|_| cmd.usage_error("--threshold requires an integer from 0 to 255"))?
             }
             Some(s) if s.starts_with('-') && s != "-" => {
-                return Err(format!("unknown option: {s}").into());
+                return Err(cmd.usage_error(format_args!("unknown option: {s}")));
             }
             _ => paths.push(Path::new(&args[i])),
         }
         i += 1;
     }
     if paths.len() > 2 {
-        return Err("expected at most INPUT OUTPUT".into());
+        return Err(cmd.usage_error("expected at most two paths: INPUT and OUTPUT"));
     }
     let src = paths.first().copied().filter(|p| *p != Path::new("-"));
     let dst = paths.get(1).copied().filter(|p| *p != Path::new("-"));

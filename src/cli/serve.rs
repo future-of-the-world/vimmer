@@ -1,4 +1,4 @@
-use super::{Result, value};
+use super::{Command, Result, value};
 use flate2::read::GzDecoder;
 use std::{
     ffi::OsString,
@@ -9,7 +9,6 @@ use std::{
 };
 use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
 
-pub(super) const HELP: &str = "vimmer serve [--bind ADDRESS] [--port PORT]\nServe the embedded web app until Ctrl-C, without opening a browser. No asset directory required.\n--bind ADDRESS   IPv4 listening address (default 127.0.0.1).\n--port PORT      TCP port 0..65535 (default 8000); 0 selects a free port.\nExample: vimmer serve --bind 0.0.0.0 --port 8080 (use the computer's LAN IP in the browser)";
 struct Asset {
     mime: &'static str,
     bytes: &'static [u8],
@@ -158,9 +157,24 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
     let mut i = 0;
     while i < args.len() {
         match args[i].to_str() {
-            Some("--bind") => bind = value(args, &mut i, "--bind")?.parse()?,
-            Some("--port") => port = value(args, &mut i, "--port")?.parse()?,
-            _ => return Err("unknown serve option; use vimmer serve -h".into()),
+            Some("--bind") => {
+                bind = value(Command::Serve, args, &mut i, "--bind")?
+                    .parse()
+                    .map_err(|_| Command::Serve.usage_error("--bind requires an IPv4 address"))?;
+            }
+            Some("--port") => {
+                port = value(Command::Serve, args, &mut i, "--port")?
+                    .parse()
+                    .map_err(|_| {
+                        Command::Serve.usage_error("--port requires an integer from 0 to 65535")
+                    })?;
+            }
+            _ => {
+                return Err(Command::Serve.usage_error(format_args!(
+                    "unknown option: {}",
+                    args[i].to_string_lossy()
+                )));
+            }
         }
         i += 1
     }
