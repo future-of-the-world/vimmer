@@ -1,4 +1,4 @@
-import { prepareSandboxMint, packVma, mintBudget, giftBody, collectionData, withdrawRevenueBody } from './client.mjs';
+import { prepareSandboxMint, packVma, mintBudget, giftBody, collectionData, withdrawRevenueBody, registerPolicyBody, activatePolicyBody, reclaimBody, mintBody, retryBody } from './client.mjs';
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -14,11 +14,32 @@ import { runTolkCompiler } from '@ton/tolk-js';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const root = join(here, '..');
-let engine, chain, alice, bob, collection, init, tmp;
+let engine, chain, alice, bob, collection, init, validator, vInit, tmp;
 const MINT = 0x4d494e54, RETRY = 0x52545259, ACK = 0x41434b21;
 const art = bytes => beginCell().storeBuffer(Buffer.from(bytes)).endCell();
 const fingerprint = bytes => BigInt('0x' + createHash('sha256').update(bytes).digest('hex'));
-const body = (op, payload) => beginCell().storeUint(op, 32).storeRef(payload).endCell();
+const body = (op,payload) => {
+  if (op === MINT) return mintBody(payload,1);
+  const s = payload.beginParse(); // these retry fixtures fit one cell
+  return retryBody(fingerprint(s.loadBuffer(s.remainingBits/8)),payload);
+};
+function rejected(receipt, code) {
+  assert(receipt.transactions.some(tx => {
+    const s = tx.inMessage?.body?.beginParse();
+    return s && s.remainingBits >= 64 && s.loadUint(32) === 0x52454a21 && s.loadUint(32) === code;
+  }), 'missing rejection '+code);
+}
+async function waitForIssue(iter) {
+  for (;;) {
+    const {done,value} = await iter.next();
+    assert(!done);
+    exit(value,0);
+    if (value.outMessages.values().some(m => m.init)) return value;
+  }
+}
+async function deployValidator(wallet) {
+  await wallet.send({to:validator,value:toNano('0.15'),init:vInit});
+}
 const accountTx = (txs, addr) => txs.find(tx => tx.inMessage?.info.dest?.equals(addr));
 const status = async id => (await chain.runGetMethod(collection, 'claim_status', [{type:'int', value:id}])).stackReader.readNumber();
 const send = (user, msg, value = '1.12') => user.send({to:collection, value:toNano(value), body:msg, bounce:true});
@@ -42,7 +63,10 @@ before(async () => {
   engine = createRequire(import.meta.url)(join(tmp,'vimmer_script.js'));
   chain = await Blockchain.create();
   alice = await chain.treasury('alice'); bob = await chain.treasury('bob');
-  init = {code: await code('collection'), data:collectionData(await code('item'), alice.address)};
+  vInit = {code:await code('validator-v1'),data:beginCell().storeUint(1,32).endCell()};
+  validator = contractAddress(0,vInit);
+  await deployValidator(alice);
+  init = {code: await code('collection'), data:collectionData(await code('item'), alice.address,bob.address,validator)};
   collection = contractAddress(0,init);
   const deployment = await alice.send({to:collection,value:toNano('0.2'),init});
   exit(accountTx(deployment.transactions,collection),0);
@@ -58,13 +82,13 @@ test('wallet submits only canonical bytes; reserve, deploy and authenticate item
   exit(accountTx((await send(alice,body(MINT,payload),'0.12')).transactions,collection),412);
   // Deliver the first mint transaction, but delay its outbound item deployment.
   const it = await chain.sendMessageIter(internal({from:alice.address,to:collection,value:toNano('1.12'),body:mint.body}), {allowParallel:true});
-  const first = (await it.next()).value;
+  const first = await waitForIssue(it);
   exit(first,0);
   const refund = first.outMessages.values().find(m => m.info.dest.equals(alice.address));
   assert(refund.info.value.coins > 0n && refund.info.value.coins < toNano('0.12'));
   assert.equal(await status(id),1);
   const duplicateMint = await send(bob,body(MINT,art(engine.compile_vms('gjhklg'))));
-  exit(accountTx(duplicateMint.transactions,collection),411);
+  rejected(duplicateMint,411);
   exit(accountTx((await send(bob,beginCell().storeUint(ACK,32).storeUint(id,256).endCell(),'0.05')).transactions,collection),413);
   exit(accountTx((await send(bob,body(RETRY,payload),'0.12')).transactions,collection),413);
   assert.equal(await status(id),1);
@@ -79,10 +103,10 @@ test('wallet submits only canonical bytes; reserve, deploy and authenticate item
   assert.equal(s.readNumber(),-1); assert.equal(s.readBigNumber(),id);
   assert(s.readAddress().equals(collection)); assert(s.readAddress().equals(alice.address));
   assert(s.readCell().equals(payload));
-  exit(accountTx((await send(bob,body(MINT,payload))).transactions,collection),411);
+  rejected(await send(bob,body(MINT,payload)),411);
   // Duplicate bottom edge appended with delta from the last start back to (0,0).
   const duplicate = art(Buffer.concat([square,Buffer.from([3,0,5])]));
-  exit(accountTx((await send(bob,body(MINT,duplicate))).transactions,collection),410);
+  rejected(await send(bob,body(MINT,duplicate)),410);
   const nextClaim = async cursor => (await chain.runGetMethod(collection,'next_claim_id',[
     {type:'int',value:cursor}
   ])).stackReader.readBigNumber();
@@ -108,6 +132,7 @@ test('treasury withdraws only confirmed revenue while preserving pending prices 
   const net = await Blockchain.create();
   net.now = 1800000000;
   const treasury = await net.treasury('alice'), minter = await net.treasury('payer');
+  await deployValidator(minter);
   await minter.send({to:collection,value:toNano('0.08'),init}); // deliberately below the reserve
   const economics = async () => {
     const s = (await net.runGetMethod(collection,'get_economics')).stackReader;
@@ -122,7 +147,7 @@ test('treasury withdraws only confirmed revenue while preserving pending prices 
   const first = prepareSandboxMint(engine,'glkhjg');
   const delayed = await net.sendMessageIter(internal({from:minter.address,to:collection,
     value:toNano('1.12'),body:first.body}), {allowParallel:true});
-  exit((await delayed.next()).value,0);
+  await waitForIssue(delayed);
   assert.equal(await economics(),0n);
   exit(await withdraw(treasury,'1'),412);
   const other = prepareSandboxMint(engine,'llkkhhjj');
@@ -154,10 +179,72 @@ test('treasury withdraws only confirmed revenue while preserving pending prices 
   assert(await balance() >= toNano('0.1'));
 });
 
+test('policy rotation, bounced checks and late verdicts settle only their own requests', async () => {
+  const net = await Blockchain.create(); net.now = 1800000000;
+  const treasury = await net.treasury('alice'), admin = await net.treasury('bob'), payer = await net.treasury('policy-payer');
+  await deployValidator(payer);
+  await payer.send({to:collection,value:toNano('0.25'),init});
+  const v2 = {...vInit,data:beginCell().storeUint(2,32).endCell()}, b = contractAddress(0,v2);
+  await payer.send({to:b,value:toNano('0.15'),init:v2});
+  const post = async (who,body,value='0.04') => who.send({to:collection,value:toNano(value),bounce:true,body});
+  const get = async (name,id) => (await net.runGetMethod(collection,name,id === undefined ? [] : [{type:'int',value:BigInt(id)}])).stackReader;
+  const revenue = async () => { const s = await get('get_economics'); s.skip(2); return s.readBigNumber(); };
+  const balance = async () => (await net.getContract(collection)).balance;
+  const delayed = async (source,version) => {
+    const m = prepareSandboxMint(engine,source,127,version);
+    const it = await net.sendMessageIter(internal({from:payer.address,to:collection,value:toNano('1.5'),body:m.body}),{allowParallel:true});
+    const first = (await it.next()).value; exit(first,0);
+    const check = first.outMessages.values()[0].body.beginParse();
+    assert.equal(check.loadUint(32),0x43484b21);
+    return {it,id:fingerprint(m.bytes),seq:check.loadUintBig(64)};
+  };
+  const a = await delayed('glkhjg',1);
+  exit(accountTx((await post(treasury,registerPolicyBody(2,b))).transactions,collection),413);
+  exit(accountTx((await post(admin,registerPolicyBody(2,b))).transactions,collection),0);
+  exit(accountTx((await post(admin,registerPolicyBody(2,validator))).transactions,collection),411);
+  exit(accountTx((await post(admin,activatePolicyBody(2))).transactions,collection),0);
+  const job = await get('validation_request',a.seq);
+  assert(job.readAddress().equals(payer.address)); assert(job.readAddress().equals(validator));
+  assert.equal(job.readNumber(),1); assert.equal(job.readBigNumber(),toNano('1'));
+  const fake = beginCell().storeUint(0x444f4e45,32).storeUint(a.seq,64).storeAddress(payer.address).storeUint(a.id,256).storeUint(0,32).endCell();
+  exit(accountTx((await post(admin,fake)).transactions,collection),413);
+  exit(accountTx((await post(payer,prepareSandboxMint(engine,'llkkhhjj').body,'1.5')).transactions,collection),416);
+  const next = prepareSandboxMint(engine,'llkkhhjj',127,2);
+  const second = await post(payer,next.body,'1.5'); exit(accountTx(second.transactions,b),0);
+  for await (const tx of a.it) exit(tx,0);
+  assert.equal(await revenue(),toNano('2'));
+  const item = (await get('item_address',a.id)).readAddress();
+  exit(accountTx((await payer.send({to:item,value:toNano('0.05'),body:giftBody(admin.address,payer.address)})).transactions,item),0);
+  const owner = (await net.runGetMethod(item,'get_nft_data')).stackReader; owner.skip(3); assert(owner.readAddress().equals(admin.address));
+  const expired = await delayed('kl'.repeat(20),2);
+  exit(accountTx((await post(payer,reclaimBody(expired.seq))).transactions,collection),417);
+  net.now += 3601;
+  exit(accountTx((await post(admin,reclaimBody(expired.seq))).transactions,collection),413);
+  const reclaimed = await post(payer,reclaimBody(expired.seq)); rejected(reclaimed,417);
+  const payout = accountTx(reclaimed.transactions,collection).outMessages.values()[0];
+  assert(payout.info.dest.equals(payer.address) && payout.info.value.coins >= toNano('1'));
+  const afterRefund = await balance();
+  let lateChange = 0n;
+  for await (const tx of expired.it) {
+    exit(tx,0);
+    if (tx.inMessage?.info.src?.equals(collection) && tx.inMessage.info.dest.equals(payer.address)) lateChange += tx.inMessage.info.value.coins;
+  }
+  assert(lateChange > 0n && lateChange < toNano('0.5'));
+  assert.equal(await balance(),afterRefund); assert.equal(await revenue(),toNano('2'));
+  assert.equal((await get('claim_status',expired.id)).readNumber(),0);
+  const missing = contractAddress(0,{...vInit,data:beginCell().storeUint(3,32).endCell()});
+  await post(admin,registerPolicyBody(3,missing)); await post(admin,activatePolicyBody(3));
+  const bounced = await post(payer,prepareSandboxMint(engine,'glkhjg',127,3).body,'1.5');
+  rejected(bounced,415); assert.equal(await revenue(),toNano('2'));
+  await post(admin,activatePolicyBody(0));
+  const policy = await get('get_policy'); assert(policy.readAddress().equals(admin.address)); assert.equal(policy.readNumber(),0);
+});
+
 test('gift changes the owner, not the scratch ID, item address, artwork or collection claim', async () => {
   const net = await Blockchain.create();
   net.now = 1800000000;
   const a = await net.treasury('gift-alice'), b = await net.treasury('gift-bob');
+  await deployValidator(a);
   await a.send({to:collection, value:toNano('0.2'), init});
   const mint = prepareSandboxMint(engine,'glkhjg');
   const args = [{type:'int',value:fingerprint(mint.bytes)}];
@@ -188,7 +275,7 @@ test('gift changes the owner, not the scratch ID, item address, artwork or colle
   exit(accountTx((await sendItem(a,gift)).transactions,item),413);
   for (const wallet of [a,b]) {
     const duplicate = await wallet.send({to:collection,value:toNano('1.12'),body:prepareSandboxMint(engine,'gjhklg').body});
-    exit(accountTx(duplicate.transactions,collection),411);
+    rejected(duplicate,411);
   }
   // Bob can send it back, with a referenced payload and a funded notification.
   const memo = beginCell().storeUint(1234,16).endCell();
@@ -210,6 +297,7 @@ test('gift changes the owner, not the scratch ID, item address, artwork or colle
 test('outside client verifies membership, reads TEP-64, requests static data and transfers', async () => {
   const net = await Blockchain.create();
   const owner = await net.treasury('outside-owner'), viewer = await net.treasury('outside-viewer');
+  await deployValidator(owner);
   await owner.send({to:collection,value:toNano('0.2'),init});
   const mint = prepareSandboxMint(engine,'glkhjg');
   const receipt = await owner.send({to:collection,value:toNano('1.12'),body:mint.body});
@@ -272,6 +360,7 @@ test('full-mint cost ledger including the 1024-stroke and 8192-byte boundaries',
   const net = await Blockchain.create();
   net.now = 1800000000; // isolate mint costs from rent accrued between test cases
   const payer = await net.treasury('cost');
+  await deployValidator(payer);
   await payer.send({to:collection,value:toNano('0.2'),init});
   const initial = net.snapshot();
   const balance = async a => (await net.getContract(a)).balance;
@@ -300,8 +389,7 @@ test('full-mint cost ledger including the 1024-stroke and 8192-byte boundaries',
       exit(tx,0);
       const info = tx.inMessage?.info;
       if (info?.type === 'internal' && info.src.equals(collection) && info.dest.equals(payer.address)) refunds += info.value.coins;
-      if (info?.type === 'internal' && info.dest.equals(collection) && !info.src.equals(payer.address) && !info.src.equals(collection)) continue; // ACK
-      if (info?.type === 'internal' && info.dest.equals(collection)) validationGas += tx.description.computePhase.gasUsed;
+      if (info?.type === 'internal' && info.dest.equals(validator)) validationGas += tx.description.computePhase.gasUsed;
     }
     const args = [{type:'int',value:id}];
     assert.equal((await net.runGetMethod(collection,'claim_status',args)).stackReader.readNumber(),2);
@@ -313,13 +401,13 @@ test('full-mint cost ledger including the 1024-stroke and 8192-byte boundaries',
     const storage = await balance(item), fees = debit - retained - storage;
     assert.equal(retained,toNano('1'));
     assert(refunds > 0n && fees > 0n && storage > 0n);
-    t.diagnostic(`${name}: ${mint.bytes.length} bytes; ${receipt.transactions.length} transactions; ${validationGas} collection mint/validation gas; Gram: wallet debit ${gram(debit)}, fees ${gram(fees)}, collection ${gram(retained)}, item balance ${gram(storage)}, refunds ${gram(refunds)}`);
+    t.diagnostic(`${name}: ${mint.bytes.length} bytes; ${receipt.transactions.length} transactions; ${validationGas} validator gas; Gram: wallet debit ${gram(debit)}, fees ${gram(fees)}, collection ${gram(retained)}, item balance ${gram(storage)}, refunds ${gram(refunds)}`);
     if (name === 'Vimmy') {
       assert.equal(mint.bytes.length,718);
       const alt = prepareSandboxMint(engine,source,71);
       assert(!alt.body.equals(mint.body));
       const duplicate = await payer.send({to:collection,value:toNano(attached),body:alt.body});
-      exit(accountTx(duplicate.transactions,collection),411);
+      rejected(duplicate,411);
     }
   }
 });
@@ -336,13 +424,13 @@ test('byte and cell limits apply independently to raw mint messages', async () =
       if (cell) chunk.storeRef(cell);
       cell = chunk.endCell();
     }
-    exit(accountTx((await send(bob,body(MINT,cell))).transactions,collection),410);
+    rejected(await send(bob,body(MINT,cell)),410);
   }
 });
 
 test('forged continuation, invalid late record, and underfunded continuation cannot mint', async () => {
-  exit(accountTx((await send(bob,beginCell().storeUint(0x434f4e54,32).endCell())).transactions,collection),413);
-  const mint = prepareSandboxMint(engine,'kl'.repeat(32));
+  exit(accountTx((await bob.send({to:validator,value:toNano('0.1'),body:beginCell().storeUint(0x434f4e54,32).endCell()})).transactions,validator),413);
+  const mint = prepareSandboxMint(engine,'kl'.repeat(110));
   for (const [bytes,value,code] of [[Uint8Array.from([...mint.bytes,0xff]),'1.5',410],[mint.bytes,'1.12',412]]) {
     const receipt = await send(bob,body(MINT,packVma(bytes)),value);
     const refund = receipt.transactions.find(tx => tx.inMessage?.info.src?.equals(collection) && tx.inMessage?.info.dest?.equals(bob.address));
@@ -366,7 +454,7 @@ test('seeded differential fuzz: WASM reference vs TVM, including fragmented vari
     const payload = packVma(bytes,width);
     let actual;
     try {
-      const r = await chain.runGetMethod(collection,'scratch_id',[{type:'cell',cell:payload}],{gasLimit:10000000n});
+      const r = await chain.runGetMethod(validator,'scratch_id',[{type:'cell',cell:payload}],{gasLimit:10000000n});
       actual = r.stackReader.readBigNumber();
     } catch (e) { if (e.exitCode !== 410) throw e; actual = null; }
     assert.equal(actual,ok ? fingerprint(bytes) : null, `seed=${seed} case=${label} width=${width} bytes=${Buffer.from(bytes).toString('hex')}`);
@@ -405,7 +493,7 @@ test('independent TVM check agrees with Rust normalize/reencode oracle', async t
     let valid = true;
     try { engine.validate_mint_vma(bytes,mintBudget.bytes,mintBudget.strokes); } catch { valid = false; }
     assert.equal(valid,expected);
-    const get = chain.runGetMethod(collection,'scratch_id',[{type:'cell',cell:packVma(bytes)}]);
+    const get = chain.runGetMethod(validator,'scratch_id',[{type:'cell',cell:packVma(bytes)}]);
     if (valid) {
       const result = await get;
       assert.equal(result.stackReader.readBigNumber(),fingerprint(bytes));
@@ -423,7 +511,7 @@ test('independent TVM check agrees with Rust normalize/reencode oracle', async t
   const square = art(engine.compile_vms('kljh'));
   const exotic = beginCell().storeUint(2,8).storeUint(0,256).endCell({exotic:true});
   for (const malformed of [exotic, beginCell().storeSlice(square.beginParse()).storeBit(0).endCell(),beginCell().storeSlice(square.beginParse()).storeRef(square).endCell()]) {
-    exit(accountTx((await send(bob,body(MINT,malformed))).transactions,collection),410);
+    rejected(await send(bob,body(MINT,malformed)),410);
   }
   t.diagnostic(`highest validation getter cost in small corpus: ${maxGas} gas`);
 });
