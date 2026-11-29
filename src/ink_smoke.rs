@@ -129,7 +129,7 @@ pub fn drive(
             "interruption past the midpoint must snap to the endpoint: {heights:?}"
         );
         info!(
-            "ink smoke: circle, retracing, interruption, half-cell/None landings and synchronized minimap markers/crosshairs and Palette up/down and fullmap live/crossing/clear/atomic poses verified; face heights {heights:?}"
+            "ink smoke: circle, retracing, interruption, half-cell/None landings and synchronized minimap markers/crosshairs and Canvas up/down and fullmap live/crossing/clear/atomic poses verified; face heights {heights:?}"
         );
         exit.write(AppExit::Success);
         return;

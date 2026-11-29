@@ -234,7 +234,7 @@ Drawing:
   Cmd/Ctrl+C   Copy the last movement as command text
   Cmd/Ctrl+V   Execute clipboard command text or draw a copied still image
   Backspace/Delete (hold for one second)
-               Stop drawing and clear Palette ink (Backspace is Mac Delete)
+               Stop drawing and clear Canvas ink (Backspace is Mac Delete)
 
 Display and audio:
   Tab          Hide or restore control overlays (keep the minimap)
@@ -264,14 +264,14 @@ Options:
   --smoke-ink <DIR>             Check rendered K/J ink retracing
   --smoke-ink-offscreen <DIR>   Check the same poses in an offscreen target
   --smoke-fullmap <DIR>         Check full-map shortcuts
-  --smoke-palette <DIR>         Check Palette drawing and map navigation
+  --smoke-palette <DIR>         Check Canvas drawing and map navigation
   --smoke-minimap <DIR>         Check minimap hide and restore
-  --smoke-level-return <DIR>    Check Levels and Palette return via Esc"
+  --smoke-level-return <DIR>    Check Levels and Canvas return via Esc"
     );
     #[cfg(any(feature = "palette-grid-trial", feature = "settled-payload-trial"))]
     println!("\nExperimental desktop options:");
     #[cfg(feature = "palette-grid-trial")]
-    println!("  --perf-compact-palette-grid      Enable the compact palette grid trial");
+    println!("  --perf-compact-palette-grid      Enable the compact Canvas grid trial");
     #[cfg(feature = "settled-payload-trial")]
     println!("  --perf-compact-settled-payload   Enable the compact settled payload trial");
 }

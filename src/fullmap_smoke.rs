@@ -153,7 +153,7 @@ pub fn drive(
             }
         };
         let kind = if smoke.level_return_only {
-            "injected-key Levels/Palette single-indicator held-Escape return smoke"
+            "injected-key Levels/Canvas single-indicator held-Escape return smoke"
         } else if smoke.minimap_only {
             "injected-key minimap hide/restore smoke"
         } else {
@@ -333,7 +333,7 @@ pub fn drive(
     {
         keys.release(KeyCode::Equal);
         info!(
-            "Palette/fullmap smoke rearming canceled map-entry hold at stage {} with a fresh edge",
+            "Canvas/fullmap smoke rearming canceled map-entry hold at stage {} with a fresh edge",
             smoke.stage
         );
     }
@@ -374,7 +374,7 @@ pub fn drive(
         {
             keys.release(key);
             info!(
-                "Palette smoke rearming canceled {action:?} hold at stage {} with a fresh edge",
+                "Canvas smoke rearming canceled {action:?} hold at stage {} with a fresh edge",
                 smoke.stage
             );
         }

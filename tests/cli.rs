@@ -52,10 +52,13 @@ fn help_separates_desktop_controls_and_developer_flags() {
 
     let controls = String::from_utf8(success(run(&["help", "controls"], &[]))).unwrap();
     assert!(controls.contains("h j k l") && controls.contains("Cmd/Ctrl+V"));
+    assert!(controls.contains("clear Canvas ink"));
     let smoke = String::from_utf8(success(run(&["help", "smoke"], &[]))).unwrap();
     assert!(smoke.contains("--smoke-test") && smoke.contains("--smoke-ink-offscreen"));
+    assert!(smoke.contains("--smoke-palette") && smoke.contains("Check Canvas drawing"));
+    assert!(smoke.contains("Check Levels and Canvas return via Esc"));
     #[cfg(feature = "palette-grid-trial")]
-    assert!(smoke.contains("--perf-compact-palette-grid"));
+    assert!(smoke.contains("--perf-compact-palette-grid") && smoke.contains("compact Canvas grid"));
     #[cfg(feature = "settled-payload-trial")]
     assert!(smoke.contains("--perf-compact-settled-payload"));
 }
