@@ -28,7 +28,7 @@ function exit(tx, expected) {
   assert.equal(tx.description.aborted, expected !== 0);
 }
 async function code(name) {
-  const r = await runTolkCompiler({entrypointFileName:`contracts/${name}.tolk`, fsReadCallback: f => readFileSync(join(here,f),'utf8')});
+  const r = await runTolkCompiler({entrypointFileName:`contracts/nft/${name}.tolk`, fsReadCallback: f => readFileSync(join(here,f),'utf8')});
   assert.equal(r.status,'ok',r.message);
   return Cell.fromBase64(r.codeBoc64);
 }
