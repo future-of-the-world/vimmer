@@ -32,8 +32,8 @@ pub struct Paths {
     // Fraction bits deduplicate repeated stamps without snapping animated tails.
     dots: HashMap<Cell, HashSet<[u32; 2]>>,
     revision: u64,
-    // Scene entry seeds a circular body at world zero. Explicit clearing removes
-    // that historical seed; the renderer supplies a transient body under Vimmy.
+    // Non-Canvas scenes start with a circular body at world zero. A fresh
+    // Canvas or explicit clear leaves only the transient body under Vimmy.
     hide_spawn: bool,
     // Four exact phase grids share the ordinary edge/tip representation. Only
     // fractional starts need another grid; whole-cell history stays unchanged.
@@ -56,6 +56,13 @@ pub(crate) struct InkInventory {
 }
 
 impl Paths {
+    pub(crate) fn without_spawn() -> Self {
+        Self {
+            hide_spawn: true,
+            ..default()
+        }
+    }
+
     /// Public collection counts/capacity, not allocator bytes or GPU ownership.
     #[cfg(feature = "perf")]
     pub(crate) fn inventory(&self) -> InkInventory {

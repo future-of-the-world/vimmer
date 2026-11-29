@@ -3,6 +3,7 @@
 use crate::{
     Arrival, Pointer,
     buffer::TextBuffer,
+    ink::Paths,
     input::DirectionChords,
     level::Levels,
     mission::Mission,
@@ -224,6 +225,7 @@ impl Game {
             }
             Mode::Canvas => {
                 motion.reset(Terrain::empty(), None, None);
+                motion.ink = Paths::without_spawn();
                 *mission = Mission::fixed(HUB_ENTRY);
             }
             Mode::Level(index) => {

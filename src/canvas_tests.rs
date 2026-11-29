@@ -60,10 +60,12 @@ fn assert_clean(app: &App) {
     assert_eq!(motion.cycle_repeats(), 1);
     assert!(!motion.recording() && !motion.replaying() && !motion.moving());
     assert_eq!(motion.ink.revision(), 0);
-    assert_eq!(
-        motion.ink.segments([0, 0], [-10, 10, -10, 10]),
-        vec![(Vec2::ZERO, Vec2::ZERO)]
-    );
+    let segments = motion.ink.segments([0, 0], [-10, 10, -10, 10]);
+    match app.world().resource::<Game>().mode {
+        Mode::Canvas => assert!(segments.is_empty()),
+        Mode::Hub => assert_eq!(segments, [(Vec2::ZERO, Vec2::ZERO)]),
+        mode => panic!("unexpected mode: {mode:?}"),
+    }
 }
 
 #[test]
