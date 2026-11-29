@@ -1,12 +1,13 @@
 use super::Result;
 use crate::command;
 use image::{
-    ImageFormat, ImageReader,
+    DynamicImage, ImageDecoder, ImageFormat, Limits,
+    codecs::{jpeg::JpegDecoder, png::PngDecoder},
     imageops::{FilterType, resize},
 };
 use std::io::Cursor;
 
-pub(super) const HELP: &str = "vimmer convert [INPUT [OUTPUT]] [--fit WIDTHxHEIGHT] [--threshold N]\nRead JPEG or PNG by content and write centered editable Vimmerscript. Flatten transparency on white.\n--fit WIDTHxHEIGHT   Positive bounding box in cells (default 90x90); preserve aspect ratio.\n--threshold N        Draw samples darker than N, 0..255 (default 139).\nExample: vimmer convert portrait.jpeg | vimmer vms compile - portrait.vma";
+pub(super) const HELP: &str = "vimmer convert [INPUT [OUTPUT]] [--fit WIDTHxHEIGHT] [--threshold N]\nRead JPEG or still PNG by content and write centered editable Vimmerscript. Apply JPEG EXIF orientation and flatten transparency on white.\n--fit WIDTHxHEIGHT   Positive bounding box in cells (default 90x90); preserve aspect ratio.\n--threshold N        Draw samples darker than N, 0..255 (default 139).\nExample: vimmer convert portrait.jpeg | vimmer vms compile - portrait.vma";
 pub(super) struct Options {
     fit: (u32, u32),
     pub threshold: u8,
@@ -42,12 +43,37 @@ fn movement(s: &mut String, delta: i64, negative: char, positive: char) {
     s.push(if delta < 0 { negative } else { positive });
 }
 
-pub(super) fn render(bytes: &[u8], options: Options) -> Result<String> {
-    let reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
-    if !matches!(reader.format(), Some(ImageFormat::Jpeg | ImageFormat::Png)) {
-        return Err("expected JPEG or PNG".into());
+fn decode(mut decoder: impl ImageDecoder, mut limits: Limits) -> image::ImageResult<DynamicImage> {
+    // Preserve ImageReader's allocation guard when using the format-specific decoders.
+    limits.reserve(decoder.total_bytes())?;
+    decoder.set_limits(limits)?;
+    DynamicImage::from_decoder(decoder)
+}
+
+fn decode_still(bytes: &[u8]) -> Result<DynamicImage> {
+    let input = Cursor::new(bytes);
+    let limits = Limits::default();
+    match image::guess_format(bytes) {
+        Ok(ImageFormat::Jpeg) => {
+            let mut decoder = JpegDecoder::new(input)?;
+            let orientation = decoder.orientation()?;
+            let mut image = decode(decoder, limits)?;
+            image.apply_orientation(orientation);
+            Ok(image)
+        }
+        Ok(ImageFormat::Png) => {
+            let decoder = PngDecoder::with_limits(input, limits.clone())?;
+            if decoder.is_apng()? {
+                return Err("animated PNG (APNG) is not supported; expected a still image".into());
+            }
+            Ok(decode(decoder, limits)?)
+        }
+        _ => Err("expected JPEG or PNG".into()),
     }
-    let im = reader.decode()?.into_luma_alpha8();
+}
+
+pub(super) fn render(bytes: &[u8], options: Options) -> Result<String> {
+    let im = decode_still(bytes)?.into_luma_alpha8();
     let gray = image::GrayImage::from_fn(im.width(), im.height(), |x, y| {
         let [v, a] = im.get_pixel(x, y).0;
         image::Luma([255 - ((u16::from(255 - v) * u16::from(a) + 127) / 255) as u8])

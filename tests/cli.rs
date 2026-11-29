@@ -57,6 +57,61 @@ fn pipe_geometry_and_formats() {
     }
 }
 #[test]
+fn convert_rejects_animated_png() {
+    // A two-frame, one-pixel grayscale PNG (black, then white).
+    let apng = b"\x89PNG\r\n\x1a\n\
+        \x00\x00\x00\x0dIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x00\x00\x00\x00:~\x9bU\
+        \x00\x00\x00\x08acTL\x00\x00\x00\x02\x00\x00\x00\x00\xf3\x8d\x93p\
+        \x00\x00\x00\x1afcTL\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x01\
+        \x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x0a\x00\x00Z\x7f0\xd0\
+        \x00\x00\x00\x0aIDATx\x9cc`\x00\x00\x00\x02\x00\x01H\xaf\xa4q\
+        \x00\x00\x00\x1afcTL\x00\x00\x00\x01\x00\x00\x00\x01\x00\x00\x00\x01\
+        \x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x0a\x00\x00\xc1\x0c\xda\x04\
+        \x00\x00\x00\x0efdAT\x00\x00\x00\x02x\x9cc\xf8\x0f\x00\x01\x01\x01\x00\xc3'\xbd\xc4\
+        \x00\x00\x00\x00IEND\xaeB`\x82";
+    let out = run(&["convert"], apng);
+    assert!(!out.status.success());
+    assert!(out.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("animated PNG (APNG) is not supported"));
+}
+
+#[test]
+fn convert_applies_jpeg_exif_orientation_before_fit() {
+    let source = image::GrayImage::from_fn(12, 8, |x, y| {
+        image::Luma([if x < 4 && y < 6 { 0 } else { 255 }])
+    });
+    let mut jpeg = Cursor::new(Vec::new());
+    source
+        .write_to(&mut jpeg, image::ImageFormat::Jpeg)
+        .unwrap();
+    let jpeg = jpeg.into_inner();
+    let decoded = image::load_from_memory_with_format(&jpeg, image::ImageFormat::Jpeg).unwrap();
+    let args = ["convert", "--fit", "6x3"];
+    let untagged = success(run(&args, &jpeg));
+
+    for (orientation, upright) in [(2, decoded.fliph()), (6, decoded.rotate90())] {
+        // Insert an APP1 Exif segment after SOI, containing one little-endian SHORT tag (0x0112).
+        let mut tagged = jpeg[..2].to_vec();
+        tagged.extend_from_slice(
+            b"\xff\xe1\x00\x22Exif\x00\x00II\x2a\x00\x08\x00\x00\x00\
+            \x01\x00\x12\x01\x03\x00\x01\x00\x00\x00",
+        );
+        tagged.extend_from_slice(&[orientation, 0, 0, 0, 0, 0, 0, 0]);
+        tagged.extend_from_slice(&jpeg[2..]);
+
+        let mut png = Cursor::new(Vec::new());
+        upright.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let expected = success(run(&args, png.get_ref()));
+        assert_ne!(expected, untagged, "orientation {orientation}");
+        assert_eq!(
+            success(run(&args, &tagged)),
+            expected,
+            "orientation {orientation}"
+        );
+    }
+}
+
+#[test]
 fn decompile_round_trip_through_pipes() {
     for script in [
         "",
