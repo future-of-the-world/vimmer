@@ -62,7 +62,7 @@ Usage:
 
 Commands:
   serve      Serve the web app without opening a browser
-  convert    Convert a JPEG or PNG to editable Vimmerscript
+  convert    Convert a still image to editable Vimmerscript
   vms        Compile or format Vimmerscript (.vms)
   vma        Decompile or inspect compiled drawings (.vma)
 
@@ -120,14 +120,15 @@ Examples:
   vimmer serve              Serve at http://127.0.0.1:8000/
   vimmer serve --port 8080  Use port 8080 instead";
 
-const CONVERT: &str = "Convert a JPEG or still PNG to centered, editable Vimmerscript.
+const CONVERT: &str = "Convert a still image to centered, editable Vimmerscript.
 Applies JPEG EXIF orientation and flattens transparency onto white.
 
 Usage:
   vimmer convert [OPTIONS] [INPUT [OUTPUT]]
 
 Arguments:
-  INPUT   JPEG or PNG image, detected by content (omit or use - for stdin)
+  INPUT   JPEG, still PNG, BMP, or Netpbm (PBM, PGM, PPM, PAM), detected by content
+          (omit or use - for stdin)
   OUTPUT  Vimmerscript (omit or use - for stdout). Replaces a named file.
 
 Options:

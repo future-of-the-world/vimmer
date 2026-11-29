@@ -134,7 +134,11 @@ fn invalid_cli_usage_points_to_the_relevant_help_page() {
 #[test]
 fn pipe_geometry_and_formats() {
     let im = image::GrayImage::from_raw(4, 2, vec![0, 255, 255, 0, 255, 255, 255, 255]).unwrap();
-    for fmt in [image::ImageFormat::Png, image::ImageFormat::Jpeg] {
+    for fmt in [
+        image::ImageFormat::Png,
+        image::ImageFormat::Jpeg,
+        image::ImageFormat::Bmp,
+    ] {
         let mut data = Cursor::new(Vec::new());
         im.write_to(&mut data, fmt).unwrap();
         let script = success(run(&["convert", "--fit", "2x1"], data.get_ref()));
@@ -151,6 +155,58 @@ fn pipe_geometry_and_formats() {
         assert_eq!(lines, ["0 1 1 1", "3 1 4 1"]);
     }
 }
+#[test]
+fn convert_netpbm_matches_png() {
+    let args = ["convert", "--fit", "2x1"];
+    let gray = image::GrayImage::from_raw(4, 2, vec![0, 255, 255, 0, 255, 255, 255, 255]).unwrap();
+    let mut png = Cursor::new(Vec::new());
+    gray.write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let expected = success(run(&args, png.get_ref()));
+
+    for (format, data) in [
+        ("plain PBM", &b"P1\n4 2\n1 0 0 1\n0 0 0 0\n"[..]),
+        ("plain PGM", b"P2\n4 2\n15\n0 10 15 0\n15 15 15 15\n"),
+        (
+            "plain PPM",
+            b"P3\n4 2\n255\n0 0 0  0 255 0  255 255 255  0 0 0\n\
+              255 255 255  255 255 255  255 255 255  255 255 255\n",
+        ),
+        ("raw PBM", b"P4\n4 2\n\x90\x00"),
+        (
+            "16-bit PGM",
+            b"P5\n4 2\n1023\n\x00\x00\x02\xaa\x03\xff\x00\x00\
+              \x03\xff\x03\xff\x03\xff\x03\xff",
+        ),
+        (
+            "raw PPM",
+            b"P6\n4 2\n255\n\x00\x00\x00\x00\xff\x00\xff\xff\xff\x00\x00\x00\
+              \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff",
+        ),
+        (
+            "PAM with alpha",
+            b"P7\nWIDTH 4\nHEIGHT 2\nDEPTH 2\nMAXVAL 255\nTUPLTYPE GRAYSCALE_ALPHA\nENDHDR\n\
+              \x00\xff\x00\x00\xff\xff\x00\xff\x00\x00\x00\x00\x00\x00\x00\x00",
+        ),
+    ] {
+        assert_eq!(success(run(&args, data)), expected, "{format}");
+    }
+}
+
+#[test]
+fn convert_rejects_malformed_bmp_and_netpbm() {
+    for input in [
+        &b"BM"[..],
+        b"P6\n4 2\n255\n\xff",       // Truncated pixel data.
+        b"P5\n0 2\n255\n",           // Empty image.
+        b"P5\n100000 100000\n255\n", // Exceeds the decoder allocation guard.
+    ] {
+        let out = run(&["convert"], input);
+        assert_eq!(out.status.code(), Some(1), "{input:?}: {out:?}");
+        assert!(out.stdout.is_empty());
+        assert!(!String::from_utf8_lossy(&out.stderr).contains("panicked"));
+    }
+}
+
 #[test]
 fn convert_rejects_animated_png() {
     // A two-frame, one-pixel grayscale PNG (black, then white).

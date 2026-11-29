@@ -2,7 +2,7 @@ use super::Result;
 use crate::command;
 use image::{
     DynamicImage, ImageDecoder, ImageFormat, Limits,
-    codecs::{jpeg::JpegDecoder, png::PngDecoder},
+    codecs::{bmp::BmpDecoder, jpeg::JpegDecoder, png::PngDecoder, pnm::PnmDecoder},
     imageops::{FilterType, resize},
 };
 use std::io::Cursor;
@@ -42,11 +42,15 @@ fn movement(s: &mut String, delta: i64, negative: char, positive: char) {
     s.push(if delta < 0 { negative } else { positive });
 }
 
-fn decode(mut decoder: impl ImageDecoder, mut limits: Limits) -> image::ImageResult<DynamicImage> {
+fn decode(mut decoder: impl ImageDecoder, mut limits: Limits) -> Result<DynamicImage> {
+    let (width, height) = decoder.dimensions();
+    if width == 0 || height == 0 {
+        return Err("image dimensions must be positive".into());
+    }
     // Preserve ImageReader's allocation guard when using the format-specific decoders.
     limits.reserve(decoder.total_bytes())?;
     decoder.set_limits(limits)?;
-    DynamicImage::from_decoder(decoder)
+    Ok(DynamicImage::from_decoder(decoder)?)
 }
 
 fn decode_still(bytes: &[u8]) -> Result<DynamicImage> {
@@ -65,9 +69,11 @@ fn decode_still(bytes: &[u8]) -> Result<DynamicImage> {
             if decoder.is_apng()? {
                 return Err("animated PNG (APNG) is not supported; expected a still image".into());
             }
-            Ok(decode(decoder, limits)?)
+            decode(decoder, limits)
         }
-        _ => Err("expected JPEG or PNG".into()),
+        Ok(ImageFormat::Bmp) => decode(BmpDecoder::new(input)?, limits),
+        Ok(ImageFormat::Pnm) => decode(PnmDecoder::new(input)?, limits),
+        _ => Err("expected a still image: JPEG, PNG, BMP, or Netpbm (PBM, PGM, PPM, PAM)".into()),
     }
 }
 
