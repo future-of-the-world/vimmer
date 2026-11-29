@@ -139,7 +139,7 @@ Options:
   --format <csv>        Read a CSV grid; required for CSV from stdin.
   --fit <WIDTHxHEIGHT>  Fit inside this box in Vimmer cells without stretching.
                         Use positive dimensions; two image samples per cell
-                        on each axis [default: 90x90 cells = 180x180 samples].
+                        on each axis [default: 180x180 cells = 360x360 samples].
   --threshold <N>       Draw samples darker than N [0–255; default: 139]
   -h, --help            Show this help
 
@@ -229,7 +229,7 @@ Drawing:
                Unprefixed g closes; closing the outer cycle plays it
   c            Interrupt movement, playback, or recording
   Cmd/Ctrl+C   Copy the last movement as command text
-  Cmd/Ctrl+V   Execute clipboard command text (diagonal example: (kl))
+  Cmd/Ctrl+V   Execute clipboard command text or draw a copied still image
   Backspace/Delete (hold for one second)
                Stop drawing and clear Palette ink (Backspace is Mac Delete)
 

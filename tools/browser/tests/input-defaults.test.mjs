@@ -4,7 +4,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 
 const html = await readFile(new URL('../../../web/canvas/index.html', import.meta.url), 'utf8');
-const install = html.match(/^    function installInputDefaults\(admitFullmapMenu, clearWebInput, queuePaste, keyboardScope\) \{[\s\S]*?^    \}/m)?.[0];
+const install = html.match(/^    function installInputDefaults\([^\n]*\) \{[\s\S]*?^    \}/m)?.[0];
 assert(install, 'Canvas default policy missing from the shipped bootstrap');
 const installVisibility = html.match(/^    function installPlaybackVisibility\(setPlaybackVisibility\) \{[\s\S]*?^    \}/m)?.[0];
 assert(installVisibility, 'Playback visibility handoff missing from the shipped bootstrap');
@@ -38,14 +38,18 @@ function fixture() {
   const document = target({ activeElement: canvas, hasFocus: () => true, visibilityState: 'visible' });
   const calls = [];
   const pastes = [];
-  const state = { clear: 0, accept: false, scope: 4 };
+  const imageReads = [];
+  const images = [];
+  const state = { clear: 0, accept: false, scope: 4, imageTicket: 17 };
   vm.runInNewContext(`(${install})`, { canvas, document, window })(
     (...args) => { calls.push(args); return state.accept; },
     () => { state.clear++; },
-    text => pastes.push(text),
+    text => { pastes.push(text); return !text.startsWith('https:'); },
+    size => { imageReads.push(size); return state.imageTicket; },
+    (ticket, bytes) => images.push([ticket, Array.from(bytes)]),
     () => state.scope,
   );
-  return { canvas, document, window, calls, pastes, state };
+  return { canvas, document, window, calls, pastes, imageReads, images, state };
 }
 
 test('playback receives the initial page visibility and tab transitions, not window blur', () => {
@@ -166,6 +170,49 @@ test('browser paste shortcuts stay native and only focused canvas text is forwar
   document.visibilityState = 'hidden';
   assert(!document.emit('paste', { clipboardData }));
   assert.deepEqual(pastes, ['fl']);
+});
+
+test('a focused paste prefers accepted text and otherwise reads only real clipboard image bytes', async () => {
+  const { canvas, document, pastes, imageReads, images, state } = fixture();
+  let reads = 0;
+  const file = { type: 'image/png', size: 3, arrayBuffer: async () => {
+    reads++;
+    return new Uint8Array([1, 2, 3]).buffer;
+  } };
+  const paste = clipboardData => document.emit('paste', { clipboardData });
+  assert(paste({ getData: () => 'fl', files: [file] }));
+  assert.equal(reads, 0);
+  assert(paste({ getData: () => 'https://example.com/photo.png', files: [file] }));
+  await Promise.resolve();
+  assert.deepEqual(pastes, ['fl', 'https://example.com/photo.png']);
+  assert.deepEqual(images, [[17, [1, 2, 3]]]);
+  assert.deepEqual(imageReads, [3]);
+  assert.equal(reads, 1);
+
+  // Firefox or WebKit can expose items instead of files; ignore non-image items.
+  const items = [
+    { kind: 'string', type: 'image/png', getAsFile() { assert.fail('string is not an image file'); } },
+    { kind: 'file', type: 'image/png', getAsFile: () => file },
+  ];
+  assert(paste({ getData: () => '', items }));
+  await Promise.resolve();
+  assert.equal(reads, 2);
+  state.imageTicket = 0; // Rust declines a busy slot or an oversized file.
+  assert(paste({ getData: () => '', files: [file] }));
+  assert.equal(reads, 2);
+  state.scope = 1;
+  assert(paste({ getData: () => '', files: [file] }));
+  state.scope = 4;
+  document.activeElement = null;
+  assert(!paste({ getData: () => '', files: [file] }));
+  document.activeElement = canvas;
+  assert.deepEqual(imageReads, [3, 3, 3]);
+
+  state.imageTicket = 18;
+  const broken = { ...file, arrayBuffer: async () => { throw new Error('read failed'); } };
+  assert(paste({ getData: () => '', files: [broken] }));
+  await Promise.resolve();
+  assert.deepEqual(images, [[17, [1, 2, 3]], [17, [1, 2, 3]], [18, []]]);
 });
 
 test('only the trusted unmodified secondary menu asks Rust to admit an Inspect intent', () => {

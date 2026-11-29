@@ -5,6 +5,7 @@ mod buffer_tests;
 #[cfg(not(target_arch = "wasm32"))]
 mod cli;
 mod command;
+mod convert;
 #[cfg(test)]
 mod covered_render_tests;
 #[cfg(feature = "doom")]

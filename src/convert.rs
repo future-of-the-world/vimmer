@@ -1,26 +1,34 @@
-use super::Result;
+//! Shared still-image conversion for the CLI and canvas clipboard.
 use crate::command;
 use image::{
     DynamicImage, GrayImage, ImageDecoder, ImageFormat, Limits,
     codecs::{bmp::BmpDecoder, jpeg::JpegDecoder, png::PngDecoder, pnm::PnmDecoder},
     imageops::{FilterType, resize},
 };
-use std::io::Cursor;
+use std::{error::Error, io::Cursor};
 
-pub(super) struct Options {
+pub(crate) type Result<T> = std::result::Result<T, Box<dyn Error>>;
+const MAX_CLIPBOARD_PIXELS: u64 = 16_777_216;
+#[cfg(any(test, target_arch = "wasm32"))]
+pub(crate) const MAX_CLIPBOARD_BYTES: usize = 64 << 20;
+
+pub(crate) struct Options {
     fit: (u32, u32),
     pub threshold: u8,
+    #[cfg(not(target_arch = "wasm32"))]
     pub csv: bool,
 }
 impl Default for Options {
     fn default() -> Self {
         Self {
-            fit: (90, 90),
+            fit: (180, 180),
             threshold: 139,
+            #[cfg(not(target_arch = "wasm32"))]
             csv: false,
         }
     }
 }
+#[cfg(not(target_arch = "wasm32"))]
 impl Options {
     pub fn set_fit(&mut self, s: &str) -> Result<()> {
         let (a, b) = s.split_once('x').ok_or("expected --fit WIDTHxHEIGHT")?;
@@ -44,25 +52,37 @@ fn movement(s: &mut String, delta: i64, negative: char, positive: char) {
     s.push(if delta < 0 { negative } else { positive });
 }
 
-fn decode(mut decoder: impl ImageDecoder, mut limits: Limits) -> Result<DynamicImage> {
-    let (width, height) = decoder.dimensions();
+fn check_dimensions(width: u32, height: u32, clipboard: bool) -> Result<()> {
     if width == 0 || height == 0 {
         return Err("image dimensions must be positive".into());
     }
+    if clipboard && u64::from(width) * u64::from(height) > MAX_CLIPBOARD_PIXELS {
+        return Err("clipboard image exceeds the 16 Mi-pixel limit".into());
+    }
+    Ok(())
+}
+
+fn decode(
+    mut decoder: impl ImageDecoder,
+    mut limits: Limits,
+    clipboard: bool,
+) -> Result<DynamicImage> {
+    let (width, height) = decoder.dimensions();
+    check_dimensions(width, height, clipboard)?;
     // Preserve ImageReader's allocation guard when using the format-specific decoders.
     limits.reserve(decoder.total_bytes())?;
     decoder.set_limits(limits)?;
     Ok(DynamicImage::from_decoder(decoder)?)
 }
 
-fn decode_still(bytes: &[u8]) -> Result<DynamicImage> {
+fn decode_still(bytes: &[u8], clipboard: bool) -> Result<DynamicImage> {
     let input = Cursor::new(bytes);
     let limits = Limits::default();
     match image::guess_format(bytes) {
         Ok(ImageFormat::Jpeg) => {
             let mut decoder = JpegDecoder::new(input)?;
             let orientation = decoder.orientation()?;
-            let mut image = decode(decoder, limits)?;
+            let mut image = decode(decoder, limits, clipboard)?;
             image.apply_orientation(orientation);
             Ok(image)
         }
@@ -71,16 +91,18 @@ fn decode_still(bytes: &[u8]) -> Result<DynamicImage> {
             if decoder.is_apng()? {
                 return Err("animated PNG (APNG) is not supported; expected a still image".into());
             }
-            decode(decoder, limits)
+            decode(decoder, limits, clipboard)
         }
-        Ok(ImageFormat::Bmp) => decode(BmpDecoder::new(input)?, limits),
-        Ok(ImageFormat::Pnm) => decode(PnmDecoder::new(input)?, limits),
+        Ok(ImageFormat::Bmp) => decode(BmpDecoder::new(input)?, limits, clipboard),
+        Ok(ImageFormat::Pnm) => decode(PnmDecoder::new(input)?, limits, clipboard),
+        _ if clipboard => Err("unsupported clipboard image format".into()),
         _ => Err(
             "expected JPEG, still PNG, BMP, or Netpbm; for a CSV stream, use --format csv".into(),
         ),
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn decode_csv(bytes: &[u8]) -> Result<GrayImage> {
     let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
     let bytes = bytes.strip_suffix(b"\n").unwrap_or(bytes);
@@ -132,16 +154,38 @@ fn decode_csv(bytes: &[u8]) -> Result<GrayImage> {
         .ok_or_else(|| "invalid CSV image dimensions".into())
 }
 
-pub(super) fn render(bytes: &[u8], options: Options) -> Result<String> {
+fn flatten(image: DynamicImage) -> GrayImage {
+    let im = image.into_luma_alpha8();
+    GrayImage::from_fn(im.width(), im.height(), |x, y| {
+        let [v, a] = im.get_pixel(x, y).0;
+        image::Luma([255 - ((u16::from(255 - v) * u16::from(a) + 127) / 255) as u8])
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn render(bytes: &[u8], options: Options) -> Result<String> {
     let gray = if options.csv {
         decode_csv(bytes)?
     } else {
-        let im = decode_still(bytes)?.into_luma_alpha8();
-        GrayImage::from_fn(im.width(), im.height(), |x, y| {
-            let [v, a] = im.get_pixel(x, y).0;
-            image::Luma([255 - ((u16::from(255 - v) * u16::from(a) + 127) / 255) as u8])
-        })
+        flatten(decode_still(bytes, false)?)
     };
+    render_gray(&gray, options)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn clipboard_rgba(image: image::RgbaImage) -> Result<String> {
+    check_dimensions(image.width(), image.height(), true)?;
+    let gray = flatten(DynamicImage::ImageRgba8(image));
+    render_gray(&gray, Options::default())
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+pub(crate) fn clipboard_encoded(bytes: &[u8]) -> Result<String> {
+    let gray = flatten(decode_still(bytes, true)?);
+    render_gray(&gray, Options::default())
+}
+
+fn render_gray(gray: &GrayImage, options: Options) -> Result<String> {
     let scale = (2. * f64::from(options.fit.0) / f64::from(gray.width()))
         .min(2. * f64::from(options.fit.1) / f64::from(gray.height()));
     let dim = |n| (f64::from(n) * scale).round().max(1.) as u32;
@@ -149,7 +193,7 @@ pub(super) fn render(bytes: &[u8], options: Options) -> Result<String> {
     if u64::from(w) * u64::from(h) > 4_000_000 {
         return Err("--fit exceeds four million image samples".into());
     }
-    let grid = resize(&gray, w, h, FilterType::Triangle);
+    let grid = resize(gray, w, h, FilterType::Triangle);
     let mut script = String::new();
     let mut pos = (i64::from(w) / 2, i64::from(h) / 2);
     for (y, row) in grid.rows().enumerate() {
@@ -198,6 +242,22 @@ pub(super) fn render(bytes: &[u8], options: Options) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clipboard_and_cli_share_the_180_cell_default() {
+        let pixels = image::RgbaImage::from_fn(360, 1, |x, _| {
+            image::Rgba([0, 0, 0, if (180..190).contains(&x) { 255 } else { 0 }])
+        });
+        let mut png = Cursor::new(Vec::new());
+        pixels.write_to(&mut png, ImageFormat::Png).unwrap();
+        let script = render(png.get_ref(), Options::default()).unwrap();
+        // The ten half-cell samples start at the center and draw five cells right.
+        assert_eq!(script, "sal\n");
+        assert_eq!(clipboard_rgba(pixels).unwrap(), script);
+        assert_eq!(clipboard_encoded(png.get_ref()).unwrap(), script);
+        let error = clipboard_encoded(b"P5\n4097 4096\n255\n").unwrap_err();
+        assert!(error.to_string().contains("clipboard image exceeds"));
+    }
 
     #[test]
     fn long_raster_span_uses_one_move() {

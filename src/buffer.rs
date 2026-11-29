@@ -1,4 +1,4 @@
-//! System clipboard transport and a bounded, cancelable text-input queue.
+//! Clipboard transport and the bounded, cancelable Vimmerscript input queue.
 
 use crate::{
     Capture,
@@ -10,6 +10,25 @@ use crate::{
 use bevy::clipboard::ClipboardRead;
 use bevy::{clipboard::Clipboard, prelude::*, window::PrimaryWindow};
 use std::collections::VecDeque;
+
+pub(crate) enum ClipboardCommands {
+    Script(Vec<Command>),
+    #[cfg(feature = "doom")]
+    Doom,
+}
+
+impl ClipboardCommands {
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        // Only interactive clipboard transports recognize this modal command.
+        #[cfg(feature = "doom")]
+        if crate::doom::is_trigger(text) {
+            return Some(Self::Doom);
+        }
+        command::parse(text)
+            .filter(|commands| !commands.is_empty())
+            .map(Self::Script)
+    }
+}
 
 #[derive(Resource, Default)]
 pub struct TextBuffer {
@@ -35,21 +54,30 @@ impl TextBuffer {
         {
             self.clipboard_read = None;
         }
+        #[cfg(target_arch = "wasm32")]
+        crate::web_input::clear_paste();
     }
 
     pub fn pending(&self) -> bool {
         !self.pending.is_empty()
     }
 
-    // Only interactive clipboard transports go through this boundary. URL
-    // playback and typed commands must never open a modal plug-in.
-    fn clipboard_paste(&mut self, text: &str) {
-        #[cfg(feature = "doom")]
-        if !self.pending() && crate::doom::is_trigger(text) {
-            self.open_doom = true;
+    fn clipboard_paste(&mut self, paste: ClipboardCommands) {
+        if self.pending() {
             return;
         }
-        self.paste(text);
+        match paste {
+            ClipboardCommands::Script(commands) => self.pending = commands.into(),
+            #[cfg(feature = "doom")]
+            ClipboardCommands::Doom => self.open_doom = true,
+        }
+    }
+
+    fn paste_image(&mut self, source: crate::convert::Result<String>) {
+        match source {
+            Ok(source) => self.paste(&source),
+            Err(error) => warn!("Clipboard image could not be converted: {error}"),
+        }
     }
 
     pub fn paste(&mut self, text: &str) {
@@ -113,6 +141,9 @@ pub fn modified(keys: &ButtonInput<KeyCode>) -> bool {
 #[cfg(any(test, not(target_arch = "wasm32")))]
 pub trait ClipboardText {
     fn read_text(&mut self) -> ClipboardRead;
+    fn read_image(&mut self) -> Option<image::RgbaImage> {
+        None
+    }
     fn write_text(&mut self, text: &str);
 }
 
@@ -126,6 +157,13 @@ fn write_clipboard(clipboard: &mut Clipboard, text: &str) {
 impl ClipboardText for Clipboard {
     fn read_text(&mut self) -> ClipboardRead {
         self.fetch_text()
+    }
+
+    #[cfg(all(not(target_arch = "wasm32"), any(unix, windows)))]
+    fn read_image(&mut self) -> Option<image::RgbaImage> {
+        // Bevy hands us packed RGBA8 pixels from the system clipboard.
+        let image = self.fetch_image().ok()?;
+        image::RgbaImage::from_raw(image.width(), image.height(), image.data?)
     }
 
     fn write_text(&mut self, text: &str) {
@@ -167,9 +205,13 @@ pub fn shortcuts(
         .and_then(ClipboardRead::poll_result)
     {
         buffer.clipboard_read = None;
-        match result {
-            Ok(text) => buffer.clipboard_paste(&text),
-            Err(error) => warn!("Clipboard read failed: {error}"),
+        if buffer.pending() {
+            return;
+        }
+        if let Some(paste) = result.as_deref().ok().and_then(ClipboardCommands::parse) {
+            buffer.clipboard_paste(paste);
+        } else if let Some(image) = clipboard.read_image() {
+            buffer.paste_image(crate::convert::clipboard_rgba(image));
         }
     }
 }
@@ -183,10 +225,8 @@ pub fn input(
     capture: Res<Capture>,
     game: Res<Game>,
 ) {
-    // Drain the browser handoff even when input is blocked so it cannot become stale.
-    #[cfg(target_arch = "wasm32")]
-    let paste = crate::web_input::take_paste();
     if !window.focused || capture.smoke || game.transitioning() {
+        buffer.cancel_clipboard_read();
         return;
     }
     #[cfg(not(target_arch = "wasm32"))]
@@ -204,13 +244,21 @@ pub fn input(
                     write_clipboard(&mut clipboard, text);
                 }
             } else if !crate::input::gameplay_modified(&keys) {
-                return; // Plain C still cancels playback instead of admitting a paste.
+                buffer.cancel_clipboard_read();
+                return;
             }
         }
-        if !motion.replaying()
-            && let Some(text) = paste
-        {
-            buffer.clipboard_paste(&text);
+        use crate::web_input::{self, Paste};
+        if motion.replaying() || buffer.pending() {
+            web_input::clear_paste();
+        } else {
+            match web_input::take_paste() {
+                Some(Paste::Text(paste)) => buffer.clipboard_paste(paste),
+                Some(Paste::Image(bytes)) => {
+                    buffer.paste_image(crate::convert::clipboard_encoded(&bytes));
+                }
+                None => {}
+            }
         }
     }
 }

@@ -1,5 +1,9 @@
 //! Browser paste handoff and menu admission against the last public fullmap paint.
-use crate::map_view::{InspectIntent, MapScene, Projection};
+use crate::{
+    buffer::ClipboardCommands,
+    convert::MAX_CLIPBOARD_BYTES,
+    map_view::{InspectIntent, MapScene, Projection},
+};
 use bevy::prelude::*;
 
 struct PaintedFullmap {
@@ -85,6 +89,65 @@ impl MenuInput {
     }
 }
 
+pub(crate) enum Paste {
+    Text(ClipboardCommands),
+    Image(Vec<u8>),
+}
+
+enum PendingPaste {
+    Reading(u32),
+    Ready(Paste),
+}
+
+#[derive(Default)]
+struct PasteSlot {
+    ticket: u32,
+    pending: Option<PendingPaste>,
+}
+
+impl PasteSlot {
+    fn queue_text(&mut self, text: &str) -> bool {
+        if self.pending.is_some() {
+            return true; // An earlier paste already owns the slot.
+        }
+        let Some(commands) = ClipboardCommands::parse(text) else {
+            return false;
+        };
+        self.pending = Some(PendingPaste::Ready(Paste::Text(commands)));
+        true
+    }
+
+    fn begin_image(&mut self, byte_len: f64) -> u32 {
+        if self.pending.is_some() || !(1.0..=MAX_CLIPBOARD_BYTES as f64).contains(&byte_len) {
+            return 0;
+        }
+        self.ticket = self.ticket.wrapping_add(1).max(1);
+        self.pending = Some(PendingPaste::Reading(self.ticket));
+        self.ticket
+    }
+
+    fn finish_image(&mut self, ticket: u32, bytes: Vec<u8>) {
+        if matches!(self.pending, Some(PendingPaste::Reading(active)) if active == ticket) {
+            self.pending = (!bytes.is_empty() && bytes.len() <= MAX_CLIPBOARD_BYTES)
+                .then_some(PendingPaste::Ready(Paste::Image(bytes)));
+        }
+    }
+
+    fn take(&mut self) -> Option<Paste> {
+        if !matches!(self.pending, Some(PendingPaste::Ready(_))) {
+            return None;
+        }
+        match self.pending.take() {
+            Some(PendingPaste::Ready(paste)) => Some(paste),
+            _ => unreachable!(),
+        }
+    }
+
+    fn clear(&mut self) {
+        self.pending = None;
+    }
+}
+
 #[cfg(target_arch = "wasm32")]
 mod browser {
     use super::*;
@@ -94,7 +157,7 @@ mod browser {
     thread_local! {
         // DOM callbacks and Bevy's web update share the browser main thread.
         static MENU: RefCell<MenuInput> = const { RefCell::new(MenuInput { painted: None, pending: None }) };
-        static PASTE: RefCell<Option<String>> = const { RefCell::new(None) };
+        static PASTE: RefCell<PasteSlot> = const { RefCell::new(PasteSlot { ticket: 0, pending: None }) };
         static KEY_SCOPE: Cell<u8> = const { Cell::new(0) };
     }
 
@@ -126,34 +189,74 @@ mod browser {
         MENU.with_borrow_mut(|input| input.admit(x, y, width, height))
     }
 
-    pub(crate) fn take_paste() -> Option<String> {
-        PASTE.with_borrow_mut(Option::take)
+    pub(crate) fn take_paste() -> Option<Paste> {
+        PASTE.with_borrow_mut(PasteSlot::take)
+    }
+
+    pub(crate) fn clear_paste() {
+        PASTE.with_borrow_mut(PasteSlot::clear);
     }
 
     #[wasm_bindgen]
-    pub fn queue_paste(text: String) {
-        if !text.is_empty() && text.len() <= crate::command::MAX_TEXT_BYTES {
-            PASTE.with_borrow_mut(|pending| {
-                pending.get_or_insert(text);
-            });
-        }
+    pub fn queue_paste(text: &str) -> bool {
+        PASTE.with_borrow_mut(|slot| slot.queue_text(text))
+    }
+
+    #[wasm_bindgen]
+    pub fn begin_image_paste(byte_len: f64) -> u32 {
+        PASTE.with_borrow_mut(|slot| slot.begin_image(byte_len))
+    }
+
+    #[wasm_bindgen]
+    pub fn finish_image_paste(ticket: u32, bytes: Vec<u8>) {
+        PASTE.with_borrow_mut(|slot| slot.finish_image(ticket, bytes));
     }
 
     #[wasm_bindgen]
     pub fn clear_web_input() {
         MENU.with_borrow_mut(MenuInput::clear);
-        take_paste();
+        clear_paste();
     }
 }
 
 #[cfg(all(target_arch = "wasm32", feature = "doom"))]
 pub(crate) use browser::clear_web_input;
 #[cfg(target_arch = "wasm32")]
-pub(crate) use browser::{publish_fullmap, publish_key_scope, take_inspect_intent, take_paste};
+pub(crate) use browser::{
+    clear_paste, publish_fullmap, publish_key_scope, take_inspect_intent, take_paste,
+};
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paste_slot_prioritizes_valid_text_and_cancels_stale_image_reads() {
+        let mut slot = PasteSlot::default();
+        assert!(slot.queue_text("fl"));
+        assert_eq!(slot.begin_image(1.0), 0);
+        let Some(Paste::Text(ClipboardCommands::Script(commands))) = slot.take() else {
+            panic!("text should own the slot");
+        };
+        assert_eq!(commands.len(), 2);
+        assert!(!slot.queue_text("https://example.com/image.png"));
+        assert_eq!(slot.begin_image(0.0), 0);
+        assert_eq!(slot.begin_image(MAX_CLIPBOARD_BYTES as f64 + 1.0), 0);
+        let first = slot.begin_image(1.0);
+        assert_ne!(first, 0);
+        assert!(slot.take().is_none());
+        assert!(slot.queue_text("fl")); // Doesn't replace a read already in flight.
+        slot.clear();
+        let second = slot.begin_image(1.0);
+        assert_ne!(second, first);
+        slot.finish_image(first, vec![0]);
+        assert!(slot.take().is_none());
+        slot.finish_image(second, vec![1]);
+        assert!(matches!(slot.take(), Some(Paste::Image(bytes)) if bytes == [1]));
+        let failed = slot.begin_image(1.0);
+        slot.finish_image(failed, vec![]);
+        assert_ne!(slot.begin_image(1.0), 0);
+    }
 
     const SIZE: Vec2 = Vec2::new(800.0, 400.0);
 

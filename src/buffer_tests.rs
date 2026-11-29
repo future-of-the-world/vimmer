@@ -14,12 +14,17 @@ struct MemoryClipboard {
     text: String,
     writes: usize,
     reads: usize,
+    image: Option<image::RgbaImage>,
 }
 
 impl ClipboardText for MemoryClipboard {
     fn read_text(&mut self) -> bevy::clipboard::ClipboardRead {
         self.reads += 1;
         bevy::clipboard::ClipboardRead::Ready(Ok(self.text.clone()))
+    }
+
+    fn read_image(&mut self) -> Option<image::RgbaImage> {
+        self.image.take()
     }
 
     fn write_text(&mut self, text: &str) {
@@ -74,6 +79,49 @@ fn settle(app: &mut App) {
         advance(app, motion::STEP_SECONDS);
     }
     panic!("pasted input did not settle");
+}
+
+#[test]
+fn image_paste_replays_the_converted_script_and_valid_text_takes_priority() {
+    let image = image::RgbaImage::from_fn(360, 1, |x, _| {
+        image::Rgba([0, 0, 0, if (180..190).contains(&x) { 255 } else { 0 }])
+    });
+    let script = crate::convert::clipboard_rgba(image.clone()).unwrap();
+    let mut pasted_image = app(MotionMode::None);
+    pasted_image
+        .world_mut()
+        .resource_mut::<MemoryClipboard>()
+        .image = Some(image.clone());
+    paste(&mut pasted_image, "https://example.com/clipboard-image.png");
+    settle(&mut pasted_image);
+
+    let mut pasted_script = app(MotionMode::None);
+    pasted_script
+        .world_mut()
+        .resource_mut::<MemoryClipboard>()
+        .image = Some(image);
+    paste(&mut pasted_script, &script);
+    settle(&mut pasted_script);
+    assert!(
+        pasted_script
+            .world()
+            .resource::<MemoryClipboard>()
+            .image
+            .is_some()
+    );
+    for app in [&pasted_image, &pasted_script] {
+        let motion = app.world().resource::<Motion>();
+        assert_eq!(motion.cell, [5, 0]);
+        assert_eq!(motion.last_move_text(), Some("sal"));
+        assert!(!motion.ink.segments([0, 0], [-10, 10, -10, 10]).is_empty());
+    }
+    let ink = |app: &App| {
+        app.world()
+            .resource::<Motion>()
+            .ink
+            .segments([0, 0], [-10, 10, -10, 10])
+    };
+    assert_eq!(ink(&pasted_image), ink(&pasted_script));
 }
 
 #[test]

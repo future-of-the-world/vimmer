@@ -1,8 +1,7 @@
 //! Native command dispatch. Data commands never initialize Bevy.
-mod convert;
 mod help;
 mod serve;
-use crate::{command, motion::vma};
+use crate::{command, convert, motion::vma};
 use std::{
     error::Error,
     ffi::OsString,
