@@ -81,6 +81,8 @@ all = { level = "warn", priority = -1 }
 [profile.wasm-release]
 inherits = "release"
 opt-level = "s"
+lto = "thin"
+codegen-units = 1
 strip = "debuginfo"
 
 [profile.preview-release]
