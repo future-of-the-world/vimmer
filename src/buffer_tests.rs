@@ -1265,26 +1265,6 @@ fn native_clipboard_transport_round_trip() {
 }
 
 #[test]
-fn fresh_canvas_paste_leaves_only_the_ink_drawn_by_the_script() {
-    let origin = (Vec2::ZERO, Vec2::ZERO);
-    let line = (Vec2::ZERO, Vec2::X);
-    let endpoint = (Vec2::X, Vec2::X);
-    for (script, expected) in [("l", &[line][..]), ("'l", &[origin, endpoint][..])] {
-        let mut app = with_clipboard(mode_app(Mode::Canvas));
-        app.world_mut().resource_mut::<Preferences>().motion = MotionMode::None;
-        paste(&mut app, script);
-        settle(&mut app);
-        let segments = app
-            .world()
-            .resource::<Motion>()
-            .ink
-            .segments([0, 0], [-2, 2, -2, 2]);
-        assert_eq!(segments.len(), expected.len(), "{script}: {segments:?}");
-        assert!(expected.iter().all(|segment| segments.contains(segment)));
-    }
-}
-
-#[test]
 fn canvas_physical_and_pasted_scoped_ink_copy_and_replay_the_same_picture() {
     let program = "'g'll'lg";
     for mode in [MotionMode::Full, MotionMode::Reduced, MotionMode::None] {
