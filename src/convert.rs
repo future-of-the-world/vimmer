@@ -1,4 +1,6 @@
 //! Shared still-image conversion for the CLI and canvas clipboard.
+mod svg;
+
 use crate::command;
 use image::{
     DynamicImage, GrayImage, ImageDecoder, ImageFormat, Limits,
@@ -6,6 +8,7 @@ use image::{
     imageops::{FilterType, resize},
 };
 use std::{error::Error, io::Cursor};
+pub(crate) use svg::{MAX_SVG_BYTES, looks_like_svg};
 
 pub(crate) type Result<T> = std::result::Result<T, Box<dyn Error>>;
 const MAX_CLIPBOARD_PIXELS: u64 = 16_777_216;
@@ -97,7 +100,8 @@ fn decode_still(bytes: &[u8], clipboard: bool) -> Result<DynamicImage> {
         Ok(ImageFormat::Pnm) => decode(PnmDecoder::new(input)?, limits, clipboard),
         _ if clipboard => Err("unsupported clipboard image format".into()),
         _ => Err(
-            "expected JPEG, still PNG, BMP, or Netpbm; for a CSV stream, use --format csv".into(),
+            "expected SVG, JPEG, still PNG, BMP, or Netpbm; for a CSV stream, use --format csv"
+                .into(),
         ),
     }
 }
@@ -164,12 +168,11 @@ fn flatten(image: DynamicImage) -> GrayImage {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn render(bytes: &[u8], options: Options) -> Result<String> {
-    let gray = if options.csv {
-        decode_csv(bytes)?
+    if options.csv {
+        render_gray(&decode_csv(bytes)?, options)
     } else {
-        flatten(decode_still(bytes, false)?)
-    };
-    render_gray(&gray, options)
+        render_encoded(bytes, options, false)
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -179,31 +182,43 @@ pub(crate) fn clipboard_rgba(image: image::RgbaImage) -> Result<String> {
     render_gray(&gray, Options::default())
 }
 
-#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) fn clipboard_encoded(bytes: &[u8]) -> Result<String> {
-    let gray = flatten(decode_still(bytes, true)?);
-    render_gray(&gray, Options::default())
+    render_encoded(bytes, Options::default(), true)
 }
 
-fn render_gray(gray: &GrayImage, options: Options) -> Result<String> {
-    let scale = (2. * f64::from(options.fit.0) / f64::from(gray.width()))
-        .min(2. * f64::from(options.fit.1) / f64::from(gray.height()));
-    let dim = |n| (f64::from(n) * scale).round().max(1.) as u32;
-    let (w, h) = (dim(gray.width()), dim(gray.height()));
+fn render_encoded(bytes: &[u8], options: Options, clipboard: bool) -> Result<String> {
+    if looks_like_svg(bytes) {
+        let grid = svg::rasterize(bytes, &options)?;
+        return render_grid(&grid, options.threshold);
+    }
+    let gray = flatten(decode_still(bytes, clipboard)?);
+    render_gray(&gray, options)
+}
+
+fn fit_dimensions(width: f64, height: f64, options: &Options) -> Result<(u32, u32)> {
+    let scale = (2. * f64::from(options.fit.0) / width).min(2. * f64::from(options.fit.1) / height);
+    let dim = |n: f64| (n * scale).round().max(1.) as u32;
+    let (w, h) = (dim(width), dim(height));
     if u64::from(w) * u64::from(h) > 4_000_000 {
         return Err("--fit exceeds four million image samples".into());
     }
+    Ok((w, h))
+}
+
+fn render_gray(gray: &GrayImage, options: Options) -> Result<String> {
+    let (w, h) = fit_dimensions(f64::from(gray.width()), f64::from(gray.height()), &options)?;
     let grid = resize(gray, w, h, FilterType::Triangle);
+    render_grid(&grid, options.threshold)
+}
+
+fn render_grid(grid: &GrayImage, threshold: u8) -> Result<String> {
+    let (w, h) = grid.dimensions();
     let mut script = String::new();
     let mut pos = (i64::from(w) / 2, i64::from(h) / 2);
     for (y, row) in grid.rows().enumerate() {
         let mut spans = Vec::new();
         let mut start = None;
-        for (x, ink) in row
-            .map(|p| p[0] < options.threshold)
-            .chain([false])
-            .enumerate()
-        {
+        for (x, ink) in row.map(|p| p[0] < threshold).chain([false]).enumerate() {
             match (start, ink) {
                 (None, true) => start = Some(x),
                 (Some(a), false) => {

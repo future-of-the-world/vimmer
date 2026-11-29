@@ -240,6 +240,11 @@ mod tests {
         };
         assert_eq!(commands.len(), 2);
         assert!(!slot.queue_text("https://example.com/image.png"));
+        let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\"/>";
+        assert!(slot.queue_text(svg));
+        assert!(
+            matches!(slot.take(), Some(Paste::Text(ClipboardCommands::Svg(bytes))) if bytes == svg.as_bytes())
+        );
         assert_eq!(slot.begin_image(0.0), 0);
         assert_eq!(slot.begin_image(MAX_CLIPBOARD_BYTES as f64 + 1.0), 0);
         let first = slot.begin_image(1.0);

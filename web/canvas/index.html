@@ -86,6 +86,10 @@
         const { clipboardData } = event;
         const text = clipboardData.getData("text/plain");
         if (text && queuePaste(text)) return;
+        if (Array.from(clipboardData.types ?? []).includes("image/svg+xml")) {
+          const svg = clipboardData.getData("image/svg+xml");
+          if (svg && queuePaste(svg)) return;
+        }
         // Browser paste events expose image bytes as files. Never fetch an image URL.
         const file = Array.from(clipboardData.files ?? []).find(file => file.type.startsWith("image/"))
           ?? Array.from(clipboardData.items ?? [])

@@ -13,6 +13,7 @@ use std::collections::VecDeque;
 
 pub(crate) enum ClipboardCommands {
     Script(Vec<Command>),
+    Svg(Vec<u8>),
     #[cfg(feature = "doom")]
     Doom,
 }
@@ -27,6 +28,12 @@ impl ClipboardCommands {
         command::parse(text)
             .filter(|commands| !commands.is_empty())
             .map(Self::Script)
+            .or_else(|| {
+                let bytes = text.as_bytes();
+                (bytes.len() <= crate::convert::MAX_SVG_BYTES
+                    && crate::convert::looks_like_svg(bytes))
+                .then(|| Self::Svg(bytes.to_vec()))
+            })
     }
 }
 
@@ -68,6 +75,9 @@ impl TextBuffer {
         }
         match paste {
             ClipboardCommands::Script(commands) => self.pending = commands.into(),
+            ClipboardCommands::Svg(bytes) => {
+                self.paste_image(crate::convert::clipboard_encoded(&bytes));
+            }
             #[cfg(feature = "doom")]
             ClipboardCommands::Doom => self.open_doom = true,
         }

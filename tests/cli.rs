@@ -265,6 +265,63 @@ fn convert_csv_rejects_invalid_grids_with_locations() {
 }
 
 #[test]
+fn convert_renders_svg_at_the_fit_grid_before_thresholding() {
+    let svg = concat!(
+        "\u{feff}<?xml version=\"1.0\"?>\n<!-- vector fixture -->\n",
+        r#"<v:svg xmlns:v="http://www.w3.org/2000/svg" viewBox="10 20 4 2">"#,
+        r#"<v:path d="M10 20h1v1h-1z M13 20h1v1h-1z"/></v:svg>"#,
+    );
+    let image = image::GrayImage::from_raw(4, 2, vec![0, 255, 255, 0, 255, 255, 255, 255]).unwrap();
+    let mut png = Cursor::new(Vec::new());
+    image.write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let args = ["convert", "--fit", "2x1"];
+    let script = success(run(&args, svg.as_bytes()));
+    assert_eq!(script, success(run(&args, png.get_ref())));
+    assert_eq!(
+        success(run(&["convert", "--threshold", "0"], svg.as_bytes())),
+        b"\n"
+    );
+
+    let asset = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/vimmy.svg");
+    let drawing = success(run(&["convert", asset], b""));
+    let picture = success(run(&["vms", "compile"], &drawing));
+    assert!(picture.starts_with(b"VMA\x01") && picture.len() > 4);
+}
+
+#[test]
+fn convert_svg_never_loads_references_and_rejects_unsupported_vectors() {
+    let asset = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/vimmy.svg");
+    let input = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="76" height="76">
+        <image href="{asset}" width="76" height="76"/>
+        <image href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%221%22%20height%3D%221%22%3E%3Crect%20width%3D%221%22%20height%3D%221%22%2F%3E%3C%2Fsvg%3E" width="76" height="76"/>
+        </svg>"#,
+    );
+    assert_eq!(success(run(&["convert"], input.as_bytes())), b"\n");
+    for (input, message) in [
+        (
+            r#"<svg xmlns="http://www.w3.org/2000/svg">"#,
+            "invalid SVG XML",
+        ),
+        (
+            r#"<!DOCTYPE svg [<!ENTITY hidden SYSTEM "file:///ignored">]><svg xmlns="http://www.w3.org/2000/svg"/>"#,
+            "invalid SVG XML",
+        ),
+        (
+            r#"<svg xmlns="http://www.w3.org/2000/svg"><pattern id="p"/></svg>"#,
+            "SVG <pattern> is not supported",
+        ),
+    ] {
+        let out = run(&["convert"], input.as_bytes());
+        assert!(!out.status.success() && out.stdout.is_empty());
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains(message),
+            "{out:?}"
+        );
+    }
+}
+
+#[test]
 fn convert_rejects_animated_png() {
     // A two-frame, one-pixel grayscale PNG (black, then white).
     let apng = b"\x89PNG\r\n\x1a\n\

@@ -122,6 +122,15 @@ fn image_paste_replays_the_converted_script_and_valid_text_takes_priority() {
             .segments([0, 0], [-10, 10, -10, 10])
     };
     assert_eq!(ink(&pasted_image), ink(&pasted_script));
+
+    let mut pasted_svg = app(MotionMode::None);
+    paste(
+        &mut pasted_svg,
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="360" height="1"><rect x="180" width="10" height="1"/></svg>"#,
+    );
+    settle(&mut pasted_svg);
+    assert_eq!(pasted_svg.world().resource::<Motion>().cell, [5, 0]);
+    assert_eq!(ink(&pasted_svg), ink(&pasted_image));
 }
 
 #[test]

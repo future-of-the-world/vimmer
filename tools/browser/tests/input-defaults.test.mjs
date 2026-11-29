@@ -213,6 +213,11 @@ test('a focused paste prefers accepted text and otherwise reads only real clipbo
   assert(paste({ getData: () => '', files: [broken] }));
   await Promise.resolve();
   assert.deepEqual(images, [[17, [1, 2, 3]], [17, [1, 2, 3]], [18, []]]);
+
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg"/>';
+  assert(paste({ types: ['image/svg+xml'], getData: type => type === 'image/svg+xml' ? svg : '' }));
+  assert.equal(pastes.at(-1), svg);
+  assert.equal(reads, 2);
 });
 
 test('only the trusted unmodified secondary menu asks Rust to admit an Inspect intent', () => {
