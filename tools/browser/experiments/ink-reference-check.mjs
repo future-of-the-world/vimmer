@@ -52,7 +52,7 @@ try {
       await page.locator('canvas').click({ position: { x: 480, y: 320 } });
       await page.waitForFunction(async () => {
         const wasm = await import(document.querySelector('#vimmer')?.dataset.module || './vimmer.js');
-        return JSON.parse(wasm.perf_snapshot()).public.mode === 'palette';
+        return JSON.parse(wasm.perf_snapshot()).public.mode === 'canvas';
       }, null, { timeout: 5000 });
       if (program) {
         const beforeMoves = (await snapshot()).public.moves;
@@ -72,7 +72,7 @@ try {
     assert.equal(views[1].ink_builder, 'primitives');
     assert.deepEqual(views[0].public, views[1].public, 'Both builds must admit the same public state');
     for (const snapshot of views) {
-      assert.equal(snapshot.public.mode, 'palette');
+      assert.equal(snapshot.public.mode, 'canvas');
       assert.equal(snapshot.public.moving || snapshot.public.recording || snapshot.public.replaying, false);
       assert.deepEqual(snapshot.view.logical, [960, 640]);
       assert.deepEqual(snapshot.view.physical, [1920, 1280]);

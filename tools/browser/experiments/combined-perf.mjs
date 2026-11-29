@@ -12,11 +12,11 @@ const phaseNames = ['dense-active-follow', 'dense-active-inspect'];
 const sha256 = /^[0-9a-f]{64}$/;
 
 export function combinedTrialSelection(env) {
-  const { VIMMER_LIVE_SAMPLER: liveArm, VIMMER_PALETTE_GRID: gridTrial, VIMMER_COMBINED_TRIAL: flag } = env;
+  const { VIMMER_LIVE_SAMPLER: liveArm, VIMMER_CANVAS_GRID: gridTrial, VIMMER_COMBINED_TRIAL: flag } = env;
   assert(flag === undefined || flag === '1', 'VIMMER_COMBINED_TRIAL must be unset or 1');
   assert(liveArm === undefined || samplerArms.includes(liveArm), 'Expected VIMMER_LIVE_SAMPLER=R or C');
   assert(gridTrial === undefined || [...gridArms, 'pixels'].includes(gridTrial),
-    'Expected VIMMER_PALETTE_GRID=reference, compact, or pixels');
+    'Expected VIMMER_CANVAS_GRID=reference, compact, or pixels');
   const combinedTrial = flag === '1';
   assert(!(liveArm !== undefined && gridTrial === 'pixels'), 'Do not combine pixels with live sampling');
   if (combinedTrial) {
@@ -92,7 +92,7 @@ function admitRun({ report, captures }) {
       assert.deepEqual(cut.runtimeErrors, []);
       const { rust, live, compactGrid } = cut;
       assert.deepEqual(rust.view, rustView, 'Rendering view changed between cuts');
-      assert.equal(rust.public.mode, 'palette');
+      assert.equal(rust.public.mode, 'canvas');
       assert.equal(rust.map_builder, 'split_lean');
       assert.equal(rust.map_view?.pitch, pitch, 'Projection pitch changed between cuts');
       assert(rust.map_view.settled_segments >= 10_000, 'Missing dense settled geometry');

@@ -163,20 +163,20 @@ async function exercise(page, browserName, report) {
   const phases = report.phases ||= [];
   const record = result => { result.trial = currentTrial + 1; phases.push(result); console.log(browserName, JSON.stringify(result)); };
   const initial = await publicState();
-  if (initial) assert.equal(initial.mode, 'palette');
-  await screenshot('palette');
-  record(await phase(page, 'palette-idle'));
+  if (initial) assert.equal(initial.mode, 'canvas');
+  await screenshot('canvas');
+  record(await phase(page, 'canvas-idle'));
   await page.keyboard.press('Escape', { delay: 1250 });
   const afterEscape = await publicState();
   if (initial) {
-    assert.equal(afterEscape.mode, 'palette');
+    assert.equal(afterEscape.mode, 'canvas');
     assert.equal(afterEscape.generation, initial.generation);
   }
-  await screenshot('palette-after-escape');
+  await screenshot('canvas-after-escape');
 
   if (browserName === 'safari') {
     (report.limitations ||= []).push(
-      'Basic Palette scope only: Safari WebDriver did not reliably deliver the shortcut/edge sequence needed for the dense fixture.',
+      'Basic Canvas scope only: Safari WebDriver did not reliably deliver the shortcut/edge sequence needed for the dense fixture.',
       'No Safari dense-performance or recording/clipboard acceptance claim.',
     );
     return phases;
@@ -226,7 +226,7 @@ async function exercise(page, browserName, report) {
   // Setup above checks Backspace; this final clear exercises forward Delete.
   await hold('Delete'); await screenshot('cleared');
   await page.setViewportSize({ width: 440, height: 320 });
-  await page.waitForTimeout(500); await screenshot('small-palette');
+  await page.waitForTimeout(500); await screenshot('small-canvas');
   assert.deepEqual(await page.evaluate(() => window.__vimmerProbe.runtimeErrors), []);
   return phases;
 }

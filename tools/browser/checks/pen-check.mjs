@@ -19,7 +19,7 @@ await mkdir(output, { recursive: true });
 const wasmSha256 = await servedBuild(url);
 const reports = [];
 
-// At 960x640, Palette's fullmap Follow center is (490,335) and the
+// At 960x640, Canvas's fullmap Follow center is (490,335) and the
 // default zoom is 16 logical px/cell. The fixture lands at (6,1).
 async function inkLandmarks({ png, world = false }) {
   const bytes = Uint8Array.from(atob(png), c => c.charCodeAt(0));

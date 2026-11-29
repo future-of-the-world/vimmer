@@ -36,7 +36,7 @@ function block() {
         references: 10, candidates: 10, hits: 9, resident_bytes: movingMap && candidate ? 87_576 : 0,
         max_output_bytes: candidate ? 329_216 : 0 }, rust: {
         view: { logical: [960, 640], physical: [1920, 1280], camera_area: [960, 640], msaa_samples: 4, scale_factor: 2 },
-        public: { fullmap: true, replaying: true, mode: 'palette' },
+        public: { fullmap: true, replaying: true, mode: 'canvas' },
         map_framing: movingMap ? 'follow' : 'inspect', map_builder: 'split_lean',
         map_view: { pitch: 9.05, settled_segments: 18_000, center: [i / 10, 0], origin: ['42', '30'] },
         public_ink_inventory: { ...report.denseFixture.ink },
@@ -66,19 +66,19 @@ function block() {
 test('combinedTrialSelection explicitly enables only simultaneous timing arms and preserves standalone scenarios', () => {
   for (const [env, liveArm, gridTrial, combinedTrial] of [
     [{}, undefined, undefined, false], [{ VIMMER_LIVE_SAMPLER: 'C' }, 'C', undefined, false],
-    [{ VIMMER_PALETTE_GRID: 'pixels' }, undefined, 'pixels', false],
-    [{ VIMMER_PALETTE_GRID: 'compact' }, undefined, 'compact', false],
-    [{ VIMMER_COMBINED_TRIAL: '1', VIMMER_LIVE_SAMPLER: 'R', VIMMER_PALETTE_GRID: 'reference' }, 'R', 'reference', true],
+    [{ VIMMER_CANVAS_GRID: 'pixels' }, undefined, 'pixels', false],
+    [{ VIMMER_CANVAS_GRID: 'compact' }, undefined, 'compact', false],
+    [{ VIMMER_COMBINED_TRIAL: '1', VIMMER_LIVE_SAMPLER: 'R', VIMMER_CANVAS_GRID: 'reference' }, 'R', 'reference', true],
   ]) assert.deepEqual(combinedTrialSelection(env), { liveArm, gridTrial, combinedTrial });
   for (const [env, expected] of [
     [{ VIMMER_COMBINED_TRIAL: 'true' }, /unset or 1/],
     [{ VIMMER_COMBINED_TRIAL: '1' }, /requires both/],
     [{ VIMMER_COMBINED_TRIAL: '1', VIMMER_LIVE_SAMPLER: 'R' }, /requires both/],
-    [{ VIMMER_COMBINED_TRIAL: '1', VIMMER_PALETTE_GRID: 'reference' }, /requires both/],
-    [{ VIMMER_COMBINED_TRIAL: '1', VIMMER_PALETTE_GRID: 'pixels' }, /requires both/],
-    [{ VIMMER_LIVE_SAMPLER: 'R', VIMMER_PALETTE_GRID: 'compact' }, /without VIMMER_COMBINED_TRIAL/],
-    [{ VIMMER_LIVE_SAMPLER: 'R', VIMMER_PALETTE_GRID: 'pixels' }, /pixels with live/],
-    [{ VIMMER_COMBINED_TRIAL: '1', VIMMER_LIVE_SAMPLER: 'C', VIMMER_PALETTE_GRID: 'pixels' }, /pixels with live/],
+    [{ VIMMER_COMBINED_TRIAL: '1', VIMMER_CANVAS_GRID: 'reference' }, /requires both/],
+    [{ VIMMER_COMBINED_TRIAL: '1', VIMMER_CANVAS_GRID: 'pixels' }, /requires both/],
+    [{ VIMMER_LIVE_SAMPLER: 'R', VIMMER_CANVAS_GRID: 'compact' }, /without VIMMER_COMBINED_TRIAL/],
+    [{ VIMMER_LIVE_SAMPLER: 'R', VIMMER_CANVAS_GRID: 'pixels' }, /pixels with live/],
+    [{ VIMMER_COMBINED_TRIAL: '1', VIMMER_LIVE_SAMPLER: 'C', VIMMER_CANVAS_GRID: 'pixels' }, /pixels with live/],
   ]) assert.throws(() => combinedTrialSelection(env), expected);
 });
 

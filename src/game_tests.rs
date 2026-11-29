@@ -36,18 +36,18 @@ fn tick(
 }
 
 #[test]
-fn palette_only_never_enters_other_modes_and_escape_does_not_block_clear() {
+fn canvas_only_never_enters_other_modes_and_escape_does_not_block_clear() {
     let levels = catalog();
-    let mut game = Game::palette_only(DEFAULT_SEED);
+    let mut game = Game::canvas_only(DEFAULT_SEED);
     let mut motion = Motion::default();
     let mut mission = Mission::fixed(HUB_ENTRY);
-    assert_eq!(game.mode, Mode::Palette);
+    assert_eq!(game.mode, Mode::Canvas);
     game.enter(game.mode, &levels, &mut motion, &mut mission);
     let revision = game.revision;
 
     for mode in [Mode::Hub, Mode::Journey, Mode::Level(0)] {
         game.enter(mode, &levels, &mut motion, &mut mission);
-        assert_eq!(game.mode, Mode::Palette);
+        assert_eq!(game.mode, Mode::Canvas);
         assert_eq!(game.revision, revision);
     }
     assert!(!game.can_return_to_hub());
@@ -269,7 +269,7 @@ fn a_final_allowed_fractional_landing_retries_the_level_without_extra_input() {
 fn hub_selects_only_an_exact_landing_and_clears_the_selection_move() {
     let levels = catalog();
     // The horizontal hub lane extends beyond the remaining Levels portal.
-    // Palette sits at the southern floor edge, so it cannot be crossed here.
+    // Canvas sits at the southern floor edge, so it cannot be crossed here.
     for (direction, selected) in [(Direction::Right, Mode::Level(0))] {
         for reduced in [false, true] {
             let (mut game, mut motion, mut mission) = fixture(Mode::Hub, &levels);

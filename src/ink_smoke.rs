@@ -1,5 +1,5 @@
 //! Opt-in real-window pixel regression for K -> J ink and half-cell interruption.
-//! Normal-map probes include public-tip crosshairs and Palette up/down poses.
+//! Normal-map probes include public-tip crosshairs and Canvas up/down poses.
 //! Freeze deterministic motion poses, then inspect actual GPU readbacks. This
 //! tests rendering, not OS keyboard delivery or a human judgment of motion feel.
 
@@ -52,10 +52,10 @@ const NAMES: [&str; 41] = [
     "none-large-cycle-private",
     "none-large-cycle-committed",
     "trace-reset-journey",
-    "palette-up-midflight",
-    "palette-up-landing",
-    "palette-return-midflight",
-    "palette-return-landing",
+    "canvas-up-midflight",
+    "canvas-up-landing",
+    "canvas-return-midflight",
+    "canvas-return-landing",
     "fullmap-live-crossing",
     "fullmap-interrupted-crossing",
     "fullmap-half-retrace",
@@ -346,7 +346,7 @@ pub fn drive(
             }
             32 | 34 => {
                 if smoke.case == 32 {
-                    game.enter(Mode::Palette, &levels, &mut motion, &mut mission);
+                    game.enter(Mode::Canvas, &levels, &mut motion, &mut mission);
                 }
                 let direction = if smoke.case == 32 {
                     Direction::Up
@@ -361,10 +361,10 @@ pub fn drive(
                 advance_pose(&mut motion, STEP_SECONDS * 0.5 + 0.00001, false);
                 assert!(!motion.moving());
                 assert_eq!(motion.cell, if smoke.case == 33 { [0, 1] } else { [0, 0] });
-                assert_eq!(game.mode, Mode::Palette);
+                assert_eq!(game.mode, Mode::Canvas);
             }
             36 => {
-                game.enter(Mode::Palette, &levels, &mut motion, &mut mission);
+                game.enter(Mode::Canvas, &levels, &mut motion, &mut mission);
                 motion.ink.record([-5, 0], [10, 0]);
                 motion.cell = [-4, -4];
                 motion.add_speed(7);
@@ -635,7 +635,7 @@ mod tests {
                 smoke.frame = 0;
             }
             app.update();
-            assert_eq!(app.world().resource::<Game>().mode, Mode::Palette);
+            assert_eq!(app.world().resource::<Game>().mode, Mode::Canvas);
             assert!(app.world().resource::<crate::map_view::MapState>().active);
         }
     }

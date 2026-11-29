@@ -80,7 +80,7 @@ async function runCloseout() {
     report.frozenReplay = await page.evaluate(async () => {
       const wasm = window.__vimmerModule || await import(document.querySelector('#vimmer')?.dataset.module || './vimmer.js');
       for (const name of ['perf_live_sampler', 'perf_set_live_sampler',
-        'perf_compact_palette_grid_active', 'perf_set_compact_palette_grid']) {
+        'perf_compact_canvas_grid_active', 'perf_set_compact_canvas_grid']) {
         if (typeof wasm[name] !== 'function') throw new Error(`combined trial requires ${name}`);
       }
       return typeof wasm.sampler_capture_start === 'function';
@@ -98,9 +98,9 @@ async function runCloseout() {
   }
   const requestGrid = (enabled, startup = false) => page.evaluate(async ([enabled, startup]) => {
     const wasm = window.__vimmerModule || await import(document.querySelector('#vimmer')?.dataset.module || './vimmer.js');
-    if (!wasm.perf_compact_palette_grid_active) throw new Error('requires palette-grid-trial');
-    if (startup && wasm.perf_compact_palette_grid_active()) throw new Error('compact grid active at startup');
-    if (!startup || enabled) wasm.perf_set_compact_palette_grid(enabled);
+    if (!wasm.perf_compact_canvas_grid_active) throw new Error('requires canvas-grid-trial');
+    if (startup && wasm.perf_compact_canvas_grid_active()) throw new Error('compact grid active at startup');
+    if (!startup || enabled) wasm.perf_set_compact_canvas_grid(enabled);
   }, [enabled, startup]);
   if (gridTrial !== undefined) await requestGrid(gridTrial === 'compact', true);
   const snapshot = (reset = false, checkpoint) => page.evaluate(async ([reset, checkpoint]) => {
@@ -117,7 +117,7 @@ async function runCloseout() {
     }
     if (reset) { wasm.perf_reset(); rust = undefined; }
     return { rust: rust ?? readRust(), live: wasm.perf_live_sampler ? JSON.parse(wasm.perf_live_sampler()) : null,
-      compactGrid: wasm.perf_compact_palette_grid_active?.() ?? null,
+      compactGrid: wasm.perf_compact_canvas_grid_active?.() ?? null,
       wasmBytes: p.memories.reduce((n, m) => n + m.buffer.byteLength, 0),
       audio: p.audio.map(c => c.state), nonzeroAudio: p.nonzeroAudioBuffers, runtimeErrors: p.runtimeErrors };
   }, [reset, checkpoint ?? null]);
@@ -185,18 +185,18 @@ async function runCloseout() {
   };
 
   const firefoxSetup = admissionDiagnostic === 'firefox-setup';
-  const baseline = (await snapshot(false, firefoxSetup ? 'palette:baseline' : undefined)).rust.public;
-  assert.equal(baseline.mode, 'palette');
+  const baseline = (await snapshot(false, firefoxSetup ? 'canvas:baseline' : undefined)).rust.public;
+  assert.equal(baseline.mode, 'canvas');
   if (firefoxSetup) {
-    // Check real key delivery in Palette, not navigation through the retired Hub portal.
-    await tap('j', 90, 'palette:j');
-    const after = (await snapshot(false, 'palette:j:settled')).rust.public;
-    assert.equal(after.mode, 'palette');
+    // Check real key delivery in Canvas, not navigation through the retired Hub portal.
+    await tap('j', 90, 'canvas:j');
+    const after = (await snapshot(false, 'canvas:j:settled')).rust.public;
+    assert.equal(after.mode, 'canvas');
     assert.equal(after.moves, baseline.moves + 1);
     assert.notDeepEqual(after.cell, baseline.cell);
     return;
   }
-  if (!lifecycle && !control) await capture('palette-idle', idleMs);
+  if (!lifecycle && !control) await capture('canvas-idle', idleMs);
   const dense = denseCrosshatch();
   await paste(dense);
   await waitForInk();
@@ -213,7 +213,7 @@ async function runCloseout() {
         public: s.rust.public, ink: s.rust.public_ink_inventory });
       const entry = await snapshot();
       assert(entry.rust.public.fullmap && !entry.rust.public.moving && !entry.rust.public.replaying);
-      assert(entry.rust.public.mode === 'palette' && entry.rust.map_framing === 'follow');
+      assert(entry.rust.public.mode === 'canvas' && entry.rust.map_framing === 'follow');
       assert.equal(entry.compactGrid, false);
       assert(entry.rust.map_view.settled_segments > 1000, 'pixel pose must include settled ink');
       const images = [];

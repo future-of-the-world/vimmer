@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { checkPageErrors, validateAnchorOverlap, validatePhase, validateView, verifyCopy } from '../lib/perf-admission.mjs';
 
-function fixture(mode = 'palette', fullmap = true) {
+function fixture(mode = 'canvas', fullmap = true) {
   const state = { mode, fullmap, cell: ['0', '0'], half: [0, 0], replaying: true };
   const view = { origin: ['0', '0'], center: [0, 0], settled_segments: 20000 };
   const before = { public: structuredClone(state), map_view: structuredClone(view) };
@@ -13,15 +13,15 @@ function fixture(mode = 'palette', fullmap = true) {
 
 test('diagnostic absence cannot pass performance admission', () => {
   const { raw } = fixture(); raw.rust = null;
-  assert.throws(() => validatePhase('palette-idle', null, raw, true), /diagnostic admission/);
-  assert.equal(validatePhase('palette-idle', null, raw, false), false);
+  assert.throws(() => validatePhase('canvas-idle', null, raw, true), /diagnostic admission/);
+  assert.equal(validatePhase('canvas-idle', null, raw, false), false);
 });
 
-test('Palette startup observations reject the old hub scene', () => {
-  const palette = fixture('palette', false);
-  assert.equal(validatePhase('palette-idle', palette.before, palette.raw, true), true);
+test('Canvas startup observations reject the old hub scene', () => {
+  const canvas = fixture('canvas', false);
+  assert.equal(validatePhase('canvas-idle', canvas.before, canvas.raw, true), true);
   const hub = fixture('hub', false);
-  assert.throws(() => validatePhase('palette-idle', hub.before, hub.raw, true), /unexpected scene/);
+  assert.throws(() => validatePhase('canvas-idle', hub.before, hub.raw, true), /unexpected scene/);
 });
 
 test('requested DPR and actual logical/backing dimensions are checked', () => {
@@ -77,12 +77,12 @@ test('paired overlap admission checks toggles, sampler calls, and anchor partiti
 });
 
 test('runtime errors and transient foreground loss reject a recovered phase', () => {
-  const { before, raw } = fixture('palette', false);
+  const { before, raw } = fixture('canvas', false);
   raw.runtimeErrors.push('page failure');
-  assert.throws(() => validatePhase('palette-idle', before, raw, true), /runtime errors/);
+  assert.throws(() => validatePhase('canvas-idle', before, raw, true), /runtime errors/);
   raw.runtimeErrors = [];
   raw.admission.blur = 1;
-  assert.throws(() => validatePhase('palette-idle', before, raw, true), /foreground interrupted/);
+  assert.throws(() => validatePhase('canvas-idle', before, raw, true), /foreground interrupted/);
 });
 
 test('page errors are retained before a navigation can discard their probe', async () => {

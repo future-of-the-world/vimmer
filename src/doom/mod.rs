@@ -132,9 +132,9 @@ fn open(
     // Consume this paste against the already painted view, before navigation runs.
     buffer.open_doom = false;
     let (_paper_entity, paper) = paper.into_inner();
-    if game.mode != Mode::Palette
+    if game.mode != Mode::Canvas
         || game.transitioning()
-        || !paper.0.is_some_and(Projection::at_widest_palette_zoom)
+        || !paper.0.is_some_and(Projection::at_widest_canvas_zoom)
     {
         return;
     }

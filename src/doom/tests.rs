@@ -17,7 +17,7 @@ use bevy::{
 };
 
 fn app() -> App {
-    let mut app = with_clipboard(mode_app(Mode::Palette));
+    let mut app = with_clipboard(mode_app(Mode::Canvas));
     app.world_mut().spawn(Camera2d);
     app.add_message::<KeyboardInput>()
         .init_resource::<Assets<Mesh>>()

@@ -89,7 +89,7 @@ impl Group {
     fn available(self, motion: &Motion, mode: Mode) -> bool {
         match self {
             Self::HubReturn => mode.holds_to_hub(),
-            Self::ClearInk | Self::Pen => mode == Mode::Palette,
+            Self::ClearInk | Self::Pen => mode == Mode::Canvas,
             Self::Cycle => motion.recording(),
             Self::EndCycle => motion.recording() && motion.has_nested_cycle(),
             _ => true,
@@ -148,7 +148,7 @@ impl Group {
                     Self::HubReturn => utility.row(-1),
                     _ => unreachable!(),
                 };
-                let half_height = if mode == Mode::Palette {
+                let half_height = if mode == Mode::Canvas {
                     (utility.row(0).y - utility.row(-1).y) * 0.5 / scale - 0.1
                 } else {
                     10.0 * utility.text_scale
@@ -441,7 +441,7 @@ fn paint(
                 | Group::ClearInk
                 | Group::Pen
         );
-        let padding = if utility && mode == Mode::Palette {
+        let padding = if utility && mode == Mode::Canvas {
             Vec2::new(PADDING.x, 1.0) * scale
         } else {
             padding
@@ -556,8 +556,8 @@ mod tests {
             [
                 (Mode::Hub, false),
                 (Mode::Level(0), true),
-                (Mode::Palette, true),
-                (Mode::Palette, false),
+                (Mode::Canvas, true),
+                (Mode::Canvas, false),
             ]
             .map(|mode| (size, mode))
         }) {
@@ -566,7 +566,7 @@ mod tests {
                 .into_iter()
                 .filter(|group| {
                     (!matches!(group, Group::HubReturn) || can_return_to_hub)
-                        && (!matches!(group, Group::ClearInk | Group::Pen) || mode == Mode::Palette)
+                        && (!matches!(group, Group::ClearInk | Group::Pen) || mode == Mode::Canvas)
                 })
                 .map(|group| group.slot(size, mode, &utility))
                 .collect();
@@ -1097,7 +1097,7 @@ mod tests {
                     .world()
                     .get::<Island>(entity)
                     .is_some_and(|i| i.group == Group::EndCycle);
-                let palette_only = matches!(
+                let canvas_only = matches!(
                     app.world().get::<SceneNode>(entity),
                     Some(
                         SceneNode::HubReturnLabel | SceneNode::ClearInkLabel | SceneNode::PenLabel
@@ -1108,7 +1108,7 @@ mod tests {
                 assert_eq!(
                     app.world().get::<Visibility>(entity),
                     Some(&if hidden
-                        || palette_only
+                        || canvas_only
                         || (cycle && !recording)
                         || (end && (!recording || !nested))
                     {

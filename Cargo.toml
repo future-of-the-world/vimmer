@@ -24,9 +24,9 @@ perf = []
 sampler-experiment = ["perf", "map-layers"]
 # Live reference/candidate trial; candidate requires an explicit runtime opt-in.
 sampler-live = ["perf", "map-layers"]
-# Opt-in experiment for fullmap Palette terrain, not ink or sampling.
-palette-grid-trial = ["perf", "map-layers"]
-# Native opt-in experiment for constant-color fullmap Palette settled ink.
+# Opt-in experiment for fullmap Canvas terrain, not ink or sampling.
+canvas-grid-trial = ["perf", "map-layers"]
+# Native opt-in experiment for constant-color fullmap Canvas settled ink.
 settled-payload-trial = ["perf", "map-layers"]
 # Opaque world-ink composition. Disable defaults to reproduce the old union builder.
 ink-primitives = []

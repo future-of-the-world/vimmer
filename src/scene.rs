@@ -87,7 +87,7 @@ pub fn spawn(
 ) {
     // Bevy 0.19 needs nonempty GPU buffers even for absent scenery. Keep valid
     // placeholders hidden, as the ink renderer does, instead of uploading an
-    // empty mesh when entering Palette or viewing an obstacle-free region.
+    // empty mesh when entering Canvas or viewing an obstacle-free region.
     let layer = world_layer(commands);
     let body = meshes.add(art::blocks_mesh(&[Vec2::ZERO], false));
     let detail = meshes.add(art::blocks_mesh(&[Vec2::ZERO], true));
@@ -335,7 +335,7 @@ pub fn utility_text_scale(size: Vec2) -> f32 {
     if size.y < 360.0 { 0.8 } else { 1.0 }
 }
 
-/// Esc and Del occupy footer rows only in modes that support them. Palette
+/// Esc and Del occupy footer rows only in modes that support them. Canvas
 /// inserts the pen row above Tab. Hidden recording/nesting rows stay reserved.
 pub struct UtilityLayout {
     origin: Vec2,
@@ -360,8 +360,8 @@ impl UtilityLayout {
         } else {
             utility_text_scale(size)
         };
-        // Palette fits one extra row by tightening pitch, not shrinking its labels.
-        let spacing_scale = if mode == Mode::Palette {
+        // Canvas fits one extra row by tightening pitch, not shrinking its labels.
+        let spacing_scale = if mode == Mode::Canvas {
             if size.y < 360.0 { 0.64 } else { 0.75 }
         } else {
             text_scale
@@ -369,14 +369,14 @@ impl UtilityLayout {
         Self {
             origin: footer_position(size, size.x / ui_scale(size) - 176.0, 12.0),
             step: 20.0 * ui_scale(size) * spacing_scale,
-            tab_row: i32::from(mode == Mode::Palette) + i32::from(can_return_to_hub),
-            has_pen: mode == Mode::Palette,
+            tab_row: i32::from(mode == Mode::Canvas) + i32::from(can_return_to_hub),
+            has_pen: mode == Mode::Canvas,
             text_scale,
         }
     }
 
     /// Rows relative to Tab: Esc -1, sound 1, G 2, depth 3, nesting note 3/4.
-    /// Palette inserts its single-symbol pen row between sound and Tab.
+    /// Canvas inserts its single-symbol pen row between sound and Tab.
     pub fn row(&self, relative_to_tab: i32) -> Vec2 {
         let inserted = i32::from(self.has_pen && relative_to_tab > 0);
         self.origin + Vec2::Y * self.step * (self.tab_row + relative_to_tab + inserted) as f32
@@ -642,7 +642,7 @@ pub fn paint(
             WorldNode::MissionLabel => {
                 if let Some(mut text) = text {
                     let label = match game.mode {
-                        Mode::Hub | Mode::Palette => "",
+                        Mode::Hub | Mode::Canvas => "",
                         Mode::Journey | Mode::Level(_) => "mission",
                     };
                     if text.0 != label {
@@ -655,7 +655,7 @@ pub fn paint(
             }
             WorldNode::MissionCoordinates | WorldNode::Clock => {
                 let target = matches!(node, WorldNode::MissionCoordinates);
-                let label = if game.mode == Mode::Hub || (target && game.mode == Mode::Palette) {
+                let label = if game.mode == Mode::Hub || (target && game.mode == Mode::Canvas) {
                     String::new()
                 } else if target {
                     let remaining = remaining_distance(motion.exact_position(), mission.target);
@@ -744,8 +744,8 @@ mod tests {
     }
 
     #[test]
-    fn palette_scenery_keeps_nonempty_gpu_buffers_hidden_across_scene_changes() {
-        let mut app = crate::tests::mode_app(Mode::Palette);
+    fn canvas_scenery_keeps_nonempty_gpu_buffers_hidden_across_scene_changes() {
+        let mut app = crate::tests::mode_app(Mode::Canvas);
         app.init_resource::<Assets<Mesh>>()
             .init_resource::<Assets<ColorMaterial>>()
             .add_systems(
@@ -757,7 +757,7 @@ mod tests {
                 },
             )
             .add_systems(Update, paint.after(crate::game::update));
-        for mode in [Mode::Palette, Mode::Hub, Mode::Palette, Mode::Hub] {
+        for mode in [Mode::Canvas, Mode::Hub, Mode::Canvas, Mode::Hub] {
             app.world_mut()
                 .resource_scope(|world, mut game: Mut<Game>| {
                     world.resource_scope(|world, levels: Mut<Levels>| {
@@ -779,7 +779,7 @@ mod tests {
                 assert!(!meshes.get(mesh).unwrap().indices().unwrap().is_empty());
                 assert_eq!(
                     *app.world().get::<Visibility>(*entity).unwrap(),
-                    if mode == Mode::Palette {
+                    if mode == Mode::Canvas {
                         Visibility::Hidden
                     } else {
                         Visibility::Inherited

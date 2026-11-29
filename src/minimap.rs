@@ -1078,7 +1078,7 @@ mod tests {
     #[test]
     fn held_clear_invalidates_normal_map_ink_without_resetting_the_scene_or_marker() {
         use crate::tests::{advance, mode_app};
-        let mut app = mode_app(Mode::Palette);
+        let mut app = mode_app(Mode::Canvas);
         app.init_resource::<Assets<Mesh>>()
             .init_resource::<Assets<ColorMaterial>>()
             .add_systems(
@@ -1124,7 +1124,7 @@ mod tests {
     }
 
     #[test]
-    fn palette_map_omits_target_edge_arrow_hub_and_walls_but_retains_player_and_ink() {
+    fn canvas_map_omits_target_edge_arrow_hub_and_walls_but_retains_player_and_ink() {
         use bevy::mesh::VertexAttributeValues;
         let motion = Motion::new(Terrain::empty());
         for side in [260.0, 300.0, 420.0] {
@@ -2173,7 +2173,7 @@ mod tests {
     fn resize_is_bounded_cancels_opposites_and_never_changes_coverage() {
         let view = View::new([0, 0], None);
         for i in -1..=3 {
-            let rectangle = panel(Vec2::new(960.0, 640.0), i, Mode::Palette).unwrap();
+            let rectangle = panel(Vec2::new(960.0, 640.0), i, Mode::Canvas).unwrap();
             let side = grid_reference_side(rectangle);
             // The nested-cycle utility footer leaves 380px for the largest panel
             // at this window size; resizing still preserves every sampled cell.
@@ -2191,7 +2191,7 @@ mod tests {
         for setting in -1..=3 {
             let size = Vec2::new(1440.0, 960.0);
             let side = 300.0 + f32::from(setting) * 40.0;
-            for (mode, footer_height) in [(Mode::Palette, 18.0), (Mode::Level(0), 30.0)] {
+            for (mode, footer_height) in [(Mode::Canvas, 18.0), (Mode::Level(0), 30.0)] {
                 let panel = panel(size, setting, mode).unwrap();
                 let grid = MapGrid::new(view, grid_reference_side(panel));
                 assert_eq!(grid.pitch, MapGrid::new(view, side).pitch);
@@ -2217,7 +2217,7 @@ mod tests {
             for height in (320..=1440).step_by(40) {
                 let size = Vec2::new(width as f32, height as f32);
                 for setting in -1..=3 {
-                    let Some(rectangle) = panel(size, setting, Mode::Palette) else {
+                    let Some(rectangle) = panel(size, setting, Mode::Canvas) else {
                         continue;
                     };
                     assert!(grid_reference_side(rectangle) >= MIN_PANEL_SIDE);
@@ -2234,7 +2234,7 @@ mod tests {
                 }
             }
         }
-        assert!(panel(Vec2::new(440.0, 320.0), 0, Mode::Palette).is_none());
+        assert!(panel(Vec2::new(440.0, 320.0), 0, Mode::Canvas).is_none());
     }
 
     #[test]
@@ -2318,7 +2318,7 @@ mod tests {
     #[test]
     fn square_minimap_shows_the_same_ruler_labels_on_both_axes_at_every_size() {
         let mut app = paint_app();
-        app.world_mut().resource_mut::<Game>().mode = Mode::Palette;
+        app.world_mut().resource_mut::<Game>().mode = Mode::Canvas;
         crate::tests::window_mut(&mut app)
             .resolution
             .set(1440.0, 960.0);
@@ -2456,7 +2456,7 @@ mod tests {
     fn normal_crosshair_and_ruler_zero_track_the_public_animated_tip() {
         use crate::motion::{Direction, STEP_SECONDS};
         let mut app = paint_app();
-        app.world_mut().resource_mut::<Game>().mode = Mode::Palette;
+        app.world_mut().resource_mut::<Game>().mode = Mode::Canvas;
         let mut motion = Motion::new(Terrain::empty());
         motion.tick(
             0.0,
@@ -2489,7 +2489,7 @@ mod tests {
         use crate::motion::{Direction, MotionMode};
         let mut app = paint_app();
         let frame = Vec2::splat(1000.0);
-        for mode in [Mode::Journey, Mode::Palette] {
+        for mode in [Mode::Journey, Mode::Canvas] {
             app.world_mut().resource_mut::<Game>().mode = mode;
             for origin in [[0, 0], [i64::MAX - 5000, i64::MIN + 5000]] {
                 for setting in [-1, 3] {
@@ -3160,7 +3160,7 @@ mod tests {
     #[test]
     fn normal_footer_owns_edge_hold_hints_in_all_modes_and_obeys_panel_and_tab() {
         let mut app = paint_app();
-        for mode in [Mode::Journey, Mode::Level(0), Mode::Palette] {
+        for mode in [Mode::Journey, Mode::Level(0), Mode::Canvas] {
             app.world_mut().resource_mut::<Game>().mode = mode;
             for setting in -1..=3 {
                 app.world_mut().resource_mut::<Preferences>().minimap_size = setting;

@@ -13,7 +13,7 @@ use crate::{
 use bevy::prelude::*;
 
 fn context(seconds: f32) -> Context {
-    let scene = Some(MapScene::Palette { revision: 1 });
+    let scene = Some(MapScene::Canvas { revision: 1 });
     Context {
         scene,
         allowed: true,
@@ -168,7 +168,7 @@ fn hidden_preference_has_no_panel_and_resize_only_reveals_on_plus_alone() {
         Vec2::new(960.0, 640.0),
         Vec2::new(2560.0, 1440.0),
     ] {
-        let panel = minimap::panel(size, HIDDEN_SIZE, crate::game::Mode::Palette);
+        let panel = minimap::panel(size, HIDDEN_SIZE, crate::game::Mode::Canvas);
         assert!(panel.is_none());
         assert_eq!(
             minimap::movement_frame(size, panel),
@@ -249,7 +249,7 @@ fn map_visible(app: &mut App) -> bool {
 
 #[test]
 fn real_hide_and_restore_keep_recording_ink_half_charge_and_gameplay_in_all_modes() {
-    for mode in [Mode::Journey, Mode::Level(0), Mode::Palette] {
+    for mode in [Mode::Journey, Mode::Level(0), Mode::Canvas] {
         let mut app = render_app(mode);
         assert!(map_visible(&mut app));
         app.world_mut().resource_mut::<Preferences>().motion = MotionMode::None;
@@ -296,7 +296,7 @@ fn real_hide_and_restore_keep_recording_ink_half_charge_and_gameplay_in_all_mode
 
 #[test]
 fn drawing_while_hidden_rebuilds_the_current_ink_on_restore() {
-    let mut app = render_app(Mode::Palette);
+    let mut app = render_app(Mode::Canvas);
     app.world_mut().resource_mut::<Preferences>().motion = MotionMode::None;
     let vertex_count = |app: &mut App| {
         let mut nodes = app.world_mut().query::<(&minimap::Node, &Mesh2d)>();
@@ -334,7 +334,7 @@ fn drawing_while_hidden_rebuilds_the_current_ink_on_restore() {
 
 #[test]
 fn hidden_is_independent_of_tab_auto_hide_and_scene_resets() {
-    let mut app = render_app(Mode::Palette);
+    let mut app = render_app(Mode::Canvas);
     hide(&mut app);
     tap(&mut app, &[KeyCode::Tab]);
     window_mut(&mut app).resolution.set(440.0, 320.0);
@@ -342,7 +342,7 @@ fn hidden_is_independent_of_tab_auto_hide_and_scene_resets() {
     window_mut(&mut app).resolution.set(1280.0, 900.0);
     advance(&mut app, 0.0);
     assert!(!map_visible(&mut app));
-    for mode in [Mode::Hub, Mode::Journey, Mode::Level(0), Mode::Palette] {
+    for mode in [Mode::Hub, Mode::Journey, Mode::Level(0), Mode::Canvas] {
         app.world_mut()
             .resource_scope(|world, mut game: Mut<Game>| {
                 world.resource_scope(|world, levels: Mut<Levels>| {
@@ -380,7 +380,7 @@ fn hidden_is_independent_of_tab_auto_hide_and_scene_resets() {
 
 #[test]
 fn hide_runs_before_pending_clipboard_early_return_and_requires_focus_and_unmodified_keys() {
-    let mut app = render_app(Mode::Palette);
+    let mut app = render_app(Mode::Canvas);
     app.world_mut()
         .resource_mut::<TextBuffer>()
         .paste(&"a".repeat(100_000));

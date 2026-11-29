@@ -30,7 +30,7 @@ fn assert_erased(app: &App) {
 
 #[test]
 fn held_backspace_clears_in_place_once_without_resetting_preferences_counter_or_view() {
-    let mut app = mode_app(Mode::Palette);
+    let mut app = mode_app(Mode::Canvas);
     app.add_systems(Update, fullmap::reconcile.after(crate::game::update));
     {
         let mut prefs = app.world_mut().resource_mut::<Preferences>();
@@ -74,7 +74,7 @@ fn held_backspace_clears_in_place_once_without_resetting_preferences_counter_or_
     );
     advance(&mut app, 0.25);
     assert_erased(&app);
-    assert_eq!(app.world().resource::<Game>().mode, Mode::Palette);
+    assert_eq!(app.world().resource::<Game>().mode, Mode::Canvas);
     assert_eq!(app.world().resource::<Game>().revision, scene);
     let motion = app.world().resource::<Motion>();
     assert_eq!(motion.exact_position(), position);
@@ -117,7 +117,7 @@ fn deletion_hold_cancels_on_release_focus_modifiers_c_stall_and_conflicting_esca
         .into_iter()
         .flat_map(|key| (0..7).map(move |cancel| (key, cancel)))
     {
-        let mut app = mode_app(Mode::Palette);
+        let mut app = mode_app(Mode::Canvas);
         app.world_mut()
             .resource_mut::<Motion>()
             .ink
@@ -145,7 +145,7 @@ fn deletion_hold_cancels_on_release_focus_modifiers_c_stall_and_conflicting_esca
             release(&mut app, key);
         }
         hold_second(&mut app);
-        assert_eq!(app.world().resource::<Game>().mode, Mode::Palette);
+        assert_eq!(app.world().resource::<Game>().mode, Mode::Canvas);
         assert_eq!(
             app.world().resource::<Motion>().ink.revision(),
             revision,
@@ -159,8 +159,8 @@ fn deletion_hold_cancels_on_release_focus_modifiers_c_stall_and_conflicting_esca
 }
 
 #[test]
-fn enter_is_unbound_and_clear_keys_are_inert_outside_palette() {
-    for mode in [Mode::Palette, Mode::Journey, Mode::Level(0), Mode::Hub] {
+fn enter_is_unbound_and_clear_keys_are_inert_outside_canvas() {
+    for mode in [Mode::Canvas, Mode::Journey, Mode::Level(0), Mode::Hub] {
         let mut app = mode_app(mode);
         app.world_mut()
             .resource_mut::<Motion>()
@@ -173,7 +173,7 @@ fn enter_is_unbound_and_clear_keys_are_inert_outside_palette() {
             KeyCode::Backspace,
             KeyCode::Escape,
         ] {
-            if (mode == Mode::Palette && matches!(key, KeyCode::Backspace | KeyCode::Delete))
+            if (mode == Mode::Canvas && matches!(key, KeyCode::Backspace | KeyCode::Delete))
                 || (mode.holds_to_hub() && key == KeyCode::Escape)
             {
                 continue;
@@ -189,7 +189,7 @@ fn enter_is_unbound_and_clear_keys_are_inert_outside_palette() {
 
 #[test]
 fn forward_delete_clears_in_place_and_overlapping_aliases_never_rearm() {
-    let mut app = mode_app(Mode::Palette);
+    let mut app = mode_app(Mode::Canvas);
     app.world_mut().resource_mut::<Preferences>().motion = MotionMode::None;
     tap(&mut app, &[KeyCode::KeyL]);
     tap(&mut app, &[KeyCode::KeyS]);
@@ -226,7 +226,7 @@ fn forward_delete_clears_in_place_and_overlapping_aliases_never_rearm() {
 
 #[test]
 fn clear_stops_active_full_motion_like_c_without_teleporting_to_spawn_or_resuming_held_input() {
-    let mut app = mode_app(Mode::Palette);
+    let mut app = mode_app(Mode::Canvas);
     app.world_mut().resource_mut::<Motion>().add_speed(998);
     press(&mut app, KeyCode::KeyL);
     advance(&mut app, crate::input::CHORD_SECONDS);
@@ -252,7 +252,7 @@ fn clear_stops_active_full_motion_like_c_without_teleporting_to_spawn_or_resumin
 #[test]
 fn clear_cancels_recording_segment_playback_and_private_none_work_without_republishing_ink() {
     for state in 0..3 {
-        let mut app = mode_app(Mode::Palette);
+        let mut app = mode_app(Mode::Canvas);
         app.world_mut().resource_mut::<Preferences>().motion = if state == 2 {
             MotionMode::None
         } else {
@@ -313,7 +313,7 @@ fn clear_cancels_recording_segment_playback_and_private_none_work_without_republ
         hold_second(&mut app);
         let position = app.world().resource::<Motion>().exact_position();
         assert_erased(&app);
-        assert_eq!(app.world().resource::<Game>().mode, Mode::Palette);
+        assert_eq!(app.world().resource::<Game>().mode, Mode::Canvas);
         hold_second(&mut app);
         assert_eq!(app.world().resource::<Motion>().exact_position(), position);
         assert_erased(&app);

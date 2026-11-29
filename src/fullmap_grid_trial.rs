@@ -1,4 +1,4 @@
-//! Diagnostic fullmap Palette grid builder. No gameplay or ink changes.
+//! Diagnostic fullmap Canvas grid builder. No gameplay or ink changes.
 use super::Preferences;
 
 pub(super) fn requested(prefs: &Preferences) -> bool {
@@ -6,7 +6,7 @@ pub(super) fn requested(prefs: &Preferences) -> bool {
     if REQUESTED.get() {
         return true;
     }
-    prefs.compact_palette_grid
+    prefs.compact_canvas_grid
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -22,12 +22,12 @@ pub(super) fn publish(active: bool) {
 
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen]
-pub fn perf_set_compact_palette_grid(enabled: bool) {
+pub fn perf_set_compact_canvas_grid(enabled: bool) {
     REQUESTED.set(enabled);
 }
 
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen]
-pub fn perf_compact_palette_grid_active() -> bool {
+pub fn perf_compact_canvas_grid_active() -> bool {
     ACTIVE.get()
 }

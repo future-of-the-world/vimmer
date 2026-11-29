@@ -41,7 +41,7 @@ impl Trial {
     }
 
     pub(super) fn arm(&self, mode: Mode, prefs: &Preferences) -> Arm {
-        if mode == Mode::Palette && prefs.compact_settled_payload && !self.quarantined {
+        if mode == Mode::Canvas && prefs.compact_settled_payload && !self.quarantined {
             Arm::Compact
         } else {
             Arm::Reference

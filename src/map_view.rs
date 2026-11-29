@@ -53,7 +53,7 @@ pub enum MapScene {
     Journey {
         revision: u64,
     },
-    Palette {
+    Canvas {
         revision: u64,
     },
 }
@@ -148,8 +148,8 @@ pub struct Projection {
 }
 impl Projection {
     #[cfg(feature = "doom")]
-    pub(crate) fn at_widest_palette_zoom(self) -> bool {
-        // Palette pitches are unscaled. Match the stop itself, not a rounded ruler interval.
+    pub(crate) fn at_widest_canvas_zoom(self) -> bool {
+        // Canvas pitches are unscaled. Match the stop itself, not a rounded ruler interval.
         self.pitch == ZOOM[0].0
     }
 
@@ -218,8 +218,8 @@ pub fn footer_layout(size: Vec2) -> FooterLayout {
 
 /// Reserve the scene's header and footer even when Tab hides the overlays.
 pub fn layout(size: Vec2, scene: Option<MapScene>) -> Rect {
-    let top_inset = if matches!(scene, Some(MapScene::Palette { .. })) {
-        // Palette has only the title and mode row (down to 40 design pixels).
+    let top_inset = if matches!(scene, Some(MapScene::Canvas { .. })) {
+        // Canvas has only the title and mode row (down to 40 design pixels).
         40.0 * crate::scene::ui_scale(size) + 24.0 // Includes the X ruler and its clearance.
     } else {
         crate::scene::header_height(size) + 20.0
@@ -253,7 +253,7 @@ impl MapState {
     }
     fn dimensions(&self) -> Option<Vec2> {
         match self.scene? {
-            MapScene::Journey { .. } | MapScene::Palette { .. } => None,
+            MapScene::Journey { .. } | MapScene::Canvas { .. } => None,
             MapScene::Level { bounds: b, .. } => Some(Vec2::new(
                 (i128::from(b[1][0]) - i128::from(b[0][0]) + 1) as f32,
                 (i128::from(b[1][1]) - i128::from(b[0][1]) + 1) as f32,
@@ -962,9 +962,9 @@ mod tests {
     }
 
     #[test]
-    fn palette_zoom_ladder_is_reversible_and_resize_only_changes_coverage() {
+    fn canvas_zoom_ladder_is_reversible_and_resize_only_changes_coverage() {
         let mut c = context();
-        c.scene = Some(MapScene::Palette { revision: 5 });
+        c.scene = Some(MapScene::Canvas { revision: 5 });
         c.content = layout(Vec2::new(640.0, 480.0), c.scene);
         let mut map = enter_fullmap(c);
         assert_eq!(map.projection(c).unwrap().pitch, DEFAULT_PITCH);
@@ -1131,7 +1131,7 @@ mod tests {
                 MapScene::Journey { revision } => MapScene::Journey {
                     revision: revision + 1,
                 },
-                MapScene::Palette { revision } => MapScene::Palette {
+                MapScene::Canvas { revision } => MapScene::Canvas {
                     revision: revision + 1,
                 },
             });
@@ -1168,7 +1168,7 @@ mod tests {
         for scene in [
             context().scene,
             Some(MapScene::Journey { revision: 3 }),
-            Some(MapScene::Palette { revision: 5 }),
+            Some(MapScene::Canvas { revision: 5 }),
         ] {
             let mut c = context();
             c.scene = scene;

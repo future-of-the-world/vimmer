@@ -108,7 +108,7 @@ test('admission trace is passive, allowlisted and survives phase resets and reje
   emit('blur', { target: canvas });
   document.visibilityState = 'hidden';
   emit('visibilitychange', { target: document });
-  diagnostic.checkpoint('inspect:entry', () => ({ public: { mode: 'palette', cell: ['2', '1'],
+  diagnostic.checkpoint('inspect:entry', () => ({ public: { mode: 'canvas', cell: ['2', '1'],
     half: [0, 1], moving: true, recording: false, replaying: true, fullmap: true, extra: 'do-not-record' }, map_framing: 'follow' }));
   diagnostic.checkpoint('unavailable', () => { throw new Error('do-not-record'); });
   const serialized = JSON.stringify(diagnostic.trace());
@@ -122,7 +122,7 @@ test('admission trace is passive, allowlisted and survives phase resets and reje
     target: 'canvas', code: 'KeyJ', repeat: false, trusted: true, alt: false, ctrl: false, meta: false, shift: true });
   assert.equal(entries[2].code, 'Backslash');
   assert.deepEqual(entries[5], { ms: 6, type: 'checkpoint', focused: false, visibility: 'hidden', active: 'other',
-    label: 'inspect:entry', public: { mode: 'palette', cell: ['2', '1'], half: [0, 1], moving: true,
+    label: 'inspect:entry', public: { mode: 'canvas', cell: ['2', '1'], half: [0, 1], moving: true,
       recording: false, replaying: true, fullmap: true, map_framing: 'follow' } });
   assert.equal(entries[6].publicUnavailable, true);
   assert.equal(probe.admission.blur, 1);

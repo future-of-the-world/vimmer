@@ -536,7 +536,7 @@ mod enabled {
                 mode: match game.mode {
                     Mode::Hub => "hub",
                     Mode::Journey => "journey",
-                    Mode::Palette => "palette",
+                    Mode::Canvas => "canvas",
                     Mode::Level(_) => "level",
                 },
                 cell: position.cell.map(|n| n.to_string()),

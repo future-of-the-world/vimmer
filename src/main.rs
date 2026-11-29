@@ -2,6 +2,8 @@ mod art;
 mod buffer;
 #[cfg(test)]
 mod buffer_tests;
+#[cfg(test)]
+mod canvas_tests;
 #[cfg(not(target_arch = "wasm32"))]
 mod cli;
 mod command;
@@ -28,8 +30,6 @@ mod mission;
 #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
 mod modifier_input;
 mod motion;
-#[cfg(test)]
-mod palette_tests;
 mod profile;
 mod scene;
 mod sound;
@@ -109,8 +109,8 @@ struct Preferences {
     motion: MotionMode,
     minimap_size: i8,
     controls_hidden: bool,
-    #[cfg(feature = "palette-grid-trial")]
-    compact_palette_grid: bool,
+    #[cfg(feature = "canvas-grid-trial")]
+    compact_canvas_grid: bool,
     #[cfg(all(feature = "settled-payload-trial", not(target_arch = "wasm32")))]
     compact_settled_payload: bool,
 }
@@ -212,8 +212,8 @@ fn run(
     let mut args = std::iter::empty::<String>();
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            #[cfg(feature = "palette-grid-trial")]
-            "--perf-compact-palette-grid" => prefs.compact_palette_grid = true,
+            #[cfg(feature = "canvas-grid-trial")]
+            "--perf-compact-canvas-grid" => prefs.compact_canvas_grid = true,
             #[cfg(all(feature = "settled-payload-trial", not(target_arch = "wasm32")))]
             "--perf-compact-settled-payload" => prefs.compact_settled_payload = true,
             "--mute" => prefs.muted = true,
@@ -225,10 +225,10 @@ fn run(
                         .into(),
                 );
             }
-            "--smoke-palette" => {
-                fullmap_smoke = minimap::fullmap::smoke::Smoke::palette(
+            "--smoke-canvas" => {
+                fullmap_smoke = minimap::fullmap::smoke::Smoke::canvas(
                     args.next()
-                        .ok_or("--smoke-palette needs a directory")?
+                        .ok_or("--smoke-canvas needs a directory")?
                         .into(),
                 );
             }
@@ -324,7 +324,7 @@ fn run(
     let mut game = if testing_render {
         Game::new(seed)
     } else {
-        Game::palette_only(seed)
+        Game::canvas_only(seed)
     };
     let mut motion = Motion::default();
     let mut mission = Mission::fixed(game::JOURNEY_PORTAL);

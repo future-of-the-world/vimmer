@@ -124,7 +124,7 @@ fn assert_fresh_exit(app: &mut App, mode: Mode) {
 
 #[test]
 fn covered_world_skips_buffers_then_publishes_clear_resize_and_rebased_state_together() {
-    for mode in [Mode::Journey, Mode::Palette, Mode::Level(0)] {
+    for mode in [Mode::Journey, Mode::Canvas, Mode::Level(0)] {
         let mut app = app(mode);
         let before = world_meshes(&mut app);
         app.world_mut().resource_mut::<map_view::MapState>().active = true;
@@ -133,7 +133,7 @@ fn covered_world_skips_buffers_then_publishes_clear_resize_and_rebased_state_tog
         {
             let mut motion = app.world_mut().resource_mut::<Motion>();
             motion.clear_ink();
-            if mode == Mode::Palette {
+            if mode == Mode::Canvas {
                 motion.cell = [(1_i64 << 58) + 7, -(1_i64 << 59)];
             }
             let origin = motion.cell;
@@ -170,7 +170,7 @@ fn enter(app: &mut App, mode: Mode) {
 #[test]
 fn covered_scene_generations_discard_old_ink_before_first_normal_reveal() {
     for next in [Mode::Journey, Mode::Level(0), Mode::Hub] {
-        let mut app = app(Mode::Palette);
+        let mut app = app(Mode::Canvas);
         app.world_mut()
             .resource_mut::<Motion>()
             .ink
@@ -225,7 +225,7 @@ fn covered_retry_and_final_level_completion_publish_the_new_attempt_or_hub() {
 #[test]
 fn covered_none_work_stays_private_and_completion_reveals_only_current_ink_on_exit() {
     use crate::tests::{finish_recording, start_recording, tap};
-    let mut app = app(Mode::Palette);
+    let mut app = app(Mode::Canvas);
     let before = world_meshes(&mut app);
     app.world_mut().resource_mut::<map_view::MapState>().active = true;
     app.world_mut().resource_mut::<Preferences>().motion = MotionMode::None;
@@ -259,5 +259,5 @@ fn covered_none_work_stays_private_and_completion_reveals_only_current_ink_on_ex
     }
     assert!(!app.world().resource::<Motion>().replaying());
     assert_eq!(app.world().resource::<Motion>().moves(), 1);
-    assert_fresh_exit(&mut app, Mode::Palette);
+    assert_fresh_exit(&mut app, Mode::Canvas);
 }

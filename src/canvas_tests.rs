@@ -1,10 +1,10 @@
-//! Palette admission, uninterrupted drawing and deliberate return-to-hub input.
-#[path = "palette_control_tests.rs"]
+//! Canvas admission, uninterrupted drawing and deliberate return-to-hub input.
+#[path = "canvas_control_tests.rs"]
 mod controls;
 use crate::{
     Preferences,
     buffer::TextBuffer,
-    game::{Game, HeldAction, Mode, PALETTE_PORTAL},
+    game::{CANVAS_PORTAL, Game, HeldAction, Mode},
     level::Levels,
     map_view::{Framing, MapState},
     minimap::fullmap,
@@ -67,13 +67,13 @@ fn assert_clean(app: &App) {
 }
 
 #[test]
-fn palette_is_selected_by_an_exact_downward_landing_and_starts_empty() {
+fn canvas_is_selected_by_an_exact_downward_landing_and_starts_empty() {
     let mut app = mode_app(Mode::Hub);
     app.world_mut().resource_mut::<Preferences>().motion = MotionMode::None;
     tap(&mut app, &[KeyCode::KeyA]);
     tap(&mut app, &[KeyCode::KeyJ]);
-    assert_eq!(PALETTE_PORTAL, [0, -2]);
-    assert_eq!(app.world().resource::<Game>().mode, Mode::Palette);
+    assert_eq!(CANVAS_PORTAL, [0, -2]);
+    assert_eq!(app.world().resource::<Game>().mode, Mode::Canvas);
     assert_clean(&app);
     let terrain = app.world().resource::<Motion>().terrain();
     for x in -40..=40 {
@@ -87,9 +87,9 @@ fn palette_is_selected_by_an_exact_downward_landing_and_starts_empty() {
 }
 
 #[test]
-fn palette_closed_batches_keep_ink_at_origin_in_all_motion_modes_without_missions() {
+fn canvas_closed_batches_keep_ink_at_origin_in_all_motion_modes_without_missions() {
     for mode in [MotionMode::Full, MotionMode::Reduced, MotionMode::None] {
-        let mut app = mode_app(Mode::Palette);
+        let mut app = mode_app(Mode::Canvas);
         app.world_mut().resource_mut::<Preferences>().motion = mode;
         start_recording(&mut app);
         for key in [KeyCode::KeyL, KeyCode::KeyK, KeyCode::KeyH, KeyCode::KeyJ] {
@@ -128,7 +128,7 @@ fn palette_closed_batches_keep_ink_at_origin_in_all_motion_modes_without_mission
             app.world().resource::<Motion>().exact_position().half,
             [0, 0]
         );
-        assert_eq!(app.world().resource::<Game>().mode, Mode::Palette);
+        assert_eq!(app.world().resource::<Game>().mode, Mode::Canvas);
         let mission = app.world().resource::<Mission>();
         assert_eq!(mission.elapsed, 0.0);
         assert_eq!(mission.completed, 0);
@@ -138,17 +138,17 @@ fn palette_closed_batches_keep_ink_at_origin_in_all_motion_modes_without_mission
 
 #[test]
 fn return_requires_a_continuous_fresh_second_and_shows_progress() {
-    let mut app = mode_app(Mode::Palette);
+    let mut app = mode_app(Mode::Canvas);
     press_escape(&mut app);
     for _ in 0..3 {
         advance(&mut app, 0.25);
     }
     let game = app.world().resource::<Game>();
-    assert_eq!(game.mode, Mode::Palette);
+    assert_eq!(game.mode, Mode::Canvas);
     assert_eq!(game.action_hint(HeldAction::Hub), "esc / hold to hub  75%");
     release_escape(&mut app);
     hold_second(&mut app);
-    assert_eq!(app.world().resource::<Game>().mode, Mode::Palette);
+    assert_eq!(app.world().resource::<Game>().mode, Mode::Canvas);
     press_escape(&mut app);
     hold_second(&mut app);
     assert_eq!(app.world().resource::<Game>().mode, Mode::Hub);
@@ -158,7 +158,7 @@ fn return_requires_a_continuous_fresh_second_and_shows_progress() {
 #[test]
 fn focus_modifiers_interrupt_and_stalls_cancel_return_until_a_fresh_press() {
     for cancel in 0..5 {
-        let mut app = mode_app(Mode::Palette);
+        let mut app = mode_app(Mode::Canvas);
         press_escape(&mut app);
         advance(&mut app, 0.25);
         match cancel {
@@ -187,7 +187,7 @@ fn focus_modifiers_interrupt_and_stalls_cancel_return_until_a_fresh_press() {
         hold_second(&mut app);
         assert_eq!(
             app.world().resource::<Game>().mode,
-            Mode::Palette,
+            Mode::Canvas,
             "case {cancel}"
         );
         release_escape(&mut app);
@@ -202,19 +202,19 @@ fn focus_modifiers_interrupt_and_stalls_cancel_return_until_a_fresh_press() {
 }
 
 #[test]
-fn entering_palette_with_escape_already_held_does_not_arm_a_return() {
+fn entering_canvas_with_escape_already_held_does_not_arm_a_return() {
     let mut app = mode_app(Mode::Hub);
     app.world_mut().resource_mut::<Preferences>().motion = MotionMode::None;
     press_escape(&mut app);
     tap(&mut app, &[KeyCode::KeyA]);
     tap(&mut app, &[KeyCode::KeyJ]);
-    assert_eq!(app.world().resource::<Game>().mode, Mode::Palette);
+    assert_eq!(app.world().resource::<Game>().mode, Mode::Canvas);
     hold_second(&mut app);
-    assert_eq!(app.world().resource::<Game>().mode, Mode::Palette);
+    assert_eq!(app.world().resource::<Game>().mode, Mode::Canvas);
     // Repeated press reports while physically down must not arm it either.
     press_escape(&mut app);
     hold_second(&mut app);
-    assert_eq!(app.world().resource::<Game>().mode, Mode::Palette);
+    assert_eq!(app.world().resource::<Game>().mode, Mode::Canvas);
     release_escape(&mut app);
     press_escape(&mut app);
     hold_second(&mut app);
@@ -222,8 +222,8 @@ fn entering_palette_with_escape_already_held_does_not_arm_a_return() {
 }
 
 #[test]
-fn palette_fullmap_keeps_unbounded_follow_inspect_and_keyboard_return() {
-    let mut app = mode_app(Mode::Palette);
+fn canvas_fullmap_keeps_unbounded_follow_inspect_and_keyboard_return() {
+    let mut app = mode_app(Mode::Canvas);
     app.add_systems(Update, fullmap::reconcile.after(crate::game::update));
     {
         let mut prefs = app.world_mut().resource_mut::<Preferences>();
@@ -271,7 +271,7 @@ fn palette_fullmap_keeps_unbounded_follow_inspect_and_keyboard_return() {
     assert_eq!(projection(&app).center_point().cell, [1, 0]);
     tap(&mut app, &[KeyCode::Escape]);
     assert!(!app.world().resource::<MapState>().active);
-    assert_eq!(app.world().resource::<Game>().mode, Mode::Palette);
+    assert_eq!(app.world().resource::<Game>().mode, Mode::Canvas);
     press_escape(&mut app);
     hold_second(&mut app);
     assert_eq!(app.world().resource::<Game>().mode, Mode::Hub);
@@ -291,7 +291,7 @@ fn held_escape_is_inert_in_hub_and_journey() {
 
 #[test]
 fn return_cancels_recording_and_clears_both_maps_without_restoring_old_canvas() {
-    let mut app = mode_app(Mode::Palette);
+    let mut app = mode_app(Mode::Canvas);
     app.add_systems(Update, fullmap::reconcile.after(crate::game::update));
     app.world_mut().resource_mut::<Preferences>().motion = MotionMode::None;
     tap(&mut app, &[KeyCode::KeyL]);
@@ -315,18 +315,18 @@ fn return_cancels_recording_and_clears_both_maps_without_restoring_old_canvas() 
         app.world().resource::<Preferences>().motion,
         MotionMode::None
     );
-    enter(&mut app, Mode::Palette);
+    enter(&mut app, Mode::Canvas);
     advance(&mut app, 0.0);
     assert_clean(&app);
     assert_eq!(app.world().resource::<MapState>().framing, Framing::Follow);
     // A hold retained across scene re-entry cannot immediately exit again.
     hold_second(&mut app);
-    assert_eq!(app.world().resource::<Game>().mode, Mode::Palette);
+    assert_eq!(app.world().resource::<Game>().mode, Mode::Canvas);
 }
 
 #[test]
 fn return_remains_live_during_huge_private_none_work_and_queued_clipboard_input() {
-    let mut app = mode_app(Mode::Palette);
+    let mut app = mode_app(Mode::Canvas);
     app.world_mut().resource_mut::<Preferences>().motion = MotionMode::None;
     app.world_mut()
         .resource_mut::<TextBuffer>()

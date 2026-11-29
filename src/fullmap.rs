@@ -1,5 +1,5 @@
 //! Same-update screen meshes; only public committed Paths and their tip are sampled.
-#[cfg(feature = "palette-grid-trial")]
+#[cfg(feature = "canvas-grid-trial")]
 #[path = "fullmap_grid_trial.rs"]
 mod grid_trial;
 #[cfg(all(feature = "settled-payload-trial", not(target_arch = "wasm32")))]
@@ -52,7 +52,7 @@ fn scene(game: &Game, levels: &Levels) -> Option<MapScene> {
         Mode::Journey => Some(MapScene::Journey {
             revision: game.revision,
         }),
-        Mode::Palette => Some(MapScene::Palette {
+        Mode::Canvas => Some(MapScene::Canvas {
             revision: game.revision,
         }),
         Mode::Hub => None,
@@ -167,7 +167,7 @@ pub struct Layers {
     ruler_slots: [usize; 2],
     terrain_key: Option<(u64, Projection)>,
     grid_style: GridStyle,
-    #[cfg(feature = "palette-grid-trial")]
+    #[cfg(feature = "canvas-grid-trial")]
     compact_grid: bool,
     #[cfg(all(feature = "settled-payload-trial", not(target_arch = "wasm32")))]
     settled_payload: settled_payload_trial::Trial,
@@ -282,7 +282,7 @@ pub fn spawn(
         ruler_slots: [BASE_RULER_SLOTS; 2],
         terrain_key: None,
         grid_style: GridStyle::Hidden,
-        #[cfg(feature = "palette-grid-trial")]
+        #[cfg(feature = "canvas-grid-trial")]
         compact_grid: false,
         #[cfg(all(feature = "settled-payload-trial", not(target_arch = "wasm32")))]
         settled_payload: settled_payload_trial::Trial::new(settled_entities, material, materials),
@@ -367,7 +367,7 @@ fn terrain(p: Projection, size: Vec2, terrain: &Terrain, style: GridStyle) -> Ge
     g
 }
 
-fn palette_terrain(p: Projection, size: Vec2, style: GridStyle) -> Geometry {
+fn canvas_terrain(p: Projection, size: Vec2, style: GridStyle) -> Geometry {
     let mut g = Geometry::default();
     g.rect(-size * 0.5, size * 0.5, PAPER);
     if style != GridStyle::Hidden {
@@ -665,11 +665,11 @@ pub fn paint(
     } else {
         Visibility::Hidden
     });
-    let palette = game.mode == Mode::Palette;
-    #[cfg(feature = "palette-grid-trial")]
-    let compact = palette && grid_trial::requested(&prefs);
-    #[cfg(not(feature = "palette-grid-trial"))]
-    let compact = palette;
+    let canvas = game.mode == Mode::Canvas;
+    #[cfg(feature = "canvas-grid-trial")]
+    let compact = canvas && grid_trial::requested(&prefs);
+    #[cfg(not(feature = "canvas-grid-trial"))]
+    let compact = canvas;
     let show_guides = !prefs.controls_hidden;
     let stride = projection.map(|p| map_view::ruler_stride(p, ctx.scene));
     let label_stride = stride.filter(|_| show_guides);
@@ -695,7 +695,7 @@ pub fn paint(
             (origin, stride, first, count)
         })
     });
-    #[cfg(all(feature = "palette-grid-trial", target_arch = "wasm32"))]
+    #[cfg(all(feature = "canvas-grid-trial", target_arch = "wasm32"))]
     grid_trial::publish(compact && projection.is_some());
     if let Some(p) = projection {
         let terrain_key = (game.revision, p);
@@ -706,19 +706,19 @@ pub fn paint(
             _ => GridStyle::Hidden,
         };
         let dirty = layers.terrain_key != Some(terrain_key) || layers.grid_style != grid_style;
-        #[cfg(feature = "palette-grid-trial")]
+        #[cfg(feature = "canvas-grid-trial")]
         let dirty = dirty || layers.compact_grid != compact;
         if dirty {
             *meshes.get_mut(&layers.meshes[0]).unwrap() =
                 crate::profile::timed(crate::profile::Stage::FullmapTerrain, || {
                     let geometry = if compact {
-                        palette_terrain(p, size, grid_style)
+                        canvas_terrain(p, size, grid_style)
                     } else {
                         terrain(p, size, motion.terrain(), grid_style)
                     };
                     crate::profile::built(crate::profile::Stage::FullmapTerrain, nonempty(geometry))
                 });
-            #[cfg(feature = "palette-grid-trial")]
+            #[cfg(feature = "canvas-grid-trial")]
             {
                 layers.compact_grid = compact;
             }
@@ -924,7 +924,7 @@ pub fn paint(
         crate::web_input::publish_key_scope(
             overlay.is_some(),
             projection.is_some(),
-            palette && !game.transitioning(),
+            canvas && !game.transitioning(),
             game.can_return_to_hub() && !game.transitioning(),
         );
         crate::web_input::publish_fullmap(

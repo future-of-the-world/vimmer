@@ -25,7 +25,7 @@ export function validatePhase(name, before, raw, requirePerf) {
   if (!raw.rust?.public) return false; // Production smoke only; not comparable attribution.
   assert.deepEqual(raw.rust.view, before.view, `${name}: rendering dimensions/settings changed during phase`);
   const state = raw.rust.public;
-  assert.equal(state.mode, 'palette', `${name}: unexpected scene admission`);
+  assert.equal(state.mode, 'canvas', `${name}: unexpected scene admission`);
   if (name.includes('active')) {
     assert(state.replaying && before.public.replaying, `${name}: playback must span the phase`);
   }

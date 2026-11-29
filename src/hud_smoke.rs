@@ -276,7 +276,7 @@ pub fn capture(
                         0
                     } else {
                         Group::ALL.len()
-                            - 2 // Palette-only ink and clear notes.
+                            - 2 // Canvas-only ink and clear notes.
                             - usize::from(!return_visible)
                             - 2 * usize::from(mode == Mode::Hub)
                             - usize::from(!cycle_visible)

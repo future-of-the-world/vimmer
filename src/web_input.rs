@@ -313,11 +313,11 @@ mod tests {
         assert!(!input.admit(942.0, 320.0, 960.0, 640.0));
         assert!(input.admit(941.9, 320.0, 960.0, 640.0));
 
-        let palette = MapScene::Palette { revision: 2 };
+        let canvas = MapScene::Canvas { revision: 2 };
         let newly_visible = size.y * 0.5 - p.content.max.y - 1.0;
         assert!(!input.admit(480.0, newly_visible as f64, 960.0, 640.0));
-        p.content = crate::map_view::layout(size, Some(palette));
-        input.publish(size, Some((palette, p)));
+        p.content = crate::map_view::layout(size, Some(canvas));
+        input.publish(size, Some((canvas, p)));
         assert!(input.admit(480.0, newly_visible as f64, 960.0, 640.0));
         assert!(!input.admit(480.0, 40.0, 960.0, 640.0));
     }

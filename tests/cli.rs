@@ -55,10 +55,10 @@ fn help_separates_desktop_controls_and_developer_flags() {
     assert!(controls.contains("clear Canvas ink"));
     let smoke = String::from_utf8(success(run(&["help", "smoke"], &[]))).unwrap();
     assert!(smoke.contains("--smoke-test") && smoke.contains("--smoke-ink-offscreen"));
-    assert!(smoke.contains("--smoke-palette") && smoke.contains("Check Canvas drawing"));
+    assert!(smoke.contains("--smoke-canvas") && smoke.contains("Check Canvas drawing"));
     assert!(smoke.contains("Check Levels and Canvas return via Esc"));
-    #[cfg(feature = "palette-grid-trial")]
-    assert!(smoke.contains("--perf-compact-palette-grid") && smoke.contains("compact Canvas grid"));
+    #[cfg(feature = "canvas-grid-trial")]
+    assert!(smoke.contains("--perf-compact-canvas-grid") && smoke.contains("compact Canvas grid"));
     #[cfg(feature = "settled-payload-trial")]
     assert!(smoke.contains("--perf-compact-settled-payload"));
 }

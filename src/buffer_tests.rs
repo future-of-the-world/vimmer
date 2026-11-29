@@ -167,7 +167,7 @@ fn command_and_control_copy_only_write_text_and_paste_repeats_one_move() {
 #[cfg(not(feature = "doom"))]
 #[test]
 fn without_the_plugin_doom_is_ordinary_invalid_command_text() {
-    let mut app = with_clipboard(mode_app(Mode::Palette));
+    let mut app = with_clipboard(mode_app(Mode::Canvas));
     paste(&mut app, "doom");
     let motion = app.world().resource::<Motion>();
     assert_eq!(motion.moves(), 0);
@@ -476,7 +476,7 @@ fn focus_loss_finishes_queued_text_and_c_interrupts_private_none_playback() {
 #[test]
 fn accepted_fullmap_paste_draws_identically_while_unfocused_without_live_input() {
     fn draw(lose_focus: bool, mode: MotionMode) -> (world::Position, u64, Vec<(Vec2, Vec2)>) {
-        let mut app = with_clipboard(mode_app(Mode::Palette));
+        let mut app = with_clipboard(mode_app(Mode::Canvas));
         app.world_mut().resource_mut::<Preferences>().motion = mode;
         app.world_mut().resource_mut::<Preferences>().minimap_size = 3;
         advance(&mut app, 0.0); // Reconcile the fresh scene before the opening key edge.
@@ -1265,11 +1265,11 @@ fn native_clipboard_transport_round_trip() {
 }
 
 #[test]
-fn palette_physical_and_pasted_scoped_ink_copy_and_replay_the_same_picture() {
+fn canvas_physical_and_pasted_scoped_ink_copy_and_replay_the_same_picture() {
     let program = "'g'll'lg";
     for mode in [MotionMode::Full, MotionMode::Reduced, MotionMode::None] {
         for physical in [true, false] {
-            let mut app = with_clipboard(mode_app(Mode::Palette));
+            let mut app = with_clipboard(mode_app(Mode::Canvas));
             app.world_mut().resource_mut::<Preferences>().motion = mode;
             advance(&mut app, 0.0);
             if physical {

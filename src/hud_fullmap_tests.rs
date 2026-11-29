@@ -153,10 +153,10 @@ fn hub_omits_prompt_and_status_rows_without_hiding_mode_portals() {
 }
 
 #[test]
-fn palette_omits_mission_and_status_text_even_during_holds() {
+fn canvas_omits_mission_and_status_text_even_during_holds() {
     for size in [Vec2::new(440.0, 320.0), Vec2::new(960.0, 640.0)] {
         for fullmap in [false, true] {
-            let mut app = app(Mode::Palette, size, 0);
+            let mut app = app(Mode::Canvas, size, 0);
             app.world_mut().resource_mut::<MapState>().active = fullmap;
             advance(&mut app, 0.0);
             for key in [KeyCode::Backspace, KeyCode::Escape] {
@@ -166,7 +166,7 @@ fn palette_omits_mission_and_status_text_even_during_holds() {
                         node,
                         WorldNode::MissionLabel | WorldNode::MissionCoordinates | WorldNode::Clock
                     ) {
-                        assert!(text.0.is_empty(), "Palette has no idle mission/status row");
+                        assert!(text.0.is_empty(), "Canvas has no idle mission/status row");
                     }
                 }
                 let mut islands = app.world_mut().query::<(&Island, &Transform)>();
@@ -229,14 +229,14 @@ fn palette_omits_mission_and_status_text_even_during_holds() {
 }
 
 #[test]
-fn palette_notes_stay_below_tab_with_aligned_slashes_and_matching_hold_progress() {
+fn canvas_notes_stay_below_tab_with_aligned_slashes_and_matching_hold_progress() {
     use crate::game::HeldAction;
     for size in [
         Vec2::new(440.0, 320.0),
         Vec2::new(960.0, 640.0),
         Vec2::new(1280.0, 900.0),
     ] {
-        let mut app = app(Mode::Palette, size, 1);
+        let mut app = app(Mode::Canvas, size, 1);
         for (key, action) in [
             (KeyCode::Escape, HeldAction::Hub),
             (KeyCode::Backspace, HeldAction::Clear),
@@ -406,9 +406,9 @@ fn levels_show_hub_return_note_without_a_doorway_and_map_exit_does_not_arm_it() 
 }
 
 #[test]
-fn palette_return_does_not_duplicate_progress_in_the_header_or_add_world_guidance() {
+fn canvas_return_does_not_duplicate_progress_in_the_header_or_add_world_guidance() {
     for size in [Vec2::new(440.0, 320.0), Vec2::new(960.0, 640.0)] {
-        let mut app = app(Mode::Palette, size, 0);
+        let mut app = app(Mode::Canvas, size, 0);
         app.add_systems(Update, crate::minimap::paint.after(crate::game::update));
         for fullmap in [false, true] {
             app.world_mut().resource_mut::<MapState>().active = fullmap;
@@ -465,7 +465,7 @@ fn palette_return_does_not_duplicate_progress_in_the_header_or_add_world_guidanc
 
 #[test]
 fn fullmap_reuses_normal_header_content_fonts_alignment_and_hugging_paper_rows() {
-    for mode in [Mode::Journey, Mode::Level(0), Mode::Palette] {
+    for mode in [Mode::Journey, Mode::Level(0), Mode::Canvas] {
         for size in [
             Vec2::new(440.0, 320.0),
             Vec2::new(960.0, 640.0),
@@ -598,7 +598,7 @@ fn fullmap_reuses_normal_header_content_fonts_alignment_and_hugging_paper_rows()
                 );
                 let content = ctx.content;
                 let original_top = size.y * 0.5 - scene::header_height(size) - 20.0;
-                if mode == Mode::Palette {
+                if mode == Mode::Canvas {
                     assert!(content.max.y >= original_top + 50.0);
                 } else {
                     assert_eq!(content.max.y, original_top);
@@ -631,9 +631,9 @@ fn fullmap_reuses_normal_header_content_fonts_alignment_and_hugging_paper_rows()
 }
 
 #[test]
-fn palette_only_closes_the_escape_gap_and_keeps_tab_clickable() {
-    let mut app = app(Mode::Palette, Vec2::new(440.0, 320.0), 0);
-    app.insert_resource(Game::palette_only(crate::world::DEFAULT_SEED));
+fn canvas_only_closes_the_escape_gap_and_keeps_tab_clickable() {
+    let mut app = app(Mode::Canvas, Vec2::new(440.0, 320.0), 0);
+    app.insert_resource(Game::canvas_only(crate::world::DEFAULT_SEED));
     advance(&mut app, 0.0);
 
     let mut q = app
@@ -680,7 +680,7 @@ fn counter_ink_indicator_keeps_its_gap_and_only_hides_the_dot_when_ink_is_off() 
         Vec2::new(1280.0, 960.0),
     ] {
         for state in [0, 1] {
-            let mut app = app(Mode::Palette, size, state);
+            let mut app = app(Mode::Canvas, size, state);
             let mut query = app.world_mut().query::<(Entity, &SceneNode)>();
             let pen = query
                 .iter(app.world())

@@ -89,7 +89,7 @@ pub fn drive(
             );
             mission.target
         }
-        Mode::Journey | Mode::Palette => {
+        Mode::Journey | Mode::Canvas => {
             panic!("level smoke selected an endless mode unexpectedly")
         }
     };

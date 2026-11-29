@@ -47,13 +47,13 @@ try {
     await page.locator('canvas').click({ position: { x: 480, y: 320 } });
     await page.waitForFunction(async () => {
       const wasm = await import(document.querySelector('#vimmer')?.dataset.module || './vimmer.js');
-      return JSON.parse(wasm.perf_snapshot()).public.mode === 'palette';
+      return JSON.parse(wasm.perf_snapshot()).public.mode === 'canvas';
     }, null, { timeout: 5000 });
     const capture = async fixture => {
       const state = await snapshot();
       assert.equal(state.map_builder, build ? 'split_lean' : 'shared_packed');
       assert.equal(state.ink_builder, 'primitives');
-      assert.equal(state.public.mode, 'palette');
+      assert.equal(state.public.mode, 'canvas');
       assert.equal(state.public.moving || state.public.recording || state.public.replaying, false);
       assert.deepEqual(state.view.logical, [960, 640]);
       assert.deepEqual(state.view.physical, [1920, 1280]);

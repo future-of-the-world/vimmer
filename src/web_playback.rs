@@ -456,7 +456,7 @@ mod tests {
             &mut state.motion,
             FRAME,
         ));
-        assert_eq!(game.mode, Mode::Palette);
+        assert_eq!(game.mode, Mode::Canvas);
         assert_eq!(state.motion.cell, [0, 0]);
         assert!(!state.motion.focused);
         assert!(state.buffer.pending()); // Game::update clears it on scene change.

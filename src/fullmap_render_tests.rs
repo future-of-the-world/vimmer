@@ -23,7 +23,7 @@ fn app() -> App {
 }
 #[test]
 fn escape_hint_closes_fullmap_without_arming_hub_return() {
-    for mode in [Mode::Level(0), Mode::Palette] {
+    for mode in [Mode::Level(0), Mode::Canvas] {
         let mut app = app();
         enter_mode(&mut app, mode);
         advance(&mut app, 0.0);
@@ -50,7 +50,7 @@ fn escape_hint_closes_fullmap_without_arming_hub_return() {
 #[test]
 fn held_clear_replaces_fullmap_ink_without_changing_terrain_projection_or_scene() {
     let mut app = app();
-    enter_mode(&mut app, Mode::Palette);
+    enter_mode(&mut app, Mode::Canvas);
     app.world_mut()
         .resource_mut::<Motion>()
         .ink
@@ -86,7 +86,7 @@ fn held_clear_replaces_fullmap_ink_without_changing_terrain_projection_or_scene(
     for _ in 0..2 {
         advance(&mut app, 0.25);
     }
-    assert_eq!(app.world().resource::<Game>().mode, Mode::Palette);
+    assert_eq!(app.world().resource::<Game>().mode, Mode::Canvas);
     let (_, text, ..) = nodes
         .iter(app.world())
         .find(|(node, ..)| matches!(node, FullNode::Text(4)))
@@ -119,9 +119,9 @@ fn held_clear_replaces_fullmap_ink_without_changing_terrain_projection_or_scene(
 }
 
 #[test]
-fn palette_fullmap_has_no_mission_or_hub_markers_and_clears_cached_visit_ink() {
+fn canvas_fullmap_has_no_mission_or_hub_markers_and_clears_cached_visit_ink() {
     let mut app = app();
-    enter_mode(&mut app, Mode::Palette);
+    enter_mode(&mut app, Mode::Canvas);
     let layers = app.world().resource::<Layers>();
     let p = layers.terrain_key.unwrap().1;
     assert!(p.dimensions.is_none());
@@ -170,7 +170,7 @@ fn palette_fullmap_has_no_mission_or_hub_markers_and_clears_cached_visit_ink() {
     assert!(drawn.revision > 0);
     enter_mode(&mut app, Mode::Hub);
     assert!(!app.world().resource::<MapState>().active);
-    enter_mode(&mut app, Mode::Palette);
+    enter_mode(&mut app, Mode::Canvas);
     app.world_mut().resource_mut::<MapState>().active = true;
     advance(&mut app, 0.0);
     let clean = app.world().resource::<Layers>().ink_key.unwrap();
@@ -309,7 +309,7 @@ fn fullmap_hides_standard_glyphs_keycaps_and_backgrounds_in_both_tab_states() {
 #[test]
 fn active_inspect_changes_only_public_tip_until_settlement() {
     let mut app = app();
-    enter_mode(&mut app, Mode::Palette);
+    enter_mode(&mut app, Mode::Canvas);
     app.world_mut().resource_mut::<MapState>().framing = map_view::Framing::Inspect;
     app.world_mut()
         .resource_mut::<Motion>()
@@ -698,7 +698,7 @@ fn rulers(app: &mut App) -> Vec<(usize, Vec3, String)> {
 }
 #[test]
 fn tab_hides_and_restores_guides_without_changing_the_projection_or_ink() {
-    for mode in [Mode::Journey, Mode::Level(0), Mode::Palette] {
+    for mode in [Mode::Journey, Mode::Level(0), Mode::Canvas] {
         for size in [
             Vec2::new(440.0, 320.0),
             Vec2::new(639.0, 640.0),
@@ -1684,9 +1684,9 @@ fn on_screen_ruler_offsets(app: &mut App) -> [Vec<i64>; 2] {
 }
 
 #[test]
-fn palette_zoom_uses_the_same_readable_grid_and_ruler_stops_across_window_sizes() {
+fn canvas_zoom_uses_the_same_readable_grid_and_ruler_stops_across_window_sizes() {
     let mut app = app();
-    enter_mode(&mut app, Mode::Palette);
+    enter_mode(&mut app, Mode::Canvas);
     let pitch = |app: &App| {
         app.world()
             .resource::<Layers>()
@@ -1745,7 +1745,7 @@ fn palette_zoom_uses_the_same_readable_grid_and_ruler_stops_across_window_sizes(
 
 #[test]
 fn fullmap_ruler_intervals_follow_the_five_zoom_stops() {
-    for mode in [Mode::Journey, Mode::Level(0), Mode::Palette] {
+    for mode in [Mode::Journey, Mode::Level(0), Mode::Canvas] {
         let mut app = app();
         enter_mode(&mut app, mode);
         if matches!(mode, Mode::Level(_)) {
@@ -1954,7 +1954,7 @@ fn shadow_census_keeps_sampler_calls_and_fresh_mesh_bytes_through_public_lifecyc
     let calls = 0;
     let mut app = app();
     assert_shadow_sample_and_fresh_meshes(&app, calls, 0);
-    enter_mode(&mut app, Mode::Palette);
+    enter_mode(&mut app, Mode::Canvas);
     app.world_mut().resource_mut::<MapState>().active = true;
     app.world_mut().resource_mut::<MapState>().framing = map_view::Framing::Follow;
     advance(&mut app, 0.0);
@@ -2011,11 +2011,11 @@ fn shadow_census_keeps_sampler_calls_and_fresh_mesh_bytes_through_public_lifecyc
     assert_shadow_sample_and_fresh_meshes(&app, calls, 0);
 }
 
-#[cfg(feature = "palette-grid-trial")]
+#[cfg(feature = "canvas-grid-trial")]
 #[test]
-fn palette_grid_trial_switch_only_invalidates_projected_palette_terrain() {
+fn canvas_grid_trial_switch_only_invalidates_projected_canvas_terrain() {
     let mut app = app();
-    for mode in [Mode::Palette, Mode::Journey, Mode::Level(0)] {
+    for mode in [Mode::Canvas, Mode::Journey, Mode::Level(0)] {
         enter_mode(&mut app, mode);
         app.world_mut().resource_mut::<MapState>().active = true;
         advance(&mut app, 0.0);
@@ -2032,10 +2032,10 @@ fn palette_grid_trial_switch_only_invalidates_projected_palette_terrain() {
         for (toggle, enabled) in [true, true, false, false].into_iter().enumerate() {
             app.world_mut()
                 .resource_mut::<Preferences>()
-                .compact_palette_grid = enabled;
+                .compact_canvas_grid = enabled;
             advance(&mut app, 0.0);
             let (key_after, terrain_after, ink_after, projection_after) = counters(&app);
-            let expected_rebuilds = if mode == Mode::Palette {
+            let expected_rebuilds = if mode == Mode::Canvas {
                 1 + toggle as u64 / 2
             } else {
                 0
@@ -2043,7 +2043,7 @@ fn palette_grid_trial_switch_only_invalidates_projected_palette_terrain() {
             assert_eq!(terrain_after - terrain, expected_rebuilds);
             assert_eq!(
                 app.world().resource::<Layers>().compact_grid,
-                mode == Mode::Palette && enabled
+                mode == Mode::Canvas && enabled
             );
             assert_eq!(key_after, key);
             assert_eq!(ink_after, ink);
@@ -2067,7 +2067,7 @@ fn compact_grid_is_bounded_and_clipped_for_each_style() {
                 center,
                 pitch,
                 origin: [i64::MIN, i64::MAX],
-                content: map_view::layout(size, Some(MapScene::Palette { revision: 0 })),
+                content: map_view::layout(size, Some(MapScene::Canvas { revision: 0 })),
                 dimensions: None,
             };
             let style = if pitch < GRID_MIN_PITCH {
@@ -2075,9 +2075,9 @@ fn compact_grid_is_bounded_and_clipped_for_each_style() {
             } else {
                 GridStyle::Cells
             };
-            let g = palette_terrain(p, size, style);
+            let g = canvas_terrain(p, size, style);
             assert_eq!(
-                palette_terrain(p, size, GridStyle::Hidden).positions.len(),
+                canvas_terrain(p, size, GridStyle::Hidden).positions.len(),
                 4
             );
             let [lo, hi] = p.visible();
@@ -2114,7 +2114,7 @@ fn ten_cell_grid_keeps_major_lines_on_world_boundaries_when_panning() {
             pitch: 4.0,
             dimensions: None,
         };
-        let g = palette_terrain(p, size, GridStyle::TenCell);
+        let g = canvas_terrain(p, size, GridStyle::TenCell);
         let mut major_lines = [Vec::new(), Vec::new()];
         let (quads, []) = g.positions[4..].as_chunks::<4>() else {
             panic!("grid geometry must contain whole strips");
@@ -2188,7 +2188,7 @@ fn warm_live(mode: Mode) -> App {
 #[test]
 fn live_sampler_retires_on_inspect_exit_and_disable_without_a_request() {
     for transition in 0..3 {
-        let mut app = warm_live(Mode::Palette);
+        let mut app = warm_live(Mode::Canvas);
         let calls = app.world().resource::<Layers>().settled_sampler_calls;
         match transition {
             0 => crate::tests::tap(&mut app, &[KeyCode::Backslash]),
@@ -2235,7 +2235,7 @@ fn pen_on_dots_do_not_consume_fullmap_lattice_edge_allowance() {
 #[cfg(feature = "sampler-live")]
 #[test]
 fn live_sampler_pen_on_dot_falls_back_to_exact_reference_meshes() {
-    let mut app = warm_live(Mode::Palette);
+    let mut app = warm_live(Mode::Canvas);
     app.world_mut().resource_mut::<Preferences>().motion = crate::motion::MotionMode::None;
     for key in [KeyCode::Quote, KeyCode::KeyF, KeyCode::KeyL, KeyCode::Quote] {
         crate::tests::tap(&mut app, &[key]);
@@ -2273,7 +2273,7 @@ fn live_sampler_pen_on_dot_falls_back_to_exact_reference_meshes() {
 fn live_sampler_none_pen_on_stamps_stay_private_until_public_commit() {
     use crate::tests::{finish_recording, start_recording, tap};
     for cancel in [true, false] {
-        let mut app = warm_live(Mode::Palette);
+        let mut app = warm_live(Mode::Canvas);
         app.world_mut().resource_mut::<Preferences>().motion = crate::motion::MotionMode::None;
         let key = app.world().resource::<Layers>().ink_key;
         let revision = app.world().resource::<Motion>().ink.revision();
@@ -2337,7 +2337,7 @@ fn live_sampler_none_pen_on_stamps_stay_private_until_public_commit() {
 #[cfg(feature = "sampler-live")]
 #[test]
 fn live_sampler_bad_bank_falls_back_in_the_same_mesh_update() {
-    let mut app = warm_live(Mode::Palette);
+    let mut app = warm_live(Mode::Canvas);
     app.world_mut()
         .resource_mut::<Layers>()
         .live_sampler
@@ -2363,10 +2363,10 @@ fn live_sampler_bad_bank_falls_back_in_the_same_mesh_update() {
 #[cfg(feature = "sampler-live")]
 #[test]
 fn live_sampler_retires_on_clear_and_automatic_level_retry() {
-    for mode in [Mode::Palette, Mode::Level(0)] {
+    for mode in [Mode::Canvas, Mode::Level(0)] {
         let mut app = warm_live(mode);
         let generation = app.world().resource::<Game>().revision;
-        if mode == Mode::Palette {
+        if mode == Mode::Canvas {
             app.world_mut()
                 .resource_mut::<ButtonInput<KeyCode>>()
                 .press(KeyCode::Backspace);
@@ -2407,7 +2407,7 @@ fn live_sampler_retires_on_clear_and_automatic_level_retry() {
 #[test]
 fn live_sampler_none_work_is_private_until_commit_and_cancel_keeps_public_ink() {
     use crate::tests::{finish_recording, start_recording, tap};
-    let mut app = warm_live(Mode::Palette);
+    let mut app = warm_live(Mode::Canvas);
     app.world_mut().resource_mut::<Preferences>().motion = crate::motion::MotionMode::None;
     let key = app.world().resource::<Layers>().ink_key.unwrap();
     let calls = app.world().resource::<Layers>().settled_sampler_calls;
@@ -2555,9 +2555,9 @@ mod settled_payload {
             .unwrap()
     }
 
-    fn inspect_palette() -> App {
+    fn inspect_canvas() -> App {
         let mut app = app();
-        enter_mode(&mut app, Mode::Palette);
+        enter_mode(&mut app, Mode::Canvas);
         app.world_mut().resource_mut::<MapState>().framing = map_view::Framing::Inspect;
         advance(&mut app, 0.0);
         app
@@ -2565,7 +2565,7 @@ mod settled_payload {
 
     #[test]
     fn fixed_inspect_arm_changes_replace_only_settled_pair_and_reject_bad_ink_same_update() {
-        let mut app = inspect_palette();
+        let mut app = inspect_canvas();
         {
             let mut m = app.world_mut().resource_mut::<Motion>();
             m.ink.record([-30, 0], [60, 0]);
@@ -2686,8 +2686,8 @@ mod settled_payload {
     }
 
     #[test]
-    fn settled_payload_is_palette_projection_only_and_clear_exit_retry_use_current_ink() {
-        let mut app = inspect_palette();
+    fn settled_payload_is_canvas_projection_only_and_clear_exit_retry_use_current_ink() {
+        let mut app = inspect_canvas();
         let white = assert_pair(&app, Arm::Reference);
         request(&mut app, true);
         advance(&mut app, 0.0);
@@ -2715,11 +2715,11 @@ mod settled_payload {
         assert_eq!(counts(&app), before, "no projected map, no requests");
         enter_mode(&mut app, Mode::Hub);
         assert!(!app.world().resource::<MapState>().active);
-        for mode in [Mode::Journey, Mode::Level(0), Mode::Palette] {
+        for mode in [Mode::Journey, Mode::Level(0), Mode::Canvas] {
             enter_mode(&mut app, mode);
             app.world_mut().resource_mut::<MapState>().active = true;
             advance(&mut app, 0.0);
-            if mode == Mode::Palette {
+            if mode == Mode::Canvas {
                 assert_ne!(assert_pair(&app, Arm::Compact), white);
             } else {
                 let before = counts(&app);
@@ -2749,7 +2749,7 @@ mod settled_payload {
 
     #[test]
     fn settled_payload_reads_only_public_pen_and_none_ink_until_atomic_commit() {
-        let mut app = inspect_palette();
+        let mut app = inspect_canvas();
         request(&mut app, true);
         app.world_mut().resource_mut::<Preferences>().motion = crate::motion::MotionMode::None;
         advance(&mut app, 0.0);

@@ -36,7 +36,7 @@ pub struct Smoke {
     visibility_snapshot: Option<(Position, u64, u64, u64)>,
 }
 impl Smoke {
-    /// Focused Levels return plus Palette single-indicator parity in both views.
+    /// Focused Levels return plus Canvas single-indicator parity in both views.
     pub fn level_return(directory: PathBuf) -> Self {
         Self {
             directory: Some(directory),
@@ -56,8 +56,8 @@ impl Smoke {
         }
     }
 
-    /// Run only Palette stages, without constructing the large Levels fixtures.
-    pub fn palette(directory: PathBuf) -> Self {
+    /// Run only Canvas stages, without constructing the large Levels fixtures.
+    pub fn canvas(directory: PathBuf) -> Self {
         Self {
             directory: Some(directory),
             stage: 19,
@@ -183,11 +183,11 @@ pub fn drive(
         if matches!(smoke.stage, 38 | 41 | 44 | 47) {
             window.resolution.set(960.0, 640.0);
             let mode = if smoke.stage >= 44 {
-                Mode::Palette
+                Mode::Canvas
             } else {
                 Mode::Level(0)
             };
-            if mode != Mode::Palette {
+            if mode != Mode::Canvas {
                 levels.0 = vec![fixture(9, 5, 64)];
             }
             game.enter(mode, &levels, &mut motion, &mut mission);
@@ -197,18 +197,18 @@ pub fn drive(
         }
         if smoke.stage == 32 {
             window.resolution.set(960.0, 640.0);
-            game.enter(Mode::Palette, &levels, &mut motion, &mut mission);
+            game.enter(Mode::Canvas, &levels, &mut motion, &mut mission);
             prefs.minimap_size = -1;
             map.active = false;
             text_buffer.paste("gslskg");
         }
         if matches!(smoke.stage, 19 | 23) {
-            game.enter(Mode::Palette, &levels, &mut motion, &mut mission);
+            game.enter(Mode::Canvas, &levels, &mut motion, &mut mission);
             map.active = false;
             prefs.minimap_size = 3;
             if smoke.stage == 19 {
                 // Four charged sides return exactly to spawn without leaving
-                // Palette; the public ink is committed as one recorded batch.
+                // Canvas; the public ink is committed as one recorded batch.
                 text_buffer.paste("gslskshsjg");
             }
         }
@@ -363,8 +363,7 @@ pub fn drive(
         let unfinished = match action {
             crate::game::HeldAction::Hub => game.mode.holds_to_hub(),
             crate::game::HeldAction::Clear => {
-                game.mode == Mode::Palette
-                    && !motion.ink.segments([0, 0], [-8, 8, -8, 8]).is_empty()
+                game.mode == Mode::Canvas && !motion.ink.segments([0, 0], [-8, 8, -8, 8]).is_empty()
             }
         };
         if unfinished
@@ -466,7 +465,7 @@ pub fn capture(
             if smoke.stage == 22 {
                 Mode::Hub
             } else {
-                Mode::Palette
+                Mode::Canvas
             }
         );
         assert_eq!(map.active, matches!(smoke.stage, 20 | 21));
@@ -486,7 +485,7 @@ pub fn capture(
             if smoke.stage == 31 {
                 Mode::Hub
             } else {
-                Mode::Palette
+                Mode::Canvas
             }
         );
         assert_eq!(map.active, (27..=29).contains(&smoke.stage));
@@ -538,7 +537,7 @@ pub fn capture(
             smoke.visibility_snapshot,
             "visibility controls changed gameplay or ink"
         );
-        assert_eq!(game.mode, Mode::Palette);
+        assert_eq!(game.mode, Mode::Canvas);
         assert!(!map.active);
         assert_eq!(
             prefs.minimap_size,
@@ -555,7 +554,7 @@ pub fn capture(
         let expected = if hub {
             Mode::Hub
         } else if smoke.stage >= 44 {
-            Mode::Palette
+            Mode::Canvas
         } else {
             Mode::Level(0)
         };
@@ -590,7 +589,7 @@ pub fn capture(
     } else if smoke.minimap_only {
         format!("{:02}-minimap.png", smoke.stage)
     } else if smoke.stage >= 19 {
-        format!("{:02}-palette.png", smoke.stage)
+        format!("{:02}-canvas.png", smoke.stage)
     } else if matches!(smoke.stage, 5 | 18) {
         format!("{:02}-unfollow-freeze.png", smoke.stage)
     } else {

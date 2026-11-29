@@ -264,14 +264,14 @@ Options:
   --smoke-ink <DIR>             Check rendered K/J ink retracing
   --smoke-ink-offscreen <DIR>   Check the same poses in an offscreen target
   --smoke-fullmap <DIR>         Check full-map shortcuts
-  --smoke-palette <DIR>         Check Canvas drawing and map navigation
+  --smoke-canvas <DIR>         Check Canvas drawing and map navigation
   --smoke-minimap <DIR>         Check minimap hide and restore
   --smoke-level-return <DIR>    Check Levels and Canvas return via Esc"
     );
-    #[cfg(any(feature = "palette-grid-trial", feature = "settled-payload-trial"))]
+    #[cfg(any(feature = "canvas-grid-trial", feature = "settled-payload-trial"))]
     println!("\nExperimental desktop options:");
-    #[cfg(feature = "palette-grid-trial")]
-    println!("  --perf-compact-palette-grid      Enable the compact Canvas grid trial");
+    #[cfg(feature = "canvas-grid-trial")]
+    println!("  --perf-compact-canvas-grid      Enable the compact Canvas grid trial");
     #[cfg(feature = "settled-payload-trial")]
     println!("  --perf-compact-settled-payload   Enable the compact settled payload trial");
 }

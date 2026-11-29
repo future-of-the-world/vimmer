@@ -15,14 +15,14 @@ use bevy::{prelude::*, window::PrimaryWindow};
 pub const HUB_ENTRY: Cell = [0, 0];
 pub const JOURNEY_PORTAL: Cell = [-2, 0];
 pub const LEVELS_PORTAL: Cell = [2, 0];
-pub const PALETTE_PORTAL: Cell = [0, -2];
+pub const CANVAS_PORTAL: Cell = [0, -2];
 const TRANSITION_SECONDS: f64 = 0.65;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Mode {
     Hub,
     Journey,
-    Palette,
+    Canvas,
     Level(usize),
 }
 
@@ -32,7 +32,7 @@ impl Mode {
     }
 
     pub fn holds_to_hub(self) -> bool {
-        matches!(self, Self::Palette | Self::Level(_))
+        matches!(self, Self::Canvas | Self::Level(_))
     }
 }
 
@@ -40,7 +40,7 @@ impl Mode {
 // but has no player-facing admission path.
 pub const PORTALS: [(Mode, Cell, &str); 2] = [
     (Mode::Level(0), LEVELS_PORTAL, "Levels"),
-    (Mode::Palette, PALETTE_PORTAL, "Canvas"),
+    (Mode::Canvas, CANVAS_PORTAL, "Canvas"),
 ];
 
 #[derive(Clone, Copy, Debug)]
@@ -113,7 +113,7 @@ pub struct Game {
     pub attempt: u64,
     pub notice: String,
     seed: u64,
-    palette_only: bool,
+    canvas_only: bool,
     transition: Option<Transition>,
     action_holds: [ActionHold; 2],
 }
@@ -126,30 +126,30 @@ impl Game {
             attempt: 1,
             notice: String::new(),
             seed,
-            palette_only: false,
+            canvas_only: false,
             transition: None,
             action_holds: default(),
         }
     }
 
-    pub fn palette_only(seed: u64) -> Self {
+    pub fn canvas_only(seed: u64) -> Self {
         Self {
-            mode: Mode::Palette,
-            palette_only: true,
+            mode: Mode::Canvas,
+            canvas_only: true,
             ..Self::new(seed)
         }
     }
 
     pub fn can_return_to_hub(&self) -> bool {
-        !self.palette_only && self.mode.holds_to_hub()
+        !self.canvas_only && self.mode.holds_to_hub()
     }
 
     pub fn transitioning(&self) -> bool {
         self.transition.is_some()
     }
 
-    /// Esc in Levels/Palette and Palette-only deletion keys need a fresh second.
-    /// Conflicting Palette holds, invalid input and stalls require a new press.
+    /// Esc in Levels/Canvas and Canvas-only deletion keys need a fresh second.
+    /// Conflicting Canvas holds, invalid input and stalls require a new press.
     pub fn hold_actions(
         &mut self,
         seconds: f64,
@@ -158,13 +158,13 @@ impl Game {
         allowed: bool,
     ) -> Option<HeldAction> {
         let can_return = self.can_return_to_hub();
-        let allowed = allowed && !(can_return && self.mode == Mode::Palette && down[0] && down[1]);
+        let allowed = allowed && !(can_return && self.mode == Mode::Canvas && down[0] && down[1]);
         let mut completed = None;
         for action in HeldAction::ALL {
             let i = action.index();
             let supported = match action {
                 HeldAction::Hub => can_return,
-                HeldAction::Clear => self.mode == Mode::Palette,
+                HeldAction::Clear => self.mode == Mode::Canvas,
             };
             if self.action_holds[i].advance(seconds, down[i], fresh[i], allowed && supported) {
                 completed = Some(action);
@@ -194,7 +194,7 @@ impl Game {
         motion: &mut Motion,
         mission: &mut Mission,
     ) {
-        if self.palette_only && mode != Mode::Palette {
+        if self.canvas_only && mode != Mode::Canvas {
             return;
         }
         // Ink belongs to this attempt/visit, not the layout. Every entry below
@@ -222,7 +222,7 @@ impl Game {
                 *mission = Mission::new(&terrain, [0, 0]);
                 motion.reset(terrain, None, None);
             }
-            Mode::Palette => {
+            Mode::Canvas => {
                 motion.reset(Terrain::empty(), None, None);
                 *mission = Mission::fixed(HUB_ENTRY);
             }
@@ -280,7 +280,7 @@ impl Game {
         }
         // Landing events already exclude spawn/idle, blocked attempts, and
         // intermediate F segments. Return immediately and clear old input before
-        // the hub can admit another move. Levels and Palette use held Esc;
+        // the hub can admit another move. Levels and Canvas use held Esc;
         // their origin is an ordinary cell, not a return portal.
         if self.mode == Mode::Journey && motion.landings().contains(&HUB_ENTRY) {
             self.enter(Mode::Hub, levels, motion, mission);
@@ -301,7 +301,7 @@ impl Game {
                 }
             }
             Mode::Journey => mission.update(seconds, motion.landings(), motion.terrain()),
-            Mode::Palette => {}
+            Mode::Canvas => {}
             Mode::Level(index) => {
                 mission.advance_clock(seconds);
                 // The final allowed landing wins over a held-repeat attempt
@@ -333,7 +333,7 @@ impl Game {
         match self.mode {
             Mode::Hub => "choose mode".into(),
             Mode::Journey => "journey".into(),
-            Mode::Palette => "canvas".into(),
+            Mode::Canvas => "canvas".into(),
             Mode::Level(index) => format!("levels {}/{}", index + 1, levels.0.len()),
         }
     }
@@ -345,7 +345,7 @@ impl Game {
         match self.mode {
             Mode::Hub => Some("h j k l / land exactly to choose".into()),
             Mode::Journey => None,
-            Mode::Palette => Some(String::new()),
+            Mode::Canvas => Some(String::new()),
             Mode::Level(index) => Some(format!(
                 "moves {}/{}   try {}   {}",
                 motion.moves(),
