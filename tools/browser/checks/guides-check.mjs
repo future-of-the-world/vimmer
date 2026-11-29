@@ -284,8 +284,16 @@ for (const name of names) {
       canvas.height = 540;
       longLine.render();
       const doubledLineWidth = centerInkWidth();
+      // 480 overlapping half-cell scanlines fitted into a 388px-tall ink area.
+      const span = 'd'.repeat(20);
+      const nextRow = "'gfjg";
+      const raster = await createVmsPreview(canvas, `${span}l${nextRow}${span}h${nextRow}`.repeat(240));
+      raster.render();
+      const { data } = canvas.getContext('2d').getImageData(canvas.width / 2, 100, 1, 340);
+      let scanlineAlpha = 255;
+      for (let i = 3; i < data.length; i += 4) scanlineAlpha = Math.min(scanlineAlpha, data[i]);
       return { sourceDuration: source.duration, drawingDuration, changed, ink,
-        traceColor, penColor, inheritedColor, customPen, shortLineWidth, longLineWidth, doubledLineWidth };
+        traceColor, penColor, inheritedColor, customPen, shortLineWidth, longLineWidth, doubledLineWidth, scanlineAlpha };
     }, previewCore);
     assert(standalone.sourceDuration > 0 && standalone.drawingDuration === 0);
     assert(standalone.changed && standalone.ink);
@@ -297,6 +305,7 @@ for (const name of names) {
     // The 100-cell line fits into 404px of a 480px canvas with a 0.75-cell pen.
     assert(Math.abs(standalone.longLineWidth - 3.03) < 0.2, 'Long previews use drawing-relative ink');
     assert(Math.abs(standalone.doubledLineWidth - 6.06) < 0.2, 'Ink scales with the backing canvas');
+    assert.equal(standalone.scanlineAlpha, 255, 'Overlapping subpixel scanlines leave no light seams');
     assert(requests.has('/vimmer_preview_engine_bg.wasm'));
     for (const asset of gameAssets) {
       assert(!requests.has(asset), `Guides loaded ${asset} while previewing or practising`);

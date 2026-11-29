@@ -39,10 +39,10 @@ function layout(records, stride, width, height) {
   return { points, times: times.map(t => t / total * duration), duration, inkWidth };
 }
 
-function dot(ctx, x, y, r) {
-  ctx.beginPath();
-  ctx.arc(x, y, r, 0, 2 * Math.PI);
-  ctx.fill();
+function addDot(path, x, y, r) {
+  path.moveTo(x + r, y);
+  path.arc(x, y, r, 0, 2 * Math.PI);
+  path.closePath();
 }
 
 function paint(ctx, { points, times, inkWidth }, stride, width, height, elapsed, showPen, ink, pen) {
@@ -53,6 +53,9 @@ function paint(ctx, { points, times, inkWidth }, stride, width, height, elapsed,
   ctx.strokeStyle = ctx.fillStyle = ink;
   if (inkWidth > 0) ctx.lineWidth = inkWidth;
   ctx.lineCap = 'round';
+  // Rasterize overlapping strokes together so subpixel scanlines don't leave light seams.
+  const lines = new Path2D();
+  const dots = new Path2D();
   let tip;
   for (let i = 0, t = 0; i < points.length; i += stride, t++) {
     const [x, y, u, v, flags] = points.subarray(i, i + stride);
@@ -60,18 +63,20 @@ function paint(ctx, { points, times, inkWidth }, stride, width, height, elapsed,
     const p = Math.min(1, (elapsed - start) / (times[t] - start));
     tip = [x + p * (u - x), y + p * (v - y)];
     if (flags & 1) {
-      ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.lineTo(...tip);
-      ctx.stroke();
+      lines.moveTo(x, y);
+      lines.lineTo(...tip);
     }
-    if (flags & 2) dot(ctx, x, y, inkWidth / 2);
-    if (p === 1 && (flags & 4)) dot(ctx, u, v, inkWidth / 2);
+    if (flags & 2) addDot(dots, x, y, inkWidth / 2);
+    if (p === 1 && (flags & 4)) addDot(dots, u, v, inkWidth / 2);
     if (p < 1) break;
   }
+  ctx.stroke(lines);
+  ctx.fill(dots);
   if (showPen && tip) {
     ctx.fillStyle = pen;
-    dot(ctx, ...tip, 8 * unit);
+    ctx.beginPath();
+    addDot(ctx, ...tip, 8 * unit);
+    ctx.fill();
   }
   ctx.restore();
 }
