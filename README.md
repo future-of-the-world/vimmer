@@ -1,22 +1,5 @@
 # Vimmer
 
-**Vimmerscript** is a language for describing a movable picture in a single line of text. The line describes how a pen moves and where it leaves ink. The language is still being refined before its first release.
+Vimmer turns keystrokes into drawings. A drawing is a line of Vimmerscript you can edit, share, and replay. Try it at [vimmer.lol](https://vimmer.lol).
 
-**Vimmer** is the visual interpreter for Vimmerscript. Paste a line into Vimmer and watch it draw the picture. The interface shows each control and serves as its own guide, so you can discover it as you go.
-
-## Run locally
-
-[Build and install `vimmer`](docs/build/README.md) on your `PATH`, then run:
-
-```sh
-vimmer        # Launch the desktop app.
-vimmer serve  # Serve the web app at http://127.0.0.1:8000/.
-```
-
-## Documentation
-
-- [CLI reference, including stdin/stdout pipelines](docs/cli.md)
-- [Vimmerscript (`.vms`) and compiling to VimmerAssembly (`.vma`)](docs/vimmerscript/README.md#source-and-compiled-files)
-- [Build and run](docs/build/README.md)
-- [Deploy on a static web server](docs/deployment/README.md)
-- [Desktop and browser targets](docs/targets/README.md)
+**Zero-doc principle:** We don’t maintain a separate manual. For a quick answer, run `vimmer --help`. For a deeper question, give your agent this repository link and ask it to show you the source and tests behind its answer. The current code tells you what happens; the commit history helps explain why.

@@ -14,9 +14,11 @@
 - Use `.vms` for editable Vimmerscript source and `.vma` for compiled VimmerAssembly still pictures. Generated `.vma` files are ignored by Git.
 - Return drawings as plain, paste-ready Vimmerscript in chat by default. Create draft files or previews only when explicitly requested. A request to create a file is not permission to commit it; commit drafts or previews only when explicitly requested.
 
-## Documentation
+## Zero-doc principle
 
-- Never create or update project documentation unless the user explicitly requests it. This includes README files, guides, and other documentation files. A request to change code or tooling is not permission to write documentation.
+- Keep `README.md` a short introduction for people and this file a working agreement for agents. Do not add standalone manuals, guides, reference pages, or benchmark write-ups. Never change either file unless explicitly requested. Keep CLI help, source comments, tests, and legal notices with the code they describe.
+- Start with the surface the user is asking about: `src/cli.rs` dispatches native commands, `src/main.rs` starts the app, `crates/vimmer-script/src/` implements the drawing language, and `web/` contains the site. Follow the command or symbol into its implementation rather than inferring behavior from its name.
+- Verify answers against the current checkout. Compare CLI claims with the matching build’s `--help` and `tests/cli.rs`; use nearby tests for other behavior. Cite the relevant paths or tests in your answer. For questions about intent or past behavior, check `git log` or `git blame` and distinguish history from what runs today.
 
 ## Testing without interrupting desktop focus
 
