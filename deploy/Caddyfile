@@ -2,7 +2,7 @@
 	root * {$VIMMER_WEB_ROOT:target/web}
 
 	@legacy path /play /play/ /play/index.html
-	redir @legacy /canvas?{query} 308
+	respond @legacy 404
 	rewrite /canvas /canvas/index.html
 	rewrite /guides /guides/index.html
 

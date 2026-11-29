@@ -82,10 +82,7 @@ fn respond(req: Request) -> io::Result<()> {
     if !matches!(req.method(), Method::Get | Method::Head) {
         return req.respond(Response::empty(405).with_header(header("Allow", "GET, HEAD")));
     }
-    if matches!(
-        req.url().split('?').next(),
-        Some("/play" | "/play/" | "/play/index.html" | "/canvas/")
-    ) {
+    if req.url().split('?').next() == Some("/canvas/") {
         let query = req
             .url()
             .find('?')

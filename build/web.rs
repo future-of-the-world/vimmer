@@ -233,6 +233,12 @@ pub fn build(out: &Path) -> io::Result<()> {
     }
     // Old builds published these fixed URLs. Don't include stale duplicate
     // payloads in new static uploads. Never remove previous immutable URLs.
+    // Retired /play builds also left oversized Wasm files and compression
+    // sidecars here. No current or immutable assets live in this subtree.
+    let play = public.join("play");
+    if play.try_exists()? {
+        fs::remove_dir_all(play)?;
+    }
     for name in assets
         .legacy_paths
         .into_iter()

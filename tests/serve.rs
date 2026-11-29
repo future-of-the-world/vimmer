@@ -103,11 +103,9 @@ fn embedded_server_negotiates_only_shipped_assets() {
         );
         assert!(String::from_utf8_lossy(&body).contains(&manifest["guides/lesson.mjs"]));
     }
-    for path in ["/play", "/play/", "/play/index.html", "/canvas/"] {
-        let (head, _) = request(addr, "GET", path, "");
-        assert!(head.starts_with("http/1.1 308"));
-        assert!(head.lines().any(|line| line == "location: /canvas"));
-    }
+    let (head, _) = request(addr, "GET", "/canvas/", "");
+    assert!(head.starts_with("http/1.1 308"));
+    assert!(head.lines().any(|line| line == "location: /canvas"));
     let (head, _) = request(addr, "GET", "/canvas/?start=gdl%27kg", "");
     assert!(head.starts_with("http/1.1 308"));
     assert!(
@@ -234,6 +232,10 @@ fn embedded_server_negotiates_only_shipped_assets() {
     );
     assert!(request(addr, "POST", "/", "").0.starts_with("http/1.1 405"));
     for path in [
+        "/play",
+        "/play/",
+        "/play/index.html",
+        "/play?start=test",
         "/docs/",
         "/docs/guides/",
         "/Cargo.toml",

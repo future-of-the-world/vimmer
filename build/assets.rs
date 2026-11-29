@@ -185,7 +185,7 @@ pub fn prepare(root: &Path, doom: bool) -> io::Result<Artifacts> {
             "canvas/index.html",
             &[icon, ("./vimmer.js", "vimmer.js")][..],
         ),
-        ("play/index.html", &[][..]),
+        ("404.html", &[][..]),
     ] {
         let mut text = site.linked(Path::new("web").join(name), links)?;
         if name == "canvas/index.html" {
