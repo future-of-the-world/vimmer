@@ -1,7 +1,7 @@
 use super::Result;
 use crate::command;
 use image::{
-    DynamicImage, ImageDecoder, ImageFormat, Limits,
+    DynamicImage, GrayImage, ImageDecoder, ImageFormat, Limits,
     codecs::{bmp::BmpDecoder, jpeg::JpegDecoder, png::PngDecoder, pnm::PnmDecoder},
     imageops::{FilterType, resize},
 };
@@ -10,12 +10,14 @@ use std::io::Cursor;
 pub(super) struct Options {
     fit: (u32, u32),
     pub threshold: u8,
+    pub csv: bool,
 }
 impl Default for Options {
     fn default() -> Self {
         Self {
             fit: (90, 90),
             threshold: 139,
+            csv: false,
         }
     }
 }
@@ -73,20 +75,77 @@ fn decode_still(bytes: &[u8]) -> Result<DynamicImage> {
         }
         Ok(ImageFormat::Bmp) => decode(BmpDecoder::new(input)?, limits),
         Ok(ImageFormat::Pnm) => decode(PnmDecoder::new(input)?, limits),
-        _ => Err("expected a still image: JPEG, PNG, BMP, or Netpbm (PBM, PGM, PPM, PAM)".into()),
+        _ => Err(
+            "expected JPEG, still PNG, BMP, or Netpbm; for a CSV stream, use --format csv".into(),
+        ),
     }
 }
 
+fn decode_csv(bytes: &[u8]) -> Result<GrayImage> {
+    let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+    let bytes = bytes.strip_suffix(b"\n").unwrap_or(bytes);
+    if bytes.is_empty() {
+        return Err("CSV input has no pixels".into());
+    }
+
+    let mut width = 0usize;
+    let mut height = 0usize;
+    let mut pixels = Vec::new();
+    for row in bytes.split(|&byte| byte == b'\n') {
+        height += 1;
+        let mut columns = 0;
+        for field in row.split(|&byte| byte == b',') {
+            columns += 1;
+            if width != 0 && columns > width {
+                return Err(format!(
+                    "CSV row {height}, column {columns}: extra field (expected {width} columns)"
+                )
+                .into());
+            }
+            let field = field.trim_ascii();
+            // Accept spreadsheet-style quoting. A valid field cannot contain a comma or newline.
+            let field = field
+                .strip_prefix(b"\"")
+                .and_then(|field| field.strip_suffix(b"\""))
+                .unwrap_or(field)
+                .trim_ascii();
+            let value = std::str::from_utf8(field)
+                .ok()
+                .filter(|field| field.bytes().all(|byte| byte.is_ascii_digit()))
+                .and_then(|field| field.parse::<u8>().ok())
+                .ok_or_else(|| {
+                    format!("CSV row {height}, column {columns}: expected an integer from 0 to 255")
+                })?;
+            pixels.push(value);
+        }
+        if width == 0 {
+            width = columns;
+        } else if columns < width {
+            return Err(format!(
+                "CSV row {height}, column {}: missing field (expected {width} columns)",
+                columns + 1
+            )
+            .into());
+        }
+    }
+    GrayImage::from_raw(u32::try_from(width)?, u32::try_from(height)?, pixels)
+        .ok_or_else(|| "invalid CSV image dimensions".into())
+}
+
 pub(super) fn render(bytes: &[u8], options: Options) -> Result<String> {
-    let im = decode_still(bytes)?.into_luma_alpha8();
-    let gray = image::GrayImage::from_fn(im.width(), im.height(), |x, y| {
-        let [v, a] = im.get_pixel(x, y).0;
-        image::Luma([255 - ((u16::from(255 - v) * u16::from(a) + 127) / 255) as u8])
-    });
-    let scale = (2. * f64::from(options.fit.0) / f64::from(im.width()))
-        .min(2. * f64::from(options.fit.1) / f64::from(im.height()));
+    let gray = if options.csv {
+        decode_csv(bytes)?
+    } else {
+        let im = decode_still(bytes)?.into_luma_alpha8();
+        GrayImage::from_fn(im.width(), im.height(), |x, y| {
+            let [v, a] = im.get_pixel(x, y).0;
+            image::Luma([255 - ((u16::from(255 - v) * u16::from(a) + 127) / 255) as u8])
+        })
+    };
+    let scale = (2. * f64::from(options.fit.0) / f64::from(gray.width()))
+        .min(2. * f64::from(options.fit.1) / f64::from(gray.height()));
     let dim = |n| (f64::from(n) * scale).round().max(1.) as u32;
-    let (w, h) = (dim(im.width()), dim(im.height()));
+    let (w, h) = (dim(gray.width()), dim(gray.height()));
     if u64::from(w) * u64::from(h) > 4_000_000 {
         return Err("--fit exceeds four million image samples".into());
     }

@@ -127,11 +127,16 @@ Usage:
   vimmer convert [OPTIONS] [INPUT [OUTPUT]]
 
 Arguments:
-  INPUT   JPEG, still PNG, BMP, or Netpbm (PBM, PGM, PPM, PAM), detected by content
-          (omit or use - for stdin)
+  INPUT   JPEG, still PNG, BMP, or Netpbm (PBM, PGM, PPM, PAM), detected by content.
+          CSV is selected by the .csv extension or --format csv.
+          Omit INPUT or use - for stdin.
   OUTPUT  Vimmerscript (omit or use - for stdout). Replaces a named file.
 
+CSV input is a rectangular grid with no header: one comma-separated row per
+image row, with integers from 0 (black) to 255 (white).
+
 Options:
+  --format <csv>        Read a CSV grid; required for CSV from stdin.
   --fit <WIDTHxHEIGHT>  Fit inside this box in Vimmer cells without stretching.
                         Use positive dimensions; two image samples per cell
                         on each axis [default: 90x90 cells = 180x180 samples].
@@ -140,6 +145,7 @@ Options:
 
 Examples:
   vimmer convert photo.png art.vms --fit 128x128
+  vimmer convert --format csv < pixels.csv > art.vms
   vimmer convert photo.jpeg | vimmer vms compile - art.vma";
 
 const COMPILE_START: &str = "Compile UTF-8 Vimmerscript to a binary drawing (.vma).

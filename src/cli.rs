@@ -138,6 +138,12 @@ fn data(op: Op, args: &[OsString]) -> Result<()> {
                     .parse()
                     .map_err(|_| cmd.usage_error("--max-moves requires a nonnegative integer"))?;
             }
+            Some("--format") if op == Op::Convert => {
+                if value(cmd, args, &mut i, "--format")? != "csv" {
+                    return Err(cmd.usage_error("--format only accepts csv"));
+                }
+                opts.csv = true;
+            }
             Some("--fit") if op == Op::Convert => {
                 opts.set_fit(value(cmd, args, &mut i, "--fit")?)
                     .map_err(|error| cmd.usage_error(format_args!("invalid --fit: {error}")))?;
@@ -205,7 +211,12 @@ fn data(op: Op, args: &[OsString]) -> Result<()> {
         }
         Op::Dump => vma::dump_text(&input)?,
         Op::Decompile => vma::decompile(&input)?.into_bytes(),
-        Op::Convert => convert::render(&input, opts)?.into_bytes(),
+        Op::Convert => {
+            opts.csv |= src
+                .and_then(Path::extension)
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("csv"));
+            convert::render(&input, opts)?.into_bytes()
+        }
     };
     if op == Op::Compile && dst.is_none() && io::stdout().is_terminal() {
         return Err(

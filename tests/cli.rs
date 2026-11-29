@@ -91,6 +91,11 @@ fn invalid_cli_usage_points_to_the_relevant_help_page() {
             "vimmer convert --help",
         ),
         (
+            &["convert", "--format", "png"],
+            "--format only accepts csv",
+            "vimmer convert --help",
+        ),
+        (
             &["vma", "bogus"],
             "unknown subcommand: bogus",
             "vimmer vma --help",
@@ -205,6 +210,58 @@ fn convert_rejects_malformed_bmp_and_netpbm() {
         assert!(out.stdout.is_empty());
         assert!(!String::from_utf8_lossy(&out.stderr).contains("panicked"));
     }
+}
+
+#[test]
+fn convert_csv_matches_png_from_a_file_and_stdin() {
+    let csv = b"\xef\xbb\xbf0, 128, \"139\",255\r\n255,139,128,0\r\n";
+    let gray = image::GrayImage::from_raw(4, 2, vec![0, 128, 139, 255, 255, 139, 128, 0]).unwrap();
+    let mut png = Cursor::new(Vec::new());
+    gray.write_to(&mut png, image::ImageFormat::Png).unwrap();
+
+    let args = ["convert", "--fit", "3x2", "--threshold", "128"];
+    let expected = success(run(&args, png.get_ref()));
+    assert_eq!(
+        success(run(&[&args[..], &["--format", "csv", "-"]].concat(), csv)),
+        expected
+    );
+    assert!(success(run(&["vms", "compile"], &expected)).starts_with(b"VMA\x01"));
+
+    let path = std::env::temp_dir().join(format!("vimmer-grid-test-{}.CSV", std::process::id()));
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .unwrap()
+        .write_all(csv)
+        .unwrap();
+    let output = run(&[&args[..], &[path.to_str().unwrap()]].concat(), b"");
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(success(output), expected);
+}
+
+#[test]
+fn convert_csv_rejects_invalid_grids_with_locations() {
+    for (input, expected) in [
+        (&b""[..], "CSV input has no pixels"),
+        (b"0,1\n2", "CSV row 2, column 2: missing field"),
+        (b"0,1\n2,3,4", "CSV row 2, column 3: extra field"),
+        (b"0,1\n2,256", "CSV row 2, column 2: expected an integer"),
+        (b"0,-1", "CSV row 1, column 2: expected an integer"),
+        (b"label,255", "CSV row 1, column 1: expected an integer"),
+        (b"0,", "CSV row 1, column 2: expected an integer"),
+        (b"0,\xff", "CSV row 1, column 2: expected an integer"),
+        (b"0,\"1", "CSV row 1, column 2: expected an integer"),
+        (b"0\n\n", "CSV row 2, column 1: expected an integer"),
+    ] {
+        let output = run(&["convert", "--format", "csv"], input);
+        assert!(!output.status.success() && output.stdout.is_empty());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(expected), "{stderr}");
+    }
+    let output = run(&["convert"], b"0,255\n");
+    assert!(!output.status.success() && output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("use --format csv"));
 }
 
 #[test]
