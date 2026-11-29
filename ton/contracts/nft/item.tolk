@@ -10,6 +10,13 @@ fun onInternalMessage(in: InMessage) {
             body: Ack {id: data.id}}).send(SEND_MODE_PAY_FEES_SEPARATELY);
         return;
     }
+    if (op == 0x2fcb26a2) {
+        val request = GetStaticData.fromSlice(in.body);
+        createMessage({dest: in.senderAddress, value: 0, bounce: BounceMode.NoBounce,
+            body: ReportStaticData {queryId: request.queryId, index: data.id, collection: data.collection}})
+            .send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
+        return;
+    }
     assert (op == 0x5fcc3d14) throw 414;
     assert (in.senderAddress == data.owner) throw 413;
     val transfer = Transfer.fromSlice(in.body);

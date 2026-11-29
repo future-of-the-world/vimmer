@@ -1,5 +1,6 @@
 import "messages"
 import "validator"
+import "metadata"
 
 struct Claim { owner: address; item: address; minted: bool }
 struct Registry { itemCode: cell; claims: map<uint256, Claim> }
@@ -86,6 +87,25 @@ get fun claim_status(id: uint256): int {
     val r = Registry.fromCell(contract.getData());
     if (!r.claims.exists(id)) { return 0; }
     return r.claims.mustGet(id).minted ? 2 : 1;
+}
+get fun get_collection_data(): (int, cell, any_address) {
+    return (-1, collectionMetadata(), createAddressNone());
+}
+
+get fun get_nft_content(index: uint256, individualContent: cell): cell {
+    return drawingMetadata(index, individualContent);
+}
+
+// Non-sequential collection: iterate registered claims by hash (pending included).
+// Start with -1; result -1 means end. claim_status distinguishes pending claims.
+get fun next_claim_id(afterId: int): int {
+    val claims = Registry.fromCell(contract.getData()).claims;
+    val e = afterId == -1 ? claims.findFirst() : claims.findKeyGreater(afterId);
+    return e.isFound ? e.getKey() : -1;
+}
+
+get fun get_nft_address_by_index(index: uint256): address {
+    return item_address(index);
 }
 get fun item_address(id: uint256): address {
     return Registry.fromCell(contract.getData()).claims.mustGet(id).item;

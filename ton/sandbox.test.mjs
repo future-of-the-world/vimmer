@@ -9,7 +9,7 @@ import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { Blockchain, internal } from '@ton/sandbox';
-import { beginCell, Cell, contractAddress, toNano } from '@ton/core';
+import { beginCell, Cell, contractAddress, Dictionary, toNano } from '@ton/core';
 import { runTolkCompiler } from '@ton/tolk-js';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
@@ -83,6 +83,9 @@ test('wallet submits only canonical bytes; reserve, deploy and authenticate item
   // Duplicate bottom edge appended with delta from the last start back to (0,0).
   const duplicate = art(Buffer.concat([square,Buffer.from([3,0,5])]));
   exit(accountTx((await send(bob,body(MINT,duplicate))).transactions,collection),410);
+  const nextClaim = async cursor => (await chain.runGetMethod(collection,'next_claim_id',[
+    {type:'int',value:cursor}
+  ])).stackReader.readBigNumber();
   const big = prepareSandboxMint(engine, 'llkkhhjj');
   exit(accountTx((await send(bob,big.body)).transactions,collection),0);
   assert.equal(await status(fingerprint(big.bytes)),2);
@@ -90,6 +93,13 @@ test('wallet submits only canonical bytes; reserve, deploy and authenticate item
   const receipt = await send(alice,complex.body);
   exit(accountTx(receipt.transactions,collection),0);
   assert.equal(await status(fingerprint(complex.bytes)),2);
+  const ids = [id,fingerprint(big.bytes),fingerprint(complex.bytes)].sort((a,b) => a < b ? -1 : 1);
+  let cursor = -1n;
+  for (const expected of ids) {
+    cursor = await nextClaim(cursor);
+    assert.equal(cursor,expected);
+  }
+  assert.equal(await nextClaim(cursor),-1n);
   t.diagnostic(`16-stroke mint collection transaction: ${accountTx(receipt.transactions,collection).description.computePhase.gasUsed} gas`);
   t.diagnostic(`square mint collection transaction: ${first.description.computePhase.gasUsed} gas, ${first.totalFees.coins} nanograms in transaction fees (sandbox)`);
 });
@@ -145,6 +155,54 @@ test('gift changes the owner, not the scratch ID, item address, artwork or colle
   assert.equal(s.loadUint(32),0x05138d91); assert.equal(s.loadUintBig(64),8n);
   assert(s.loadAddress().equals(b.address)); assert(s.loadBit()); assert(s.loadRef().equals(memo));
   await verify(a.address);
+});
+
+test('outside client verifies membership, reads TEP-64, requests static data and transfers', async () => {
+  const net = await Blockchain.create();
+  const owner = await net.treasury('outside-owner'), viewer = await net.treasury('outside-viewer');
+  await owner.send({to:collection,value:toNano('0.2'),init});
+  const mint = prepareSandboxMint(engine,'glkhjg');
+  const receipt = await owner.send({to:collection,value:toNano('1.12'),body:mint.body});
+  // Fixture hands the client only the deployed item's address, not a private lookup API.
+  const item = receipt.transactions.find(tx => tx.inMessage?.init?.code?.equals(init.data.beginParse().loadRef())).inMessage.info.dest;
+  const get = async (addr,name,args = []) => (await net.runGetMethod(addr,name,args)).stackReader;
+  const data = await get(item,'get_nft_data');
+  assert.equal(data.readNumber(),-1);
+  const index = data.readBigNumber(), parent = data.readAddress();
+  assert(data.readAddress().equals(owner.address));
+  const content = data.readCell(), arg = {type:'int',value:index};
+  assert((await get(parent,'get_nft_address_by_index',[arg])).readAddress().equals(item));
+  const metadata = cell => {
+    const s = cell.beginParse();
+    assert.equal(s.loadUint(8),0); // TEP-64 on-chain HashmapE, with SnakeData values
+    const fields = s.loadDict(Dictionary.Keys.BigUint(256),Dictionary.Values.Cell());
+    return key => {
+      const value = fields.get(fingerprint(Buffer.from(key))).beginParse();
+      assert.equal(value.loadUint(8),0);
+      return value;
+    };
+  };
+  const info = await get(parent,'get_collection_data');
+  assert.equal(info.readNumber(),-1); // non-sequential hash indices
+  assert.equal(metadata(info.readCell())('name').loadStringTail(),'Vimmer');
+  assert.equal(info.readAddressOpt(),null);
+  const fields = metadata((await get(parent,'get_nft_content',[arg,{type:'cell',cell:content}])).readCell());
+  assert.equal(fields('name').loadStringTail(),`Vimmer #${index.toString(16).padStart(64,'0')}`);
+  assert.equal(fields('description').loadStringTail().includes('VimmerAssembly'),true);
+  assert(fields('vma').loadRef().equals(packVma(mint.bytes)));
+  const query = 0xfedcba9876543210n;
+  const probe = await viewer.send({to:item,value:toNano('0.05'),body:beginCell().storeUint(0x2fcb26a2,32).storeUint(query,64).endCell()});
+  const reply = accountTx(probe.transactions,item).outMessages.values()[0];
+  assert(reply.info.dest.equals(viewer.address)); assert(reply.info.value.coins > 0n);
+  const report = reply.body.beginParse();
+  assert.equal(report.loadUint(32),0x8b771735); assert.equal(report.loadUintBig(64),query);
+  assert.equal(report.loadUintBig(256),index); assert(report.loadAddress().equals(parent)); report.endParse();
+  const transfer = await owner.send({to:item,value:toNano('0.05'),body:giftBody(viewer.address,owner.address)});
+  exit(accountTx(transfer.transactions,item),0);
+  const after = await get(item,'get_nft_data');
+  assert.equal(after.readNumber(),-1); assert.equal(after.readBigNumber(),index);
+  assert(after.readAddress().equals(parent)); assert(after.readAddress().equals(viewer.address));
+  assert(after.readCell().equals(content));
 });
 
 // Identical record positions and varint widths in all three fixtures. Only the
