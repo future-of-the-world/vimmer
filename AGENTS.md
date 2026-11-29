@@ -18,7 +18,7 @@
 
 - Keep `README.md` a short introduction for people and this file a working agreement for agents. Do not add standalone manuals, guides, reference pages, or benchmark write-ups. Never change either file unless explicitly requested. Keep CLI help, source comments, tests, and legal notices with the code they describe.
 - Start with the surface the user is asking about: `src/cli.rs` dispatches native commands, `src/main.rs` starts the app, `crates/vimmer-script/src/` implements the drawing language, and `web/` contains the site. Follow the command or symbol into its implementation rather than inferring behavior from its name.
-- Verify answers against the current checkout. Compare CLI claims with the matching build’s `--help` and `tests/cli.rs`; use nearby tests for other behavior. Cite the relevant paths or tests in your answer. For questions about intent or past behavior, check `git log` or `git blame` and distinguish history from what runs today.
+- Verify answers against the current checkout. Compare CLI claims with the matching build’s `--help` and `tests/cli.rs`; use nearby tests for other behavior. Cite the relevant paths or tests in your answer. For past behavior, distinguish what happened then from what runs today. When explaining a decision, cite the commit that introduced it and distinguish recorded intent from inference. If the reason was not recorded, say so.
 
 ## Testing without interrupting desktop focus
 
@@ -30,6 +30,7 @@
 - `master` is the main branch. Keep its checkout clean and use it only to integrate completed work. Never edit files or make development commits directly on `master`.
 - Start each change on its own branch in a separate Git worktree. Keep the worktree until the change is merged.
 - Make small, focused commits. Stage only the files needed for each commit and review `git diff --cached` before committing.
+- Every commit must have a subject and a body, including small and mechanical changes. State in the body what prompted the change and why this approach was chosen, even if that repeats the subject. Record known constraints or rejected alternatives that influenced the decision. Do not invent a rationale.
 - Merge only by fast-forward. If `master` has advanced, rebase in the change worktree, resolve conflicts there, and rerun the relevant checks before merging.
 - Never commit machine-local files, secrets, build artifacts, temporary screenshots, debug output, or scratch notes. Use an ignored directory such as `local/`, `artifacts/`, or `screenshots/`, or keep the files outside the repository. Add a narrow ignore rule when needed; do not force-add local output.
 
