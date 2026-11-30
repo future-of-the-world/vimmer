@@ -133,6 +133,23 @@ struct SoundBank {
 }
 
 #[derive(Resource)]
+struct KeycapMaterials {
+    normal: Handle<ColorMaterial>,
+    pressed: Handle<ColorMaterial>,
+}
+
+impl KeycapMaterials {
+    fn select(&self, material: Option<Mut<MeshMaterial2d<ColorMaterial>>>, held: bool) {
+        let handle = if held { &self.pressed } else { &self.normal };
+        if let Some(mut material) = material
+            && material.0 != *handle
+        {
+            material.0 = handle.clone();
+        }
+    }
+}
+
+#[derive(Resource)]
 struct Grid {
     mesh: Handle<Mesh>,
     bounds: Option<[i32; 4]>,
@@ -592,6 +609,11 @@ fn setup(
     let key_mesh = meshes.add(art::key_mesh());
     let arrow_mesh = meshes.add(art::arrow_mesh());
     let arrow_material = materials.add(INK);
+    let keycap = materials.add(hud::KEYCAP);
+    commands.insert_resource(KeycapMaterials {
+        normal: keycap.clone(),
+        pressed: materials.add(Color::srgb_u8(0xAE, 0xBB, 0xA3)),
+    });
     for (index, (key, amount)) in ["a", "s", "d"]
         .into_iter()
         .zip(SPEED_AMOUNT_LABELS)
@@ -600,7 +622,7 @@ fn setup(
         commands.spawn((
             SceneNode::SpeedKey(index),
             Mesh2d(key_mesh.clone()),
-            MeshMaterial2d(materials.add(hud::KEYCAP)),
+            MeshMaterial2d(keycap.clone()),
             Transform::default(),
         ));
         spawn_text(
@@ -621,7 +643,7 @@ fn setup(
     commands.spawn((
         SceneNode::MinusHalfKey,
         Mesh2d(key_mesh.clone()),
-        MeshMaterial2d(materials.add(hud::KEYCAP)),
+        MeshMaterial2d(keycap.clone()),
         Transform::default(),
     ));
     spawn_text(
@@ -648,7 +670,7 @@ fn setup(
         commands.spawn((
             SceneNode::Key(direction),
             Mesh2d(key_mesh.clone()),
-            MeshMaterial2d(materials.add(hud::KEYCAP)),
+            MeshMaterial2d(keycap.clone()),
             Transform::default(),
         ));
         spawn_text(
@@ -1127,9 +1149,9 @@ fn paint(
         &SceneNode,
         &mut Transform,
         Option<&mut Text2d>,
-        Option<&MeshMaterial2d<ColorMaterial>>,
+        Option<&mut MeshMaterial2d<ColorMaterial>>,
     )>,
-    mut materials: ResMut<Assets<ColorMaterial>>,
+    keycaps: Res<KeycapMaterials>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut grid: ResMut<Grid>,
     game: Option<Res<Game>>,
@@ -1256,14 +1278,7 @@ fn paint(
                     }
                     _ => (KeyCode::KeyF, scene::minus_half_position(size)),
                 };
-                let held = motion.focused && keys.pressed(key);
-                if let Some(mut material) = material.and_then(|h| materials.get_mut(&h.0)) {
-                    material.color = if held {
-                        Color::srgb_u8(0xAE, 0xBB, 0xA3)
-                    } else {
-                        hud::KEYCAP
-                    };
-                }
+                keycaps.select(material, motion.focused && keys.pressed(key));
                 position
             }
             SceneNode::SpeedKeyLabel(index) => speed_key_position(index, size),
@@ -1283,13 +1298,7 @@ fn paint(
             SceneNode::Key(d) => {
                 let held = motion.focused
                     && (keys.pressed(KEY_CODES[d.index()]) || pointer.captured == Some(d));
-                if let Some(mut material) = material.and_then(|h| materials.get_mut(&h.0)) {
-                    material.color = if held {
-                        Color::srgb_u8(0xAE, 0xBB, 0xA3)
-                    } else {
-                        hud::KEYCAP
-                    };
-                }
+                keycaps.select(material, held);
                 key_position(d, size)
             }
             SceneNode::KeyLabel(d) => key_position(d, size),

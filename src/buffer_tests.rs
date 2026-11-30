@@ -858,48 +858,33 @@ fn minus_half_key_uses_asd_styling_and_has_a_stable_label() {
             assert!(
                 (note_position.x - key_position.x - 16.0 * scene::ui_scale(size)).abs() < 0.001
             );
-            let material = app
-                .world()
-                .get::<MeshMaterial2d<ColorMaterial>>(f_key)
-                .unwrap()
-                .0
-                .clone();
-            assert_eq!(
+            let key_color = |app: &App, key| {
+                let handle = app
+                    .world()
+                    .get::<MeshMaterial2d<ColorMaterial>>(key)
+                    .unwrap();
                 app.world()
                     .resource::<Assets<ColorMaterial>>()
-                    .get(&material)
+                    .get(&handle.0)
                     .unwrap()
-                    .color,
-                hud::KEYCAP
-            );
+                    .color
+            };
+            assert_eq!(key_color(&app, f_key), hud::KEYCAP);
 
             app.world_mut()
                 .resource_mut::<ButtonInput<KeyCode>>()
                 .press(KeyCode::KeyF);
             advance(&mut app, 0.0);
             assert_eq!(app.world().get::<Text2d>(f_note).unwrap().0, "−S");
-            assert_ne!(
-                app.world()
-                    .resource::<Assets<ColorMaterial>>()
-                    .get(&material)
-                    .unwrap()
-                    .color,
-                hud::KEYCAP
-            );
+            assert_eq!(key_color(&app, f_key), Color::srgb_u8(0xAE, 0xBB, 0xA3));
+            assert_eq!(key_color(&app, a_key), hud::KEYCAP);
             advance(&mut app, 0.0); // The action label stays fixed while held.
             assert_eq!(app.world().get::<Text2d>(f_note).unwrap().0, "−S");
             app.world_mut()
                 .resource_mut::<ButtonInput<KeyCode>>()
                 .release(KeyCode::KeyF);
             advance(&mut app, 0.0);
-            assert_eq!(
-                app.world()
-                    .resource::<Assets<ColorMaterial>>()
-                    .get(&material)
-                    .unwrap()
-                    .color,
-                hud::KEYCAP
-            );
+            assert_eq!(key_color(&app, f_key), hud::KEYCAP);
             tap(&mut app, &[KeyCode::KeyF]);
             assert_eq!(app.world().get::<Text2d>(f_note).unwrap().0, "−S");
             tap(&mut app, &[KeyCode::KeyF]);
