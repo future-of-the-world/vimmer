@@ -11,7 +11,7 @@ use super::*;
 use crate::map_view::{
     self, Context, GRID_MIN_PITCH, Keys, MapPoint, MapScene, MapState, Projection,
 };
-use crate::{buffer::TextBuffer, game::HeldAction, motion::Direction};
+use crate::{game::HeldAction, motion::Direction};
 
 pub fn keys(input: &ButtonInput<KeyCode>) -> Keys {
     use KeyCode::*;
@@ -627,7 +627,6 @@ pub fn paint(
     mut commands: Commands,
     (map, overlay): (Res<MapState>, Option<Res<map_view::SheetOverlay>>),
     motion: Res<Motion>,
-    buffer: Option<Res<TextBuffer>>,
     mission: Res<Mission>,
     game: Res<Game>,
     levels: Res<Levels>,
@@ -672,13 +671,6 @@ pub fn paint(
     #[cfg(not(feature = "canvas-grid-trial"))]
     let compact = canvas;
     let show_guides = !prefs.controls_hidden;
-    let speed_hint = if canvas && show_guides && projection.is_some() && overlay.is_none() {
-        buffer
-            .as_ref()
-            .and_then(|buffer| buffer.speed_hint(&motion, prefs.motion))
-    } else {
-        None
-    };
     let stride = projection.map(|p| map_view::ruler_stride(p, ctx.scene));
     let label_stride = stride.filter(|_| show_guides);
     let ruler = projection.zip(label_stride).map(|(p, stride)| {
@@ -864,19 +856,14 @@ pub fn paint(
                 let mut visible = true;
                 let (point, label) = match i {
                     3 => (footer.navigation, "- / + zoom".into()),
-                    4 => {
-                        let exit = if game.action_active(HeldAction::Clear) {
+                    4 => (
+                        footer.exit,
+                        if game.action_active(HeldAction::Clear) {
                             game.action_hint(HeldAction::Clear)
                         } else {
                             "esc / return to minimap".into()
-                        };
-                        let label = if let Some(speed) = &speed_hint {
-                            format!("{speed}   {exit}")
-                        } else {
-                            exit
-                        };
-                        (footer.exit, label)
-                    }
+                        },
+                    ),
                     _ => {
                         let (axis, slot) = ruler_slot(i);
                         let (origin_offset, stride, first, count) = ruler.unwrap()[axis];
@@ -915,16 +902,7 @@ pub fn paint(
                 (point, 123.0, label, visible)
             }
         };
-        let text_scale = if matches!(node, FullNode::Text(4)) && speed_hint.is_some() {
-            // On the single-row footer, leave room for the follow hint and a gap.
-            let glyph = FULLMAP_FONT_SIZE * 0.65;
-            let available = if footer.exit.y == footer.follow.y {
-                footer.exit.x - footer.follow.x - map.follow_hint().len() as f32 * glyph - 20.0
-            } else {
-                size.x - 40.0
-            };
-            (available / (label.len() as f32 * glyph)).clamp(0.0, 1.0)
-        } else if matches!(node, FullNode::Text(3 | 4) | FullNode::FollowHint) {
+        let text_scale = if matches!(node, FullNode::Text(3 | 4) | FullNode::FollowHint) {
             ((size.x - 40.0) / (label.chars().count().max(1) as f32 * 6.8)).min(1.0)
         } else {
             1.0

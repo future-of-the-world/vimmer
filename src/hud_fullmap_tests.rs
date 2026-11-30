@@ -558,14 +558,12 @@ fn fullmap_reuses_normal_header_content_fonts_alignment_and_hugging_paper_rows()
                 let full = headers(&mut app);
                 let full_paper = paper(&mut app);
                 for (normal, full) in normal.iter().zip(&full) {
-                    assert_eq!((normal.0, normal.2), (full.0, full.2));
+                    assert_eq!(
+                        (&normal.0, &normal.1, &normal.2),
+                        (&full.0, &full.1, &full.2)
+                    );
                     assert_eq!(normal.3.truncate(), full.3.truncate());
-                    if canvas_playback && normal.0 == mode_label.0 {
-                        assert_eq!(full.1, "canvas", "the speed hint moves to the footer");
-                    } else {
-                        assert_eq!(normal.1, full.1);
-                        assert_eq!(normal.4, full.4);
-                    }
+                    assert_eq!(normal.4, full.4);
                     assert_eq!(normal.3.z, 101.0);
                     assert_eq!(full.3.z, 123.0);
                     assert_eq!(
@@ -574,15 +572,11 @@ fn fullmap_reuses_normal_header_content_fonts_alignment_and_hugging_paper_rows()
                     );
                 }
                 for (normal, full) in normal_paper.iter().zip(&full_paper) {
-                    assert_eq!(normal.0, full.0);
-                    if canvas_playback && normal.0 == Group::Mode as usize {
-                        let (normal, full) = (normal.1.unwrap(), full.1.unwrap());
-                        assert!(full.width() < normal.width());
-                        assert_eq!(full.max.x, normal.max.x);
-                    } else {
-                        assert_eq!((normal.1, normal.2), (full.1, full.2));
-                        assert_eq!(normal.3.truncate(), full.3.truncate());
-                    }
+                    assert_eq!(
+                        (&normal.0, &normal.1, &normal.2),
+                        (&full.0, &full.1, &full.2)
+                    );
+                    assert_eq!(normal.3.truncate(), full.3.truncate());
                     assert_eq!(normal.3.z, 90.0);
                     assert_eq!(full.3.z, 122.0);
                 }

@@ -591,7 +591,6 @@ pub fn paint(
                     let label = if let Some(sheet) = &overlay {
                         sheet.label.into()
                     } else if game.mode == Mode::Canvas
-                        && !map.active
                         && let Some(hint) = buffer
                             .as_ref()
                             .and_then(|buffer| buffer.speed_hint(&motion, prefs.motion))

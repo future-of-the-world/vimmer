@@ -48,58 +48,22 @@ fn escape_hint_closes_fullmap_without_arming_hub_return() {
 }
 
 #[test]
-fn canvas_playback_speed_is_left_of_escape_and_fits_the_fullmap_footer() {
-    for size in [
-        Vec2::new(320.0, 320.0),
-        Vec2::new(440.0, 320.0),
-        Vec2::new(640.0, 640.0),
-        Vec2::new(960.0, 640.0),
-    ] {
-        let mut app = app();
-        enter_mode(&mut app, Mode::Canvas);
-        crate::tests::window_mut(&mut app)
-            .resolution
-            .set(size.x, size.y);
-        app.world_mut().resource_mut::<TextBuffer>().paste("ll");
-        advance(&mut app, 0.0);
-        let footer = map_view::footer_layout(size);
-        let mut rows = app
-            .world_mut()
-            .query::<(&FullNode, &Text2d, &Transform, &Anchor)>();
-        for rate in [1, 2, 3, 5, 10, 10] {
-            let (_, label, transform, anchor) = rows
-                .iter(app.world())
-                .find(|(node, ..)| matches!(node, FullNode::Text(4)))
-                .unwrap();
-            let (_, follow, ..) = rows
-                .iter(app.world())
-                .find(|(node, ..)| matches!(node, FullNode::FollowHint))
-                .unwrap();
-            assert_eq!(
-                label.0,
-                format!("shift / speed {rate}   esc / return to minimap")
-            );
-            assert_eq!(*anchor, Anchor::CENTER_RIGHT);
-            let camera = app.world().resource::<Motion>().pose(false).camera;
-            assert_eq!(transform.translation.truncate(), camera + footer.exit);
-            let glyph = FULLMAP_FONT_SIZE * 0.65;
-            let left = footer.exit.x - label.len() as f32 * glyph * transform.scale.x;
-            assert!(left + 0.001 >= -size.x * 0.5 + 20.0);
-            if footer.exit.y == footer.follow.y {
-                assert!(left + 0.001 >= footer.follow.x + follow.len() as f32 * glyph + 20.0);
-            }
-            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
-            keys.press(KeyCode::ShiftLeft);
-            keys.release(KeyCode::ShiftLeft);
-            advance(&mut app, 0.0);
-        }
-        advance(&mut app, 0.1);
-        let (_, label, ..) = rows
-            .iter(app.world())
-            .find(|(node, ..)| matches!(node, FullNode::Text(4)))
-            .unwrap();
-        assert_eq!(label.0, "esc / return to minimap");
-    }
+fn canvas_playback_leaves_the_fullmap_escape_hint_unchanged() {
+    let mut app = app();
+    enter_mode(&mut app, Mode::Canvas);
+    app.world_mut()
+        .resource_mut::<crate::buffer::TextBuffer>()
+        .paste("ll");
+    advance(&mut app, 0.0);
+
+    assert!(app.world().resource::<MapState>().active);
+    assert!(app.world().resource::<Motion>().script_step());
+    let mut rows = app.world_mut().query::<(&FullNode, &Text2d)>();
+    let (_, label) = rows
+        .iter(app.world())
+        .find(|(node, _)| matches!(node, FullNode::Text(4)))
+        .unwrap();
+    assert_eq!(label.0, "esc / return to minimap");
 }
 
 #[test]
