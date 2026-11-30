@@ -207,7 +207,11 @@ pub fn prepare(root: &Path, doom: bool, ton_live: bool) -> io::Result<Artifacts>
     for (name, links) in [
         (
             "index.html",
-            &[icon, css, ("/home-nav.mjs", "home-nav.mjs")][..],
+            &[
+                ("/assets/vimmy-wallet.png", "assets/vimmy-wallet.png"),
+                css,
+                ("/home-nav.mjs", "home-nav.mjs"),
+            ][..],
         ),
         (
             "tour/index.html",

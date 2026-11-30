@@ -139,8 +139,8 @@ for (const name of names) {
     await page.keyboard.press('Enter');
     await page.waitForURL(new URL('/tour', base).href);
     assert.equal(new URL(page.url()).pathname, '/tour');
-    assert.equal(await page.locator('h1').textContent(), 'Vimmerscript tour');
-    assert.equal(await page.title(), 'Vimmerscript tour');
+    assert.equal(await page.locator('h1').textContent(), 'Interactive tour');
+    assert.equal(await page.title(), 'Interactive tour - Vimmer');
     const cards = page.locator('.guide');
     assert.deepEqual(await headingStyles(page.locator('h1')), [wordmark]);
     const withoutSize = ({ fontFamily, fontWeight, letterSpacing }) => ({ fontFamily, fontWeight, letterSpacing });

@@ -67,7 +67,16 @@ fn embedded_server_negotiates_only_shipped_assets() {
     let manifest: std::collections::BTreeMap<String, String> =
         serde_json::from_slice(&manifest).unwrap();
     let immutable = "cache-control: public, max-age=31536000, immutable";
-    assert!(String::from_utf8_lossy(&html).contains(&manifest["home-nav.mjs"]));
+    let home = String::from_utf8_lossy(&html);
+    assert!(home.contains(&manifest["home-nav.mjs"]));
+    let icon = &manifest["assets/vimmy-wallet.png"];
+    assert!(home.contains(&format!(
+        "rel=\"icon\" type=\"image/png\" sizes=\"180x180\" href=\"{icon}\""
+    )));
+    let (head, body) = request(addr, "GET", icon, "");
+    assert!(head.starts_with("http/1.1 200"));
+    assert!(head.contains("content-type: image/png"));
+    assert_eq!(body, include_bytes!("../assets/vimmy-wallet.png"));
     for (path, expected) in [
         (
             "/canvas",
