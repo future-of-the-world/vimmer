@@ -42,6 +42,10 @@ fun onInternalMessage(in: InMessage) {
     contract.setData(data.toCell());
 }
 
+get fun get_handle(): cell {
+    return ItemData.fromCell(contract.getData()).handle;
+}
+
 get fun get_nft_data(): (int, int, address, address, cell) {
     val d = ItemData.fromCell(contract.getData());
     return (-1, d.id, d.collection, d.owner, d.art);

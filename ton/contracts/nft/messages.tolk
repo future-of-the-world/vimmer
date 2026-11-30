@@ -28,4 +28,4 @@ struct (0xd53276db) Excesses { queryId: uint64 }
 struct (0x2fcb26a2) GetStaticData { queryId: uint64 }
 struct (0x8b771735) ReportStaticData { queryId: uint64; index: uint256; collection: address }
 
-struct ItemData { id: uint256; collection: address; owner: address; art: cell }
+struct ItemData { id: uint256; collection: address; owner: address; art: cell; handle: cell }

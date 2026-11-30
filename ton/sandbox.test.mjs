@@ -105,6 +105,7 @@ test('wallet submits only canonical bytes; reserve, deploy and authenticate item
   assert.equal(await status(id),2);
   const item = (await chain.runGetMethod(collection,'item_address',[{type:'int',value:id}])).stackReader.readAddress();
   exit(accountTx(retried.transactions,item),0);
+  assert.equal((await chain.runGetMethod(item,'get_handle')).stackReader.readCell().beginParse().loadStringTail(),mint.handle);
   for await (const tx of it) exit(tx,0);
   const {stackReader:s} = await chain.runGetMethod(item,'get_nft_data');
   assert.equal(s.readNumber(),-1); assert.equal(s.readBigNumber(),id);
@@ -380,7 +381,7 @@ test('outside client verifies membership, reads TEP-64, requests static data and
   const owner = await net.treasury('outside-owner'), viewer = await net.treasury('outside-viewer');
   await deployValidator(owner);
   await owner.send({to:collection,value:toNano('0.2'),init});
-  const mint = prepareSandboxMint(engine,'glkhjg');
+  const mint = prepareNamed(engine,'glkhjg',{...quote(),handle:'Square'});
   const receipt = await owner.send({to:collection,value:toNano('1.12'),body:mint.body});
   // Fixture hands the client only the deployed item's address, not a private lookup API.
   const item = receipt.transactions.find(tx => tx.inMessage?.init?.code?.equals(init.data.beginParse().loadRef())).inMessage.info.dest;
@@ -406,7 +407,9 @@ test('outside client verifies membership, reads TEP-64, requests static data and
   assert.equal(metadata(info.readCell())('name').loadStringTail(),'Vimmer');
   assert.equal(info.readAddressOpt(),null);
   const fields = metadata((await get(parent,'get_nft_content',[arg,{type:'cell',cell:content}])).readCell());
-  assert.equal(fields('name').loadStringTail(),mint.handle);
+  const itemHandle = async () => (await get(item,'get_handle')).readCell().beginParse().loadStringTail();
+  assert.equal(await itemHandle(),'square');
+  assert.equal(fields('name').loadStringTail(),await itemHandle());
   assert.equal(fields('description').loadStringTail().includes('VimmerAssembly'),true);
   assert(fields('vma').loadRef().equals(packVma(mint.bytes)));
   const query = 0xfedcba9876543210n;
@@ -422,6 +425,9 @@ test('outside client verifies membership, reads TEP-64, requests static data and
   assert.equal(after.readNumber(),-1); assert.equal(after.readBigNumber(),index);
   assert(after.readAddress().equals(parent)); assert(after.readAddress().equals(viewer.address));
   assert(after.readCell().equals(content));
+  const afterFields = metadata((await get(parent,'get_nft_content',[arg,{type:'cell',cell:content}])).readCell());
+  assert.equal(await itemHandle(),'square');
+  assert.equal(afterFields('name').loadStringTail(),await itemHandle());
 });
 
 // Identical record positions and varint widths in all three fixtures. Only the
