@@ -9,7 +9,8 @@ import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { Blockchain, internal } from '@ton/sandbox';
-import { beginCell, Cell, contractAddress, Dictionary, toNano } from '@ton/core';
+import { Address, beginCell, Cell, contractAddress, Dictionary, toNano } from '@ton/core';
+import { createReader } from './collection-reader.mjs';
 import { runTolkCompiler } from '@ton/tolk-js';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
@@ -422,6 +423,32 @@ test('outside client verifies membership, reads TEP-64, requests static data and
   assert.equal(after.readNumber(),-1); assert.equal(after.readBigNumber(),index);
   assert(after.readAddress().equals(parent)); assert(after.readAddress().equals(viewer.address));
   assert(after.readCell().equals(content));
+
+  // Feed real sandbox getter results through the gallery's TON Center wire adapter.
+  const reader = createReader({ collection: parent.toRawString(), network: 'testnet', rpc: 'https://rpc.invalid' }, {
+    now: () => 0, wait: async () => {},
+    fetcher: async (_url, request) => {
+      const { address, method, stack } = JSON.parse(request.body);
+      const args = stack.map(([type, value]) => type === 'num' ? { type: 'int', value: BigInt(value) }
+        : { type: 'cell', cell: Cell.fromBase64(value) });
+      const { stack: result } = await net.runGetMethod(Address.parse(address), method, args);
+      return Response.json({ ok: true, result: { exit_code: 0, stack: result.map(entry => {
+        if (entry.type === 'int') {
+          return ['num', entry.value < 0n ? `-0x${(-entry.value).toString(16)}` : `0x${entry.value.toString(16)}`];
+        }
+        return [entry.type, { bytes: entry.cell.toBoc().toString('base64') }];
+      }) } });
+    },
+  });
+  const page = await reader.page();
+  assert.equal(page.done, true);
+  assert.equal(page.pending, 0);
+  assert.deepEqual(page.items, [{
+    id: index.toString(16).padStart(64, '0'), handle: mint.handle,
+    address: item.toString({ testOnly: true, bounceable: false }),
+    owner: viewer.address.toString({ testOnly: true, bounceable: false }),
+    ownerKey: viewer.address.toRawString(), bytes: mint.bytes,
+  }]);
 });
 
 // Identical record positions and varint widths in all three fixtures. Only the

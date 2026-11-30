@@ -125,6 +125,29 @@ pub fn build(out: &Path) -> io::Result<()> {
         println!("cargo:rerun-if-changed={input}");
         timestamp = timestamp.max(newest(Path::new(input))?);
     }
+    let ton_vars = [
+        "VIMMER_TON_COLLECTION",
+        "VIMMER_TON_NETWORK",
+        "VIMMER_TON_RPC",
+    ];
+    for var in ton_vars {
+        println!("cargo:rerun-if-env-changed={var}");
+    }
+    // A default build ships the studio samples and needs neither Node nor an RPC.
+    let ton_live = ton_vars.iter().any(|var| env::var_os(var).is_some());
+    if ton_live {
+        for input in [
+            "ton/package.json",
+            "ton/package-lock.json",
+            "ton/build-collection.mjs",
+            "ton/collection-buffer.mjs",
+            "ton/collection-live.mjs",
+            "ton/collection-reader.mjs",
+        ] {
+            println!("cargo:rerun-if-changed={input}");
+            timestamp = timestamp.max(newest(Path::new(input))?);
+        }
+    }
     check_bindgen()?;
     let target_dir = target_dir(out)?;
     let cache = target_dir.join("web-cargo");
@@ -183,7 +206,15 @@ pub fn build(out: &Path) -> io::Result<()> {
         &bundle,
         "vimmer_preview_engine",
     )?;
-    let assets = assets::prepare(&bundle, features.iter().any(|f| f == "doom"))?;
+    if ton_live {
+        run(
+            Command::new("node")
+                .arg("ton/build-collection.mjs")
+                .arg(bundle.join("collection/ton-live.mjs")),
+            "install the live gallery build dependencies with npm ci --prefix ton",
+        )?;
+    }
+    let assets = assets::prepare(&bundle, features.iter().any(|f| f == "doom"), ton_live)?;
     let public = target_dir.join("web");
     fs::create_dir_all(&public)?;
     let brotli = Command::new("brotli")

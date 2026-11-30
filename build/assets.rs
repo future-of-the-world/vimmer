@@ -10,10 +10,11 @@ fn mime(name: &str) -> &'static str {
         "js" | "mjs" => "text/javascript; charset=utf-8",
         "wasm" => "application/wasm",
         "svg" => "image/svg+xml",
+        "png" => "image/png",
         "ttf" => "font/ttf",
         "json" => "application/json",
         "zlib" => "application/octet-stream",
-        "txt" | "mts" => "text/plain; charset=utf-8",
+        "txt" | "mts" | "vms" => "text/plain; charset=utf-8",
         _ => unreachable!("asset MIME for {name}"),
     }
 }
@@ -56,6 +57,8 @@ impl Site<'_> {
             ("/canvas", "canvas/index.html"),
             ("/tour", "tour/index.html"),
             ("/tour/", "tour/index.html"),
+            ("/collection", "collection/index.html"),
+            ("/collection/", "collection/index.html"),
         ] {
             writeln!(source, "{alias:?} => asset!({path:?}, {:?}),", mime(path)).unwrap();
         }
@@ -105,7 +108,7 @@ pub struct Artifacts {
     pub legacy_paths: Vec<&'static str>,
 }
 
-pub fn prepare(root: &Path, doom: bool) -> io::Result<Artifacts> {
+pub fn prepare(root: &Path, doom: bool, ton_live: bool) -> io::Result<Artifacts> {
     let mut site = Site {
         root,
         urls: BTreeMap::new(),
@@ -113,6 +116,8 @@ pub fn prepare(root: &Path, doom: bool) -> io::Result<Artifacts> {
     };
     for name in [
         "assets/vimmy.svg",
+        "assets/vimmy.vms",
+        "assets/vimmy-wallet.png",
         "assets/fonts/FiraMono-Medium.ttf",
         "assets/fonts/FiraMono-OFL.txt",
     ] {
@@ -158,6 +163,14 @@ pub fn prepare(root: &Path, doom: bool) -> io::Result<Artifacts> {
             "vimmer-preview.mjs",
             &[("./vimmer-preview-core.mjs", "vimmer-preview-core.mjs")][..],
         ),
+        ("collection/gallery.css", &[][..]),
+        (
+            "collection/gallery.mjs",
+            &[
+                ("../vimmer-preview-core.mjs", "vimmer-preview-core.mjs"),
+                ("/assets/vimmy.vms", "assets/vimmy.vms"),
+            ][..],
+        ),
         (
             "tour/lesson.mjs",
             &[
@@ -169,6 +182,19 @@ pub fn prepare(root: &Path, doom: bool) -> io::Result<Artifacts> {
         let text = site.linked(Path::new("web").join(name), links)?;
         site.asset(name, text.as_bytes())?;
     }
+    if ton_live {
+        let name = "collection/ton-live.mjs";
+        site.asset(name, &fs::read(root.join(name))?)?;
+    }
+    // Wallets fetch this stable URL without the browser's HTML or asset manifest.
+    site.write(
+        "collection/tonconnect-manifest.json",
+        &serde_json::to_vec_pretty(&serde_json::json!({
+            "url": "https://vimmer.lol",
+            "name": "Vimmer",
+            "iconUrl": format!("https://vimmer.lol{}", site.urls["assets/vimmy-wallet.png"]),
+        }))?,
+    )?;
     site.write(
         "asset-manifest.json",
         &serde_json::to_vec_pretty(&site.urls)?,
@@ -185,9 +211,27 @@ pub fn prepare(root: &Path, doom: bool) -> io::Result<Artifacts> {
             "canvas/index.html",
             &[icon, ("./vimmer.js", "vimmer.js")][..],
         ),
+        (
+            "collection/index.html",
+            &[
+                icon,
+                css,
+                ("/collection/gallery.css", "collection/gallery.css"),
+                ("/collection/gallery.mjs", "collection/gallery.mjs"),
+            ][..],
+        ),
         ("404.html", &[][..]),
     ] {
         let mut text = site.linked(Path::new("web").join(name), links)?;
+        if name == "collection/index.html" {
+            replace(
+                &mut text,
+                "__VIMMER_TON_LIVE__",
+                site.urls
+                    .get("collection/ton-live.mjs")
+                    .map_or("", String::as_str),
+            )?;
+        }
         if name == "canvas/index.html" {
             let doom_url = site.urls.get(DOOM).map(serde_json::to_string).transpose()?;
             replace(

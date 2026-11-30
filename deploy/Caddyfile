@@ -5,6 +5,7 @@
 	respond @legacy 404
 	rewrite /canvas /canvas/index.html
 	rewrite /tour /tour/index.html
+	rewrite /collection /collection/index.html
 
 	@sidecar path *.br *.gz
 	respond @sidecar 404

@@ -103,6 +103,27 @@ fn embedded_server_negotiates_only_shipped_assets() {
         );
         assert!(String::from_utf8_lossy(&body).contains(&manifest["tour/lesson.mjs"]));
     }
+    assert!(String::from_utf8_lossy(&html).contains("href=\"/collection\""));
+    for path in ["/collection", "/collection/", "/collection/index.html"] {
+        let (head, body) = request(addr, "GET", path, "");
+        assert!(head.starts_with("http/1.1 200"), "{path}");
+        assert!(head.contains("content-type: text/html"));
+        let body = String::from_utf8(body).unwrap();
+        assert!(body.contains(&manifest["collection/gallery.mjs"]));
+        let live = manifest
+            .get("collection/ton-live.mjs")
+            .map_or("", String::as_str);
+        assert!(body.contains(&format!("data-live=\"{live}\"")));
+    }
+    let (head, body) = request(addr, "GET", "/collection/tonconnect-manifest.json", "");
+    assert!(head.contains("content-type: application/json"));
+    assert!(head.contains("cache-control: no-cache"));
+    let wallet: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(wallet["url"], "https://vimmer.lol");
+    assert_eq!(
+        wallet["iconUrl"],
+        format!("https://vimmer.lol{}", manifest["assets/vimmy-wallet.png"])
+    );
     let (head, _) = request(addr, "GET", "/canvas/", "");
     assert!(head.starts_with("http/1.1 308"));
     assert!(head.lines().any(|line| line == "location: /canvas"));
