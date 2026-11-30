@@ -44,12 +44,22 @@ test('only observes the actual WebGL context and restores the canvas method', ()
   assert.equal(canvas.getContext('2d'), null);
   assert.equal(canvas.getContext('webgl2'), null);
   assert.notEqual(canvas.getContext, original, 'wait for a successful WebGL request');
-  const options = { ready: true, antialias: false };
+  const options = Object.freeze({ ready: true, antialias: false });
   assert.equal(canvas.getContext('webgl2', options), gl);
-  assert.deepEqual(requests, [['2d'], ['webgl2'], ['webgl2', options]]);
+  assert.deepEqual(requests.map(([type]) => type), ['2d', 'webgl2', 'webgl2']);
+  assert.equal(requests[0].length, 1, 'other context requests pass through unchanged');
+  assert.deepEqual({ ...requests[1][1] }, { depth: false });
+  assert.deepEqual({ ...requests[2][1] }, { ...options, depth: false });
   assert.equal(canvas.getContext, original);
   assert(!Object.hasOwn(canvas, 'getContext'));
   assert.deepEqual(extensions, [], 'leave the graphics driver alone during startup');
+});
+
+test('honors an explicit depth request from the renderer', () => {
+  const f = fixture();
+  f.install(f.canvas);
+  assert.equal(f.canvas.getContext('webgl2', { ready: true, depth: true }), f.gl);
+  assert.equal(f.requests[0][1].depth, true);
 });
 
 test('keeps the renderer for back/forward restoration, and releases it on discard', () => {

@@ -129,10 +129,12 @@
     }
 
     function releaseRendererOnDiscard(canvas) {
-      // Observe wgpu's own context creation without creating a context with different options.
+      // wgpu presents color to the browser framebuffer. Scene depth lives in
+      // Bevy's multisampled attachment, not in a second canvas depth buffer.
       const getContext = canvas.getContext;
       const previous = Object.getOwnPropertyDescriptor(canvas, "getContext");
       canvas.getContext = function (...args) {
+        if (args[0] === "webgl2") args[1] = { depth: false, ...args[1] };
         const gl = Reflect.apply(getContext, this, args);
         if (args[0] === "webgl2" && gl) {
           if (previous) Object.defineProperty(canvas, "getContext", previous);
