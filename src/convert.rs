@@ -18,16 +18,12 @@ pub(crate) const MAX_CLIPBOARD_BYTES: usize = 64 << 20;
 pub(crate) struct Options {
     fit: (u32, u32),
     pub threshold: u8,
-    #[cfg(not(target_arch = "wasm32"))]
-    pub csv: bool,
 }
 impl Default for Options {
     fn default() -> Self {
         Self {
             fit: (180, 180),
             threshold: 139,
-            #[cfg(not(target_arch = "wasm32"))]
-            csv: false,
         }
     }
 }
@@ -99,63 +95,8 @@ fn decode_still(bytes: &[u8], clipboard: bool) -> Result<DynamicImage> {
         Ok(ImageFormat::Bmp) => decode(BmpDecoder::new(input)?, limits, clipboard),
         Ok(ImageFormat::Pnm) => decode(PnmDecoder::new(input)?, limits, clipboard),
         _ if clipboard => Err("unsupported clipboard image format".into()),
-        _ => Err(
-            "expected SVG, JPEG, still PNG, BMP, or Netpbm; for a CSV stream, use --format csv"
-                .into(),
-        ),
+        _ => Err("expected SVG, JPEG, still PNG, BMP, or Netpbm".into()),
     }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn decode_csv(bytes: &[u8]) -> Result<GrayImage> {
-    let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
-    let bytes = bytes.strip_suffix(b"\n").unwrap_or(bytes);
-    if bytes.is_empty() {
-        return Err("CSV input has no pixels".into());
-    }
-
-    let mut width = 0usize;
-    let mut height = 0usize;
-    let mut pixels = Vec::new();
-    for row in bytes.split(|&byte| byte == b'\n') {
-        height += 1;
-        let mut columns = 0;
-        for field in row.split(|&byte| byte == b',') {
-            columns += 1;
-            if width != 0 && columns > width {
-                return Err(format!(
-                    "CSV row {height}, column {columns}: extra field (expected {width} columns)"
-                )
-                .into());
-            }
-            let field = field.trim_ascii();
-            // Accept spreadsheet-style quoting. A valid field cannot contain a comma or newline.
-            let field = field
-                .strip_prefix(b"\"")
-                .and_then(|field| field.strip_suffix(b"\""))
-                .unwrap_or(field)
-                .trim_ascii();
-            let value = std::str::from_utf8(field)
-                .ok()
-                .filter(|field| field.bytes().all(|byte| byte.is_ascii_digit()))
-                .and_then(|field| field.parse::<u8>().ok())
-                .ok_or_else(|| {
-                    format!("CSV row {height}, column {columns}: expected an integer from 0 to 255")
-                })?;
-            pixels.push(value);
-        }
-        if width == 0 {
-            width = columns;
-        } else if columns < width {
-            return Err(format!(
-                "CSV row {height}, column {}: missing field (expected {width} columns)",
-                columns + 1
-            )
-            .into());
-        }
-    }
-    GrayImage::from_raw(u32::try_from(width)?, u32::try_from(height)?, pixels)
-        .ok_or_else(|| "invalid CSV image dimensions".into())
 }
 
 fn flatten(image: DynamicImage) -> GrayImage {
@@ -168,11 +109,7 @@ fn flatten(image: DynamicImage) -> GrayImage {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn render(bytes: &[u8], options: Options) -> Result<String> {
-    if options.csv {
-        render_gray(&decode_csv(bytes)?, options)
-    } else {
-        render_encoded(bytes, options, false)
-    }
+    render_encoded(bytes, options, false)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -272,6 +209,14 @@ mod tests {
         assert_eq!(clipboard_encoded(png.get_ref()).unwrap(), script);
         let error = clipboard_encoded(b"P5\n4097 4096\n255\n").unwrap_err();
         assert!(error.to_string().contains("clipboard image exceeds"));
+    }
+
+    #[test]
+    fn clipboard_and_cli_render_the_same_svg() {
+        let svg = include_bytes!("../assets/vimmy.svg");
+        let script = render(svg, Options::default()).unwrap();
+        assert!(!script.trim().is_empty());
+        assert_eq!(clipboard_encoded(svg).unwrap(), script);
     }
 
     #[test]
