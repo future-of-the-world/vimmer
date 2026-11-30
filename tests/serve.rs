@@ -67,6 +67,7 @@ fn embedded_server_negotiates_only_shipped_assets() {
     let manifest: std::collections::BTreeMap<String, String> =
         serde_json::from_slice(&manifest).unwrap();
     let immutable = "cache-control: public, max-age=31536000, immutable";
+    assert!(String::from_utf8_lossy(&html).contains(&manifest["home-nav.mjs"]));
     for (path, expected) in [
         (
             "/canvas",

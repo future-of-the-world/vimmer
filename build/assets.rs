@@ -154,6 +154,7 @@ pub fn prepare(root: &Path, doom: bool, ton_live: bool) -> io::Result<Artifacts>
                 "assets/fonts/FiraMono-Medium.ttf",
             )][..],
         ),
+        ("home-nav.mjs", &[][..]),
         ("vimmer-preview-core.d.mts", &[][..]),
         (
             "vimmer-preview-core.mjs",
@@ -202,7 +203,10 @@ pub fn prepare(root: &Path, doom: bool, ton_live: bool) -> io::Result<Artifacts>
     let icon = ("/assets/vimmy.svg", "assets/vimmy.svg");
     let css = ("/site.css", "site.css");
     for (name, links) in [
-        ("index.html", &[icon, css][..]),
+        (
+            "index.html",
+            &[icon, css, ("/home-nav.mjs", "home-nav.mjs")][..],
+        ),
         (
             "tour/index.html",
             &[icon, css, ("/tour/lesson.mjs", "tour/lesson.mjs")][..],

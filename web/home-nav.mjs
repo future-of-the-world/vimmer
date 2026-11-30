@@ -1,0 +1,29 @@
+const links = [...document.querySelectorAll('.actions a')];
+let selected = links.findIndex(link => link.classList.contains('button'));
+
+function select(index) {
+  links[selected].classList.remove('button');
+  links[index].classList.add('button');
+  selected = index;
+}
+
+for (const [index, link] of links.entries()) {
+  link.addEventListener('focus', () => select(index));
+}
+
+document.addEventListener('keydown', event => {
+  if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  const active = document.activeElement;
+  const onPage = active === document.body;
+  if (!onPage && !links.includes(active)) return;
+
+  if (event.key === 'h' || event.key === 'l') {
+    event.preventDefault();
+    const offset = event.key === 'h' ? -1 : 1;
+    const next = Math.max(0, Math.min(links.length - 1, selected + offset));
+    links[next].focus();
+  } else if (event.key === 'Enter' && onPage) {
+    event.preventDefault();
+    links[selected].click();
+  }
+});
