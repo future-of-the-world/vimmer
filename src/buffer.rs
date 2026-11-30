@@ -51,7 +51,8 @@ pub struct TextBuffer {
 
 impl TextBuffer {
     pub fn clear(&mut self) {
-        self.pending.clear();
+        // An interrupted script may have reserved space for a million commands.
+        self.pending = VecDeque::new();
         self.reset_playback_rate();
         #[cfg(feature = "doom")]
         {
@@ -194,6 +195,9 @@ impl TextBuffer {
             let Some(command) = self.pending.pop_front() else {
                 break;
             };
+            if self.pending.is_empty() {
+                self.pending = VecDeque::new();
+            }
             // Let the game's normal lifecycle inspect each live move or whole
             // batch endpoint before admitting another, even with motion=None.
             let was_recording = motion.recording();
@@ -347,5 +351,39 @@ pub fn input(
                 None => {}
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clear_releases_the_playback_queue() {
+        let mut buffer = TextBuffer::default();
+        buffer.paste(&"lh".repeat(1024));
+        assert!(buffer.pending.capacity() >= 2048);
+
+        buffer.clear();
+        assert_eq!(buffer.pending.capacity(), 0);
+    }
+
+    #[test]
+    fn last_move_releases_queue_without_disrupting_playback() {
+        let mut buffer = TextBuffer::default();
+        buffer.paste(&format!("{}l", "a".repeat(128)));
+        let mut motion = Motion::default();
+        let view = Vec2::new(960.0, 640.0);
+        let capacity = buffer.pending.capacity();
+
+        // The charge commands use the first update's entire command budget.
+        buffer.advance(&mut motion, 0.0, true, MotionMode::None, view);
+        assert_eq!(motion.moves(), 0);
+        assert_eq!(buffer.pending.len(), 1);
+        assert_eq!(buffer.pending.capacity(), capacity);
+
+        buffer.advance(&mut motion, 0.0, true, MotionMode::None, view);
+        assert_eq!(motion.moves(), 1);
+        assert_eq!(buffer.pending.capacity(), 0);
     }
 }
