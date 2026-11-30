@@ -128,6 +128,25 @@
       report();
     }
 
+    function releaseRendererOnDiscard(canvas) {
+      // Observe wgpu's own context creation without creating a context with different options.
+      const getContext = canvas.getContext;
+      const previous = Object.getOwnPropertyDescriptor(canvas, "getContext");
+      canvas.getContext = function (...args) {
+        const gl = Reflect.apply(getContext, this, args);
+        if (args[0] === "webgl2" && gl) {
+          if (previous) Object.defineProperty(canvas, "getContext", previous);
+          else delete canvas.getContext;
+          window.addEventListener("pagehide", event => {
+            // Firefox can keep discarded WebGL surfaces charged to its GPU process across
+            // reloads. A document entering the back/forward cache still needs its renderer.
+            if (!event.persisted) gl.getExtension("WEBGL_lose_context")?.loseContext();
+          });
+        }
+        return gl;
+      };
+    }
+
     function startWithSoundRecovery(start) {
       // Bevy/CPAL calls resume() synchronously in start(), before a gesture.
       // Observe that call to get its context; restore the method before any
@@ -179,6 +198,7 @@
       installInputDefaults(admit_fullmap_menu, clear_web_input, queue_paste, begin_image_paste, finish_image_paste, canvas_key_scope);
       installPlaybackVisibility(set_playback_visibility);
       const script = new URLSearchParams(location.search).get("start");
+      releaseRendererOnDiscard(canvas);
       startWithSoundRecovery(() => start(script, /* DOOM_ASSET */ null));
       canvas.focus();
     } catch (error) {
