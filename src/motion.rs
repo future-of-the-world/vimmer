@@ -37,7 +37,7 @@ fn travel_duration(distance: f32) -> f32 {
 }
 const FIRST_REPEAT: f32 = 0.280;
 const REPEAT: f32 = 0.200;
-const STALL_SECONDS: f32 = 0.25;
+pub(crate) const STALL_SECONDS: f32 = 0.25;
 const BASE_CHARGE_HALVES: u32 = 2;
 const MIN_CHARGE_HALVES: u32 = 1;
 use vimmer_script::MAX_BATCH_MOVES;
@@ -265,7 +265,6 @@ struct Step {
     snapped: bool,
     sounded: bool,
     mission_landing: bool,
-    #[cfg(any(target_arch = "wasm32", test))]
     scripted: bool,
 }
 
@@ -581,20 +580,17 @@ impl Motion {
         self.step.is_some()
     }
 
-    #[cfg(any(target_arch = "wasm32", test))]
     pub(crate) fn mark_script_step(&mut self) {
         if let Some(step) = &mut self.step {
             step.scripted = true;
         }
     }
 
-    #[cfg(any(target_arch = "wasm32", test))]
     pub(crate) fn script_step(&self) -> bool {
         self.step.as_ref().is_some_and(|step| step.scripted)
     }
 
-    #[cfg(any(target_arch = "wasm32", test))]
-    pub(crate) fn catch_up_slice(&self, credit: f32) -> f32 {
+    pub(crate) fn playback_slice(&self, credit: f32) -> f32 {
         // Use the same integrator without invoking its long-frame stall policy
         // or throwing away time beyond a movement boundary.
         self.step.as_ref().map_or(0.0, |step| {
@@ -1215,7 +1211,6 @@ impl Motion {
             snapped: reduced,
             sounded: reduced,
             mission_landing,
-            #[cfg(any(target_arch = "wasm32", test))]
             scripted: false,
         });
         reduced

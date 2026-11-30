@@ -497,6 +497,16 @@ fn fullmap_reuses_normal_header_content_fonts_alignment_and_hugging_paper_rows()
                     .unwrap();
                 assert_eq!(current.2, mode_label.2);
                 assert_eq!(current.3.y, mode_label.3.y);
+                if mode == Mode::Canvas {
+                    assert_eq!(
+                        mode_label.1,
+                        if state == 4 {
+                            "play 1× Shift"
+                        } else {
+                            "canvas"
+                        }
+                    );
+                }
                 if !mode.has_mission() {
                     let position = app.world().resource::<Motion>().exact_position();
                     assert_eq!(

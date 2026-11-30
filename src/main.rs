@@ -928,10 +928,27 @@ fn drive(
     let (frame, bias) = minimap::movement_frame(size, rectangle);
     motion.set_camera_bias(bias);
     #[cfg(target_arch = "wasm32")]
+    let previous_rate = text_buffer.playback_rate();
+    let timed_canvas = game.as_ref().is_some_and(|game| game.mode == Mode::Canvas)
+        && prefs.motion != MotionMode::None;
+    if !timed_canvas {
+        text_buffer.reset_playback_rate();
+    } else if input_allowed
+        && !interrupt
+        && focused
+        && keyboard
+        && !capture.smoke
+        && text_buffer.playing(&motion)
+        && keys.any_just_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])
+    {
+        text_buffer.speed_up();
+    }
+    #[cfg(target_arch = "wasm32")]
     if web_playback::prepare(
         &text_buffer,
         &motion,
         input_allowed && !interrupt,
+        previous_rate,
         web_playback::PlaybackFrame {
             mode: prefs.motion,
             viewport: frame,
@@ -942,6 +959,12 @@ fn drive(
         pointer.captured = None;
         chords.clear();
         arrival.0 = false;
+        return;
+    }
+    if timed_canvas && input_allowed && !interrupt && text_buffer.playback_rate() > 1 {
+        pointer.captured = None;
+        chords.clear();
+        arrival.0 = text_buffer.advance_fast(&mut motion, dt, focused, prefs.motion, frame);
         return;
     }
     if input_allowed && text_buffer.pending() {

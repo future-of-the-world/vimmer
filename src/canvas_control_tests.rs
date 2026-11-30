@@ -14,6 +14,98 @@ fn release(app: &mut App, key: KeyCode) {
     advance(app, 0.0);
 }
 
+fn playback_rate(app: &App) -> u8 {
+    app.world().resource::<TextBuffer>().playback_rate()
+}
+
+#[test]
+fn shift_steps_canvas_script_speed_to_ten_and_resets_after_completion() {
+    let mut app = mode_app(Mode::Canvas);
+    press(&mut app, KeyCode::ShiftLeft);
+    assert_eq!(playback_rate(&app), 1);
+    app.world_mut().resource_mut::<TextBuffer>().paste("llll");
+    advance(&mut app, 0.0);
+    assert_eq!(playback_rate(&app), 1, "holding Shift does not count");
+    release(&mut app, KeyCode::ShiftLeft);
+
+    for (tap, rate) in (2..=11_u8).enumerate() {
+        let shift = [KeyCode::ShiftLeft, KeyCode::ShiftRight][tap % 2];
+        press(&mut app, shift);
+        assert_eq!(playback_rate(&app), rate.min(10));
+        advance(&mut app, 0.0);
+        assert_eq!(playback_rate(&app), rate.min(10), "a hold cannot repeat");
+        release(&mut app, shift);
+        assert_eq!(playback_rate(&app), rate.min(10));
+    }
+
+    // This scaled frame crosses both a movement boundary and the ordinary
+    // long-frame threshold. It must advance two cells, not just snap one.
+    advance(&mut app, 0.029);
+    let motion = app.world().resource::<Motion>();
+    assert_eq!(motion.cell, [2, 0]);
+    assert!(motion.moving());
+    advance(&mut app, 0.014);
+    assert_eq!(app.world().resource::<Motion>().cell, [3, 0]);
+    assert!(!app.world().resource::<TextBuffer>().pending());
+    assert_eq!(playback_rate(&app), 10, "the final move is still playing");
+    advance(&mut app, 0.014);
+    assert_eq!(app.world().resource::<Motion>().cell, [4, 0]);
+    assert_eq!(playback_rate(&app), 1);
+    app.world_mut().resource_mut::<TextBuffer>().paste("l");
+    advance(&mut app, 0.0);
+    advance(&mut app, 0.1);
+    assert_eq!(app.world().resource::<Motion>().cell, [4, 0]);
+}
+
+#[test]
+fn shift_speeds_committed_canvas_replay_but_not_recording_or_live_movement() {
+    let mut app = mode_app(Mode::Canvas);
+    press(&mut app, KeyCode::KeyL);
+    release(&mut app, KeyCode::KeyL);
+    press(&mut app, KeyCode::ShiftLeft);
+    advance(&mut app, 0.08);
+    assert_eq!(playback_rate(&app), 1);
+    assert_eq!(app.world().resource::<Motion>().cell, [0, 0]);
+    release(&mut app, KeyCode::ShiftLeft);
+    advance(&mut app, 0.06);
+
+    start_recording(&mut app);
+    tap(&mut app, &[KeyCode::KeyL]);
+    press(&mut app, KeyCode::ShiftRight);
+    assert_eq!(playback_rate(&app), 1);
+    release(&mut app, KeyCode::ShiftRight);
+    finish_recording(&mut app);
+    assert!(app.world().resource::<Motion>().replaying());
+    press(&mut app, KeyCode::ShiftRight);
+    assert_eq!(playback_rate(&app), 2);
+    advance(&mut app, 0.075);
+    assert_eq!(app.world().resource::<Motion>().cell, [2, 0]);
+    assert_eq!(playback_rate(&app), 1);
+
+    app.world_mut().resource_mut::<TextBuffer>().paste("ll");
+    advance(&mut app, 0.0);
+    press(&mut app, KeyCode::ShiftLeft);
+    assert_eq!(playback_rate(&app), 2);
+    press(&mut app, KeyCode::KeyC);
+    assert_eq!(playback_rate(&app), 1);
+    assert!(!app.world().resource::<Motion>().moving());
+    assert!(!app.world().resource::<TextBuffer>().pending());
+}
+
+#[test]
+fn shift_does_not_speed_playback_in_levels_or_with_no_motion() {
+    for (mode, motion_mode) in [
+        (Mode::Level(0), MotionMode::Full),
+        (Mode::Canvas, MotionMode::None),
+    ] {
+        let mut app = mode_app(mode);
+        app.world_mut().resource_mut::<Preferences>().motion = motion_mode;
+        app.world_mut().resource_mut::<TextBuffer>().paste("ll");
+        press(&mut app, KeyCode::ShiftLeft);
+        assert_eq!(playback_rate(&app), 1);
+    }
+}
+
 fn assert_erased(app: &App) {
     let motion = app.world().resource::<Motion>();
     assert!(!motion.recording() && !motion.replaying() && !motion.moving());

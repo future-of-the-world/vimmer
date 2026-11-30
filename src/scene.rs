@@ -2,11 +2,12 @@
 
 use crate::{
     Preferences, art,
+    buffer::{MAX_PLAYBACK_RATE, TextBuffer},
     game::{Game, HUB_ENTRY, Mode, PORTALS},
     level::Levels,
     minimap,
     mission::{Mission, duration_label},
-    motion::{CELL, Motion},
+    motion::{CELL, Motion, MotionMode},
     world::{Cell, Position, offset, relative},
 };
 use bevy::{prelude::*, sprite::Anchor, text::FontSize, window::PrimaryWindow};
@@ -466,6 +467,7 @@ fn guide_reserved(target: Vec2, size: Vec2, minimap: Option<Rect>) -> Option<(Ve
 #[allow(clippy::too_many_arguments)]
 pub fn paint(
     motion: Res<Motion>,
+    buffer: Option<Res<TextBuffer>>,
     mission: Res<Mission>,
     game: Res<Game>,
     levels: Res<Levels>,
@@ -586,9 +588,23 @@ pub fn paint(
             }
             WorldNode::ModeLabel => {
                 if let Some(mut text) = text {
-                    let label = overlay
-                        .as_ref()
-                        .map_or_else(|| game.mode_label(&levels), |sheet| sheet.label.into());
+                    let label = if let Some(sheet) = &overlay {
+                        sheet.label.into()
+                    } else if game.mode == Mode::Canvas
+                        && prefs.motion != MotionMode::None
+                        && let Some(buffer) =
+                            buffer.as_ref().filter(|buffer| buffer.playing(&motion))
+                    {
+                        let rate = buffer.playback_rate();
+                        let hint = if rate < MAX_PLAYBACK_RATE {
+                            " Shift"
+                        } else {
+                            ""
+                        };
+                        format!("play {rate}×{hint}")
+                    } else {
+                        game.mode_label(&levels)
+                    };
                     if text.0 != label {
                         text.0 = label;
                     }

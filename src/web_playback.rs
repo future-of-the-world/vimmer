@@ -8,9 +8,8 @@ use crate::{
 };
 use bevy::prelude::*;
 
-// A long suspension can leave a huge nested program to evaluate. Keep the
-// browser responsive without showing intermediate catch-up frames.
-const WORK_PER_FRAME: usize = 128;
+#[cfg(test)]
+const LONG_SCRIPT: usize = 256;
 
 #[derive(Default)]
 struct PlaybackClock {
@@ -27,12 +26,13 @@ impl PlaybackClock {
         self.hidden = !visible;
     }
 
-    fn sample(&mut self, dt: f32, eligible: bool) -> bool {
+    fn sample(&mut self, dt: f32, eligible: bool, previous_rate: u8) -> bool {
         let away = std::mem::take(&mut self.crossed_hidden) || self.hidden;
         if self.active && eligible && (away || self.credit > 0.0 || self.work.is_some()) {
             // Charge each interval between updates once, including intervals that
-            // end with a browser callback while still hidden.
-            self.credit += f64::from(dt);
+            // end with a browser callback while still hidden. The interval
+            // used the rate selected before this frame.
+            self.credit += f64::from(dt) * f64::from(previous_rate);
             return self.credit > 0.0 || self.work.is_some();
         }
         self.arm(false);
@@ -48,7 +48,7 @@ impl PlaybackClock {
     }
 
     fn eligible(&self, buffer: &TextBuffer, motion: &Motion) -> bool {
-        eligible(buffer, self.work.as_ref().unwrap_or(motion))
+        buffer.playing(self.work.as_ref().unwrap_or(motion))
     }
 
     fn advance_game(
@@ -95,25 +95,27 @@ impl PlaybackClock {
         let work = self.work.as_mut().unwrap_or(&mut *motion);
         work.set_camera_bias(frame.bias);
         let mut stopped = false;
-        for _ in 0..WORK_PER_FRAME {
-            if !eligible(buffer, work) || (self.credit <= 0.0 && work.moving()) {
-                break;
-            }
-            let dt = work.catch_up_slice(self.credit as f32);
-            // Admit only the script, clear held/pending live moves, and mute
-            // arrivals. Keep the normal integrator for exact landings and ink.
-            buffer.advance(work, dt, false, frame.mode, frame.viewport);
-            let consumed = f64::from(dt).min(self.credit);
-            self.credit -= consumed;
-            if after_slice(consumed, work) {
-                stopped = true;
-                break;
-            }
-        }
+        // Admit only the script and mute arrivals. Keep the normal integrator
+        // for exact landings and ink, with bounded work per browser frame.
+        buffer.advance_playback(
+            work,
+            &mut self.credit,
+            false,
+            frame.mode,
+            frame.viewport,
+            |seconds, motion| {
+                stopped = after_slice(seconds, motion);
+                stopped
+            },
+        );
         if !stopped {
             work.focused = frame.focused;
         }
-        let done = stopped || !eligible(buffer, work) || (self.credit == 0.0 && work.moving());
+        let playing = buffer.playing(work);
+        if !playing {
+            buffer.reset_playback_rate();
+        }
+        let done = stopped || !playing || (self.credit == 0.0 && work.moving());
         if !stopped {
             motion.focused = frame.focused;
         }
@@ -133,10 +135,6 @@ pub(crate) struct PlaybackFrame {
     pub viewport: Vec2,
     pub bias: Vec2,
     pub focused: bool,
-}
-
-fn eligible(buffer: &TextBuffer, motion: &Motion) -> bool {
-    motion.replaying() || motion.script_step() || (!motion.moving() && buffer.pending())
 }
 
 #[cfg(all(target_arch = "wasm32", feature = "doom"))]
@@ -205,12 +203,13 @@ mod browser {
         buffer: &TextBuffer,
         motion: &Motion,
         can_play: bool,
+        previous_rate: u8,
         frame: PlaybackFrame,
     ) -> bool {
         CLOCK.with_borrow_mut(|clock| {
             let eligible =
                 can_play && frame.mode != MotionMode::None && clock.eligible(buffer, motion);
-            let seek = clock.sample(frame_delta(), eligible);
+            let seek = clock.sample(frame_delta(), eligible, previous_rate);
             SEEK.set(seek.then_some(frame));
             seek
         })
@@ -261,9 +260,11 @@ mod tests {
         }
 
         fn frame(&mut self, dt: f32) -> bool {
-            let caught_up = self
-                .clock
-                .sample(dt, self.clock.eligible(&self.buffer, &self.motion));
+            let caught_up = self.clock.sample(
+                dt,
+                self.clock.eligible(&self.buffer, &self.motion),
+                self.buffer.playback_rate(),
+            );
             if caught_up {
                 self.clock
                     .advance(&mut self.buffer, &mut self.motion, FRAME, |_, _| false);
@@ -304,6 +305,23 @@ mod tests {
     }
 
     #[test]
+    fn hidden_time_uses_the_selected_playback_rate_and_completion_resets_it() {
+        let mut state = Playback::new("llll");
+        state.frame(0.0);
+        state.buffer.speed_up();
+        state.clock.visibility(false);
+        state.clock.visibility(true);
+        assert!(state.frame(0.15));
+        assert_eq!(state.motion.cell, [2, 0]);
+        assert_eq!(state.buffer.playback_rate(), 2);
+        state.clock.visibility(false);
+        state.clock.visibility(true);
+        assert!(state.frame(0.15));
+        assert_eq!(state.motion.cell, [4, 0]);
+        assert_eq!(state.buffer.playback_rate(), 1);
+    }
+
+    #[test]
     fn final_script_step_counts_but_idle_time_and_live_moves_do_not() {
         let mut state = Playback::new("l");
         assert!(!state.frame(0.0));
@@ -331,7 +349,7 @@ mod tests {
             MotionMode::Full,
             VIEW,
         );
-        assert!(!eligible(&state.buffer, &state.motion));
+        assert!(!state.buffer.playing(&state.motion));
     }
 
     #[test]
@@ -353,13 +371,13 @@ mod tests {
         let mut state = Playback::new("gll");
         state.frame(0.0);
         assert!(state.motion.recording());
-        assert!(!eligible(&state.buffer, &state.motion));
+        assert!(!state.buffer.playing(&state.motion));
         state.clock.visibility(false);
         state.clock.visibility(true);
         assert!(
             !state
                 .clock
-                .sample(15.0, eligible(&state.buffer, &state.motion))
+                .sample(15.0, state.buffer.playing(&state.motion), 1)
         );
         assert_eq!(state.motion.moves(), 0);
     }
@@ -379,12 +397,12 @@ mod tests {
         assert!(!caught_up.motion.replaying());
         assert_eq!(caught_up.clock.credit, 0.0);
         for _ in 0..2000 {
-            if eligible(&ordinary.buffer, &ordinary.motion) {
+            if ordinary.buffer.playing(&ordinary.motion) {
                 ordinary.frame(1.0 / 60.0);
             }
         }
-        assert!(!eligible(&ordinary.buffer, &ordinary.motion));
-        assert!(!eligible(&caught_up.buffer, &caught_up.motion));
+        assert!(!ordinary.buffer.playing(&ordinary.motion));
+        assert!(!caught_up.buffer.playing(&caught_up.motion));
         assert_eq!(caught_up.clock.credit, 0.0);
         assert_eq!(
             caught_up.motion.exact_position(),
@@ -400,7 +418,7 @@ mod tests {
 
     #[test]
     fn large_seek_yields_without_revealing_intermediate_ink_or_pose() {
-        let text = "l".repeat(WORK_PER_FRAME * 2);
+        let text = "l".repeat(LONG_SCRIPT);
         let mut state = Playback::new(&text);
         state.frame(0.0);
         let bounds = [-10, 1000, -10, 10];
@@ -422,13 +440,13 @@ mod tests {
 
     #[test]
     fn interrupt_drops_private_seek_without_publishing_it() {
-        let mut state = Playback::new(&"l".repeat(WORK_PER_FRAME * 2));
+        let mut state = Playback::new(&"l".repeat(LONG_SCRIPT));
         state.frame(0.0);
         state.clock.visibility(false);
         state.clock.visibility(true);
         assert!(state.frame(30.0));
         assert!(state.clock.work.is_some());
-        assert!(!state.clock.sample(0.01, false));
+        assert!(!state.clock.sample(0.01, false, 1));
         state.motion.interrupt();
         state.buffer.clear();
         assert_eq!(state.clock.credit, 0.0);
@@ -447,7 +465,7 @@ mod tests {
         state.frame(0.0);
         state.clock.visibility(false);
         state.clock.visibility(true);
-        assert!(state.clock.sample(1.0, true));
+        assert!(state.clock.sample(1.0, true, 1));
         assert!(state.clock.advance_game(
             &mut game,
             &levels,
@@ -477,7 +495,7 @@ mod tests {
         state.frame(0.0);
         state.clock.visibility(false);
         state.clock.visibility(true);
-        assert!(state.clock.sample(0.5, true));
+        assert!(state.clock.sample(0.5, true, 1));
         assert!(!state.clock.advance_game(
             &mut game,
             &levels,

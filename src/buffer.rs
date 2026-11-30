@@ -4,12 +4,14 @@ use crate::{
     Capture,
     command::{self, Command},
     game::Game,
-    motion::{InputSource, Motion, MotionMode},
+    motion::{InputSource, Motion, MotionMode, STALL_SECONDS},
 };
 #[cfg(any(test, not(target_arch = "wasm32")))]
 use bevy::clipboard::ClipboardRead;
 use bevy::{clipboard::Clipboard, prelude::*, window::PrimaryWindow};
 use std::collections::VecDeque;
+
+pub(crate) const MAX_PLAYBACK_RATE: u8 = 10;
 
 pub(crate) enum ClipboardCommands {
     Script(Vec<Command>),
@@ -40,6 +42,7 @@ impl ClipboardCommands {
 #[derive(Resource, Default)]
 pub struct TextBuffer {
     pending: VecDeque<Command>,
+    speedup: u8,
     #[cfg(feature = "doom")]
     pub(crate) open_doom: bool,
     #[cfg(any(test, not(target_arch = "wasm32")))]
@@ -49,6 +52,7 @@ pub struct TextBuffer {
 impl TextBuffer {
     pub fn clear(&mut self) {
         self.pending.clear();
+        self.reset_playback_rate();
         #[cfg(feature = "doom")]
         {
             self.open_doom = false;
@@ -69,12 +73,80 @@ impl TextBuffer {
         !self.pending.is_empty()
     }
 
+    pub(crate) fn playing(&self, motion: &Motion) -> bool {
+        motion.replaying() || motion.script_step() || (!motion.moving() && self.pending())
+    }
+
+    pub(crate) fn playback_rate(&self) -> u8 {
+        1 + self.speedup
+    }
+
+    pub(crate) fn speed_up(&mut self) {
+        self.speedup = (self.speedup + 1).min(MAX_PLAYBACK_RATE - 1);
+    }
+
+    pub(crate) fn reset_playback_rate(&mut self) {
+        self.speedup = 0;
+    }
+
+    pub(crate) fn advance_fast(
+        &mut self,
+        motion: &mut Motion,
+        dt: f32,
+        focused: bool,
+        mode: MotionMode,
+        viewport: Vec2,
+    ) -> bool {
+        let arrival = if dt > STALL_SECONDS {
+            // Preserve the native long-frame policy; web hidden time is handled
+            // by the visibility clock instead.
+            self.advance(motion, dt, focused, mode, viewport)
+        } else {
+            let mut credit = f64::from(dt) * f64::from(self.playback_rate());
+            self.advance_playback(motion, &mut credit, focused, mode, viewport, |_, _| false)
+        };
+        if !self.playing(motion) {
+            self.reset_playback_rate();
+        }
+        arrival
+    }
+
+    pub(crate) fn advance_playback(
+        &mut self,
+        motion: &mut Motion,
+        credit: &mut f64,
+        focused: bool,
+        mode: MotionMode,
+        viewport: Vec2,
+        mut after_slice: impl FnMut(f64, &mut Motion) -> bool,
+    ) -> bool {
+        // Carry the scaled time across step boundaries, without entering the
+        // live-input stall path or unboundedly executing zero-time commands.
+        let mut arrival = false;
+        for _ in 0..128 {
+            if !self.playing(motion) || (*credit <= 0.0 && motion.moving()) {
+                break;
+            }
+            let dt = motion.playback_slice(*credit as f32);
+            arrival |= self.advance(motion, dt, focused, mode, viewport);
+            let consumed = f64::from(dt).min(*credit);
+            *credit -= consumed;
+            if after_slice(consumed, motion) {
+                break;
+            }
+        }
+        arrival
+    }
+
     fn clipboard_paste(&mut self, paste: ClipboardCommands) {
         if self.pending() {
             return;
         }
         match paste {
-            ClipboardCommands::Script(commands) => self.pending = commands.into(),
+            ClipboardCommands::Script(commands) => {
+                self.pending = commands.into();
+                self.reset_playback_rate();
+            }
             ClipboardCommands::Svg(bytes) => {
                 self.paste_image(crate::convert::clipboard_encoded(&bytes));
             }
@@ -96,6 +168,7 @@ impl TextBuffer {
             && let Some(commands) = command::parse(text)
         {
             self.pending = commands.into();
+            self.reset_playback_rate();
         }
     }
 
@@ -123,7 +196,6 @@ impl TextBuffer {
             let boundary = matches!(command, Command::Move(_)) && !was_recording;
             let input = command.input(motion);
             let arrival = motion.handle_input(input, 0.0, source, mode, viewport);
-            #[cfg(any(target_arch = "wasm32", test))]
             if boundary {
                 motion.mark_script_step();
             }
