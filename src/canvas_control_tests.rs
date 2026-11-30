@@ -19,7 +19,7 @@ fn playback_rate(app: &App) -> u8 {
 }
 
 #[test]
-fn shift_steps_canvas_script_speed_to_ten_and_resets_after_completion() {
+fn shift_steps_through_canvas_speed_presets_and_resets_after_completion() {
     let mut app = mode_app(Mode::Canvas);
     press(&mut app, KeyCode::ShiftLeft);
     assert_eq!(playback_rate(&app), 1);
@@ -28,14 +28,14 @@ fn shift_steps_canvas_script_speed_to_ten_and_resets_after_completion() {
     assert_eq!(playback_rate(&app), 1, "holding Shift does not count");
     release(&mut app, KeyCode::ShiftLeft);
 
-    for (tap, rate) in (2..=11_u8).enumerate() {
+    for (tap, rate) in [2, 3, 5, 10, 10].into_iter().enumerate() {
         let shift = [KeyCode::ShiftLeft, KeyCode::ShiftRight][tap % 2];
         press(&mut app, shift);
-        assert_eq!(playback_rate(&app), rate.min(10));
+        assert_eq!(playback_rate(&app), rate);
         advance(&mut app, 0.0);
-        assert_eq!(playback_rate(&app), rate.min(10), "a hold cannot repeat");
+        assert_eq!(playback_rate(&app), rate, "a hold cannot repeat");
         release(&mut app, shift);
-        assert_eq!(playback_rate(&app), rate.min(10));
+        assert_eq!(playback_rate(&app), rate);
     }
 
     // This scaled frame crosses both a movement boundary and the ordinary

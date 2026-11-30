@@ -2,12 +2,12 @@
 
 use crate::{
     Preferences, art,
-    buffer::{MAX_PLAYBACK_RATE, TextBuffer},
+    buffer::TextBuffer,
     game::{Game, HUB_ENTRY, Mode, PORTALS},
     level::Levels,
     minimap,
     mission::{Mission, duration_label},
-    motion::{CELL, Motion, MotionMode},
+    motion::{CELL, Motion},
     world::{Cell, Position, offset, relative},
 };
 use bevy::{prelude::*, sprite::Anchor, text::FontSize, window::PrimaryWindow};
@@ -591,17 +591,12 @@ pub fn paint(
                     let label = if let Some(sheet) = &overlay {
                         sheet.label.into()
                     } else if game.mode == Mode::Canvas
-                        && prefs.motion != MotionMode::None
-                        && let Some(buffer) =
-                            buffer.as_ref().filter(|buffer| buffer.playing(&motion))
+                        && !map.active
+                        && let Some(hint) = buffer
+                            .as_ref()
+                            .and_then(|buffer| buffer.speed_hint(&motion, prefs.motion))
                     {
-                        let rate = buffer.playback_rate();
-                        let hint = if rate < MAX_PLAYBACK_RATE {
-                            " Shift"
-                        } else {
-                            ""
-                        };
-                        format!("play {rate}×{hint}")
+                        hint
                     } else {
                         game.mode_label(&levels)
                     };

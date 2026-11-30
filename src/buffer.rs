@@ -11,7 +11,7 @@ use bevy::clipboard::ClipboardRead;
 use bevy::{clipboard::Clipboard, prelude::*, window::PrimaryWindow};
 use std::collections::VecDeque;
 
-pub(crate) const MAX_PLAYBACK_RATE: u8 = 10;
+const PLAYBACK_RATES: [u8; 5] = [1, 2, 3, 5, 10];
 
 pub(crate) enum ClipboardCommands {
     Script(Vec<Command>),
@@ -42,7 +42,7 @@ impl ClipboardCommands {
 #[derive(Resource, Default)]
 pub struct TextBuffer {
     pending: VecDeque<Command>,
-    speedup: u8,
+    playback_rate_index: usize,
     #[cfg(feature = "doom")]
     pub(crate) open_doom: bool,
     #[cfg(any(test, not(target_arch = "wasm32")))]
@@ -78,15 +78,20 @@ impl TextBuffer {
     }
 
     pub(crate) fn playback_rate(&self) -> u8 {
-        1 + self.speedup
+        PLAYBACK_RATES[self.playback_rate_index]
     }
 
     pub(crate) fn speed_up(&mut self) {
-        self.speedup = (self.speedup + 1).min(MAX_PLAYBACK_RATE - 1);
+        self.playback_rate_index = (self.playback_rate_index + 1).min(PLAYBACK_RATES.len() - 1);
     }
 
     pub(crate) fn reset_playback_rate(&mut self) {
-        self.speedup = 0;
+        self.playback_rate_index = 0;
+    }
+
+    pub(crate) fn speed_hint(&self, motion: &Motion, mode: MotionMode) -> Option<String> {
+        (mode != MotionMode::None && self.playing(motion))
+            .then(|| format!("shift / speed {}", self.playback_rate()))
     }
 
     pub(crate) fn advance_fast(

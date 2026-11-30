@@ -497,11 +497,12 @@ fn fullmap_reuses_normal_header_content_fonts_alignment_and_hugging_paper_rows()
                     .unwrap();
                 assert_eq!(current.2, mode_label.2);
                 assert_eq!(current.3.y, mode_label.3.y);
+                let canvas_playback = mode == Mode::Canvas && state == 4;
                 if mode == Mode::Canvas {
                     assert_eq!(
                         mode_label.1,
-                        if state == 4 {
-                            "play 1× Shift"
+                        if canvas_playback {
+                            "shift / speed 1"
                         } else {
                             "canvas"
                         }
@@ -516,7 +517,7 @@ fn fullmap_reuses_normal_header_content_fonts_alignment_and_hugging_paper_rows()
                     let coord_card = normal_paper[Group::Coordinates as usize].1.unwrap();
                     let mode_card = normal_paper[Group::Mode as usize].1.unwrap();
                     assert!((coord_card.min.x + mode_card.max.x).abs() < 0.001);
-                    if state != 3 {
+                    if state != 3 && !canvas_playback {
                         assert_eq!(current.4, mode_label.4);
                         assert_eq!(coord_card.min.y, mode_card.min.y);
                         assert_eq!(coord_card.max.y, mode_card.max.y);
@@ -557,12 +558,14 @@ fn fullmap_reuses_normal_header_content_fonts_alignment_and_hugging_paper_rows()
                 let full = headers(&mut app);
                 let full_paper = paper(&mut app);
                 for (normal, full) in normal.iter().zip(&full) {
-                    assert_eq!(
-                        (&normal.0, &normal.1, &normal.2),
-                        (&full.0, &full.1, &full.2)
-                    );
+                    assert_eq!((normal.0, normal.2), (full.0, full.2));
                     assert_eq!(normal.3.truncate(), full.3.truncate());
-                    assert_eq!(normal.4, full.4);
+                    if canvas_playback && normal.0 == mode_label.0 {
+                        assert_eq!(full.1, "canvas", "the speed hint moves to the footer");
+                    } else {
+                        assert_eq!(normal.1, full.1);
+                        assert_eq!(normal.4, full.4);
+                    }
                     assert_eq!(normal.3.z, 101.0);
                     assert_eq!(full.3.z, 123.0);
                     assert_eq!(
@@ -571,11 +574,15 @@ fn fullmap_reuses_normal_header_content_fonts_alignment_and_hugging_paper_rows()
                     );
                 }
                 for (normal, full) in normal_paper.iter().zip(&full_paper) {
-                    assert_eq!(
-                        (&normal.0, &normal.1, &normal.2),
-                        (&full.0, &full.1, &full.2)
-                    );
-                    assert_eq!(normal.3.truncate(), full.3.truncate());
+                    assert_eq!(normal.0, full.0);
+                    if canvas_playback && normal.0 == Group::Mode as usize {
+                        let (normal, full) = (normal.1.unwrap(), full.1.unwrap());
+                        assert!(full.width() < normal.width());
+                        assert_eq!(full.max.x, normal.max.x);
+                    } else {
+                        assert_eq!((normal.1, normal.2), (full.1, full.2));
+                        assert_eq!(normal.3.truncate(), full.3.truncate());
+                    }
                     assert_eq!(normal.3.z, 90.0);
                     assert_eq!(full.3.z, 122.0);
                 }
