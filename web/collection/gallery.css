@@ -1,9 +1,7 @@
 .collection-page { max-width: 76rem; }
-.collection-header, .wallet-heading, .shelf-top, .shelf-tools, .collection-footer {
+.wallet-heading, .shelf-top, .shelf-tools, .collection-footer {
   display: flex; align-items: center; justify-content: space-between; gap: .75rem; flex-wrap: wrap;
 }
-.collection-header { min-height: 4rem; border-bottom: 1px solid #abb0a6; }
-.collection-home { display: inline-flex; align-items: center; gap: .6rem; text-decoration: none; }
 .collection-page main { margin: 0; }
 .collection-intro {
   display: grid; align-items: end; gap: 1.5rem; margin: clamp(2.5rem, 7vw, 5.5rem) 0 2.5rem;
