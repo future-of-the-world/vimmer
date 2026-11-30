@@ -31,11 +31,12 @@ struct Naming { validator: address; version: uint32; handle: cell; approved: boo
 struct Request { owner: address; validator: address; version: uint32; price: coins; expires: uint32; art: cell; naming: Cell<Naming> }
 struct Job { id: uint256; owner: address; art: cell }
 
-fun issue(mutate r: Registry, job: Job, handle: cell, price: coins, expectedItem: address?) {
+fun issue(mutate r: Registry, job: Job, retry: bool, price: coins, handle: cell) {
     val init: AutoDeployAddress = {stateInit: {code:r.itemCode,
-        data: ItemData {id:job.id, collection:contract.getAddress(), owner:job.owner, art:job.art, handle}.toCell()}};
-    if (expectedItem != null) {
-        assert (init.addressMatches(expectedItem)) throw 413;
+        data: ItemData {id:job.id, collection:contract.getAddress(), owner:job.owner, art:job.art}.toCell()}};
+    if (retry) {
+        val claim = r.claims.mustGet(job.id, 413);
+        assert (!claim.minted && claim.owner == job.owner && init.addressMatches(claim.item)) throw 413;
     } else {
         assert (r.claims.addIfNotExists(job.id, {owner:job.owner, item:init.calculateAddress(), minted:false, price, handle})) throw 411;
     }
@@ -220,15 +221,13 @@ fun onInternalMessage(in: InMessage) {
             else {
                 r.requests.delete(msg.seq);
                 g.handles.set(n.handle.hash(),msg.id); r.governance = g.toCell();
-                issue(mutate r, Job {id:msg.id, owner:req.owner, art:req.art},n.handle,req.price,null);
+                issue(mutate r, Job {id:msg.id, owner:req.owner, art:req.art},false,req.price,n.handle);
             }
         } else {
             assert (op == 0x52545259) throw 414;
             assert (in.valueCoins >= grams("0.12")) throw 412;
             val msg = Retry.fromSlice(in.body);
-            val claim = r.claims.mustGet(msg.id,413);
-            assert (!claim.minted && claim.owner == in.senderAddress) throw 413;
-            issue(mutate r, Job {id:msg.id, owner:claim.owner, art:msg.art},claim.handle,claim.price,claim.item);
+            issue(mutate r, Job {id:msg.id, owner:in.senderAddress, art:msg.art},true,0,createEmptyCell());
         }
     }
 }
