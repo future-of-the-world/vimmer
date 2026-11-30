@@ -235,6 +235,7 @@ Drawing:
   Cmd/Ctrl+V   Execute clipboard command text or draw a copied still image
   Backspace/Delete (hold for one second)
                Stop drawing and clear Canvas ink (Backspace is Mac Delete)
+               The next move skips its departure dot, not its destination dot
 
 Display and audio:
   Tab          Hide or restore control overlays (keep the minimap)

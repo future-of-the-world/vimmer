@@ -411,7 +411,7 @@ pub fn update(
             true
         }
         Some(HeldAction::Clear) => {
-            motion.clear_ink();
+            motion.clear_canvas();
             text_buffer.clear();
             chords.clear();
             pointer.captured = None;

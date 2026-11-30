@@ -309,6 +309,7 @@ pub struct Motion {
     half_cell: [u8; 2],
     terrain: Terrain,
     pub ink: Paths,
+    skip_departure_dot: bool,
     landings: Vec<Cell>,
     moves: u64,
     last_move: String,
@@ -342,6 +343,7 @@ impl Default for Motion {
             half_cell: [0; 2],
             terrain: Terrain::empty(),
             ink: Paths::default(),
+            skip_departure_dot: false,
             landings: Vec::with_capacity(2),
             moves: 0,
             last_move: String::new(),
@@ -473,6 +475,12 @@ impl Motion {
         self.interrupt();
         self.landings.clear();
         self.ink.clear();
+    }
+
+    /// Canvas Delete leaves the cleared position unmarked on the next departure.
+    pub fn clear_canvas(&mut self) {
+        self.clear_ink();
+        self.skip_departure_dot = true;
     }
 
     pub fn limit_exceeded(&self) -> bool {
@@ -1169,7 +1177,8 @@ impl Motion {
             return false;
         }
         let endpoint = from.advance(allowed);
-        if ink.mark_start {
+        let skip_departure_dot = std::mem::take(&mut self.skip_departure_dot);
+        if ink.mark_start && !skip_departure_dot {
             self.ink.dot(from.cell, from.fraction());
         }
         if reduced {
