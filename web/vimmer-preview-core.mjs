@@ -28,15 +28,18 @@ function layout(records, stride, width, height) {
   const xToPixel = x => width / 2 + (x - (minX + maxX) / 2) * scale;
   const yToPixel = y => height / 2 - (y - (minY + maxY) / 2) * scale;
   const points = records.slice();
+  let hasEraser = false;
   for (let i = 0; i < points.length; i += stride) {
     points[i] = xToPixel(records[i]);
     points[i + 1] = yToPixel(records[i + 1]);
     points[i + 2] = xToPixel(records[i + 2]);
     points[i + 3] = yToPixel(records[i + 3]);
+    hasEraser ||= Boolean(records[i + 4] & 8);
   }
   // Keep short demos from growing a giant pen when they are zoomed in.
   const inkWidth = Math.min(worldInkWidth * scale, 5 * unit);
-  return { points, times: times.map(t => t / total * duration), duration, inkWidth };
+  return { points, times: times.map(t => t / total * duration), duration, inkWidth,
+    eraseTrace: hasEraser ? { records, xToPixel, yToPixel } : null };
 }
 
 function addDot(path, x, y, r) {
@@ -45,7 +48,70 @@ function addDot(path, x, y, r) {
   path.closePath();
 }
 
-function paint(ctx, { points, times, inkWidth }, stride, width, height, elapsed, showPen, ink, pen) {
+// Use unscaled coordinates for exact comparisons. Erasure applies at the
+// end of a leg, like live Canvas, and subtracts only collinear overlap.
+function traceWithEraser({ records, xToPixel, yToPixel }, times, stride, elapsed, lines, dots, radius) {
+  const spans = new Map();
+  const stamps = new Map();
+  const stamp = (x, y) => stamps.set(`${x}:${y}`, [x, y]);
+  let tip;
+  for (let i = 0, t = 0; i < records.length; i += stride, t++) {
+    const [x, y, u, v, flags] = records.subarray(i, i + stride);
+    const start = times[t - 1] ?? 0;
+    const p = Math.min(1, (elapsed - start) / (times[t] - start));
+    const end = [x + p * (u - x), y + p * (v - y)];
+    tip = [xToPixel(end[0]), yToPixel(end[1])];
+    if (flags & 9) {
+      const vertical = x === u;
+      const slope = vertical ? 0 : (v - y) / (u - x);
+      const offset = vertical ? x : y - slope * x;
+      const key = `${vertical}:${slope}:${offset}`;
+      const line = spans.get(key) ?? [];
+      const a = vertical ? y : x;
+      const b = vertical ? v : u;
+      const c = a + p * (b - a);
+      const point = s => vertical ? [xToPixel(offset), yToPixel(s)]
+        : [xToPixel(s), yToPixel(offset + slope * s)];
+      const lo = Math.min(a, c), hi = Math.max(a, c);
+      if (flags & 1) {
+        if (lo < hi) {
+          if (!spans.has(key)) spans.set(key, line);
+          line.push([lo, hi, point]);
+        }
+      } else if (p === 1) {
+        const retained = [];
+        for (const [left, right, project] of line) {
+          if (right <= lo || left >= hi) retained.push([left, right, project]);
+          else {
+            if (left < lo) retained.push([left, lo, project]);
+            if (right > hi) retained.push([hi, right, project]);
+          }
+        }
+        if (retained.length) spans.set(key, retained);
+        else spans.delete(key);
+        for (const [id, [sx, sy]] of stamps) {
+          const at = vertical ? sy : sx;
+          if ((vertical ? sx : sy - slope * sx) === offset && at >= lo && at <= hi) {
+            stamps.delete(id);
+          }
+        }
+      }
+    }
+    if (flags & 2) stamp(x, y);
+    if (p === 1 && (flags & 4)) stamp(u, v);
+    if (p < 1) break;
+  }
+  for (const line of spans.values()) {
+    for (const [a, b, point] of line) {
+      lines.moveTo(...point(a));
+      lines.lineTo(...point(b));
+    }
+  }
+  for (const [x, y] of stamps.values()) addDot(dots, xToPixel(x), yToPixel(y), radius);
+  return tip;
+}
+
+function paint(ctx, { points, times, inkWidth, eraseTrace }, stride, width, height, elapsed, showPen, ink, pen) {
   const unit = Math.min(width, height) / 270;
   ctx.save();
   ctx.resetTransform();
@@ -57,7 +123,9 @@ function paint(ctx, { points, times, inkWidth }, stride, width, height, elapsed,
   const lines = new Path2D();
   const dots = new Path2D();
   let tip;
-  for (let i = 0, t = 0; i < points.length; i += stride, t++) {
+  if (eraseTrace) {
+    tip = traceWithEraser(eraseTrace, times, stride, elapsed, lines, dots, inkWidth / 2);
+  } else for (let i = 0, t = 0; i < points.length; i += stride, t++) {
     const [x, y, u, v, flags] = points.subarray(i, i + stride);
     const start = times[t - 1] ?? 0;
     const p = Math.min(1, (elapsed - start) / (times[t] - start));

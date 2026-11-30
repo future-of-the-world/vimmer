@@ -1022,6 +1022,7 @@ fn physical_and_text_commands_share_counter_cycle_and_half_distance_semantics() 
                     command::Command::Charge(_) => unreachable!(),
                     command::Command::MinusHalf => vec![KeyCode::KeyF],
                     command::Command::ReverseInk => vec![KeyCode::Quote],
+                    command::Command::Erase => vec![KeyCode::Semicolon],
                     command::Command::Cycle => vec![KeyCode::KeyG],
 
                     command::Command::Move(directions) => directions
@@ -1306,12 +1307,14 @@ fn canvas_physical_and_pasted_scoped_ink_copy_and_replay_the_same_picture() {
 }
 
 #[test]
-fn only_the_quote_key_reverses_live_ink() {
+fn semicolon_erases_and_quote_still_reverses_live_ink() {
     let mut app = app(MotionMode::Full);
     tap(&mut app, &[KeyCode::Semicolon]);
     tap(&mut app, &[KeyCode::KeyL]);
     settle(&mut app);
-    assert_eq!(app.world().resource::<Motion>().last_move_text(), Some("l"));
+    let motion = app.world().resource::<Motion>();
+    assert_eq!(motion.last_move_text(), Some(";l"));
+    assert!(motion.ink.segments([0, 0], [-2, 2, -2, 2]).is_empty());
 
     tap(&mut app, &[KeyCode::Quote]);
     tap(&mut app, &[KeyCode::KeyL]);
@@ -1320,6 +1323,46 @@ fn only_the_quote_key_reverses_live_ink() {
         app.world().resource::<Motion>().last_move_text(),
         Some("'l")
     );
+}
+
+#[test]
+fn erased_moves_and_cycles_modify_only_retraced_ink_in_all_motion_modes() {
+    for mode in [MotionMode::Full, MotionMode::Reduced, MotionMode::None] {
+        for (script, expected) in [
+            (";l", &[][..]),
+            (
+                "l ;fh",
+                &[(Vec2::ZERO, Vec2::ZERO), (Vec2::ZERO, Vec2::X * 0.5)][..],
+            ),
+            (";l l", &[(Vec2::X, Vec2::X * 2.0)][..]),
+            ("'l ;h", &[][..]),
+            ("l ;h l", &[(Vec2::ZERO, Vec2::X)][..]),
+            (
+                "l k h j ;g l k g",
+                &[(Vec2::ZERO, Vec2::Y), (Vec2::Y, Vec2::ONE)][..],
+            ),
+            (
+                "l k h j g ;g l k g g",
+                &[(Vec2::ZERO, Vec2::Y), (Vec2::Y, Vec2::ONE)][..],
+            ),
+        ] {
+            let mut app = with_clipboard(mode_app(Mode::Canvas));
+            app.world_mut().resource_mut::<Preferences>().motion = mode;
+            paste(&mut app, script);
+            settle(&mut app);
+            let ink = app
+                .world()
+                .resource::<Motion>()
+                .ink
+                .segments([0, 0], [-2, 2, -2, 2]);
+            assert_eq!(ink, expected, "{script} in {mode:?}");
+            if script == ";l" {
+                let motion = app.world().resource::<Motion>();
+                assert_eq!(motion.cell, [1, 0]);
+                assert_eq!(motion.last_move_text(), Some(";l"));
+            }
+        }
+    }
 }
 
 #[test]

@@ -228,7 +228,8 @@ Drawing:
   a s d        Add +1 / +3 / +5 to the counter
   f            Subtract half from the counter (minimum 0.5)
   '            Reverse ink for the next move or cycle
-  g            Open a cycle; a counter or ' before g opens a nested cycle
+  ;            Erase ink retraced by the next move or cycle
+  g            Open a cycle; a counter, ' or ; before g opens a nested cycle
                Unprefixed g closes; closing the outer cycle plays it
   c            Interrupt movement, playback, or recording
   Cmd/Ctrl+C   Copy the last movement as command text

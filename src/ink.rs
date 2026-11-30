@@ -28,6 +28,8 @@ pub struct Paths {
     // Ink extending from either end of an unfinished edge. Keep these short tips
     // when interruption snaps the face backward, so already-drawn ink never shrinks.
     tips: HashMap<(Cell, Cell), [f32; 2]>,
+    // An eraser can cut a partial tip away from either end of its edge.
+    fragments: HashMap<(Cell, Cell), Vec<[f32; 2]>>,
     // Explicit pen-on stamps, bucketed locally so viewport sampling stays bounded.
     // Fraction bits deduplicate repeated stamps without snapping animated tails.
     dots: HashMap<Cell, HashSet<[u32; 2]>>,
@@ -65,9 +67,10 @@ impl Paths {
         };
         for path in std::iter::once(self).chain(self.shifted.values().map(Box::as_ref)) {
             result.edges += path.edges.len();
-            result.tips += path.tips.len();
+            result.tips += path.tips.len() + path.fragments.values().map(Vec::len).sum::<usize>();
             result.edge_slots += path.edges.capacity();
-            result.tip_slots += path.tips.capacity();
+            result.tip_slots +=
+                path.tips.capacity() + path.fragments.values().map(Vec::capacity).sum::<usize>();
             result.dot_cells += path.dots.len();
             result.dot_cell_slots += path.dots.capacity();
             for dots in path.dots.values() {
@@ -121,6 +124,112 @@ impl Paths {
         }
     }
 
+    /// Cut only collinear overlap. Each half-cell can overlap at most two
+    /// phase grids, so erasure needn't scan ink elsewhere on the canvas.
+    pub fn erase_exact(&mut self, from: Position, halves: Cell) {
+        let length = halves[0].unsigned_abs().max(halves[1].unsigned_abs());
+        let direction = halves.map(i64::signum);
+        let (mut a, direction) = if direction[0] < 0 || (direction[0] == 0 && direction[1] < 0) {
+            (from.advance(halves), direction.map(|v| -v))
+        } else {
+            (from, direction)
+        };
+        let vector = Vec2::new(direction[0] as f32, direction[1] as f32);
+        let mut changed = false;
+        for _ in 0..length {
+            let b = a.advance(direction);
+            let prior = a.advance(direction.map(|v| -v));
+            for (anchor, lo) in [(a, 0.0), (prior, 0.5)] {
+                let end = offset(anchor.cell, direction);
+                let (edge, range) = if anchor.cell < end {
+                    ((anchor.cell, end), [lo, lo + 0.5])
+                } else {
+                    ((end, anchor.cell), [0.5 - lo, 1.0 - lo])
+                };
+                let path = if anchor.half == [0, 0] {
+                    Some(&mut *self)
+                } else {
+                    self.shifted.get_mut(&anchor.half).map(Box::as_mut)
+                };
+                if let Some(path) = path {
+                    changed |= path.cut_edge(edge, range);
+                }
+            }
+            for x in [a.cell[0], b.cell[0]] {
+                for y in [a.cell[1], b.cell[1]] {
+                    let cell = [x, y];
+                    let base = crate::world::relative(cell, a.cell) - a.fraction();
+                    let touched = |p: Vec2| {
+                        let d = base + p;
+                        let t = d.dot(vector);
+                        d.perp_dot(vector) == 0.0
+                            && (0.0..=0.5 * vector.length_squared()).contains(&t)
+                    };
+                    if cell == [0, 0] && !self.hide_spawn && touched(Vec2::ZERO) {
+                        self.hide_spawn = true;
+                        changed = true;
+                    }
+                    if let std::collections::hash_map::Entry::Occupied(mut bucket) =
+                        self.dots.entry(cell)
+                    {
+                        let dots = bucket.get_mut();
+                        let before = dots.len();
+                        dots.retain(|bits| !touched(Vec2::from_array(bits.map(f32::from_bits))));
+                        changed |= dots.len() != before;
+                        if dots.is_empty() {
+                            bucket.remove();
+                        }
+                    }
+                }
+            }
+            a = b;
+        }
+        if changed {
+            self.revision = self.revision.wrapping_add(1);
+        }
+    }
+
+    fn cut_edge(&mut self, edge: (Cell, Cell), [lo, hi]: [f32; 2]) -> bool {
+        let pending;
+        let spans: &[[f32; 2]] = if self.edges.contains(&edge) {
+            &[[0.0, 1.0]][..]
+        } else if let Some(&[a, b]) = self.tips.get(&edge) {
+            pending = [[0.0, a], [1.0 - b, 1.0]];
+            &pending
+        } else if let Some(spans) = self.fragments.get(&edge) {
+            spans
+        } else {
+            return false;
+        };
+        let mut changed = false;
+        let mut retained = Vec::new();
+        for &[a, b] in spans {
+            if a < b {
+                if b <= lo || a >= hi {
+                    retained.push([a, b]);
+                } else {
+                    changed = true;
+                    if a < lo {
+                        retained.push([a, lo]);
+                    }
+                    if b > hi {
+                        retained.push([hi, b]);
+                    }
+                }
+            }
+        }
+        if changed {
+            self.edges.remove(&edge);
+            self.tips.remove(&edge);
+            if retained.is_empty() {
+                self.fragments.remove(&edge);
+            } else {
+                self.fragments.insert(edge, retained);
+            }
+        }
+        changed
+    }
+
     pub fn record(&mut self, from: Cell, delta: Cell) {
         let length = delta[0].unsigned_abs().max(delta[1].unsigned_abs());
         let direction = delta.map(i64::signum);
@@ -130,6 +239,7 @@ impl Paths {
             let edge = if a < b { (a, b) } else { (b, a) };
             if self.edges.insert(edge) {
                 self.tips.remove(&edge);
+                self.fragments.remove(&edge);
                 self.revision = self.revision.wrapping_add(1);
             }
             a = b;
@@ -150,6 +260,38 @@ impl Paths {
         let b = offset(a, delta.map(i64::signum));
         let (edge, side) = if a < b { ((a, b), 0) } else { ((b, a), 1) };
         if self.edges.contains(&edge) {
+            return;
+        }
+        if let Some(spans) = self.fragments.get_mut(&edge) {
+            let added = if side == 0 {
+                [0.0, fraction]
+            } else {
+                [1.0 - fraction, 1.0]
+            };
+            if spans
+                .iter()
+                .any(|&[lo, hi]| lo <= added[0] && hi >= added[1])
+            {
+                return;
+            }
+            spans.push(added);
+            spans.sort_unstable_by(|a, b| a[0].total_cmp(&b[0]));
+            let mut n = 0;
+            for i in 0..spans.len() {
+                let [lo, hi] = spans[i];
+                if n > 0 && lo <= spans[n - 1][1] {
+                    spans[n - 1][1] = spans[n - 1][1].max(hi);
+                } else {
+                    spans[n] = [lo, hi];
+                    n += 1;
+                }
+            }
+            spans.truncate(n);
+            if spans.as_slice() == [[0.0, 1.0]] {
+                self.fragments.remove(&edge);
+                self.edges.insert(edge);
+            }
+            self.revision = self.revision.wrapping_add(1);
             return;
         }
         let tip = self.tips.entry(edge).or_default();
@@ -189,6 +331,10 @@ impl Paths {
                 let delta = Vec2::new(direction[0] as f32, direction[1] as f32);
                 if self.edges.contains(&(a, b)) {
                     segments.push((point, point + delta));
+                } else if let Some(spans) = self.fragments.get(&(a, b)) {
+                    for &[lo, hi] in spans {
+                        segments.push((point + delta * lo, point + delta * hi));
+                    }
                 } else if let Some(tips) = self.tips.get(&(a, b)) {
                     if tips[0] > 0.0 {
                         segments.push((point, point + delta * tips[0]));
@@ -202,7 +348,10 @@ impl Paths {
         let [left, right, bottom, top] = [left, right, bottom, top].map(i64::from);
         if left <= right && bottom <= top {
             let area = ((right - left + 1) as u64).saturating_mul((top - bottom + 1) as u64);
-            let slots = self.edges.capacity() + self.tips.capacity() + self.dots.capacity();
+            let slots = self.edges.capacity()
+                + self.tips.capacity()
+                + self.fragments.capacity()
+                + self.dots.capacity();
             // At wide zoom stops, prefer sparse anchors when even scanning the
             // allocated buckets is cheaper than sampling all the empty cells.
             if area > 11_000 && slots as u64 <= area / 8 {
@@ -212,6 +361,7 @@ impl Paths {
                     .iter()
                     .map(|&(a, _)| a)
                     .chain(self.tips.keys().map(|&(a, _)| a))
+                    .chain(self.fragments.keys().map(|&(a, _)| a))
                     .chain(self.dots.keys().copied())
                     .chain((!self.hide_spawn).then_some([0, 0]))
                 {
@@ -870,6 +1020,42 @@ mod tests {
                 inventory.dot_cell_slots
             ),
             (0, 0, 0, 0)
+        );
+    }
+
+    #[test]
+    fn erasing_a_half_edge_preserves_shifted_crossings_and_clipped_tips() {
+        let mut ink = Paths::default();
+        let origin = Position::whole([0, 0]);
+        ink.record_progress(origin.cell, [1, 0], 0.75);
+        // The shifted vertical crosses the eraser, but is not retraced.
+        let crossing = origin.advance([1, -1]);
+        ink.record_exact(crossing, [0, 2], 1.0);
+        ink.dot(origin.cell, Vec2::new(0.25, 0.0));
+        ink.dot(origin.cell, Vec2::new(0.75, 0.0));
+        ink.erase_exact(origin, [1, 0]);
+        let frac = Vec2::new(0.5, 0.0);
+        let tip = Vec2::new(0.75, 0.0);
+        let expected = [
+            (frac, tip),
+            (tip, tip),
+            (Vec2::new(0.5, -0.5), Vec2::new(0.5, 0.5)),
+        ];
+        let trace = ink.segments([0, 0], [-2, 2, -2, 2]);
+        assert_eq!(trace.len(), expected.len());
+        assert!(expected.iter().all(|span| trace.contains(span)));
+        ink.record_exact(origin, [1, 0], 1.0);
+        assert!(
+            ink.segments([0, 0], [-2, 2, -2, 2])
+                .contains(&(Vec2::ZERO, tip))
+        );
+        // A whole-cell eraser can also cut through the middle of a shifted edge.
+        ink.erase_exact(origin, [1, 0]);
+        ink.record_exact(origin.advance([1, 0]), [2, 0], 1.0);
+        ink.erase_exact(origin, [2, 0]);
+        assert!(
+            ink.segments([0, 0], [-2, 2, -2, 2])
+                .contains(&(Vec2::X, Vec2::new(1.5, 0.0)))
         );
     }
 
