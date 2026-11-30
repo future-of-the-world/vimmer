@@ -4,7 +4,7 @@
 }
 .collection-page main { margin: 0; }
 .collection-intro {
-  display: grid; align-items: end; gap: 1.5rem; margin: clamp(2.5rem, 7vw, 5.5rem) 0 2.5rem;
+  display: grid; align-items: end; gap: 1.5rem; margin: .75rem 0 2.5rem;
 }
 .collection-intro h1 { font-size: clamp(2.15rem, 9vw, 5.25rem); margin: .14em 0; }
 .collection-intro p { margin-bottom: 0; }
