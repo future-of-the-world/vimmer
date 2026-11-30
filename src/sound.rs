@@ -3,7 +3,7 @@
 use std::f32::consts::{PI, TAU};
 
 const SAMPLE_RATE: u32 = 44_100;
-const DURATION: f32 = 0.18;
+pub(crate) const DURATION: f32 = 0.18;
 
 /// A short mono PCM16 WAV, with a rounded attack and silent endpoints.
 /// Slight detuning changes texture without assigning a melody to directions.

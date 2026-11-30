@@ -140,7 +140,7 @@ pub(crate) struct PlaybackFrame {
 #[cfg(all(target_arch = "wasm32", feature = "doom"))]
 pub(crate) use browser::pause;
 #[cfg(target_arch = "wasm32")]
-pub(crate) use browser::{arm, finish_frame, frame_delta, prepare, tick};
+pub(crate) use browser::{arm, elapsed_delta, finish_frame, frame_delta, prepare, tick};
 
 #[cfg(target_arch = "wasm32")]
 mod browser {
@@ -152,7 +152,9 @@ mod browser {
 
     thread_local! {
         static CLOCK: RefCell<PlaybackClock> = RefCell::new(PlaybackClock::default());
-        static FRAME: Cell<(Option<Instant>, f32)> = const { Cell::new((None, 0.0)) };
+        // Sample real time once; new input must not inherit a parked interval,
+        // but an already playing audio voice still ages while we sleep.
+        static FRAME: Cell<(Option<Instant>, f32, bool)> = const { Cell::new((None, 0.0, false)) };
         static SEEK: Cell<Option<PlaybackFrame>> = const { Cell::new(None) };
     }
 
@@ -166,17 +168,22 @@ mod browser {
         // clock instead, for both ordinary motion and catch-up.
         SEEK.set(None);
         let now = Instant::now();
-        let (previous, _) = FRAME.get();
+        let (previous, ..) = FRAME.get();
         let elapsed = previous.map_or(0.0, |last| now.duration_since(last).as_secs_f32());
         let parked = settings.focused_mode != bevy::winit::UpdateMode::Continuous;
         if parked && !prefs.motion.reduced() {
             motion.idle_elapsed(elapsed);
         }
-        FRAME.set((Some(now), if parked { 0.0 } else { elapsed }));
+        FRAME.set((Some(now), elapsed, parked));
+    }
+
+    pub(crate) fn elapsed_delta() -> f32 {
+        FRAME.get().1
     }
 
     pub(crate) fn frame_delta() -> f32 {
-        FRAME.get().1
+        let (_, elapsed, parked) = FRAME.get();
+        if parked { 0.0 } else { elapsed }
     }
 
     #[wasm_bindgen]

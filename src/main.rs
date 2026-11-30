@@ -161,6 +161,16 @@ struct Voice {
     fade: Option<f32>,
 }
 
+impl Voice {
+    #[cfg(any(target_arch = "wasm32", test))]
+    fn tail_wait(&self, has_sink: bool) -> Option<f32> {
+        // Once the generated clip should be over, poll for backend completion
+        // normally (including the existing missing-device/stuck-voice timeout).
+        (has_sink && self.fade.is_none() && self.age < sound::DURATION)
+            .then_some(sound::DURATION - self.age)
+    }
+}
+
 #[derive(Resource, Default)]
 struct Capture {
     smoke: bool,
@@ -1094,6 +1104,9 @@ fn audio(
     mut bank: ResMut<SoundBank>,
     mut voices: Query<(Entity, &mut Voice, Option<&mut AudioSink>)>,
 ) {
+    #[cfg(target_arch = "wasm32")]
+    let dt = web_playback::elapsed_delta();
+    #[cfg(not(target_arch = "wasm32"))]
     let dt = time.delta_secs();
     bank.since_last += dt;
     let quiet = prefs.muted || !motion.focused;
@@ -1104,7 +1117,9 @@ fn audio(
             voice.fade = Some(0.0);
         }
         if let Some(age) = &mut voice.fade {
-            *age += dt;
+            // A mute/blur can wake a parked sound tail. Do not charge the
+            // preceding sleep to a fade that has only just been requested.
+            *age += web_frame_seconds(&time);
             if let Some(mut sink) = sink {
                 sink.set_volume(Volume::Linear(0.10 * (1.0 - *age / 0.020).max(0.0)));
             }
@@ -3735,6 +3750,21 @@ mod tests {
                 u64::from(success)
             );
         }
+    }
+
+    #[test]
+    fn only_an_established_unfaded_tone_can_sleep_until_its_end() {
+        let mut voice = Voice {
+            age: 0.06,
+            fade: None,
+        };
+        assert_eq!(voice.tail_wait(false), None);
+        assert_eq!(voice.tail_wait(true), Some(sound::DURATION - 0.06));
+        voice.fade = Some(0.0);
+        assert_eq!(voice.tail_wait(true), None);
+        voice.fade = None;
+        voice.age = sound::DURATION;
+        assert_eq!(voice.tail_wait(true), None);
     }
 
     #[test]
