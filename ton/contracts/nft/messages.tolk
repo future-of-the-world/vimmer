@@ -1,5 +1,10 @@
 // Local sandbox protocol. Registry status: 0 = absent, 1 = pending, 2 = minted.
-struct (0x4d494e54) Mint { version: uint32; art: cell }
+struct (0x4e4d4e54) Mint { version: uint32; nameVersion: uint32; price: coins; handle: cell; art: cell }
+struct (0x50524345) SetPrice { price: coins }
+struct (0x41444d2b) NominateAdmin { successor: address }
+struct (0x5452532b) NominateTreasury { successor: address }
+struct (0x41444d21) AcceptAdmin {}
+struct (0x54525321) AcceptTreasury {}
 struct (0x52545259) Retry { id: uint256; art: cell }
 struct (0x57495448) WithdrawRevenue { amount: coins }
 struct (0x494e4954) Initialize {}

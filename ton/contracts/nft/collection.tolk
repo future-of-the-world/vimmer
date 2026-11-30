@@ -1,11 +1,11 @@
 import "messages"
 import "policy"
 import "metadata"
+import "names"
 
-const MINT_PRICE = grams("1")
 const OPERATING_RESERVE = grams("0.1")
 
-struct Claim { owner: address; item: address; minted: bool; price: coins }
+struct Claim { owner: address; item: address; minted: bool; price: coins; handle: cell }
 struct Registry {
     itemCode: cell
     claims: map<uint256, Claim>
@@ -16,18 +16,29 @@ struct Registry {
     seq: uint64
     requests: map<uint64, Cell<Request>>
 }
-struct Governance { admin: address; active: uint32; validators: map<uint32, address> }
-struct Request { owner: address; validator: address; version: uint32; price: coins; expires: uint32; art: cell }
+struct Governance {
+    admin: address
+    active: uint32
+    validators: map<uint32,address>
+    price: coins
+    activeName: uint32
+    names: map<uint32,address>
+    handles: map<uint256,uint256>
+    nominees: Cell<Nominees>
+}
+struct Nominees { admin: address?; treasury: address? }
+struct Naming { validator: address; version: uint32; handle: cell; approved: bool }
+struct Request { owner: address; validator: address; version: uint32; price: coins; expires: uint32; art: cell; naming: Cell<Naming> }
 struct Job { id: uint256; owner: address; art: cell }
 
-fun issue(mutate r: Registry, job: Job, retry: bool, price: coins) {
+fun issue(mutate r: Registry, job: Job, retry: bool, price: coins, handle: cell) {
     val init: AutoDeployAddress = {stateInit: {code:r.itemCode,
         data: ItemData {id:job.id, collection:contract.getAddress(), owner:job.owner, art:job.art}.toCell()}};
     if (retry) {
         val claim = r.claims.mustGet(job.id, 413);
         assert (!claim.minted && claim.owner == job.owner && init.addressMatches(claim.item)) throw 413;
     } else {
-        assert (r.claims.addIfNotExists(job.id, {owner:job.owner, item:init.calculateAddress(), minted:false, price})) throw 411;
+        assert (r.claims.addIfNotExists(job.id, {owner:job.owner, item:init.calculateAddress(), minted:false, price, handle})) throw 411;
     }
     reserveGramsOnBalance(0, RESERVE_MODE_INCREASE_BY_ORIGINAL_BALANCE);
     createMessage({dest:init, value:grams("0.04"), bounce:BounceMode.Only256BitsOfBody,
@@ -49,13 +60,16 @@ fun onBouncedMessage(in: InMessageBounced) {
     // Item initialization uses a short bounce and its separate retry protocol.
     if (in.bouncedBody.preloadUint(32) != 0xfffffffe) { return; }
     var body = RichBounceBody.fromSlice(in.bouncedBody).originalBody.beginParse();
-    if (body.loadUint(32) != 0x43484b21) { return; }
+    val op = body.loadUint(32);
+    if (op != 0x43484b21 && op != 0x4e43484b) { return; }
     val seq = body.loadUint(64);
     var r = Registry.fromCell(contract.getData());
     val entry = r.requests.get(seq);
     if (entry.isFound) {
         val req = entry.loadValue().load();
-        assert (req.validator == in.senderAddress) throw 413;
+        val n = req.naming.load();
+        assert (op == 0x43484b21 ? n.approved && req.validator == in.senderAddress :
+            !n.approved && n.validator == in.senderAddress) throw 413;
         reject(mutate r,seq,req,415);
     } else {
         val payer = body.loadAddress();
@@ -102,7 +116,40 @@ fun onInternalMessage(in: InMessage) {
     } else {
         var r = Registry.fromCell(contract.getData());
         var g = r.governance.load();
-        if (op == 0x504f4c2b || op == 0x504f4c21) {
+        if (op == 0x50524345) {
+            assert (in.senderAddress == g.admin) throw 413;
+            g.price = SetPrice.fromSlice(in.body).price;
+            r.governance = g.toCell(); contract.setData(r.toCell());
+        } else if (op == 0x41444d2b || op == 0x5452532b || op == 0x41444d21 || op == 0x54525321) {
+            var n = g.nominees.load();
+            if (op == 0x41444d2b) {
+                assert (in.senderAddress == g.admin) throw 413;
+                n.admin = NominateAdmin.fromSlice(in.body).successor;
+                assert (n.admin != r.treasury) throw 413;
+            } else if (op == 0x5452532b) {
+                assert (in.senderAddress == r.treasury) throw 413;
+                n.treasury = NominateTreasury.fromSlice(in.body).successor;
+                assert (n.treasury != g.admin) throw 413;
+            } else if (op == 0x41444d21) {
+                assert (n.admin != null && in.senderAddress == n.admin! && in.senderAddress != r.treasury) throw 413;
+                g.admin = in.senderAddress; n.admin = null;
+            } else {
+                assert (n.treasury != null && in.senderAddress == n.treasury! && in.senderAddress != g.admin) throw 413;
+                r.treasury = in.senderAddress; n.treasury = null;
+            }
+            g.nominees = n.toCell(); r.governance = g.toCell(); contract.setData(r.toCell());
+        } else if (op == 0x4e504c2b || op == 0x4e504c21) {
+            assert (in.senderAddress == g.admin) throw 413;
+            if (op == 0x4e504c2b) {
+                val msg = RegisterNamePolicy.fromSlice(in.body);
+                assert (msg.version > 0 && g.names.addIfNotExists(msg.version,msg.validator)) throw 411;
+            } else {
+                val v = ActivateNamePolicy.fromSlice(in.body).version;
+                assert (v == 0 || g.names.exists(v)) throw 416;
+                g.activeName = v;
+            }
+            r.governance = g.toCell(); contract.setData(r.toCell());
+        } else if (op == 0x504f4c2b || op == 0x504f4c21) {
             assert (in.senderAddress == g.admin) throw 413;
             if (op == 0x504f4c2b) {
                 val msg = RegisterPolicy.fromSlice(in.body);
@@ -114,25 +161,48 @@ fun onInternalMessage(in: InMessage) {
             }
             r.governance = g.toCell();
             contract.setData(r.toCell());
-        } else if (op == 0x4d494e54) {
+        } else if (op == 0x4e4d4e54) {
             val msg = Mint.fromSlice(in.body);
             assert (msg.version != 0 && msg.version == g.active) throw 416;
-            assert (in.valueCoins >= MINT_PRICE + grams("0.12")) throw 412;
+            assert (msg.nameVersion != 0 && msg.nameVersion == g.activeName && msg.price == g.price) throw 416;
+            assert (in.valueCoins >= msg.price + grams("0.12")) throw 412;
+            val handle = canonicalHandle(msg.handle);
+            assert (!g.handles.exists(handle.hash())) throw 411;
+            val naming = Naming {validator:g.names.mustGet(msg.nameVersion), version:msg.nameVersion, handle, approved:false};
             val validator = g.validators.mustGet(msg.version);
             r.seq += 1;
             r.requests.set(r.seq, Request {owner:in.senderAddress, validator, version:msg.version,
-                price:MINT_PRICE, expires:blockchain.now()+3600, art:msg.art}.toCell());
-            r.pending += MINT_PRICE;
+                price:msg.price, expires:blockchain.now()+3600, art:msg.art, naming:naming.toCell()}.toCell());
+            r.pending += msg.price;
             contract.setData(r.toCell());
-            reserveGramsOnBalance(MINT_PRICE, RESERVE_MODE_INCREASE_BY_ORIGINAL_BALANCE);
-            createMessage({dest:validator, value:0, bounce:BounceMode.RichBounceOnlyRootCell,
-                body:Check {seq:r.seq, payer:in.senderAddress, art:msg.art}}).send(SEND_MODE_CARRY_ALL_BALANCE);
+            reserveGramsOnBalance(msg.price, RESERVE_MODE_INCREASE_BY_ORIGINAL_BALANCE);
+            createMessage({dest:naming.validator, value:0, bounce:BounceMode.RichBounceOnlyRootCell,
+                body:CheckName {seq:r.seq, payer:in.senderAddress, handle}}).send(SEND_MODE_CARRY_ALL_BALANCE);
         } else if (op == 0x45585021) {
             val seq = Reclaim.fromSlice(in.body).seq;
             val req = r.requests.mustGet(seq,417).load();
             assert (in.senderAddress == req.owner) throw 413;
             assert (blockchain.now() >= req.expires) throw 417;
             reject(mutate r,seq,req,417);
+        } else if (op == 0x4e444f4e) {
+            val msg = NameVerdict.fromSlice(in.body);
+            val entry = r.requests.get(msg.seq);
+            if (!entry.isFound) {
+                createMessage({dest:msg.payer,value:0,bounce:BounceMode.NoBounce,body:createEmptyCell()})
+                    .send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
+                return;
+            }
+            var req = entry.loadValue().load();
+            var n = req.naming.load();
+            assert (!n.approved && n.validator == in.senderAddress && msg.payer == req.owner) throw 413;
+            if (blockchain.now() >= req.expires || msg.code != 0) {
+                reject(mutate r,msg.seq,req,blockchain.now() >= req.expires ? 417 : msg.code as int);
+            } else {
+                n.approved = true; req.naming = n.toCell();
+                r.requests.set(msg.seq,req.toCell()); contract.setData(r.toCell());
+                createMessage({dest:req.validator,value:0,bounce:BounceMode.RichBounceOnlyRootCell,
+                    body:Check {seq:msg.seq,payer:req.owner,art:req.art}}).send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
+            }
         } else if (op == 0x444f4e45) {
             val msg = Verdict.fromSlice(in.body);
             val entry = r.requests.get(msg.seq);
@@ -143,26 +213,28 @@ fun onInternalMessage(in: InMessage) {
                 return;
             }
             val req = entry.loadValue().load();
-            assert (in.senderAddress == req.validator && msg.payer == req.owner) throw 413;
+            val n = req.naming.load();
+            assert (n.approved && in.senderAddress == req.validator && msg.payer == req.owner) throw 413;
             val code: int = blockchain.now() >= req.expires ? 417 : msg.code != 0 ? msg.code :
-                r.claims.exists(msg.id) ? 411 : in.valueCoins < grams("0.06") ? 412 : 0;
+                (r.claims.exists(msg.id) || g.handles.exists(n.handle.hash())) ? 411 : in.valueCoins < grams("0.06") ? 412 : 0;
             if (code != 0) { reject(mutate r,msg.seq,req,code); }
             else {
                 r.requests.delete(msg.seq);
-                issue(mutate r, Job {id:msg.id, owner:req.owner, art:req.art},false,req.price);
+                g.handles.set(n.handle.hash(),msg.id); r.governance = g.toCell();
+                issue(mutate r, Job {id:msg.id, owner:req.owner, art:req.art},false,req.price,n.handle);
             }
         } else {
             assert (op == 0x52545259) throw 414;
             assert (in.valueCoins >= grams("0.12")) throw 412;
             val msg = Retry.fromSlice(in.body);
-            issue(mutate r, Job {id:msg.id, owner:in.senderAddress, art:msg.art},true,0);
+            issue(mutate r, Job {id:msg.id, owner:in.senderAddress, art:msg.art},true,0,createEmptyCell());
         }
     }
 }
 
 get fun get_economics(): (coins, address, coins) {
     val r = Registry.fromCell(contract.getData());
-    return (MINT_PRICE, r.treasury, r.revenue);
+    return (r.governance.load().price, r.treasury, r.revenue);
 }
 
 get fun get_policy(): (address, int) {
@@ -171,6 +243,20 @@ get fun get_policy(): (address, int) {
 }
 get fun policy_validator(version: uint32): address {
     return Registry.fromCell(contract.getData()).governance.load().validators.mustGet(version);
+}
+get fun name_policy(): int { return Registry.fromCell(contract.getData()).governance.load().activeName; }
+get fun name_validator(version: uint32): address {
+    return Registry.fromCell(contract.getData()).governance.load().names.mustGet(version);
+}
+get fun resolve_handle(handle: cell): int {
+    val g = Registry.fromCell(contract.getData()).governance.load();
+    val id = g.handles.get(canonicalHandle(handle).hash());
+    return id.isFound ? id.loadValue() as int : -1;
+}
+get fun pending_roles(): (slice, slice) {
+    val n = Registry.fromCell(contract.getData()).governance.load().nominees.load();
+    return (beginCell().storeAddressOpt(n.admin).endCell().beginParse(),
+        beginCell().storeAddressOpt(n.treasury).endCell().beginParse());
 }
 get fun validation_request(seq: uint64): (address, address, int, int, int) {
     val req = Registry.fromCell(contract.getData()).requests.mustGet(seq,417).load();
@@ -186,7 +272,7 @@ get fun get_collection_data(): (int, cell, any_address) {
 }
 
 get fun get_nft_content(index: uint256, individualContent: cell): cell {
-    return drawingMetadata(index, individualContent);
+    return drawingMetadata(Registry.fromCell(contract.getData()).claims.mustGet(index).handle, individualContent);
 }
 
 // Non-sequential collection: iterate registered claims by hash (pending included).

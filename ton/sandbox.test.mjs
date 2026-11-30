@@ -1,4 +1,4 @@
-import { prepareSandboxMint, packVma, mintBudget, giftBody, collectionData, withdrawRevenueBody, registerPolicyBody, activatePolicyBody, reclaimBody, mintBody, retryBody } from './client.mjs';
+import { prepareSandboxMint as prepareNamed, registerNameBody, activateNameBody, setPriceBody, nominateAdminBody, nominateTreasuryBody, acceptAdminBody, acceptTreasuryBody, packVma, mintBudget, giftBody, collectionData, withdrawRevenueBody, registerPolicyBody, activatePolicyBody, reclaimBody, mintBody, retryBody } from './client.mjs';
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -14,12 +14,17 @@ import { runTolkCompiler } from '@ton/tolk-js';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const root = join(here, '..');
-let engine, chain, alice, bob, collection, init, validator, vInit, tmp;
+let engine, chain, alice, bob, collection, init, validator, vInit, nameInit, nameValidator, tmp;
+let serial = 0;
+const quote = (version=1) => ({version,nameVersion:1,price:toNano('1'),handle:`drawing_${++serial}`});
+function prepareSandboxMint(e,source,width=127,version=1) {
+  const q = quote(version); return {...prepareNamed(e,source,q,width),handle:q.handle};
+}
 const MINT = 0x4d494e54, RETRY = 0x52545259, ACK = 0x41434b21;
 const art = bytes => beginCell().storeBuffer(Buffer.from(bytes)).endCell();
 const fingerprint = bytes => BigInt('0x' + createHash('sha256').update(bytes).digest('hex'));
 const body = (op,payload) => {
-  if (op === MINT) return mintBody(payload,1);
+  if (op === MINT) return mintBody(payload,quote());
   const s = payload.beginParse(); // these retry fixtures fit one cell
   return retryBody(fingerprint(s.loadBuffer(s.remainingBits/8)),payload);
 };
@@ -38,6 +43,7 @@ async function waitForIssue(iter) {
   }
 }
 async function deployValidator(wallet) {
+  await wallet.send({to:nameValidator,value:toNano('0.15'),init:nameInit});
   await wallet.send({to:validator,value:toNano('0.15'),init:vInit});
 }
 const accountTx = (txs, addr) => txs.find(tx => tx.inMessage?.info.dest?.equals(addr));
@@ -64,9 +70,10 @@ before(async () => {
   chain = await Blockchain.create();
   alice = await chain.treasury('alice'); bob = await chain.treasury('bob');
   vInit = {code:await code('validator-v1'),data:beginCell().storeUint(1,32).endCell()};
+  nameInit = {...vInit,code:await code('name-validator-v1')}; nameValidator = contractAddress(0,nameInit);
   validator = contractAddress(0,vInit);
   await deployValidator(alice);
-  init = {code: await code('collection'), data:collectionData(await code('item'), alice.address,bob.address,validator)};
+  init = {code: await code('collection'), data:collectionData(await code('item'), alice.address,bob.address,validator,nameValidator)};
   collection = contractAddress(0,init);
   const deployment = await alice.send({to:collection,value:toNano('0.2'),init});
   exit(accountTx(deployment.transactions,collection),0);
@@ -195,7 +202,7 @@ test('policy rotation, bounced checks and late verdicts settle only their own re
     const it = await net.sendMessageIter(internal({from:payer.address,to:collection,value:toNano('1.5'),body:m.body}),{allowParallel:true});
     const first = (await it.next()).value; exit(first,0);
     const check = first.outMessages.values()[0].body.beginParse();
-    assert.equal(check.loadUint(32),0x43484b21);
+    assert.equal(check.loadUint(32),0x4e43484b);
     return {it,id:fingerprint(m.bytes),seq:check.loadUintBig(64)};
   };
   const a = await delayed('glkhjg',1);
@@ -238,6 +245,80 @@ test('policy rotation, bounced checks and late verdicts settle only their own re
   rejected(bounced,415); assert.equal(await revenue(),toNano('2'));
   await post(admin,activatePolicyBody(0));
   const policy = await get('get_policy'); assert(policy.readAddress().equals(admin.address)); assert.equal(policy.readNumber(),0);
+});
+
+test('named mint: immutable quotes, validator rotation, competing handles and independent wallet handoffs', async () => {
+  const net = await Blockchain.create(); net.now = 1800000000;
+  const admin = await net.treasury('bob'), treasury = await net.treasury('alice');
+  const payer = await net.treasury('named-minter'), other = await net.treasury('named-other');
+  await deployValidator(payer);
+  await payer.send({to:collection,value:toNano('0.25'),init});
+  const post = (wallet,body,value='0.05') => wallet.send({to:collection,value:toNano(value),bounce:true,body});
+  const check = async (wallet,msg,result,value) => exit(accountTx((await post(wallet,msg,value)).transactions,collection),result);
+  const get = async (name,args=[]) => (await net.runGetMethod(collection,name,args)).stackReader;
+  const economics = async () => {
+    const s = await get('get_economics'); return [s.readBigNumber(),s.readAddress().toString(),s.readBigNumber()];
+  };
+  const square = packVma(engine.compile_vms('glkhjg')), squareId = fingerprint(engine.compile_vms('glkhjg'));
+  const second = packVma(engine.compile_vms('llkkhhjj'));
+  const mint = (art,handle,price='1',nameVersion=1) => mintBody(art,{version:1,nameVersion,handle,price:toNano(price)});
+  const delay = async (wallet,body) => {
+    const it = await net.sendMessageIter(internal({from:wallet.address,to:collection,value:toNano('3'),body}),{allowParallel:true});
+    const tx = (await it.next()).value; exit(tx,0);
+    const check = tx.outMessages.values()[0].body.beginParse(); assert.equal(check.loadUint(32),0x4e43484b);
+    return {it,seq:check.loadUintBig(64)};
+  };
+  for (const handle of ['abcd','2square','hy-phen','x'.repeat(33)]) rejected(await post(payer,mint(square,handle),'1.5'),418);
+  await check(payer,beginCell().storeUint(0x4d494e54,32).storeUint(1,32).storeRef(square).endCell(),414,'1.5');
+  const {it:winner} = await delay(payer,mint(square,'Square'));
+  const {it:loser} = await delay(other,mint(second,'SQUARE'));
+  const {it:third,seq} = await delay(payer,mint(second,'unused'));
+  const forgedName = beginCell().storeUint(0x4e444f4e,32).storeUint(seq,64).storeAddress(payer.address).storeUint(0,32).endCell();
+  await check(other,forgedName,413);
+  await check(treasury,setPriceBody(toNano('2')),413);
+  await check(admin,setPriceBody(toNano('2')),0);
+  await check(payer,mint(square,'third'),416,'3'); // stale price, even with sufficient attachment
+  const nInit = {...nameInit,data:beginCell().storeUint(2,32).endCell()}, n2 = contractAddress(0,nInit);
+  await payer.send({to:n2,value:toNano('0.15'),init:nInit});
+  await check(treasury,registerNameBody(2,n2),413);
+  await check(admin,registerNameBody(2,n2),0);
+  await check(admin,registerNameBody(2,nameValidator),411);
+  await check(admin,activateNameBody(2),0);
+  await check(payer,mint(square,'third','2'),416,'3'); // stale name policy
+  for await (const tx of winner) exit(tx,0);
+  const collision = []; for await (const tx of loser) collision.push(tx);
+  rejected({transactions:collision},411);
+  const refund = collision.find(tx=>tx.inMessage?.info.src?.equals(collection) && tx.inMessage.info.dest.equals(other.address));
+  assert(refund.inMessage.info.value.coins > toNano('1'));
+  assert.deepEqual(await economics(),[toNano('2'),treasury.address.toString(),toNano('1')]);
+  const name = {type:'cell',cell:beginCell().storeStringTail('sQuAre').endCell()};
+  assert.equal((await get('resolve_handle',[name])).readBigNumber(),squareId);
+  await check(other,mint(second,'Square','2',2),411,'3');
+  rejected(await post(other,mint(square,'another','2',2),'3'),411); // different name cannot duplicate the art
+  const valid = await post(other,mint(second,'Second_2','2',2),'3'); exit(accountTx(valid.transactions,n2),0);
+  assert.deepEqual(await economics(),[toNano('2'),treasury.address.toString(),toNano('3')]);
+  net.now += 3601;
+  const expired = accountTx((await post(payer,reclaimBody(seq))).transactions,collection);
+  const returned = expired.outMessages.values()[0].info.value.coins;
+  assert(returned >= toNano('1') && returned < toNano('1.05')); // old quote, not the new 2 TON price
+  for await (const tx of third) exit(tx,0);
+  const unused = {type:'cell',cell:beginCell().storeStringTail('unused').endCell()};
+  assert.equal((await get('resolve_handle',[unused])).readBigNumber(),-1n);
+  await check(admin,nominateTreasuryBody(other.address),413);
+  await check(treasury,nominateAdminBody(payer.address),413);
+  await check(admin,nominateAdminBody(payer.address),0);
+  await check(other,acceptAdminBody(),413);
+  await check(payer,setPriceBody(0n),413); // nomination alone grants nothing
+  await check(payer,acceptAdminBody(),0);
+  await check(admin,setPriceBody(0n),413);
+  await check(payer,setPriceBody(0n),0);
+  await check(treasury,nominateTreasuryBody(other.address),0);
+  await check(admin,acceptTreasuryBody(),413);
+  await check(other,withdrawRevenueBody(toNano('1')),413);
+  await check(other,acceptTreasuryBody(),0);
+  await check(treasury,withdrawRevenueBody(toNano('1')),413);
+  await check(other,withdrawRevenueBody(toNano('3')),0);
+  assert.deepEqual(await economics(),[0n,other.address.toString(),0n]);
 });
 
 test('gift changes the owner, not the scratch ID, item address, artwork or collection claim', async () => {
@@ -325,7 +406,7 @@ test('outside client verifies membership, reads TEP-64, requests static data and
   assert.equal(metadata(info.readCell())('name').loadStringTail(),'Vimmer');
   assert.equal(info.readAddressOpt(),null);
   const fields = metadata((await get(parent,'get_nft_content',[arg,{type:'cell',cell:content}])).readCell());
-  assert.equal(fields('name').loadStringTail(),`Vimmer #${index.toString(16).padStart(64,'0')}`);
+  assert.equal(fields('name').loadStringTail(),mint.handle);
   assert.equal(fields('description').loadStringTail().includes('VimmerAssembly'),true);
   assert(fields('vma').loadRef().equals(packVma(mint.bytes)));
   const query = 0xfedcba9876543210n;

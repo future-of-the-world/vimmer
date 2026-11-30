@@ -26,26 +26,41 @@ export function giftBody(newOwner, responseDestination, queryId = 0n) {
     .storeCoins(0n).storeBit(0).endCell();
 }
 
-// Deployment state: the treasury is fixed in the collection StateInit.
-export function collectionData(itemCode, treasury, admin, validator) {
+export function collectionData(itemCode, treasury, admin, validator, nameValidator) {
+  if (!nameValidator || admin.equals(treasury)) throw Error('Distinct roles and a name validator are required');
   const versions = Dictionary.empty(Dictionary.Keys.Uint(32), Dictionary.Values.Address());
   versions.set(1,validator);
-  const governance = beginCell().storeAddress(admin).storeUint(1,32).storeDict(versions).endCell();
+  const names = Dictionary.empty(Dictionary.Keys.Uint(32), Dictionary.Values.Address());
+  names.set(1,nameValidator);
+  const nominees = beginCell().storeAddress(null).storeAddress(null).endCell();
+  const governance = beginCell().storeAddress(admin).storeUint(1,32).storeDict(versions)
+    .storeCoins(1000000000n).storeUint(1,32).storeDict(names).storeDict(null).storeRef(nominees).endCell();
   return beginCell().storeRef(itemCode).storeDict(null).storeAddress(treasury)
     .storeCoins(0n).storeCoins(0n).storeRef(governance).storeUint(0,64).storeDict(null).endCell();
 }
 export const registerPolicyBody = (version,validator) => beginCell().storeUint(0x504f4c2b,32).storeUint(version,32).storeAddress(validator).endCell();
 export const activatePolicyBody = version => beginCell().storeUint(0x504f4c21,32).storeUint(version,32).endCell();
 export const reclaimBody = seq => beginCell().storeUint(0x45585021,32).storeUint(seq,64).endCell();
-export const mintBody = (art,version) => beginCell().storeUint(0x4d494e54,32).storeUint(version,32).storeRef(art).endCell();
+export const registerNameBody = (v,addr) => beginCell().storeUint(0x4e504c2b,32).storeUint(v,32).storeAddress(addr).endCell();
+export const activateNameBody = v => beginCell().storeUint(0x4e504c21,32).storeUint(v,32).endCell();
+export const setPriceBody = price => beginCell().storeUint(0x50524345,32).storeCoins(price).endCell();
+export const nominateAdminBody = addr => beginCell().storeUint(0x41444d2b,32).storeAddress(addr).endCell();
+export const nominateTreasuryBody = addr => beginCell().storeUint(0x5452532b,32).storeAddress(addr).endCell();
+export const acceptAdminBody = () => beginCell().storeUint(0x41444d21,32).endCell();
+export const acceptTreasuryBody = () => beginCell().storeUint(0x54525321,32).endCell();
+export const mintBody = (art,{version,nameVersion,price,handle}) => {
+  if (typeof handle !== 'string' || !/^[!-~]{1,64}$/.test(handle)) throw Error('Expected a printable ASCII handle');
+  return beginCell().storeUint(0x4e4d4e54,32).storeUint(version,32).storeUint(nameVersion,32)
+    .storeCoins(price).storeRef(beginCell().storeBuffer(Buffer.from(handle)).endCell()).storeRef(art).endCell();
+};
 export const retryBody = (id,art) => beginCell().storeUint(0x52545259,32).storeUint(id,256).storeRef(art).endCell();
 
 export function withdrawRevenueBody(amount) {
   return beginCell().storeUint(0x57495448,32).storeCoins(amount).endCell();
 }
 
-export function prepareSandboxMint(engine, vms, chunkSize = 127, version = 1) {
+export function prepareSandboxMint(engine, vms, quote, chunkSize = 127) {
   const bytes = engine.compile_vms(vms);
   engine.validate_mint_vma(bytes, mintBudget.bytes, mintBudget.strokes);
-  return { bytes, body: mintBody(packVma(bytes,chunkSize),version) };
+  return { bytes, body: mintBody(packVma(bytes,chunkSize),quote) };
 }
