@@ -380,7 +380,14 @@ pub fn update(
     let seconds = if capture.smoke {
         1.0 / 60.0
     } else {
-        time.delta_secs_f64()
+        #[cfg(target_arch = "wasm32")]
+        {
+            f64::from(crate::web_frame_seconds(&time))
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            time.delta_secs_f64()
+        }
     };
     let allowed = (capture.smoke || window.focused)
         && !crate::input::gameplay_modified(&keys)

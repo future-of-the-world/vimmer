@@ -35,6 +35,8 @@ mod scene;
 mod sound;
 #[cfg(any(target_arch = "wasm32", test))]
 mod web_input;
+#[cfg(target_arch = "wasm32")]
+mod web_pacing;
 #[cfg(any(target_arch = "wasm32", test))]
 mod web_playback;
 #[cfg(target_arch = "wasm32")]
@@ -424,12 +426,15 @@ fn run(
     app.add_systems(First, profile::begin_frame)
         .add_systems(Last, (profile::view, profile::end_frame).chain());
     #[cfg(target_arch = "wasm32")]
-    app.add_systems(First, web_playback::tick).add_systems(
-        Update,
-        web_playback::arm
-            .after(game::update)
-            .in_set(CanvasSystems::Play),
-    );
+    app.add_systems(Startup, web_pacing::install_wake)
+        .add_systems(Last, web_pacing::schedule)
+        .add_systems(First, web_playback::tick)
+        .add_systems(
+            Update,
+            web_playback::arm
+                .after(game::update)
+                .in_set(CanvasSystems::Play),
+        );
     #[cfg(target_arch = "wasm32")]
     if let Some(startup) = startup {
         startup.install(&mut app);
@@ -819,7 +824,7 @@ fn drive(
         &motion,
         size,
         focused && keyboard && input_allowed,
-        time.delta_secs(),
+        web_frame_seconds(&time),
     );
     let map_keys = minimap::fullmap::keys(&keys);
     #[cfg(not(target_arch = "wasm32"))]
@@ -1043,6 +1048,19 @@ fn update_mission(
         time.delta_secs_f64()
     };
     mission.update(seconds, motion.landings(), motion.terrain());
+}
+
+// On web the frame that wakes from an intentional idle wait must not bill
+// that wait to a newly pressed key (including full-map and clear holds).
+fn web_frame_seconds(_time: &Time<Real>) -> f32 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        web_playback::frame_delta()
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        _time.delta_secs()
+    }
 }
 
 fn audio(

@@ -583,6 +583,21 @@ impl Motion {
         })
     }
 
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn next_blink(&self) -> f32 {
+        self.blink_wait.max(0.001)
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn idle_elapsed(&mut self, seconds: f32) {
+        self.blink_wait -= seconds;
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn needs_frames(&self) -> bool {
+        self.moving() || self.pending.is_some() || self.replaying() || self.blink_elapsed.is_some()
+    }
+
     pub fn moving(&self) -> bool {
         self.step.is_some()
     }

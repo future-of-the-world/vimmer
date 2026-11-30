@@ -186,7 +186,11 @@ mod browser {
 
     #[wasm_bindgen]
     pub fn admit_fullmap_menu(x: f64, y: f64, width: f64, height: f64) -> bool {
-        MENU.with_borrow_mut(|input| input.admit(x, y, width, height))
+        let admitted = MENU.with_borrow_mut(|input| input.admit(x, y, width, height));
+        if admitted {
+            crate::web_pacing::wake();
+        }
+        admitted
     }
 
     pub(crate) fn take_paste() -> Option<Paste> {
@@ -199,7 +203,11 @@ mod browser {
 
     #[wasm_bindgen]
     pub fn queue_paste(text: &str) -> bool {
-        PASTE.with_borrow_mut(|slot| slot.queue_text(text))
+        let admitted = PASTE.with_borrow_mut(|slot| slot.queue_text(text));
+        if admitted {
+            crate::web_pacing::wake();
+        }
+        admitted
     }
 
     #[wasm_bindgen]
@@ -210,6 +218,7 @@ mod browser {
     #[wasm_bindgen]
     pub fn finish_image_paste(ticket: u32, bytes: Vec<u8>) {
         PASTE.with_borrow_mut(|slot| slot.finish_image(ticket, bytes));
+        crate::web_pacing::wake();
     }
 
     #[wasm_bindgen]

@@ -156,17 +156,23 @@ mod browser {
         static SEEK: Cell<Option<PlaybackFrame>> = const { Cell::new(None) };
     }
 
-    pub(crate) fn tick() {
+    pub(crate) fn tick(
+        settings: Res<bevy::winit::WinitSettings>,
+        prefs: Res<Preferences>,
+        mut motion: ResMut<Motion>,
+    ) {
         // Bevy's real clock can use the previous render's timestamp and deliver
         // the long delta a frame after visibility returns. Sample the update
         // clock instead, for both ordinary motion and catch-up.
         SEEK.set(None);
         let now = Instant::now();
         let (previous, _) = FRAME.get();
-        FRAME.set((
-            Some(now),
-            previous.map_or(0.0, |last| now.duration_since(last).as_secs_f32()),
-        ));
+        let elapsed = previous.map_or(0.0, |last| now.duration_since(last).as_secs_f32());
+        let parked = settings.focused_mode != bevy::winit::UpdateMode::Continuous;
+        if parked && !prefs.motion.reduced() {
+            motion.idle_elapsed(elapsed);
+        }
+        FRAME.set((Some(now), if parked { 0.0 } else { elapsed }));
     }
 
     pub(crate) fn frame_delta() -> f32 {

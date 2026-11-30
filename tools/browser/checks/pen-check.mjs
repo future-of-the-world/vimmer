@@ -108,8 +108,21 @@ for (const name of names) {
         if (event.code === 'Quote') window.__penKeys.push({ type, key: event.key, trusted: event.isTrusted });
       });
     });
+    // A settled canvas may blink, but it must have a draw-free interval.
+    // Sample without rAF polling or input, both of which can mask wake bugs.
+    let parked = false;
+    for (let i = 0; i < 4 && !parked; i++) {
+      await page.evaluate(() => window.__vimmerProbe.beginPhase());
+      await page.waitForTimeout(300);
+      parked = await page.evaluate(() => window.__vimmerProbe.gl.draws === 0);
+    }
+    assert(parked, 'Canvas never stopped drawing');
     const initial = "'gdl'kg";
-    await paste(initial);
+    assert(await page.evaluate(async text =>
+      (await import(document.querySelector('#vimmer').dataset.module)).queue_paste(text), initial));
+    await page.waitForTimeout(900);
+    assert(await page.evaluate(() => window.__vimmerProbe.gl.draws > 0), 'Async paste did not wake Canvas');
+    await page.evaluate(() => { window.__vimmerProbe.phase = false; });
     assert.equal(await copied(), initial, 'scoped script round-trip');
     await shot('script-world');
     for (let i = 0; i < 3; i++) await tap('=');
