@@ -136,7 +136,11 @@ async function phase(page, name, action) {
     admission: raw.admission, runtimeErrors: raw.runtimeErrors };
   raw.before = before;
   await writeFile(path.join(output, `${page.context().browser().browserType().name()}-${currentTrial + 1}-${name}.json`), JSON.stringify(raw) + '\n');
-  assert(result.rafIntervalMs.count > 0, `${name}: no rendered callbacks`);
+  // An initialized, settled sheet can stay parked for the entire sample.
+  // Keep requiring frames for workloads that exercise input or playback.
+  if (!['canvas-idle', 'dense-fullmap-settled'].includes(name)) {
+    assert(result.rafIntervalMs.count > 0, `${name}: no rendered callbacks`);
+  }
   if (result.rafIntervalMs.count < 100) result.sampleWarning = 'Few frames: tail percentiles are descriptive, not stable estimates.';
   result.before = before;
   result.admissionVerified = validatePhase(name, before, raw, requirePerf);
