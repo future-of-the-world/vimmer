@@ -10,7 +10,6 @@ pub struct CommandInput {
     pub interrupt: bool,
     pub minus_half: bool,
     pub reverse_ink: bool,
-    pub erase: bool,
     pub cycle: bool,
     pub g_root: bool,
     pub recording: bool,
@@ -33,7 +32,7 @@ impl Motion {
     ) -> bool {
         let source = source.into();
         if source.admitted() {
-            if (input.cycle || input.reverse_ink || input.erase) && !input.interrupt {
+            if (input.cycle || input.reverse_ink) && !input.interrupt {
                 self.record_prior(std::mem::take(&mut input.prior));
             }
             self.add_speed(input.charge);
@@ -46,9 +45,6 @@ impl Motion {
             }
             if input.reverse_ink {
                 self.reverse_next_ink();
-            }
-            if input.erase {
-                self.erase_next_ink();
             }
             if input.cycle {
                 self.resolve_g(&mut input);
@@ -68,7 +64,6 @@ pub enum Command {
     Charge(u32),
     MinusHalf,
     ReverseInk,
-    Erase,
     Cycle,
     Move(Vec<Direction>),
 }
@@ -83,7 +78,6 @@ impl Command {
             Self::Charge(amount) => input.charge = amount,
             Self::MinusHalf => input.minus_half = true,
             Self::ReverseInk => input.reverse_ink = true,
-            Self::Erase => input.erase = true,
             Self::Cycle => input.cycle = true,
             Self::Move(directions) => input.presses = directions,
         }
@@ -112,7 +106,6 @@ pub fn parse(text: &str) -> Option<Vec<Command>> {
                 Action::Charge(amount) => Command::Charge(amount),
                 Action::MinusHalf => Command::MinusHalf,
                 Action::ReverseInk => Command::ReverseInk,
-                Action::Erase => Command::Erase,
                 Action::Cycle => Command::Cycle,
                 Action::Move(first, second) => Command::Move(
                     std::iter::once(first)
@@ -175,7 +168,7 @@ mod tests {
     #[test]
     fn invalid_suffixes_unicode_and_malformed_groups_reject_the_whole_input() {
         for text in [
-            "j!", "gjlgx", "';!", "’l", "r", "rrglg", "u", "p", "J", "G", "j\u{a0}", "j\u{b}",
+            "j!", "gjlgx", ";l", "’l", "r", "rrglg", "u", "p", "J", "G", "j\u{a0}", "j\u{b}",
             "j\u{c}", "j🦀", "(kl", "kl)", "()", "(k)", "(kk)", "(hl)", "(jk)", "((kl))", "(kcl)",
             "(hjk)",
         ] {

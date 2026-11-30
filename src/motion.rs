@@ -93,16 +93,12 @@ struct RecordedMove {
     direction: Vec2,
     halves: u32,
     reverse_ink: bool,
-    erase: bool,
 }
 
 impl RecordedMove {
     fn write_text(self, text: &mut String) {
         if self.reverse_ink {
             text.push('\'');
-        }
-        if self.erase {
-            text.push(';');
         }
         write_charge(text, self.halves.div_ceil(2));
         if !self.halves.is_multiple_of(2) {
@@ -119,7 +115,6 @@ enum RecordedAction {
         times: u32,
         end: usize,
         reverse_ink: bool,
-        erase: bool,
     },
     Close {
         start: usize,
@@ -135,37 +130,16 @@ struct PreparedMove {
 #[derive(Clone, Copy, Debug)]
 struct StepInk {
     draw: bool,
-    erase: bool,
     mark_start: bool,
     mark_end: bool,
 }
 
 impl StepInk {
-    fn live(reverse_ink: bool, erase: bool) -> Self {
+    fn live(reverse_ink: bool) -> Self {
         Self {
             draw: !reverse_ink,
-            erase,
             mark_start: reverse_ink,
             mark_end: reverse_ink,
-        }
-    }
-
-    fn dot(self, paths: &mut Paths, at: Position) {
-        if self.erase {
-            paths.erase_dot(at);
-        } else {
-            paths.dot(at.cell, at.fraction());
-        }
-    }
-
-    fn apply(self, paths: &mut Paths, from: Position, halves: Cell) {
-        if !self.draw {
-            return;
-        }
-        if self.erase {
-            paths.erase_exact(from, halves);
-        } else {
-            paths.record_exact(from, halves, 1.0);
         }
     }
 }
@@ -189,7 +163,6 @@ struct ReplayCycle {
     ever_moved: bool,
     draw: bool,
     mark_edges: bool,
-    erase: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -208,10 +181,9 @@ struct Batch {
     // A repeated root occupies the first cycle slot; a one-pass root is implicit.
     repeated_root: bool,
     reverse_root_ink: bool,
-    erase_root: bool,
     root_moved: bool,
     // Instruction index and inherited ink at entry; closing never rescans the tape.
-    open_cycles: Vec<(usize, bool, bool)>,
+    open_cycles: Vec<(usize, bool)>,
     deferred_collisions: bool,
     cycle_input: CycleInput,
     pc: usize,
@@ -222,7 +194,6 @@ struct Batch {
     scan_end_dot: bool,
     scan_end: bool,
     author_draw: bool,
-    author_erase: bool,
     // Expanded move counts within each action's enclosing cycle, never expanded commands.
     move_suffixes: Vec<BigUint>,
     recording: bool,
@@ -317,12 +288,6 @@ impl Step {
         )
     }
 
-    fn traveled_halves(&self) -> Cell {
-        let progress = f64::from(self.travel());
-        self.halves
-            .map(|axis| (axis as f64 * progress).trunc() as i64)
-    }
-
     fn interruption_halves(&self) -> Cell {
         let progress = f64::from(self.travel());
         self.halves
@@ -354,7 +319,6 @@ pub struct Motion {
     counter_pending: bool,
     instant_presentation: bool,
     ink_pending: bool,
-    erase_pending: bool,
     work_left: usize,
     batch: Batch,
     // None-mode replay runs on a private copy. Its intermediate cells and ink
@@ -388,7 +352,6 @@ impl Default for Motion {
             counter_pending: false,
             instant_presentation: false,
             ink_pending: false,
-            erase_pending: false,
             work_left: TELEPORT_STEPS_PER_UPDATE,
             batch: Batch::default(),
             teleport: None,
@@ -464,7 +427,6 @@ impl Motion {
     pub fn cancel_input(&mut self) {
         self.teleport = None;
         self.ink_pending = false;
-        self.erase_pending = false;
         self.batch = Batch::default();
         self.clear_held_input();
     }
@@ -485,8 +447,8 @@ impl Motion {
         if let Some(step) = self.step.take() {
             let halves = step.interruption_halves();
             let position = step.from.advance(halves);
-            if !step.snapped || !step.ink.erase {
-                step.ink.apply(&mut self.ink, step.from, halves);
+            if step.ink.draw {
+                self.ink.record_exact(step.from, halves, 1.0);
             }
             let moved = position != step.from;
             self.cell = position.cell;
@@ -594,9 +556,7 @@ impl Motion {
     /// Growing ink centerline, in cell units relative to a nearby render origin.
     /// Read actual checked travel, not requested directions or queued commands.
     pub fn trace_tip(&self, origin: Cell) -> Option<(Vec2, Vec2)> {
-        self.step
-            .as_ref()
-            .filter(|step| step.ink.draw && !step.ink.erase)?;
+        self.step.as_ref().filter(|step| step.ink.draw)?;
         self.public_travel(origin)
     }
 
@@ -671,14 +631,11 @@ impl Motion {
     /// show the visible leg unless a prefix for the next operation is armed.
     pub fn counter_draws_ink(&self) -> bool {
         if self.batch.recording && self.teleport.is_none() {
-            !(self.erase_pending ^ self.batch.author_erase)
-                && (self.batch.author_draw ^ self.ink_pending)
-        } else if self.ink_pending || self.erase_pending {
+            self.batch.author_draw ^ self.ink_pending
+        } else if self.ink_pending {
             false
         } else {
-            self.step
-                .as_ref()
-                .is_none_or(|step| step.ink.draw && !step.ink.erase)
+            self.step.as_ref().is_none_or(|step| step.ink.draw)
         }
     }
 
@@ -686,13 +643,6 @@ impl Motion {
         self.ink_pending = !self.ink_pending;
         if let Some(teleport) = &mut self.teleport {
             teleport.work.ink_pending = self.ink_pending;
-        }
-    }
-
-    pub fn erase_next_ink(&mut self) {
-        self.erase_pending = !self.erase_pending;
-        if let Some(teleport) = &mut self.teleport {
-            teleport.work.erase_next_ink();
         }
     }
 
@@ -710,7 +660,6 @@ impl Motion {
             direction,
             halves: self.charge_halves,
             reverse_ink: self.ink_pending,
-            erase: self.erase_pending,
         }
     }
 
@@ -844,8 +793,7 @@ impl Motion {
 
     fn can_open_nested_cycle(&self) -> bool {
         // Leave a way to close and play a full cycle even with unused charge.
-        (self.counter_pending || self.ink_pending || self.erase_pending)
-            && self.batch.authored < MAX_BATCH_MOVES
+        (self.counter_pending || self.ink_pending) && self.batch.authored < MAX_BATCH_MOVES
     }
 
     pub fn g_hint(&self) -> String {
@@ -888,9 +836,7 @@ impl Motion {
 
     fn begin_recording(&mut self) {
         self.batch.author_draw = true;
-        self.batch.author_erase = false;
         self.batch.reverse_root_ink = false;
-        self.batch.erase_root = false;
         self.batch.root_moved = false;
         self.batch.scan_end = false;
         self.batch.scan_end_dot = false;
@@ -916,18 +862,13 @@ impl Motion {
         }
         let start = self.batch.queue.len();
         let reverse_ink = std::mem::take(&mut self.ink_pending);
-        let erase = std::mem::take(&mut self.erase_pending);
         self.batch.queue.push_back(RecordedAction::Open {
             times: self.cycle_repeats(),
             end: start, // Patched when G closes this cycle.
             reverse_ink,
-            erase,
         });
-        self.batch
-            .open_cycles
-            .push((start, self.batch.author_draw, self.batch.author_erase));
+        self.batch.open_cycles.push((start, self.batch.author_draw));
         self.batch.author_draw ^= reverse_ink;
-        self.batch.author_erase ^= erase;
         self.batch.authored += 1;
         self.batch.deferred_collisions = true;
         self.reset_counter();
@@ -935,7 +876,7 @@ impl Motion {
     }
 
     fn close_cycle(&mut self) {
-        if let Some((start, parent_draw, parent_erase)) = self.batch.open_cycles.pop() {
+        if let Some((start, parent_draw)) = self.batch.open_cycles.pop() {
             let end = self.batch.queue.len();
             let RecordedAction::Open { end: target, .. } = &mut self.batch.queue[start] else {
                 unreachable!("cycle starts always refer to Open instructions");
@@ -943,7 +884,6 @@ impl Motion {
             *target = end;
             self.batch.queue.push_back(RecordedAction::Close { start });
             self.batch.author_draw = parent_draw;
-            self.batch.author_erase = parent_erase;
             self.held = [false; 4];
         }
     }
@@ -971,7 +911,6 @@ impl Motion {
             self.batch.authored += 1;
             self.batch.cursor = self.batch.cursor.advance(allowed);
             self.ink_pending = false;
-            self.erase_pending = false;
             self.reset_counter();
         }
     }
@@ -1005,14 +944,11 @@ impl Motion {
                         let cycle = self.batch.replay_cycles.last();
                         let draw =
                             cycle.map_or(root_draw, |cycle| cycle.draw) ^ recorded.reverse_ink;
-                        let erase = recorded.erase
-                            ^ cycle.map_or(self.batch.erase_root, |cycle| cycle.erase);
                         let mark_edges = recorded.reverse_ink && !draw;
                         return Scan::Move(PreparedMove {
                             movement: recorded,
                             ink: StepInk {
                                 draw,
-                                erase,
                                 mark_start: mark_start || mark_edges,
                                 mark_end: mark_edges,
                             },
@@ -1023,15 +959,12 @@ impl Motion {
                     times,
                     end,
                     reverse_ink,
-                    erase,
                 } => {
                     if end == self.batch.pc {
                         self.batch.pc = end + 1;
                     } else {
                         let parent = self.batch.replay_cycles.last();
                         let draw = parent.map_or(root_draw, |cycle| cycle.draw) ^ reverse_ink;
-                        let erase =
-                            erase ^ parent.map_or(self.batch.erase_root, |cycle| cycle.erase);
                         self.batch.replay_cycles.push(ReplayCycle {
                             start: self.batch.pc - 1,
                             remaining: times,
@@ -1039,7 +972,6 @@ impl Motion {
                             ever_moved: false,
                             draw,
                             mark_edges: reverse_ink && !draw,
-                            erase,
                         });
                     }
                 }
@@ -1067,27 +999,18 @@ impl Motion {
             if self.batch.reverse_root_ink {
                 text.push('\'');
             }
-            if self.batch.erase_root {
-                text.push(';');
-            }
             text.push('g');
         }
         for action in &self.batch.queue {
             match action {
                 RecordedAction::Move(movement) => movement.write_text(&mut text),
                 RecordedAction::Open {
-                    times,
-                    reverse_ink,
-                    erase,
-                    ..
+                    times, reverse_ink, ..
                 } => {
                     if *reverse_ink {
                         text.push('\'');
                     }
-                    if *erase {
-                        text.push(';');
-                    }
-                    if *times == 1 && !reverse_ink && !erase {
+                    if *times == 1 && !reverse_ink {
                         // An explicit half-cell prefix opens a one-pass nested cycle.
                         text.push('f');
                     } else {
@@ -1146,8 +1069,7 @@ impl Motion {
             // scopes ending at this leg's destination.
             self.batch.next_move = successor;
             let mut ink = prepared.ink;
-            let mark_end = std::mem::take(&mut self.batch.scan_end_dot);
-            ink.mark_end |= mark_end;
+            ink.mark_end |= std::mem::take(&mut self.batch.scan_end_dot);
             let sound = self.start_distance(
                 recorded.direction,
                 recorded.halves,
@@ -1191,11 +1113,10 @@ impl Motion {
             viewport,
             true,
             true,
-            StepInk::live(movement.reverse_ink, movement.erase),
+            StepInk::live(movement.reverse_ink),
         );
         if self.step.is_some() {
             self.ink_pending = false;
-            self.erase_pending = false;
             self.last_move.clear();
             movement.write_text(&mut self.last_move);
             self.reset_counter();
@@ -1224,7 +1145,7 @@ impl Motion {
             viewport,
             mission_landing,
             count_move,
-            StepInk::live(false, false),
+            StepInk::live(false),
         )
     }
 
@@ -1249,12 +1170,14 @@ impl Motion {
         }
         let endpoint = from.advance(allowed);
         if ink.mark_start {
-            ink.dot(&mut self.ink, from);
+            self.ink.dot(from.cell, from.fraction());
         }
         if reduced {
-            ink.apply(&mut self.ink, from, allowed);
+            if ink.draw {
+                self.ink.record_exact(from, allowed, 1.0);
+            }
             if ink.mark_end {
-                ink.dot(&mut self.ink, endpoint);
+                self.ink.dot(endpoint.cell, endpoint.fraction());
             }
             if mission_landing && let Some(cell) = endpoint.whole_cell() {
                 self.landings.push(cell);
@@ -1293,12 +1216,12 @@ impl Motion {
         let Some(step) = self.step.take() else {
             return false;
         };
-        if !step.snapped || !step.ink.erase {
-            step.ink.apply(&mut self.ink, step.from, step.halves);
+        if step.ink.draw {
+            self.ink.record_exact(step.from, step.halves, 1.0);
         }
         let endpoint = step.endpoint();
         if step.ink.mark_end {
-            step.ink.dot(&mut self.ink, endpoint);
+            self.ink.dot(endpoint.cell, endpoint.fraction());
         }
         self.settle_step(step)
     }
@@ -1463,8 +1386,6 @@ impl Motion {
                 } else {
                     self.batch.reverse_root_ink = std::mem::take(&mut self.ink_pending);
                     self.batch.author_draw = !self.batch.reverse_root_ink;
-                    self.batch.erase_root = std::mem::take(&mut self.erase_pending);
-                    self.batch.author_erase = self.batch.erase_root;
                     self.reset_counter();
                 }
             }
@@ -1517,7 +1438,6 @@ impl Motion {
                 }
                 self.batch.recording = false;
                 self.ink_pending = false;
-                self.erase_pending = false;
                 self.count_batch_moves();
                 self.batch.replaying = !self.batch.queue.is_empty();
                 self.batch.counted = false;
@@ -1555,10 +1475,12 @@ impl Motion {
             );
             if reduced && !step.snapped {
                 step.snapped = true;
-                step.ink.apply(&mut self.ink, step.from, step.halves);
+                if step.ink.draw {
+                    self.ink.record_exact(step.from, step.halves, 1.0);
+                }
                 let endpoint = step.endpoint();
                 if step.ink.mark_end {
-                    step.ink.dot(&mut self.ink, endpoint);
+                    self.ink.dot(endpoint.cell, endpoint.fraction());
                 }
                 if step.mission_landing
                     && let Some(cell) = endpoint.whole_cell()
@@ -1568,17 +1490,7 @@ impl Motion {
                 arrival |= !step.sounded;
                 step.sounded = true;
             }
-            let erasing = !step.snapped && step.ink.draw && step.ink.erase;
-            let before = erasing.then(|| step.traveled_halves());
             step.elapsed += dt;
-            if let Some(before) = before {
-                let after = step.traveled_halves();
-                if before != after {
-                    let from = step.from.advance(before);
-                    self.ink
-                        .erase_exact(from, std::array::from_fn(|i| after[i] - before[i]));
-                }
-            }
             // Avoid an extra display frame from accumulated sub-frame rounding.
             if step.elapsed + 0.000_01 >= step.duration {
                 arrival |= self.finish();
@@ -2359,7 +2271,7 @@ mod tests {
                     VIEW,
                     true,
                     true,
-                    StepInk::live(false, false),
+                    StepInk::live(false),
                 );
                 tick(&mut m, STEP_SECONDS * elapsed, &[], NONE);
                 m.interrupt();
