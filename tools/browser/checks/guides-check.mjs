@@ -108,7 +108,8 @@ for (const name of names) {
     requests.clear();
     await page.getByRole('link', { name: 'Interactive tour', exact: true }).click();
     assert.equal(new URL(page.url()).pathname, '/tour');
-    assert.equal(await page.locator('h1').textContent(), 'Interactive tour');
+    assert.equal(await page.locator('h1').textContent(), 'Vimmerscript tour');
+    assert.equal(await page.title(), 'Vimmerscript tour');
     const cards = page.locator('.guide');
     assert.deepEqual(await headingStyles(page.locator('h1, .guide h2')), Array(11).fill(wordmark));
     const links = await cards.evaluateAll(links => links.map(link => ({
