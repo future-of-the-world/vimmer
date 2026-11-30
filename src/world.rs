@@ -103,6 +103,10 @@ impl Terrain {
     }
 
     /// An unbounded obstacle-free canvas, also useful for isolated motion tests.
+    pub(crate) fn is_empty_layout(&self) -> bool {
+        matches!(self.layout, Layout::Empty)
+    }
+
     pub fn empty() -> Self {
         Self {
             seed: 0,

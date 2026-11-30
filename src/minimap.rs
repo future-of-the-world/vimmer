@@ -564,19 +564,38 @@ fn map_mesh(
         Vec2::new(panel_size.x - PANEL_RIM, -PANEL_RIM),
         PAPER,
     );
-    g.clip = Some(grid.rectangle());
-    // One neighboring cell on each edge fills the viewport through fractional
-    // scrolling. Clipping keeps those tiles out of rulers, footer and panel rim.
-    for x in -1..=grid.view.width as i64 {
-        for y in -1..=grid.view.height as i64 {
-            let cell = offset(grid.view.min, [x, y]);
-            let tile = grid.tile(cell);
-            g.rect(tile.min, tile.max, GRID);
-            g.rect(
-                tile.min + Vec2::splat(0.5),
-                tile.max - Vec2::splat(0.5),
-                if terrain.blocked(cell) { WALL } else { PAPER },
-            );
+    let viewport = grid.rectangle();
+    g.clip = Some(viewport);
+    if terrain.is_empty_layout() {
+        // The panel already supplies the paper. On an empty map the half-pixel
+        // insets of adjacent tiles leave one grid line centered on their edge.
+        for (axis, cells) in [grid.view.width, grid.view.height].into_iter().enumerate() {
+            for i in -1..=cells as i64 + 1 {
+                let mut delta = [0, 0];
+                delta[axis] = i;
+                let edge = grid.tile(offset(grid.view.min, delta)).min[axis];
+                let (mut lo, mut hi) = (viewport.min, viewport.max);
+                lo[axis] = lo[axis].max(edge - 0.5);
+                hi[axis] = hi[axis].min(edge + 0.5);
+                if lo[axis] < hi[axis] {
+                    g.rect(lo, hi, GRID);
+                }
+            }
+        }
+    } else {
+        // One neighboring cell on each edge fills the viewport through fractional
+        // scrolling. Clipping keeps those tiles out of rulers, footer and panel rim.
+        for x in -1..=grid.view.width as i64 {
+            for y in -1..=grid.view.height as i64 {
+                let cell = offset(grid.view.min, [x, y]);
+                let tile = grid.tile(cell);
+                g.rect(tile.min, tile.max, GRID);
+                g.rect(
+                    tile.min + Vec2::splat(0.5),
+                    tile.max - Vec2::splat(0.5),
+                    if terrain.blocked(cell) { WALL } else { PAPER },
+                );
+            }
         }
     }
     let p = grid.cell(grid.view.min) + marker * grid.pitch;
@@ -787,11 +806,15 @@ pub fn paint(
             text.0 = label;
         }
         if let Some(mut font) = font {
-            font.font_size = FontSize::Px(if matches!(node, Node::Hint | Node::Target) {
+            let size = FontSize::Px(if matches!(node, Node::Hint | Node::Target) {
                 10.0
             } else {
                 font_size
             });
+            // A mutable write invalidates Bevy's text layout even at the same size.
+            if font.font_size != size {
+                font.font_size = size;
+            }
         }
         transform.translation = (pose.camera + Vec2::new(rectangle.min.x, rectangle.max.y) + point)
             .extend(if matches!(node, Node::Canvas) {
@@ -1147,6 +1170,8 @@ mod tests {
                 &[],
                 marker,
             ));
+            // Four vertices per row/column boundary, plus the panel, marker and axes.
+            assert!(blank.len() <= 4 * (grid.view.width + grid.view.height + 6) + 40);
             assert!(!blank.contains(&SAGE.to_linear().to_f32_array()));
             assert!(!blank.contains(&WALL.to_linear().to_f32_array()));
             // Only Vimmy's 16-sided body uses this ink: no doorway rectangles.
@@ -2632,6 +2657,29 @@ mod tests {
             }
         }
         assert_eq!(zero_rulers, 2);
+    }
+
+    #[test]
+    fn unchanged_minimap_rulers_do_not_invalidate_font_layout() {
+        #[derive(Resource, Default)]
+        struct FontChanges(usize);
+        let mut app = paint_app();
+        app.init_resource::<FontChanges>().add_systems(
+            Update,
+            (|fonts: Query<(), (With<Node>, Changed<TextFont>)>,
+              mut count: ResMut<FontChanges>| {
+                count.0 = fonts.iter().count();
+            })
+            .after(paint),
+        );
+        app.update(); // Initialize the change reader.
+        app.update();
+        assert_eq!(app.world().resource::<FontChanges>().0, 0);
+        app.world_mut().resource_mut::<Preferences>().minimap_size = 3;
+        app.update();
+        assert!(app.world().resource::<FontChanges>().0 > 0);
+        app.update();
+        assert_eq!(app.world().resource::<FontChanges>().0, 0);
     }
 
     #[test]
