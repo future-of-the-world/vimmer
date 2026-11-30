@@ -25,8 +25,8 @@ struct Picture {
     dots: BTreeSet<Point>,
 }
 impl Picture {
-    fn line(&mut self, a: Point, b: Point) {
-        let axis = if a[0] == b[0] {
+    fn axis(a: Point, b: Point) -> usize {
+        if a[0] == b[0] {
             1
         } else if a[1] == b[1] {
             0
@@ -34,13 +34,53 @@ impl Picture {
             2
         } else {
             3
-        };
+        }
+    }
+    fn line(&mut self, a: Point, b: Point) {
+        let axis = Self::axis(a, b);
         let (key, t) = project(a, axis);
         let (_, u) = project(b, axis);
         self.lines
             .entry((axis, key))
             .or_default()
             .push((t.min(u), t.max(u)));
+    }
+    fn erase(&mut self, a: Point, b: Point) {
+        let axis = Self::axis(a, b);
+        let (key, t) = project(a, axis);
+        let (_, u) = project(b, axis);
+        let (lo, hi) = (t.min(u), t.max(u));
+        if let Some(spans) = self.lines.get_mut(&(axis, key)) {
+            let mut right = Vec::new();
+            spans.retain_mut(|(start, end)| {
+                if *end <= lo || *start >= hi {
+                    return true;
+                }
+                if *end > hi {
+                    right.push((hi, *end));
+                }
+                *end = lo;
+                *start < *end
+            });
+            spans.extend(right);
+        }
+        let bounds = if axis == 1 {
+            [unproject(key, lo, axis), unproject(key, hi, axis)]
+        } else {
+            [[lo, i64::MIN], [hi, i64::MAX]]
+        };
+        let removed: Vec<_> = self
+            .dots
+            .range(bounds[0]..=bounds[1])
+            .copied()
+            .filter(|&p| {
+                let (b, t) = project(p, axis);
+                b == key && (lo..=hi).contains(&t)
+            })
+            .collect();
+        for dot in removed {
+            self.dots.remove(&dot);
+        }
     }
     fn finish(mut self) -> Result<Vec<Stroke>, &'static str> {
         let mut out = Vec::new();
@@ -110,6 +150,18 @@ pub fn compile_vms(source: &str) -> Result<Vec<u8>, Diagnostic> {
 pub fn compile_with_budget(source: &str, budget: usize) -> Result<Vec<u8>, Diagnostic> {
     let mut picture = Picture::default();
     trace(source, budget, |step| {
+        if step.ink & 8 != 0 {
+            if step.ink & 1 != 0 {
+                picture.erase(step.from, step.to);
+            }
+            if step.ink & 2 != 0 {
+                picture.dots.remove(&step.from);
+            }
+            if step.ink & 4 != 0 {
+                picture.dots.remove(&step.to);
+            }
+            return;
+        }
         if step.ink & 1 != 0 {
             picture.line(step.from, step.to);
         }

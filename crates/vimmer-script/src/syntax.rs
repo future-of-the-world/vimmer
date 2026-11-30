@@ -40,6 +40,7 @@ pub enum Action {
     Charge(u32),
     MinusHalf,
     ReverseInk,
+    Erase,
     Cycle,
     Move(Direction, Option<Direction>),
 }
@@ -147,6 +148,7 @@ pub fn parse(text: &str) -> Result<Vec<Token>, Diagnostic> {
             'd' => Action::Charge(5),
             'f' => Action::MinusHalf,
             '\'' => Action::ReverseInk,
+            ';' => Action::Erase,
             'g' => Action::Cycle,
             '(' => {
                 let mut pair = [None, None];
@@ -209,7 +211,7 @@ pub fn parse(text: &str) -> Result<Vec<Token>, Diagnostic> {
             _ => Action::Move(
                 Direction::read(c).ok_or_else(|| {
                     let help = match c {
-                        '\u{2018}' | '\u{2019}' | ';' => {
+                        '\u{2018}' | '\u{2019}' => {
                             Some("use a straight apostrophe (`'`) to reverse ink")
                         }
                         'c' => {

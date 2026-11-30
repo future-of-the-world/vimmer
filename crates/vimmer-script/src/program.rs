@@ -15,10 +15,12 @@ enum Op {
     Move {
         delta: Point,
         reverse: bool,
+        erase: bool,
     },
     Open {
         count: u32,
         reverse: bool,
+        erase: bool,
         end: usize,
         has_moves: bool,
     },
@@ -48,6 +50,7 @@ impl Program {
         let mut cycle_distance = 2u32;
         let mut counter_pending = false;
         let mut reverse = false;
+        let mut erase = false;
         let mut authored = 0;
         let mut move_count = 0;
         for (token, t) in tokens.iter().enumerate() {
@@ -68,10 +71,14 @@ impl Program {
                     reverse = !reverse;
                     continue;
                 }
+                Action::Erase => {
+                    erase = !erase;
+                    continue;
+                }
                 _ => {}
             }
             let op = match t.action {
-                Action::Cycle if stack.is_empty() || counter_pending || reverse => {
+                Action::Cycle if stack.is_empty() || counter_pending || reverse || erase => {
                     let count = (if mode == Mode::Offline {
                         distance
                     } else {
@@ -87,6 +94,7 @@ impl Program {
                     Op::Open {
                         count,
                         reverse,
+                        erase,
                         end: 0,
                         has_moves: false,
                     }
@@ -114,7 +122,11 @@ impl Program {
                     let a = first.delta();
                     let b = second.map_or([0, 0], |d| d.delta());
                     let delta = std::array::from_fn(|i| (a[i] + b[i]) * i64::from(distance));
-                    Op::Move { delta, reverse }
+                    Op::Move {
+                        delta,
+                        reverse,
+                        erase,
+                    }
                 }
                 _ => unreachable!(),
             };
@@ -126,7 +138,8 @@ impl Program {
                 ));
             }
             instructions.push(Instruction { op, token });
-            (distance, cycle_distance, counter_pending, reverse) = (2, 2, false, false);
+            (distance, cycle_distance, counter_pending, reverse, erase) =
+                (2, 2, false, false, false);
         }
         if let Some((start, _)) = stack.pop() {
             let token = instructions[start].token;
@@ -197,7 +210,7 @@ pub fn format(source: &str) -> Result<String, Diagnostic> {
 pub struct Step {
     pub from: Point,
     pub to: Point,
-    /// Bit 0: draw a line; bit 1: mark the start; bit 2: mark the end.
+    /// Bits 0–2: draw a line / start dot / end dot. Bit 3: erase the trace.
     pub ink: u8,
 }
 
@@ -205,6 +218,7 @@ struct Scope {
     remaining: u32,
     draw: bool,
     mark_edges: bool,
+    erase: bool,
     seen: bool,
 }
 
@@ -246,7 +260,11 @@ fn walk(
     while let Some(instruction) = program.instructions.get(pc) {
         pc += 1;
         match instruction.op {
-            Op::Move { delta, reverse } => {
+            Op::Move {
+                delta,
+                reverse,
+                erase,
+            } => {
                 totals += 1;
                 if totals > max_steps {
                     return Err(Diagnostic::new(
@@ -258,6 +276,7 @@ fn walk(
                 if let Some((step, offset)) = last.take() {
                     visit(step, offset);
                 }
+                let erase = erase ^ scopes.last().is_some_and(|s| s.erase);
                 let draw = scopes.last().is_none_or(|s| s.draw) ^ reverse;
                 let edges = reverse && !draw;
                 let mut start = edges;
@@ -278,7 +297,10 @@ fn walk(
                     Step {
                         from,
                         to,
-                        ink: u8::from(draw) | (u8::from(start) << 1) | (u8::from(edges) << 2),
+                        ink: u8::from(draw)
+                            | (u8::from(start) << 1)
+                            | (u8::from(edges) << 2)
+                            | (u8::from(erase) << 3),
                     },
                     batch_end.unwrap_or(program.tokens[instruction.token].span.end),
                 ));
@@ -287,6 +309,7 @@ fn walk(
             Op::Open {
                 count,
                 reverse,
+                erase,
                 end,
                 has_moves,
             } => {
@@ -301,6 +324,7 @@ fn walk(
                         remaining: count,
                         draw,
                         mark_edges: reverse && !draw,
+                        erase: erase ^ scopes.last().is_some_and(|s| s.erase),
                         seen: false,
                     });
                 }
@@ -312,7 +336,8 @@ fn walk(
                     pc = start + 1;
                 } else {
                     if scopes.pop().is_some_and(|s| s.mark_edges) {
-                        last.as_mut().expect("nonempty scope").0.ink |= 4;
+                        let ink = &mut last.as_mut().expect("nonempty scope").0.ink;
+                        *ink |= 4;
                     }
                     seen_scopes = seen_scopes.min(scopes.len());
                     if scopes.is_empty() {
