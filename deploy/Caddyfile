@@ -1,10 +1,10 @@
 {$VIMMER_SITE:localhost} {
 	root * {$VIMMER_WEB_ROOT:target/web}
 
-	@legacy path /play /play/ /play/index.html
+	@legacy path /play /play/ /play/index.html /guides /guides/*
 	respond @legacy 404
 	rewrite /canvas /canvas/index.html
-	rewrite /guides /guides/index.html
+	rewrite /tour /tour/index.html
 
 	@sidecar path *.br *.gz
 	respond @sidecar 404

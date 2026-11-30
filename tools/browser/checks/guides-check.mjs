@@ -95,17 +95,20 @@ for (const name of names) {
       const fonts = await document.fonts.load('500 32px "Fira Mono"');
       return fonts.some(font => font.status === 'loaded');
     }), 'The bundled Fira Mono Medium face did not load');
-    assert.deepEqual(await page.locator('a').evaluateAll(links => links.map(link => link.getAttribute('href'))), ['/canvas']);
+    assert.deepEqual(await page.locator('a').evaluateAll(links => links.map(link => link.getAttribute('href'))), ['/canvas', '/tour']);
+    assert.equal(await page.getByText('A live canvas', { exact: false }).count(), 0);
+    assert(await page.getByText('A drawing can start', { exact: false }).isVisible());
     assert.equal(await page.locator('vimmer-preview').count(), 0);
     const gameAssets = ['/vimmer.js', '/vimmer_bg.wasm'];
     const previewAssets = ['/vimmer-preview.mjs', '/vimmer-preview-core.mjs', '/vimmer_preview_engine.js', '/vimmer_preview_engine_bg.wasm'];
-    for (const asset of [...gameAssets, ...previewAssets, '/guides/lesson.mjs']) {
+    for (const asset of [...gameAssets, ...previewAssets, '/tour/lesson.mjs']) {
       assert(!requests.has(asset), `Landing page loaded ${asset}`);
     }
 
     requests.clear();
-    await page.goto(new URL('/guides', base).href);
-    assert.equal(await page.locator('h1').textContent(), 'Vimmerscript guides');
+    await page.getByRole('link', { name: 'Interactive tour', exact: true }).click();
+    assert.equal(new URL(page.url()).pathname, '/tour');
+    assert.equal(await page.locator('h1').textContent(), 'Interactive tour');
     const cards = page.locator('.guide');
     assert.deepEqual(await headingStyles(page.locator('h1, .guide h2')), Array(11).fill(wordmark));
     const links = await cards.evaluateAll(links => links.map(link => ({

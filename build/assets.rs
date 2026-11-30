@@ -54,8 +54,8 @@ impl Site<'_> {
         for (alias, path) in [
             ("/", "index.html"),
             ("/canvas", "canvas/index.html"),
-            ("/guides", "guides/index.html"),
-            ("/guides/", "guides/index.html"),
+            ("/tour", "tour/index.html"),
+            ("/tour/", "tour/index.html"),
         ] {
             writeln!(source, "{alias:?} => asset!({path:?}, {:?}),", mime(path)).unwrap();
         }
@@ -159,7 +159,7 @@ pub fn prepare(root: &Path, doom: bool) -> io::Result<Artifacts> {
             &[("./vimmer-preview-core.mjs", "vimmer-preview-core.mjs")][..],
         ),
         (
-            "guides/lesson.mjs",
+            "tour/lesson.mjs",
             &[
                 ("../vimmer-preview-core.mjs", "vimmer-preview-core.mjs"),
                 ("../vimmer-preview.mjs", "vimmer-preview.mjs"),
@@ -178,8 +178,8 @@ pub fn prepare(root: &Path, doom: bool) -> io::Result<Artifacts> {
     for (name, links) in [
         ("index.html", &[icon, css][..]),
         (
-            "guides/index.html",
-            &[icon, css, ("/guides/lesson.mjs", "guides/lesson.mjs")][..],
+            "tour/index.html",
+            &[icon, css, ("/tour/lesson.mjs", "tour/lesson.mjs")][..],
         ),
         (
             "canvas/index.html",

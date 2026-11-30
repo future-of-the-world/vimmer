@@ -31,7 +31,7 @@ mod tests {
 
     #[test]
     fn all_guide_scripts_are_complete_and_draw_ink() {
-        let page = include_str!("../web/guides/index.html");
+        let page = include_str!("../web/tour/index.html");
         let guides: Vec<_> = page
             .match_indices(r#"<code class="guide-script">"#)
             .collect();

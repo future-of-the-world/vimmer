@@ -18,8 +18,13 @@ assert.match(encoded.headers.get('content-type'), /^application\/wasm\b/);
 assert.match(encoded.headers.get('cache-control'), /max-age=31536000.*immutable/);
 assert.match(encoded.headers.get('vary'), /Accept-Encoding/i);
 assert.match(encoded.headers.get('content-encoding'), /^(gzip|br)$/);
-for (const path of ['/', '/canvas', '/guides', '/asset-manifest.json']) {
-  assert.match((await fetch(new URL(path, base), { method: 'HEAD' })).headers.get('cache-control'), /no-cache/);
+for (const path of ['/', '/canvas', '/tour', '/asset-manifest.json']) {
+  const response = await fetch(new URL(path, base), { method: 'HEAD' });
+  assert.equal(response.status, 200, path);
+  assert.match(response.headers.get('cache-control'), /no-cache/);
+}
+for (const path of ['/guides', '/guides/', '/guides/index.html']) {
+  assert.equal((await fetch(new URL(path, base), { redirect: 'manual' })).status, 404, path);
 }
 
 // Incognito contexts can give individual large assets a small cache budget.

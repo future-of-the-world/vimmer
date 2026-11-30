@@ -93,15 +93,15 @@ fn embedded_server_negotiates_only_shipped_assets() {
         assert!(head.starts_with("http/1.1 200"), "{path}");
         assert_eq!(body, expected);
     }
-    for path in ["/guides", "/guides/", "/guides/index.html"] {
+    for path in ["/tour", "/tour/", "/tour/index.html"] {
         let (head, body) = request(addr, "GET", path, "");
         assert!(head.starts_with("http/1.1 200"), "{path}");
         assert!(head.contains("content-type: text/html"), "{path}");
         assert_eq!(
             body,
-            include_bytes!(concat!(env!("VIMMER_WEB_DIR"), "/guides/index.html"))
+            include_bytes!(concat!(env!("VIMMER_WEB_DIR"), "/tour/index.html"))
         );
-        assert!(String::from_utf8_lossy(&body).contains(&manifest["guides/lesson.mjs"]));
+        assert!(String::from_utf8_lossy(&body).contains(&manifest["tour/lesson.mjs"]));
     }
     let (head, _) = request(addr, "GET", "/canvas/", "");
     assert!(head.starts_with("http/1.1 308"));
@@ -238,6 +238,10 @@ fn embedded_server_negotiates_only_shipped_assets() {
         "/play?start=test",
         "/docs/",
         "/docs/guides/",
+        "/guides",
+        "/guides/",
+        "/guides/index.html",
+        "/guides/lesson.mjs",
         "/Cargo.toml",
         "/../Cargo.toml",
         "/%2e%2e/Cargo.toml",
