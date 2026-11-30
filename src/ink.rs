@@ -79,11 +79,17 @@ impl Paths {
         result
     }
 
+    pub fn without_spawn() -> Self {
+        Self {
+            hide_spawn: true,
+            ..default()
+        }
+    }
+
     pub fn clear(&mut self) {
         *self = Self {
             revision: self.revision.wrapping_add(1),
-            hide_spawn: true,
-            ..default()
+            ..Self::without_spawn()
         };
     }
 

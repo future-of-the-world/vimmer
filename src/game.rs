@@ -223,7 +223,7 @@ impl Game {
                 motion.reset(terrain, None, None);
             }
             Mode::Canvas => {
-                motion.reset(Terrain::empty(), None, None);
+                motion.reset_canvas();
                 *mission = Mission::fixed(HUB_ENTRY);
             }
             Mode::Level(index) => {

@@ -425,6 +425,13 @@ impl Motion {
         };
     }
 
+    /// A new Canvas starts blank, like a Canvas cleared with Delete.
+    pub fn reset_canvas(&mut self) {
+        self.reset(Terrain::empty(), None, None);
+        self.ink = Paths::without_spawn();
+        self.skip_departure_dot = true;
+    }
+
     pub fn cancel_input(&mut self) {
         self.teleport = None;
         self.ink_pending = false;

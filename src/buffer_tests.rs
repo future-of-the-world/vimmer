@@ -96,43 +96,62 @@ fn clear_canvas_with_delete(app: &mut App) {
 }
 
 #[test]
-fn delete_then_inkless_travel_omits_only_the_first_departure_dot() {
-    for mode in [MotionMode::Full, MotionMode::Reduced, MotionMode::None] {
-        let mut app = with_clipboard(mode_app(Mode::Canvas));
-        app.world_mut().resource_mut::<Preferences>().motion = mode;
-        clear_canvas_with_delete(&mut app);
-        tap(&mut app, &[KeyCode::Quote]);
-        tap(&mut app, &[KeyCode::KeyL]);
-        settle(&mut app);
-        let marks = |app: &App| {
-            app.world()
-                .resource::<Motion>()
-                .ink
-                .segments([0, 0], [-2, 2, -2, 2])
-        };
-        assert_eq!(marks(&app), [(Vec2::X, Vec2::X)], "{mode:?}");
-        paste(&mut app, "'h");
-        settle(&mut app);
-        assert!(marks(&app).contains(&(Vec2::ZERO, Vec2::ZERO)), "{mode:?}");
+fn blank_canvas_inkless_travel_omits_only_the_first_departure_dot() {
+    for cleared in [false, true] {
+        for mode in [MotionMode::Full, MotionMode::Reduced, MotionMode::None] {
+            let mut app = with_clipboard(mode_app(Mode::Canvas));
+            app.world_mut().resource_mut::<Preferences>().motion = mode;
+            if cleared {
+                clear_canvas_with_delete(&mut app);
+            }
+            let marks = |app: &App| {
+                app.world()
+                    .resource::<Motion>()
+                    .ink
+                    .segments([0, 0], [-2, 2, -2, 2])
+            };
+            assert!(marks(&app).is_empty(), "{mode:?}, cleared={cleared}");
+            tap(&mut app, &[KeyCode::Quote]);
+            tap(&mut app, &[KeyCode::KeyL]);
+            settle(&mut app);
+            assert_eq!(
+                marks(&app),
+                [(Vec2::X, Vec2::X)],
+                "{mode:?}, cleared={cleared}"
+            );
+            paste(&mut app, "'h");
+            settle(&mut app);
+            assert!(
+                marks(&app).contains(&(Vec2::ZERO, Vec2::ZERO)),
+                "{mode:?}, cleared={cleared}"
+            );
+        }
     }
 }
 
 #[test]
-fn delete_then_paste_converted_vimmy_does_not_restamp_the_origin() {
+fn pasting_converted_vimmy_on_a_blank_canvas_does_not_restamp_the_origin() {
     let source =
         crate::convert::render(include_bytes!("../assets/vimmy.svg"), Default::default()).unwrap();
-    let mut app = with_clipboard(mode_app(Mode::Canvas));
-    app.world_mut().resource_mut::<Preferences>().motion = MotionMode::None;
-    clear_canvas_with_delete(&mut app);
-    paste(&mut app, &source);
-    settle(&mut app);
-    let ink = app
-        .world()
-        .resource::<Motion>()
-        .ink
-        .segments([0, 0], [-100, 100, -100, 100]);
-    assert!(ink.iter().any(|(a, b)| a != b));
-    assert!(!ink.contains(&(Vec2::ZERO, Vec2::ZERO)));
+    for cleared in [false, true] {
+        let mut app = with_clipboard(mode_app(Mode::Canvas));
+        app.world_mut().resource_mut::<Preferences>().motion = MotionMode::None;
+        if cleared {
+            clear_canvas_with_delete(&mut app);
+        }
+        paste(&mut app, &source);
+        settle(&mut app);
+        let ink = app
+            .world()
+            .resource::<Motion>()
+            .ink
+            .segments([0, 0], [-100, 100, -100, 100]);
+        assert!(ink.iter().any(|(a, b)| a != b), "cleared={cleared}");
+        assert!(
+            !ink.contains(&(Vec2::ZERO, Vec2::ZERO)),
+            "cleared={cleared}"
+        );
+    }
 }
 
 #[test]
