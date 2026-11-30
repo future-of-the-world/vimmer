@@ -26,6 +26,7 @@ p { max-width: 64ch; }
 pre { overflow-x: auto; padding: 1rem; background: #e1e3dd; }
 
 .guides-page { max-width: 77rem; }
+.guides-page main { margin-top: 1.5rem; }
 .guides-intro { max-width: 46rem; margin-bottom: clamp(2rem, 5vw, 4.5rem); }
 .guides-title { font-size: clamp(1.8rem, 6vw, 3.8rem); }
 .guides { padding: 0; list-style: none; counter-reset: guide; }

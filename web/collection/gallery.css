@@ -1,5 +1,5 @@
 .collection-page { max-width: 76rem; }
-.wallet-heading, .shelf-top, .shelf-tools, .collection-footer {
+.wallet-heading, .shelf-top, .shelf-tools {
   display: flex; align-items: center; justify-content: space-between; gap: .75rem; flex-wrap: wrap;
 }
 .collection-page main { margin: 0; }
@@ -8,7 +8,7 @@
 }
 .collection-intro h1 { font-size: clamp(2.15rem, 9vw, 5.25rem); margin: .14em 0; }
 .collection-intro p { margin-bottom: 0; }
-.collection-kicker, .collection-footer, #shelf-status { color: #50594d; }
+.collection-kicker, #shelf-status { color: #50594d; }
 .collection-wallet { background: #e1e3dd; padding: 1rem; border: 1px solid #abb0a6; border-radius: .4rem; }
 .collection-badge { border: 1px solid #a2aa9d; border-radius: 2rem; padding: .05rem .55rem; font-size: .72rem; }
 .collection-button, .collection-filters button {
@@ -43,6 +43,5 @@
 .collection-info dl { margin: .5rem 0; }
 .collection-info dt { font-weight: bold; }
 .collection-info dd { margin: 0 0 .45rem; overflow-wrap: anywhere; }
-.collection-footer { border-top: 1px solid #abb0a6; margin-top: 2.5rem; padding-top: 1rem; font-size: .76rem; }
 @media (min-width: 48rem) { .collection-intro { grid-template-columns: minmax(0, 1fr) 16rem; } }
 .collection-page [hidden] { display: none; }

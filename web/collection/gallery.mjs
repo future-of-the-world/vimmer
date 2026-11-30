@@ -168,7 +168,7 @@ async function start() {
   if (!moduleUrl) {
     ui.network.textContent = 'Preview';
     walletNote.textContent = 'Wallets are off in preview mode.';
-    status.textContent = 'Studio samples only. A live TON collection is not configured.';
+    status.hidden = true;
     [
       { handle: 'vimmy', sourceUrl: '/assets/vimmy.vms' },
       { handle: 'a small diamond', source: 'a(kl)a(jl)a(hj)a(hk)' },
@@ -176,6 +176,7 @@ async function start() {
     ].forEach(card);
     return;
   }
+  status.textContent = 'Opening the archive…';
   try {
     const live = await import(moduleUrl);
     reader = live.reader;
