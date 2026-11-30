@@ -101,7 +101,7 @@ test('only bindings for the active Vimmer mode are claimed', () => {
   const { canvas, state } = fixture();
   const expect = (codes, owned) => { for (const code of codes) shortcut(canvas, { code }, owned); };
   expect(['Tab', 'KeyH', 'KeyJ', 'KeyK', 'KeyL', 'KeyA', 'KeyS', 'KeyD', 'KeyF', 'KeyG', 'KeyM', 'KeyC',
-    'Quote', 'Semicolon', 'Equal', 'Minus', 'NumpadAdd', 'NumpadSubtract', 'Backspace', 'Delete'], true);
+    'Quote', 'Equal', 'Minus', 'NumpadAdd', 'NumpadSubtract', 'Backspace', 'Delete'], true);
   expect(['Escape', 'Backslash', 'ArrowUp', 'Space', 'KeyW', 'Digit1'], false);
   shortcut(canvas, { code: 'Equal', key: '+', shiftKey: true }, true);
   shortcut(canvas, { code: 'KeyC', metaKey: true }, true);

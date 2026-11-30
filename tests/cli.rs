@@ -400,23 +400,6 @@ fn decompile_round_trip_through_pipes() {
     assert_eq!(success(run(&["vms", "compile"], &redraw)), b"VMA\x01\0\0\0");
 }
 #[test]
-fn compile_exports_surviving_eraser_ink_only() {
-    for (script, equivalent) in [
-        (";l", ""),
-        ("l ;h", ""),
-        ("l ;fh", "fl"),
-        ("l ;h l", "l"),
-        ("'l ;h", ""),
-        ("l k h j ;g l k g", "kl"),
-        ("l k h j g ;g l k g g", "kl"),
-        ("l l k h j ;l", "l k l j"),
-    ] {
-        let compile = |text: &str| success(run(&["vms", "compile"], text.as_bytes()));
-        assert_eq!(compile(script), compile(equivalent), "{script}");
-    }
-}
-
-#[test]
 fn plain_actions_compile_under_vms_without_a_cycle() {
     let plain = success(run(&["vms", "compile"], b"kljh"));
     let batched = success(run(&["vms", "compile"], b"gkljhg"));
@@ -467,11 +450,11 @@ fn compile_explains_bad_syntax_with_a_source_excerpt() {
             "unprefixed `g`",
         ),
         (
-            "l';h",
-            "cannot combine `'` and `;`",
-            "<stdin>:1:3",
-            "1  | l';h",
-            "choose either reverse ink",
+            "l;h",
+            "unknown command ';'",
+            "<stdin>:1:2",
+            "1  | l;h",
+            "use a straight apostrophe",
         ),
         (
             "(kl",

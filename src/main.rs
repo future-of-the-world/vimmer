@@ -977,8 +977,7 @@ fn drive(
         chords.clear();
     }
     let reverse_ink = focused && keyboard && input_allowed && keys.just_pressed(KeyCode::Quote);
-    let erase = focused && keyboard && input_allowed && keys.just_pressed(KeyCode::Semicolon);
-    let boundary = (g_pressed || reverse_ink || erase) && motion.recording();
+    let boundary = (g_pressed || reverse_ink) && motion.recording();
     // Commit an older tap before G, and keep fresh same-frame taps on the
     // inside of the boundary: after an open, or before a close.
     let prior = if boundary {
@@ -997,7 +996,6 @@ fn drive(
         charge,
         minus_half: input_allowed && minus_half,
         reverse_ink,
-        erase,
         recording: motion.recording(),
         cycle: g_pressed,
         prior,

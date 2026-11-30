@@ -13,7 +13,7 @@ pub fn validate_mint_vma(bytes: &[u8], max_bytes: usize, max_strokes: usize) -> 
 
 const MAX_PREVIEW_STROKES: usize = 8192;
 
-// x0, y0, x1, y1, then line/start-dot/end-dot/erase bits in a Float64Array.
+// x0, y0, x1, y1, then line/start-dot/end-dot bits in a Float64Array.
 fn push(out: &mut Vec<f64>, [x, y]: Point, [u, v]: Point, flags: u8) {
     out.extend([x as f64, y as f64, u as f64, v as f64, f64::from(flags)]);
 }

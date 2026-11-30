@@ -40,7 +40,6 @@ pub enum Action {
     Charge(u32),
     MinusHalf,
     ReverseInk,
-    Erase,
     Cycle,
     Move(Direction, Option<Direction>),
 }
@@ -140,7 +139,6 @@ pub fn parse(text: &str) -> Result<Vec<Token>, Diagnostic> {
     }
     let mut chars = text.char_indices().filter(|&(_, c)| !ignored(c));
     let mut tokens = Vec::new();
-    let (mut quote, mut erase) = (false, false);
     while let Some((start, c)) = chars.next() {
         let mut end = start + c.len_utf8();
         let action = match c {
@@ -149,7 +147,6 @@ pub fn parse(text: &str) -> Result<Vec<Token>, Diagnostic> {
             'd' => Action::Charge(5),
             'f' => Action::MinusHalf,
             '\'' => Action::ReverseInk,
-            ';' => Action::Erase,
             'g' => Action::Cycle,
             '(' => {
                 let mut pair = [None, None];
@@ -212,7 +209,7 @@ pub fn parse(text: &str) -> Result<Vec<Token>, Diagnostic> {
             _ => Action::Move(
                 Direction::read(c).ok_or_else(|| {
                     let help = match c {
-                        '\u{2018}' | '\u{2019}' => {
+                        '\u{2018}' | '\u{2019}' | ';' => {
                             Some("use a straight apostrophe (`'`) to reverse ink")
                         }
                         'c' => {
@@ -228,19 +225,6 @@ pub fn parse(text: &str) -> Result<Vec<Token>, Diagnostic> {
                 None,
             ),
         };
-        match action {
-            Action::ReverseInk => quote = true,
-            Action::Erase => erase = true,
-            Action::Charge(_) | Action::MinusHalf => {}
-            _ => (quote, erase) = (false, false),
-        }
-        if quote && erase {
-            return Err(Diagnostic::new(
-                "cannot combine `'` and `;` on one move or cycle",
-                start..end,
-                Some("choose either reverse ink (`'`) or erase (`;`)"),
-            ));
-        }
         tokens.push(Token {
             action,
             span: start..end,
