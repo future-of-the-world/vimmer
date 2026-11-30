@@ -926,6 +926,13 @@ pub fn paint(
             projection.is_some(),
             canvas && !game.transitioning(),
             game.can_return_to_hub() && !game.transitioning(),
+            canvas
+                && !game.transitioning()
+                && !game.can_return_to_hub()
+                && !map.active
+                && overlay.is_none()
+                && !motion.recording()
+                && !motion.replaying(),
         );
         crate::web_input::publish_fullmap(
             size,

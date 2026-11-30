@@ -155,6 +155,7 @@ pub fn prepare(root: &Path, doom: bool, ton_live: bool) -> io::Result<Artifacts>
             )][..],
         ),
         ("home-nav.mjs", &[][..]),
+        ("return-home.mjs", &[][..]),
         ("vimmer-preview-core.d.mts", &[][..]),
         (
             "vimmer-preview-core.mjs",
@@ -202,6 +203,7 @@ pub fn prepare(root: &Path, doom: bool, ton_live: bool) -> io::Result<Artifacts>
     )?;
     let icon = ("/assets/vimmy.svg", "assets/vimmy.svg");
     let css = ("/site.css", "site.css");
+    let escape = ("/return-home.mjs", "return-home.mjs");
     for (name, links) in [
         (
             "index.html",
@@ -209,7 +211,7 @@ pub fn prepare(root: &Path, doom: bool, ton_live: bool) -> io::Result<Artifacts>
         ),
         (
             "tour/index.html",
-            &[icon, css, ("/tour/lesson.mjs", "tour/lesson.mjs")][..],
+            &[icon, css, escape, ("/tour/lesson.mjs", "tour/lesson.mjs")][..],
         ),
         (
             "canvas/index.html",
@@ -220,6 +222,7 @@ pub fn prepare(root: &Path, doom: bool, ton_live: bool) -> io::Result<Artifacts>
             &[
                 icon,
                 css,
+                escape,
                 ("/collection/gallery.css", "collection/gallery.css"),
                 ("/collection/gallery.mjs", "collection/gallery.mjs"),
             ][..],

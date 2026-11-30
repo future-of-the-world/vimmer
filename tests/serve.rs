@@ -102,7 +102,9 @@ fn embedded_server_negotiates_only_shipped_assets() {
             body,
             include_bytes!(concat!(env!("VIMMER_WEB_DIR"), "/tour/index.html"))
         );
-        assert!(String::from_utf8_lossy(&body).contains(&manifest["tour/lesson.mjs"]));
+        let body = String::from_utf8_lossy(&body);
+        assert!(body.contains(&manifest["tour/lesson.mjs"]));
+        assert!(body.contains(&manifest["return-home.mjs"]));
     }
     assert!(String::from_utf8_lossy(&html).contains("href=\"/collection\""));
     for path in ["/collection", "/collection/", "/collection/index.html"] {
@@ -111,6 +113,7 @@ fn embedded_server_negotiates_only_shipped_assets() {
         assert!(head.contains("content-type: text/html"));
         let body = String::from_utf8(body).unwrap();
         assert!(body.contains(&manifest["collection/gallery.mjs"]));
+        assert!(body.contains(&manifest["return-home.mjs"]));
         let live = manifest
             .get("collection/ton-live.mjs")
             .map_or("", String::as_str);

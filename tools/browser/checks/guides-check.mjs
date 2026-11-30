@@ -76,6 +76,9 @@ for (const name of names) {
   const browser = await engine.launch({ headless: true, ...(name === 'chrome' ? { channel: 'chrome' } : {}) });
   try {
     const page = await browser.newPage({ viewport: { width: 960, height: 640 } });
+    // macOS WebKit's default links-and-controls traversal uses Option+Tab.
+    const tab = name === 'webkit' ? 'Alt+Tab' : 'Tab';
+    const backTab = name === 'webkit' ? 'Alt+Shift+Tab' : 'Shift+Tab';
     const errors = [];
     const requests = new Set();
     page.on('pageerror', error => errors.push(error.message));
@@ -84,8 +87,8 @@ for (const name of names) {
     await page.goto(base.href);
     assert.equal(await page.locator('h1').textContent(), 'Vimmer');
     const headingStyles = locator => locator.evaluateAll(headings => headings.map(heading => {
-      const { fontFamily, fontWeight, letterSpacing } = getComputedStyle(heading);
-      return { fontFamily, fontWeight, letterSpacing };
+      const { fontFamily, fontWeight, letterSpacing, fontSize } = getComputedStyle(heading);
+      return { fontFamily, fontWeight, letterSpacing, fontSize };
     }));
     const [wordmark] = await headingStyles(page.locator('h1'));
     assert.match(wordmark.fontFamily, /^["']?Fira Mono\b/);
@@ -95,7 +98,7 @@ for (const name of names) {
       const fonts = await document.fonts.load('500 32px "Fira Mono"');
       return fonts.some(font => font.status === 'loaded');
     }), 'The bundled Fira Mono Medium face did not load');
-    assert.deepEqual(await page.locator('a').evaluateAll(links => links.map(link => link.getAttribute('href'))), ['/canvas', '/tour']);
+    assert.deepEqual(await page.locator('nav a').evaluateAll(links => links.map(link => link.getAttribute('href'))), ['/canvas', '/tour', '/collection']);
     assert.equal(await page.getByText('A live canvas', { exact: false }).count(), 0);
     assert(await page.getByText('A drawing can start', { exact: false }).isVisible());
     assert.equal(await page.locator('vimmer-preview').count(), 0);
@@ -105,13 +108,43 @@ for (const name of names) {
       assert(!requests.has(asset), `Landing page loaded ${asset}`);
     }
 
+    const selected = async name => {
+      const link = page.getByRole('link', { name, exact: true });
+      assert(await link.locator('.selection-arrow').isVisible());
+      assert.equal(await page.locator('.selection-arrow:visible').count(), 1);
+      assert.equal(await link.getAttribute('class'), 'button');
+    };
+    await selected('Canvas');
+    await page.keyboard.press('l');
+    await selected('Interactive tour');
+    await page.keyboard.press('l');
+    await selected('Collection');
+    await page.keyboard.press('Enter');
+    const collection = new URL('/collection', base).href;
+    await page.waitForURL(collection);
+    await page.evaluate(() => {
+      const dialog = document.createElement('dialog');
+      dialog.textContent = 'Test dialog';
+      document.body.append(dialog);
+      dialog.showModal();
+    });
+    await page.keyboard.press('Escape');
+    await page.locator('dialog').waitFor({ state: 'hidden' });
+    assert.equal(page.url(), collection, 'Escape first belongs to an open dialog');
+    await page.keyboard.press('Escape');
+    await page.waitForURL(base.href);
+    await selected('Canvas');
     requests.clear();
-    await page.getByRole('link', { name: 'Interactive tour', exact: true }).click();
+    await page.keyboard.press('l');
+    await page.keyboard.press('Enter');
+    await page.waitForURL(new URL('/tour', base).href);
     assert.equal(new URL(page.url()).pathname, '/tour');
     assert.equal(await page.locator('h1').textContent(), 'Vimmerscript tour');
     assert.equal(await page.title(), 'Vimmerscript tour');
     const cards = page.locator('.guide');
-    assert.deepEqual(await headingStyles(page.locator('h1, .guide h2')), Array(11).fill(wordmark));
+    assert.deepEqual(await headingStyles(page.locator('h1')), [wordmark]);
+    const withoutSize = ({ fontFamily, fontWeight, letterSpacing }) => ({ fontFamily, fontWeight, letterSpacing });
+    assert.deepEqual((await headingStyles(page.locator('.guide h2'))).map(withoutSize), Array(10).fill(withoutSize(wordmark)));
     const links = await cards.evaluateAll(links => links.map(link => ({
       script: link.querySelector('.guide-script').textContent,
       url: link.querySelector('.guide-play').href,
@@ -162,8 +195,13 @@ for (const name of names) {
       [await preview.elementHandle(), finished]);
 
     // Practice accepts keys only, keeps wrong keys out, and undoes accepted input one key at a time.
-    await first.getByRole('button', { name: 'Try the keys' }).click();
+    const firstTry = first.getByRole('button', { name: 'Try the keys' });
+    await firstTry.waitFor();
+    await page.keyboard.press(tab);
+    assert.equal(await firstTry.evaluate(button => button === document.activeElement), true);
+    await page.keyboard.press('Enter');
     const practice = first.getByRole('region', { name: 'First steps practice' });
+    assert.equal(await practice.evaluate(panel => panel === document.activeElement), true);
     const practiceCanvas = first.locator('.guide-practice-canvas');
     assert.equal(await practice.getByRole('button').count(), 0);
     await page.waitForFunction(hasInk, await practiceCanvas.elementHandle());
@@ -171,7 +209,6 @@ for (const name of names) {
     await page.keyboard.press('h');
     assert.match(await practice.getByRole('status').textContent(), /^Not quite.*Step 1/);
     assert.equal(await practiceCanvas.evaluate(canvas => canvas.toDataURL()), starting);
-    await practiceCanvas.click();
     await page.keyboard.press('l');
     assert.match(await practice.getByRole('status').textContent(), /^Step 2/);
     const firstMove = await practiceCanvas.evaluate(canvas => canvas.toDataURL());
@@ -191,7 +228,11 @@ for (const name of names) {
     assert.equal(await practiceCanvas.evaluate(canvas => canvas.toDataURL()), starting);
     await page.keyboard.press('l');
     assert.match(await practice.getByRole('status').textContent(), /^Step 2/);
-    await first.getByRole('button', { name: 'Watch example' }).click();
+    await page.keyboard.press(backTab);
+    assert.equal(await page.locator(':focus').textContent(), 'Play on canvas →');
+    await page.keyboard.press(backTab);
+    assert.equal(await page.locator(':focus').textContent(), 'Watch example');
+    await page.keyboard.press('Enter');
     assert(await practiceCanvas.isHidden());
 
     // A half-entered diagonal is retained in the sequence, but not drawn.
@@ -316,10 +357,11 @@ for (const name of names) {
     }
     requests.clear();
 
-    // Click a real guide with an apostrophe and confirm play happened without a paste.
+    // Activate a guide with an apostrophe and confirm play happened without a paste.
     const guide = cards.nth(7);
     const expected = links[7].script;
-    await guide.locator('.guide-play').click();
+    await guide.locator('.guide-play').focus();
+    await page.keyboard.press('Enter');
     await page.waitForURL(links[7].url);
     await page.waitForFunction(() => window.__vimmerProbe?.firstDrawMs != null, null, { timeout: 90000 });
     assert(await page.locator('#error').isHidden());
@@ -339,6 +381,29 @@ for (const name of names) {
       `Autoplay became available after ${state.sinceFirstDraw.toFixed()} ms, expected at least ${delay} ms`);
     for (const asset of gameAssets) assert(requests.has(asset), `Canvas did not load ${asset}`);
     for (const asset of previewAssets) assert(!requests.has(asset), `Canvas loaded ${asset}`);
+    const wasm = await page.evaluateHandle(() => import(document.querySelector('#vimmer').dataset.module));
+    const waitForScope = bit => page.waitForFunction(([wasm, bit]) => (wasm.canvas_key_scope() & bit) !== 0, [wasm, bit]);
+    await waitForScope(16);
+    for (let i = 0; i < 3; i++) {
+      await page.keyboard.press('=', { delay: 80 });
+      await page.waitForTimeout(120);
+    }
+    await page.keyboard.press('=', { delay: 1400 });
+    await waitForScope(2);
+    await page.keyboard.press('Escape', { delay: 120 });
+    await waitForScope(16);
+    assert.equal(new URL(page.url()).pathname, '/canvas', 'The first Escape closes the full map');
+    await page.keyboard.press('Escape');
+    await page.waitForURL(base.href);
+    await page.keyboard.press('l');
+    await page.keyboard.press('Enter');
+    await page.waitForURL(new URL('/tour', base).href);
+    await firstTry.waitFor();
+    await page.keyboard.press(tab);
+    await page.keyboard.press('Enter');
+    await practice.waitFor();
+    await page.keyboard.press('Escape');
+    await page.waitForURL(base.href);
     assert.deepEqual(errors, []);
     await checkPlaybackOptions(browser);
     console.log(`${name}: PASS (guides, preview playback options, route-specific Wasm, canvas autoplay)`);

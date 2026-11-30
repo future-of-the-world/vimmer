@@ -9,9 +9,9 @@
 body { max-width: 56rem; margin: auto; padding: 0 clamp(1.2rem, 5vw, 4rem) 4rem; }
 a { color: inherit; text-underline-offset: .25em; }
 a:focus-visible { outline: 2px solid currentColor; outline-offset: 4px; }
-main { margin-top: 1.5rem; }
+main { margin-top: 2.5rem; }
 h1, h2 { line-height: 1.12; }
-h1 { font-size: clamp(2.8rem, 9vw, 5rem); letter-spacing: -.07em; margin: .3em 0; }
+h1 { font-size: clamp(1.8rem, 6vw, 3.8rem); letter-spacing: -.07em; margin: .3em 0; }
 .wordmark, .guides-title, .guide h2 {
   font-family: "Fira Mono", ui-monospace, monospace;
   font-weight: 500;
@@ -23,11 +23,12 @@ p { max-width: 64ch; }
 .label { display: block; font-size: .76rem; letter-spacing: .09em; text-transform: uppercase; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin: 2rem 0; }
 .button { padding: .55rem .9rem; background: #353b34; color: #f2f3ee; text-decoration: none; }
+.actions a:not(.button) .selection-arrow { display: none; }
+.selection-arrow { margin-inline-start: .6ch; }
 pre { overflow-x: auto; padding: 1rem; background: #e1e3dd; }
 
 .guides-page { max-width: 77rem; }
 .guides-intro { max-width: 46rem; margin-bottom: clamp(2rem, 5vw, 4.5rem); }
-.guides-title { font-size: clamp(1.8rem, 6vw, 3.8rem); }
 .guides { padding: 0; list-style: none; counter-reset: guide; }
 .guides li { counter-increment: guide; }
 .guide {

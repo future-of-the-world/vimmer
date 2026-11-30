@@ -43,9 +43,8 @@
         "Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8",
       ]);
       const canvasFocused = () => document.activeElement === canvas && document.hasFocus() && document.visibilityState === "visible";
-      const owns = ({ code, metaKey, ctrlKey, altKey, shiftKey }) => {
-        // Bits published by Rust: Doom, full map, clear-ink hold, return-to-hub hold.
-        const scope = keyboardScope();
+      // Rust publishes Doom, full map, clear-ink hold, return-to-hub hold, and site exit.
+      const owns = ({ code, metaKey, ctrlKey, altKey, shiftKey }, scope) => {
         const doom = scope & 1;
         if (metaKey || ctrlKey || altKey) {
           // Canvas copy is ours; paste and all other browser chords stay native.
@@ -65,7 +64,15 @@
         }
         // Pair a release with its original press, including when the modifier
         // comes up first or the app enters/leaves Doom while the key is held.
-        const owned = canvasFocused() && owns(event);
+        const focused = canvasFocused();
+        const scope = focused ? keyboardScope() : 0;
+        if (code === "Escape" && (scope & 16) && !event.defaultPrevented && !event.repeat &&
+            !event.isComposing && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
+          event.preventDefault();
+          location.assign("/");
+          return;
+        }
+        const owned = focused && owns(event, scope);
         if (!event.repeat) {
           if (owned) claimed.add(code);
           else claimed.delete(code);

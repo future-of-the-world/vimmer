@@ -40,8 +40,10 @@ function fixture() {
   const pastes = [];
   const imageReads = [];
   const images = [];
+  const navigation = [];
+  const location = { assign: url => navigation.push(url) };
   const state = { clear: 0, accept: false, scope: 4, imageTicket: 17 };
-  vm.runInNewContext(`(${install})`, { canvas, document, window })(
+  vm.runInNewContext(`(${install})`, { canvas, document, window, location })(
     (...args) => { calls.push(args); return state.accept; },
     () => { state.clear++; },
     text => { pastes.push(text); return !text.startsWith('https:'); },
@@ -49,7 +51,7 @@ function fixture() {
     (ticket, bytes) => images.push([ticket, Array.from(bytes)]),
     () => state.scope,
   );
-  return { canvas, document, window, calls, pastes, imageReads, images, state };
+  return { canvas, document, window, calls, pastes, imageReads, images, navigation, state };
 }
 
 test('playback receives the initial page visibility and tab transitions, not window blur', () => {
@@ -118,6 +120,26 @@ test('only bindings for the active Vimmer mode are claimed', () => {
   state.scope = 8;
   expect(['Escape'], true);
   expect(['Backspace', 'Delete', 'ArrowDown'], false);
+});
+
+test('only a fresh unmodified Escape in normal Canvas returns to the site', () => {
+  const { canvas, document, navigation, state } = fixture();
+  assert(!canvas.emit('keydown', { code: 'Escape' })); // Recording or playback.
+  for (const scope of [1, 2, 8]) {
+    state.scope = scope;
+    assert(canvas.emit('keydown', { code: 'Escape' })); // An in-game owner.
+  }
+  state.scope = 4 | 16;
+  for (const fields of [{ shiftKey: true }, { ctrlKey: true }, { metaKey: true }, { altKey: true },
+    { repeat: true }, { isComposing: true }]) {
+    assert(!canvas.emit('keydown', { code: 'Escape', ...fields }));
+  }
+  document.activeElement = null;
+  assert(!canvas.emit('keydown', { code: 'Escape' }));
+  assert.deepEqual(navigation, []);
+  document.activeElement = canvas;
+  assert(canvas.emit('keydown', { code: 'Escape' }));
+  assert.deepEqual(navigation, ['/']);
 });
 
 test('ownership follows the press across mode and modifier changes, and clears on focus loss', () => {

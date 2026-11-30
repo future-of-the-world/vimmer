@@ -170,14 +170,6 @@ async function exercise(page, browserName, report) {
   if (initial) assert.equal(initial.mode, 'canvas');
   await screenshot('canvas');
   record(await phase(page, 'canvas-idle'));
-  await page.keyboard.press('Escape', { delay: 1250 });
-  const afterEscape = await publicState();
-  if (initial) {
-    assert.equal(afterEscape.mode, 'canvas');
-    assert.equal(afterEscape.generation, initial.generation);
-  }
-  await screenshot('canvas-after-escape');
-
   if (browserName === 'safari') {
     (report.limitations ||= []).push(
       'Basic Canvas scope only: Safari WebDriver did not reliably deliver the shortcut/edge sequence needed for the dense fixture.',

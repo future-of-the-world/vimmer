@@ -161,13 +161,20 @@ mod browser {
         static KEY_SCOPE: Cell<u8> = const { Cell::new(0) };
     }
 
-    pub(crate) fn publish_key_scope(doom: bool, fullmap: bool, clear: bool, return_to_hub: bool) {
+    pub(crate) fn publish_key_scope(
+        doom: bool,
+        fullmap: bool,
+        clear: bool,
+        return_to_hub: bool,
+        return_to_site: bool,
+    ) {
         // The active binding groups used by the browser's default-action policy.
         KEY_SCOPE.set(
             u8::from(doom)
                 | (u8::from(fullmap) << 1)
                 | (u8::from(clear) << 2)
-                | (u8::from(return_to_hub) << 3),
+                | (u8::from(return_to_hub) << 3)
+                | (u8::from(return_to_site) << 4),
         );
     }
 
