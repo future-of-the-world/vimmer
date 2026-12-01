@@ -29,7 +29,7 @@ function target(props = {}) {
   };
 }
 
-function fixture(search = '') {
+function fixture() {
   const window = target();
   const canvas = target({
     focus() { document.activeElement = canvas; },
@@ -41,9 +41,9 @@ function fixture(search = '') {
   const imageReads = [];
   const images = [];
   const navigation = [];
-  const location = { search, assign: url => navigation.push(url) };
+  const location = { assign: url => navigation.push(url) };
   const state = { clear: 0, accept: false, scope: 4, imageTicket: 17 };
-  vm.runInNewContext(`(${install})`, { canvas, document, window, location, URLSearchParams })(
+  vm.runInNewContext(`(${install})`, { canvas, document, window, location })(
     (...args) => { calls.push(args); return state.accept; },
     () => { state.clear++; },
     text => { pastes.push(text); return !text.startsWith('https:'); },
@@ -140,18 +140,6 @@ test('only a fresh unmodified Escape in normal Canvas returns to the site', () =
   document.activeElement = canvas;
   assert(canvas.emit('keydown', { code: 'Escape' }));
   assert.deepEqual(navigation, ['/']);
-});
-
-test('Canvas Escape restores a numbered tour lesson without forwarding the start script', () => {
-  for (const [search, destination] of [
-    ['?start=ljlk&lesson=6', '/tour?lesson=6'],
-    ['?lesson=', '/'], ['?lesson=%2Fcollection', '/'],
-  ]) {
-    const { canvas, navigation, state } = fixture(search);
-    state.scope = 16;
-    assert(canvas.emit('keydown', { code: 'Escape' }));
-    assert.deepEqual(navigation, [destination]);
-  }
 });
 
 test('ownership follows the press across mode and modifier changes, and clears on focus loss', () => {

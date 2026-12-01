@@ -215,7 +215,7 @@ pub fn prepare(root: &Path, doom: bool, ton_live: bool) -> io::Result<Artifacts>
         ),
         (
             "tour/index.html",
-            &[icon, css, ("/tour/lesson.mjs", "tour/lesson.mjs")][..],
+            &[icon, css, escape, ("/tour/lesson.mjs", "tour/lesson.mjs")][..],
         ),
         (
             "canvas/index.html",

@@ -76,6 +76,9 @@ for (const name of names) {
   const browser = await engine.launch({ headless: true, ...(name === 'chrome' ? { channel: 'chrome' } : {}) });
   try {
     const page = await browser.newPage({ viewport: { width: 960, height: 640 } });
+    // macOS WebKit's default links-and-controls traversal uses Option+Tab.
+    const tab = name === 'webkit' ? 'Alt+Tab' : 'Tab';
+    const backTab = name === 'webkit' ? 'Alt+Shift+Tab' : 'Shift+Tab';
     const errors = [];
     const requests = new Set();
     page.on('pageerror', error => errors.push(error.message));
@@ -163,49 +166,11 @@ for (const name of names) {
       url: link.querySelector('.guide-play').href,
     })));
     assert.equal(links.length, 10);
-    for (const [index, { script, url }] of links.entries()) {
+    for (const { script, url } of links) {
       const link = new URL(url);
       assert.equal(link.pathname, '/canvas');
       assert.equal(link.searchParams.get('start'), script);
-      assert.equal(link.searchParams.get('lesson'), String(index + 1));
     }
-
-    const picker = page.getByRole('combobox', { name: 'Lesson' });
-    const current = async index => {
-      assert.equal(await page.locator('.guide:visible').count(), 1);
-      assert(await cards.nth(index).getByRole('heading').isVisible());
-      assert.equal(await picker.inputValue(), String(index));
-    };
-    await current(0);
-    await page.keyboard.press('k');
-    await current(0);
-    for (let index = 1; index <= 5; index++) {
-      await page.keyboard.press('j');
-      await current(index);
-    }
-    const sixth = cards.nth(5);
-    assert.equal(await sixth.locator('.is-selected').textContent(), 'Try the keys');
-    await page.keyboard.press('l');
-    assert.equal(await sixth.locator('.is-selected').textContent(), 'Play on canvas →');
-    await page.keyboard.press('h');
-    assert.equal(await sixth.locator('.is-selected').textContent(), 'Try the keys');
-    await page.keyboard.press('Enter');
-    const sixthPractice = sixth.getByRole('region', { name: 'Record a cycle practice' });
-    await sixthPractice.waitFor();
-    assert.equal(await sixthPractice.evaluate(panel => panel === document.activeElement), true);
-    assert.equal(await page.getByRole('heading').count(), 0);
-    assert.equal(await page.getByRole('button').count() + await page.getByRole('link').count(), 0);
-    assert(await picker.isHidden());
-    await page.keyboard.press('j');
-    assert.match(await sixthPractice.getByRole('status').textContent(), /^Not quite.*Step 1/);
-    await page.keyboard.press('Escape');
-    await sixthPractice.waitFor({ state: 'hidden' });
-    await current(5);
-    assert.equal(await sixth.locator('.guide-try:focus').count(), 1);
-    await page.keyboard.press('k');
-    await current(4);
-    await picker.selectOption('0');
-    await current(0);
 
     const first = cards.first();
     const geometry = () => cards.evaluateAll(cards => {
@@ -213,14 +178,15 @@ for (const name of names) {
       const copy = cards[0].querySelector('.guide-copy').getBoundingClientRect();
       return { previewWidth: stage.width, stageBottom: stage.bottom, copyTop: copy.top,
         copyLeft: copy.left, stageRight: stage.right,
+        firstBottom: cards[0].getBoundingClientRect().bottom, secondTop: cards[1].getBoundingClientRect().top,
         fits: document.documentElement.scrollWidth <= innerWidth };
     });
     const wide = await geometry();
-    assert(wide.previewWidth > 440 && wide.copyLeft > wide.stageRight,
-      `Expected large, side-by-side content: ${JSON.stringify(wide)}`);
+    assert(wide.previewWidth > 440 && wide.copyLeft > wide.stageRight && wide.secondTop + .5 >= wide.firstBottom,
+      `Expected large, side-by-side content in separate rows: ${JSON.stringify(wide)}`);
     await page.setViewportSize({ width: 390, height: 700 });
     const narrow = await geometry();
-    assert(narrow.stageBottom <= narrow.copyTop && narrow.fits,
+    assert(narrow.stageBottom <= narrow.copyTop && narrow.secondTop + .5 >= narrow.firstBottom && narrow.fits,
       `Expected stacked content without horizontal overflow: ${JSON.stringify(narrow)}`);
     await page.setViewportSize({ width: 960, height: 640 });
 
@@ -247,7 +213,9 @@ for (const name of names) {
     // Practice accepts keys only, keeps wrong keys out, and undoes accepted input one key at a time.
     const firstTry = first.getByRole('button', { name: 'Try the keys' });
     await firstTry.waitFor();
-    await firstTry.click();
+    await page.keyboard.press(tab);
+    assert.equal(await firstTry.evaluate(button => button === document.activeElement), true);
+    await page.keyboard.press('Enter');
     const practice = first.getByRole('region', { name: 'First steps practice' });
     assert.equal(await practice.evaluate(panel => panel === document.activeElement), true);
     const practiceCanvas = first.locator('.guide-practice-canvas');
@@ -276,12 +244,14 @@ for (const name of names) {
     assert.equal(await practiceCanvas.evaluate(canvas => canvas.toDataURL()), starting);
     await page.keyboard.press('l');
     assert.match(await practice.getByRole('status').textContent(), /^Step 2/);
-    await page.goBack();
-    await practiceCanvas.waitFor({ state: 'hidden' });
-    await current(0);
+    await page.keyboard.press(backTab);
+    assert.equal(await page.locator(':focus').textContent(), 'Play on canvas →');
+    await page.keyboard.press(backTab);
+    assert.equal(await page.locator(':focus').textContent(), 'Watch example');
+    await page.keyboard.press('Enter');
+    assert(await practiceCanvas.isHidden());
 
     // A half-entered diagonal is retained in the sequence, but not drawn.
-    await picker.selectOption('3');
     const diamond = cards.nth(3);
     await diamond.getByRole('button', { name: 'Try the keys' }).click();
     const diamondCanvas = diamond.locator('.guide-practice-canvas');
@@ -292,13 +262,9 @@ for (const name of names) {
     await page.keyboard.press('Backspace');
     assert.match(await diamond.getByRole('status').textContent(), /closing parenthesis/);
     assert.equal(await diamondCanvas.evaluate(canvas => canvas.toDataURL()), beforeDiagonal);
-    await page.keyboard.press('Escape');
-    await diamondCanvas.waitFor({ state: 'hidden' });
+    await diamond.getByRole('button', { name: 'Watch example' }).click();
 
     // Undoing the final g returns to the state before the outer cycle played.
-    await picker.selectOption('9');
-    await page.keyboard.press('j');
-    await current(9);
     const nested = cards.last();
     await nested.getByRole('button', { name: 'Try the keys' }).click();
     const nestedCanvas = nested.locator('.guide-practice-canvas');
@@ -317,8 +283,7 @@ for (const name of names) {
     await page.keyboard.press('g');
     assert.equal(await nested.getByRole('status').textContent(), 'Lesson complete.');
     assert.notEqual(await nestedCanvas.evaluate(canvas => canvas.toDataURL()), recording);
-    await page.keyboard.press('Escape');
-    await nestedCanvas.waitFor({ state: 'hidden' });
+    await nested.getByRole('button', { name: 'Watch example' }).click();
 
     const fixture = new URL('/preview-fixture.vma', base);
     // One 4-half-cell horizontal stroke: header, origin delta, then length and axis.
@@ -409,9 +374,9 @@ for (const name of names) {
     requests.clear();
 
     // Activate a guide with an apostrophe and confirm play happened without a paste.
+    const guide = cards.nth(7);
     const expected = links[7].script;
-    await picker.selectOption('7');
-    await page.keyboard.press('l');
+    await guide.locator('.guide-play').focus();
     await page.keyboard.press('Enter');
     await page.waitForURL(links[7].url);
     await page.waitForFunction(() => window.__vimmerProbe?.firstDrawMs != null, null, { timeout: 90000 });
@@ -445,15 +410,14 @@ for (const name of names) {
     await waitForScope(16);
     assert.equal(new URL(page.url()).pathname, '/canvas', 'The first Escape closes the full map');
     await page.keyboard.press('Escape');
-    await page.waitForURL(new URL('/tour?lesson=8', base).href);
-    await cards.nth(7).locator('.guide-try.is-selected').waitFor();
-    await current(7);
+    await page.waitForURL(base.href);
+    await page.keyboard.press('l');
     await page.keyboard.press('Enter');
-    const returnedPractice = cards.nth(7).getByRole('region', { name: 'Travel between shapes practice' });
-    await returnedPractice.waitFor();
-    await page.keyboard.press('Escape');
-    await returnedPractice.waitFor({ state: 'hidden' });
-    await current(7);
+    await page.waitForURL(new URL('/tour', base).href);
+    await firstTry.waitFor();
+    await page.keyboard.press(tab);
+    await page.keyboard.press('Enter');
+    await practice.waitFor();
     await page.keyboard.press('Escape');
     await page.waitForURL(base.href);
     assert.deepEqual(errors, []);
