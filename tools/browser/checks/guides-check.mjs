@@ -86,6 +86,19 @@ for (const name of names) {
     await page.addInitScript(installProbe);
     await page.goto(base.href);
     assert.equal(await page.locator('h1').textContent(), 'Vimmer');
+    const introStyles = control => page.locator('.page-intro').evaluate(async (intro, selector) => {
+      await document.fonts.ready;
+      const [label, title, copy] = intro.children;
+      const top = element => element.getBoundingClientRect().top;
+      const bottom = element => element.getBoundingClientRect().bottom;
+      return {
+        top: top(label),
+        labelGap: top(title) - bottom(label),
+        copyGap: top(copy) - bottom(title),
+        fontSizes: [label, title, copy, document.querySelector(selector)].map(element => getComputedStyle(element).fontSize),
+      };
+    }, control);
+    const homeIntro = await introStyles('.actions a');
     const headingStyles = locator => locator.evaluateAll(headings => headings.map(heading => {
       const { fontFamily, fontWeight, letterSpacing, fontSize } = getComputedStyle(heading);
       return { fontFamily, fontWeight, letterSpacing, fontSize };
@@ -122,6 +135,7 @@ for (const name of names) {
     await page.keyboard.press('Enter');
     const collection = new URL('/collection', base).href;
     await page.waitForURL(collection);
+    assert.deepEqual(await introStyles('#wallet-button'), homeIntro);
     await page.evaluate(() => {
       const dialog = document.createElement('dialog');
       dialog.textContent = 'Test dialog';
@@ -141,6 +155,8 @@ for (const name of names) {
     assert.equal(new URL(page.url()).pathname, '/tour');
     assert.equal(await page.locator('h1').textContent(), 'Interactive tour');
     assert.equal(await page.title(), 'Interactive tour - Vimmer');
+    await page.locator('.guide-try').first().waitFor();
+    assert.deepEqual(await introStyles('.guide-try'), homeIntro);
     const cards = page.locator('.guide');
     assert.deepEqual(await headingStyles(page.locator('h1')), [wordmark]);
     const withoutSize = ({ fontFamily, fontWeight, letterSpacing }) => ({ fontFamily, fontWeight, letterSpacing });
