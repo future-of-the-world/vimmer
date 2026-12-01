@@ -285,6 +285,45 @@ for (const name of names) {
     assert.notEqual(await nestedCanvas.evaluate(canvas => canvas.toDataURL()), recording);
     await nested.getByRole('button', { name: 'Watch example' }).click();
 
+    assert(await page.locator('.guide-shortcuts').isVisible());
+    const focusIsLesson = index => cards.nth(index).locator('h2').evaluate(heading => heading === document.activeElement);
+    await page.evaluate(() => {
+      document.activeElement.blur();
+      window.scrollTo(0, 0);
+    });
+    await page.keyboard.press('k');
+    assert.equal(await page.evaluate(() => window.scrollY), 0, 'k does not wrap before lesson 1');
+    await page.keyboard.press('j');
+    assert(await focusIsLesson(1), 'j jumps to the next lesson');
+    assert(Math.abs((await cards.nth(1).boundingBox()).y) <= 1, 'the next card scrolls to the top');
+    await page.keyboard.press('Shift+j');
+    assert(await focusIsLesson(1), 'modified keys do not jump');
+    await page.keyboard.press('k');
+    assert(await focusIsLesson(0), 'k jumps to the previous lesson');
+
+    await cards.nth(3).evaluate(card => card.scrollIntoView());
+    await page.keyboard.press('j');
+    assert(await focusIsLesson(4), 'navigation follows manual scrolling');
+    for (let index = 5; index < links.length; index++) {
+      await page.keyboard.press('j');
+      assert(await focusIsLesson(index), `j jumps to lesson ${index + 1}`);
+    }
+    await page.keyboard.press('j');
+    assert(await focusIsLesson(9), 'j does not wrap after the last lesson');
+    await page.keyboard.press('k');
+    assert(await focusIsLesson(8), 'k steps back from the last lesson even when scrolling is clamped');
+
+    await cards.nth(8).evaluate(card => {
+      const input = document.createElement('input');
+      card.append(input);
+      input.focus();
+    });
+    await page.keyboard.press('j');
+    await page.keyboard.press('k');
+    const input = cards.nth(8).locator('input');
+    assert.equal(await input.inputValue(), 'jk', 'editable controls retain letter input');
+    await input.evaluate(element => element.remove());
+
     const fixture = new URL('/preview-fixture.vma', base);
     // One 4-half-cell horizontal stroke: header, origin delta, then length and axis.
     await page.route(fixture.href, route => route.fulfill({ body: Buffer.from([86, 77, 65, 1, 0, 0, 13]) }));

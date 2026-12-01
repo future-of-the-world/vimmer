@@ -143,11 +143,42 @@ function addPractice(guide, source, index) {
   });
 }
 
-for (const [index, guide] of Array.from(document.querySelectorAll('.guide')).entries()) {
+const guides = [...document.querySelectorAll('.guide')];
+const headings = guides.map(guide => guide.querySelector('h2'));
+for (const [index, guide] of guides.entries()) {
+  headings[index].tabIndex = -1;
   const script = new URL(guide.querySelector('.guide-play').href).searchParams.get('start');
   const demo = guide.querySelector('vimmer-preview');
   demo.setAttribute('width', '960');
   demo.setAttribute('script', script);
   addPractice(guide, script.replace(/[ \t\r\n]/g, ''), index);
 }
+document.querySelector('.guide-shortcuts').hidden = false;
+
+let jumpScrollY;
+document.addEventListener('keydown', event => {
+  if (event.key !== 'j' && event.key !== 'k') return;
+  if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  const active = document.activeElement;
+  if (active.isContentEditable || (active !== document.body && active !== document.documentElement &&
+      !active.matches('.guide h2, .guide-actions button, .guide-actions a'))) return;
+
+  // Keep the focused lesson as the anchor for consecutive jumps, even when
+  // the end of the page prevents its card from aligning with the viewport top.
+  const focused = jumpScrollY === window.scrollY ? headings.indexOf(active) : -1;
+  let current = focused;
+  if (current < 0) {
+    const { scrollHeight, clientHeight } = document.scrollingElement;
+    const atEnd = window.scrollY > 0 && scrollHeight - clientHeight - window.scrollY <= 1;
+    current = atEnd ? guides.length - 1 : Math.max(0, guides.findLastIndex(guide => guide.getBoundingClientRect().top <= 1));
+  }
+  const next = current + (event.key === 'j' ? 1 : -1);
+  event.preventDefault();
+  if (!guides[next]) return;
+  guides[next].scrollIntoView({ block: 'start', behavior: 'instant' });
+  headings[next].scrollIntoView({ block: 'nearest', behavior: 'instant' });
+  headings[next].focus({ preventScroll: true });
+  jumpScrollY = window.scrollY;
+});
+
 import('../vimmer-preview.mjs');

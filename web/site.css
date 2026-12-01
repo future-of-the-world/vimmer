@@ -94,7 +94,7 @@ pre { overflow-x: auto; padding: 1rem; background: #e1e3dd; }
 }
 .guide-play { padding-block: .4rem; }
 .guide-try:hover { background: #4d574a; }
-.guides-page button:focus-visible, .practice:focus-visible { outline: 2px solid #424940; outline-offset: 3px; }
+.guides-page button:focus-visible, .guide h2:focus-visible, .practice:focus-visible { outline: 2px solid #424940; outline-offset: 3px; }
 .practice { margin-top: 1.1rem; padding-top: .85rem; border-top: 1px solid #abb0a6; }
 .practice p { margin: 0 0 .65rem; }
 .practice-task { font-weight: bold; }
