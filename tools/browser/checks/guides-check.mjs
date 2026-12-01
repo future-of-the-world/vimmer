@@ -293,6 +293,7 @@ for (const name of names) {
     });
     await page.keyboard.press('k');
     assert.equal(await page.evaluate(() => window.scrollY), 0, 'k does not wrap before lesson 1');
+    assert(await focusIsLesson(0), 'k selects lesson 1 from the intro');
     await page.keyboard.press('j');
     assert(await focusIsLesson(1), 'j jumps to the next lesson');
     assert(Math.abs((await cards.nth(1).boundingBox()).y) <= 1, 'the next card scrolls to the top');
@@ -300,6 +301,10 @@ for (const name of names) {
     assert(await focusIsLesson(1), 'modified keys do not jump');
     await page.keyboard.press('k');
     assert(await focusIsLesson(0), 'k jumps to the previous lesson');
+    assert.equal(await page.evaluate(() => window.scrollY), 0, 'returning to lesson 1 shows the tour intro');
+    await page.keyboard.press('k');
+    assert(await focusIsLesson(0), 'k keeps the first lesson selected at the top');
+    assert.equal(await page.evaluate(() => window.scrollY), 0, 'the tour intro stays at the top');
 
     await cards.nth(3).evaluate(card => card.scrollIntoView());
     await page.keyboard.press('j');

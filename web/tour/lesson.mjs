@@ -172,11 +172,16 @@ document.addEventListener('keydown', event => {
     const atEnd = window.scrollY > 0 && scrollHeight - clientHeight - window.scrollY <= 1;
     current = atEnd ? guides.length - 1 : Math.max(0, guides.findLastIndex(guide => guide.getBoundingClientRect().top <= 1));
   }
-  const next = current + (event.key === 'j' ? 1 : -1);
+  const next = event.key === 'j' ? current + 1 : Math.max(0, current - 1);
   event.preventDefault();
   if (!guides[next]) return;
-  guides[next].scrollIntoView({ block: 'start', behavior: 'instant' });
-  headings[next].scrollIntoView({ block: 'nearest', behavior: 'instant' });
+  if (next === 0) {
+    // Keep the tour intro above the first lesson when returning to the top.
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  } else {
+    guides[next].scrollIntoView({ block: 'start', behavior: 'instant' });
+    headings[next].scrollIntoView({ block: 'nearest', behavior: 'instant' });
+  }
   headings[next].focus({ preventScroll: true });
   jumpScrollY = window.scrollY;
 });
