@@ -141,27 +141,52 @@ function addPractice(guide, source, index) {
       console.warn('Could not load Vimmer practice:', error);
     });
   });
+  return toggle;
+}
+
+let selectedAction;
+function selectAction(action) {
+  if (action === selectedAction) return;
+  selectedAction?.classList.remove('is-selected');
+  action.classList.add('is-selected');
+  selectedAction = action;
 }
 
 const guides = [...document.querySelectorAll('.guide')];
 const headings = guides.map(guide => guide.querySelector('h2'));
 for (const [index, guide] of guides.entries()) {
-  headings[index].tabIndex = -1;
-  const script = new URL(guide.querySelector('.guide-play').href).searchParams.get('start');
+  const heading = headings[index];
+  heading.tabIndex = -1;
+  const play = guide.querySelector('.guide-play');
+  const script = new URL(play.href).searchParams.get('start');
   const demo = guide.querySelector('vimmer-preview');
   demo.setAttribute('width', '960');
   demo.setAttribute('script', script);
-  addPractice(guide, script.replace(/[ \t\r\n]/g, ''), index);
+  const practice = addPractice(guide, script.replace(/[ \t\r\n]/g, ''), index);
+  heading.addEventListener('focus', () => selectAction(practice));
+  practice.addEventListener('focus', () => selectAction(practice));
+  play.addEventListener('focus', () => selectAction(play));
 }
 document.querySelector('.guide-shortcuts').hidden = false;
 
 let jumpScrollY;
 document.addEventListener('keydown', event => {
-  if (!['h', 'j', 'k', 'l'].includes(event.key)) return;
+  if (!['h', 'j', 'k', 'l', 'Enter'].includes(event.key)) return;
   if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
   const active = document.activeElement;
   if (active.isContentEditable || (active !== document.body && active !== document.documentElement &&
       !active.matches('.guide h2, .guide-actions button, .guide-actions a'))) return;
+
+  if (event.key === 'Enter') {
+    // Buttons and links already handle Enter natively when they have focus.
+    if (!headings.includes(active)) return;
+    event.preventDefault();
+    if (!event.repeat) {
+      selectedAction.focus();
+      selectedAction.click();
+    }
+    return;
+  }
 
   const guide = active.closest('.guide');
   if (event.key === 'h' || event.key === 'l') {

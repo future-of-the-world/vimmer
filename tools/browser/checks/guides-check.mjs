@@ -99,6 +99,11 @@ for (const name of names) {
       };
     }, control);
     const homeIntro = await introStyles('.actions a');
+    const actionColors = locator => locator.evaluate(element => {
+      const { backgroundColor, color } = getComputedStyle(element);
+      return { backgroundColor, color };
+    });
+    const homeActionColors = await actionColors(page.locator('.actions .button'));
     const headingStyles = locator => locator.evaluateAll(headings => headings.map(heading => {
       const { fontFamily, fontWeight, letterSpacing, fontSize } = getComputedStyle(heading);
       return { fontFamily, fontWeight, letterSpacing, fontSize };
@@ -158,6 +163,12 @@ for (const name of names) {
     await page.locator('.guide-try').first().waitFor();
     assert.deepEqual(await introStyles('.guide-try'), homeIntro);
     const cards = page.locator('.guide');
+    const expectGuideAction = async (index, name) => {
+      const highlight = page.locator('.guide-actions .is-selected');
+      assert.equal(await highlight.count(), 1);
+      assert.equal(await cards.nth(index).locator('.guide-actions .is-selected').textContent(), name);
+      assert.deepEqual(await actionColors(highlight), homeActionColors);
+    };
     assert.deepEqual(await headingStyles(page.locator('h1')), [wordmark]);
     const withoutSize = ({ fontFamily, fontWeight, letterSpacing }) => ({ fontFamily, fontWeight, letterSpacing });
     assert.deepEqual((await headingStyles(page.locator('.guide h2'))).map(withoutSize), Array(10).fill(withoutSize(wordmark)));
@@ -217,8 +228,11 @@ for (const name of names) {
     assert.equal(await firstTry.evaluate(button => button === document.activeElement), true);
     await page.keyboard.press('l');
     assert.equal(await page.locator(':focus').textContent(), 'Play on canvas →');
+    await expectGuideAction(0, 'Play on canvas →');
+    assert.notDeepEqual(await actionColors(firstTry), homeActionColors, 'only the selected action has the fill');
     await page.keyboard.press('h');
     assert.equal(await page.locator(':focus').textContent(), 'Try the keys');
+    await expectGuideAction(0, 'Try the keys');
     assert(await first.locator('.practice').isHidden(), 'h focuses the practice action without opening it');
     await page.keyboard.press('Enter');
     const practice = first.getByRole('region', { name: 'First steps practice' });
@@ -301,6 +315,7 @@ for (const name of names) {
     assert(await focusIsLesson(0), 'k selects lesson 1 from the intro');
     await page.keyboard.press('j');
     assert(await focusIsLesson(1), 'j jumps to the next lesson');
+    await expectGuideAction(1, 'Try the keys');
     assert(Math.abs((await cards.nth(1).boundingBox()).y) <= 1, 'the next card scrolls to the top');
     await page.keyboard.press('Shift+j');
     assert(await focusIsLesson(1), 'modified keys do not jump');
@@ -468,7 +483,9 @@ for (const name of names) {
     await page.keyboard.press('Enter');
     await page.waitForURL(new URL('/tour', base).href);
     await firstTry.waitFor();
-    await page.keyboard.press(tab);
+    await page.keyboard.press('k');
+    assert(await focusIsLesson(0));
+    await expectGuideAction(0, 'Try the keys');
     await page.keyboard.press('Enter');
     await practice.waitFor();
     await page.keyboard.press('Escape');
