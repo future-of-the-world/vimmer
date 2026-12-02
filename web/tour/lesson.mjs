@@ -180,6 +180,27 @@ function lessonAtScroll() {
 }
 
 let jumpScrollY;
+function focusLesson(index, target = headings[index]) {
+  if (index === 0) {
+    // Keep the tour intro above the first lesson when returning to the top.
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  } else {
+    guides[index].scrollIntoView({ block: 'start', behavior: 'instant' });
+  }
+  if (index !== 0 || target !== headings[index]) {
+    target.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+  }
+  target.focus({ preventScroll: true });
+  jumpScrollY = window.scrollY;
+}
+
+const returnLesson = new URLSearchParams(location.search).get('lesson');
+if (/^[1-9][0-9]*$/.test(returnLesson ?? '')) {
+  const index = Number(returnLesson) - 1;
+  const play = guides[index]?.querySelector('.guide-play');
+  if (play) focusLesson(index, play);
+}
+
 document.addEventListener('keydown', event => {
   if (!['h', 'j', 'k', 'l', 'Enter', 'Escape'].includes(event.key)) return;
   if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -219,15 +240,7 @@ document.addEventListener('keydown', event => {
   const next = event.key === 'j' ? current + 1 : Math.max(0, current - 1);
   event.preventDefault();
   if (!guides[next]) return;
-  if (next === 0) {
-    // Keep the tour intro above the first lesson when returning to the top.
-    window.scrollTo({ top: 0, behavior: 'instant' });
-  } else {
-    guides[next].scrollIntoView({ block: 'start', behavior: 'instant' });
-    headings[next].scrollIntoView({ block: 'nearest', behavior: 'instant' });
-  }
-  headings[next].focus({ preventScroll: true });
-  jumpScrollY = window.scrollY;
+  focusLesson(next);
 });
 
 import('../vimmer-preview.mjs');

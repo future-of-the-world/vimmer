@@ -192,10 +192,11 @@ for (const name of names) {
     assert.equal(await page.locator('.guide-try.is-selected').count(), links.length - 1, 'switching one lesson leaves the other defaults intact');
     await page.reload();
     await expectDefaultActions();
-    for (const { script, url } of links) {
+    for (const [index, { script, url }] of links.entries()) {
       const link = new URL(url);
       assert.equal(link.pathname, '/canvas');
       assert.equal(link.searchParams.get('start'), script);
+      assert.equal(link.searchParams.get('lesson'), String(index + 1));
     }
 
     const first = cards.first();
@@ -507,6 +508,17 @@ for (const name of names) {
     await page.keyboard.press('Escape', { delay: 120 });
     await waitForScope(16);
     assert.equal(new URL(page.url()).pathname, '/canvas', 'The first Escape closes the full map');
+    await page.keyboard.press('Escape');
+    await page.waitForURL(new URL('/tour?lesson=8', base).href);
+    const returnedLink = guide.locator('.guide-play');
+    await guide.locator('.guide-play.is-selected').waitFor();
+    await expectGuideAction(7, 'Play on canvas →');
+    assert(await returnedLink.evaluate(link => {
+      const { top, bottom } = link.getBoundingClientRect();
+      return link === document.activeElement && top >= 0 && bottom <= innerHeight;
+    }), 'Escape focuses the original lesson’s Canvas link in view');
+    await page.keyboard.press('j');
+    assert(await focusIsLesson(8), 'j continues from the returned lesson');
     await page.keyboard.press('Escape');
     await page.waitForURL(base.href);
     await page.keyboard.press('l');

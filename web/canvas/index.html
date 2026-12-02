@@ -31,6 +31,9 @@
     window.addEventListener("unhandledrejection", event => fail(event.reason));
 
     function installInputDefaults(admitFullmapMenu, clearWebInput, queuePaste, beginImagePaste, finishImagePaste, keyboardScope) {
+      const lesson = new URLSearchParams(location.search).get("lesson");
+      // Only the ten lesson numbers used by the tour are Canvas return targets.
+      const exitTo = /^(?:[1-9]|10)$/.test(lesson ?? "") ? `/tour?lesson=${lesson}` : "/";
       const claimed = new Set();
       const canvasKeys = new Set([
         "KeyH", "KeyJ", "KeyK", "KeyL", "KeyA", "KeyS", "KeyD", "KeyF", "KeyG", "KeyC", "KeyM", "Quote",
@@ -69,7 +72,7 @@
         if (code === "Escape" && (scope & 16) && !event.defaultPrevented && !event.repeat &&
             !event.isComposing && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
           event.preventDefault();
-          location.assign("/");
+          location.assign(exitTo);
           return;
         }
         const owned = focused && owns(event, scope);

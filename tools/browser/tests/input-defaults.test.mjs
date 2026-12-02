@@ -29,7 +29,7 @@ function target(props = {}) {
   };
 }
 
-function fixture() {
+function fixture(search = '') {
   const window = target();
   const canvas = target({
     focus() { document.activeElement = canvas; },
@@ -41,9 +41,9 @@ function fixture() {
   const imageReads = [];
   const images = [];
   const navigation = [];
-  const location = { assign: url => navigation.push(url) };
+  const location = { search, assign: url => navigation.push(url) };
   const state = { clear: 0, accept: false, scope: 4, imageTicket: 17 };
-  vm.runInNewContext(`(${install})`, { canvas, document, window, location })(
+  vm.runInNewContext(`(${install})`, { canvas, document, window, location, URLSearchParams })(
     (...args) => { calls.push(args); return state.accept; },
     () => { state.clear++; },
     text => { pastes.push(text); return !text.startsWith('https:'); },
@@ -140,6 +140,15 @@ test('only a fresh unmodified Escape in normal Canvas returns to the site', () =
   document.activeElement = canvas;
   assert(canvas.emit('keydown', { code: 'Escape' }));
   assert.deepEqual(navigation, ['/']);
+});
+
+test('Canvas site exit accepts only tour lesson numbers', () => {
+  for (const lesson of ['1', '8', '10', '', '0', '11', '08', '1.5', '//example.org']) {
+    const { canvas, navigation, state } = fixture(`?start=ljlk&lesson=${encodeURIComponent(lesson)}`);
+    state.scope = 16;
+    assert(canvas.emit('keydown', { code: 'Escape' }));
+    assert.deepEqual(navigation, [['1', '8', '10'].includes(lesson) ? `/tour?lesson=${lesson}` : '/']);
+  }
 });
 
 test('ownership follows the press across mode and modifier changes, and clears on focus loss', () => {
