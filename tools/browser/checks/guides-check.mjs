@@ -95,9 +95,19 @@ async function checkCanvasLoading(browser) {
     await backdrop.waitFor({ state: 'detached', timeout: 30000 });
     assert.notEqual(await page.evaluate(() => window.__vimmerProbe.firstDrawMs), null, 'Canvas draws before removing the backdrop');
 
+    const canvas = page.locator('#vimmer');
+    await canvas.focus();
+    await page.waitForFunction(async () => {
+      const { canvas_key_scope } = await import(document.querySelector('#vimmer').dataset.module);
+      return (canvas_key_scope() & 16) !== 0;
+    });
+    await page.keyboard.press('Escape');
+    await page.waitForURL(base.href);
+    assert.equal(await page.locator('.actions .button').getAttribute('href'), '/canvas');
+
     await page.unroute(wasm);
     await page.route(wasm, route => route.abort('failed'));
-    await page.reload({ waitUntil: 'commit' });
+    await page.goto(new URL('/canvas', base).href, { waitUntil: 'commit' });
     await page.getByRole('alert').waitFor();
     assert.equal(await backdrop.count(), 0, 'a startup error replaces the backdrop');
   } finally {
@@ -186,9 +196,10 @@ for (const name of names) {
     assert.equal(page.url(), collection, 'Escape first belongs to an open dialog');
     await page.keyboard.press('Escape');
     await page.waitForURL(base.href);
-    await selected('Canvas');
+    await selected('Collection');
     requests.clear();
-    await page.keyboard.press('l');
+    await page.keyboard.press('h');
+    await selected('Interactive tour');
     await page.keyboard.press('Enter');
     await page.waitForURL(new URL('/tour', base).href);
     assert.equal(new URL(page.url()).pathname, '/tour');
@@ -557,7 +568,7 @@ for (const name of names) {
     assert(await focusIsLesson(8), 'j continues from the returned lesson');
     await page.keyboard.press('Escape');
     await page.waitForURL(base.href);
-    await page.keyboard.press('l');
+    await selected('Interactive tour');
     await page.keyboard.press('Enter');
     await page.waitForURL(new URL('/tour', base).href);
     await firstTry.waitFor();
@@ -569,6 +580,9 @@ for (const name of names) {
     assert.equal(new URL(page.url()).pathname, '/tour');
     await page.keyboard.press('Escape');
     await page.waitForURL(base.href);
+    await selected('Interactive tour');
+    await page.goto(base.href);
+    await selected('Canvas');
     assert.deepEqual(errors, []);
     await checkPlaybackOptions(browser);
     await checkCanvasLoading(browser);

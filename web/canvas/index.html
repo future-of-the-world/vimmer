@@ -54,7 +54,7 @@
     function installInputDefaults(admitFullmapMenu, clearWebInput, queuePaste, beginImagePaste, finishImagePaste, keyboardScope) {
       const lesson = new URLSearchParams(location.search).get("lesson");
       // Only the ten lesson numbers used by the tour are Canvas return targets.
-      const exitTo = /^(?:[1-9]|10)$/.test(lesson ?? "") ? `/tour?lesson=${lesson}` : "/";
+      const exitTo = /^(?:[1-9]|10)$/.test(lesson ?? "") ? `/tour?lesson=${lesson}` : "/?from=canvas";
       const claimed = new Set();
       const canvasKeys = new Set([
         "KeyH", "KeyJ", "KeyK", "KeyL", "KeyA", "KeyS", "KeyD", "KeyF", "KeyG", "KeyC", "KeyM", "Quote",

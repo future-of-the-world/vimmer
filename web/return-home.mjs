@@ -5,5 +5,6 @@ window.addEventListener('keydown', event => {
   if ([...document.querySelectorAll('dialog[open], [aria-modal="true"], [data-escape-local]')]
     .some(dialog => dialog.getClientRects().length > 0)) return;
   event.preventDefault();
-  location.assign('/');
+  const section = location.pathname.split('/')[1];
+  location.assign(`/?from=${section}`);
 }, { capture: true });

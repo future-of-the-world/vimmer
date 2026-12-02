@@ -7,6 +7,15 @@ function select(index) {
   selected = index;
 }
 
+const url = new URL(location.href);
+const returnFrom = url.searchParams.get('from');
+const returnIndex = links.findIndex(link => link.getAttribute('href') === `/${returnFrom}`);
+if (returnIndex !== -1) {
+  select(returnIndex);
+  url.searchParams.delete('from');
+  history.replaceState(history.state, '', url);
+}
+
 for (const [index, link] of links.entries()) {
   link.addEventListener('focus', () => select(index));
 }
