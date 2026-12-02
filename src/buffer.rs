@@ -78,6 +78,10 @@ impl TextBuffer {
         motion.replaying() || motion.script_step() || (!motion.moving() && self.pending())
     }
 
+    pub(crate) fn owns_movement(&self, motion: &Motion) -> bool {
+        self.pending() || self.playing(motion)
+    }
+
     pub(crate) fn playback_rate(&self) -> u8 {
         PLAYBACK_RATES[self.playback_rate_index]
     }

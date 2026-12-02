@@ -1,8 +1,16 @@
-//! Collect overlapping direction presses before handing them to movement.
-//! One bounded pending chord is shared by live movement and G recording.
+//! Resolve overlapping direction presses or typed diagonal pairs for live movement and G recording.
 
-use crate::motion::Direction;
-use bevy::prelude::*;
+use crate::{
+    Game, Mode,
+    command::{self, Command},
+    motion::Direction,
+};
+use bevy::{
+    input::{InputSystems, keyboard::Key},
+    prelude::*,
+    window::{PrimaryWindow, WindowEvent},
+};
+use std::collections::VecDeque;
 
 pub const CHORD_SECONDS: f32 = 0.050;
 
@@ -17,6 +25,191 @@ pub(crate) fn plain_key(keys: &ButtonInput<KeyCode>) -> bool {
     !cfg!(target_arch = "wasm32") || !keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])
 }
 
+// The physical chord adapter remains layout-independent. Explicit pairs use
+// logical characters, including parentheses on non-US keyboard layouts.
+#[derive(Debug, Default)]
+enum DiagonalPair {
+    #[default]
+    Closed,
+    Open,
+    First(u8),
+    Ready([Direction; 2]),
+    Rejected,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct TypedDirections {
+    pair: DiagonalPair,
+    moves: VecDeque<[Direction; 2]>,
+    pub(crate) frame: TypedFrame,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct TypedFrame {
+    pub(crate) edited: bool,
+    consumed: Vec<KeyCode>,
+}
+
+impl TypedFrame {
+    pub(crate) fn consumed(&self, key: KeyCode) -> bool {
+        self.consumed.contains(&key)
+    }
+}
+
+impl TypedDirections {
+    pub(crate) fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    fn cancel_pair(&mut self) {
+        self.pair = DiagonalPair::Closed;
+        self.moves.clear();
+    }
+
+    pub(crate) fn capturing(&self) -> bool {
+        !matches!(self.pair, DiagonalPair::Closed)
+    }
+
+    pub(crate) fn take_move(&mut self) -> Option<[Direction; 2]> {
+        self.moves.pop_front()
+    }
+
+    pub(crate) fn queued(&self) -> bool {
+        !self.moves.is_empty()
+    }
+
+    fn press(&mut self, code: KeyCode, character: Option<&str>) {
+        use DiagonalPair::*;
+
+        let paren = matches!(character, Some("(" | ")"));
+        let direction = matches!(character, Some("h" | "j" | "k" | "l"));
+        // The live interrupt stays available, unless this layout puts a
+        // diagonal character on its physical key and we're entering a pair.
+        let interrupt = code == KeyCode::KeyC && !(paren || self.capturing() && direction);
+        let consume = paren || (self.capturing() && character.is_some() && !interrupt);
+        self.frame.consumed.retain(|&key| key != code);
+        if consume {
+            self.frame.consumed.push(code);
+        }
+        if interrupt {
+            self.cancel_pair();
+            return;
+        }
+        let Some(character) = character else { return };
+        self.frame.edited |= self.capturing() || character == "(";
+        self.pair = match (&self.pair, character) {
+            (Closed, "(") => Open,
+            (Ready(pair), ")") => {
+                // In-flight motion can defer a few quick pairs, but live input
+                // should never build an unbounded playback queue.
+                if self.moves.len() < 32 {
+                    self.moves.push_back(*pair);
+                }
+                Closed
+            }
+            (_, ")") | (Closed, _) => Closed,
+            (Open | First(_) | Ready(_), " ") => return,
+            (Open, "h" | "j" | "k" | "l") => First(character.as_bytes()[0]),
+            (First(first), "h" | "j" | "k" | "l") => {
+                let text = [b'(', *first, character.as_bytes()[0], b')'];
+                let parsed =
+                    command::parse(std::str::from_utf8(&text).expect("ASCII direction pair"));
+                if let Some([Command::Move(directions)]) = parsed.as_deref()
+                    && let &[a, b] = directions.as_slice()
+                {
+                    Ready([a, b])
+                } else {
+                    Rejected
+                }
+            }
+            // Nothing after a bad character or third direction can repair it.
+            // Discard through the close so those keys can't leak into movement.
+            _ => Rejected,
+        };
+    }
+}
+
+const SHORTCUT_MODIFIERS: [KeyCode; 6] = [
+    KeyCode::ControlLeft,
+    KeyCode::ControlRight,
+    KeyCode::SuperLeft,
+    KeyCode::SuperRight,
+    KeyCode::AltLeft,
+    KeyCode::AltRight,
+];
+
+pub(crate) fn install_typed_directions(app: &mut App) {
+    // Always drain the ordered events, even on frames on which Doom suspends drive.
+    let read = read_typed_directions.after(InputSystems);
+    #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
+    let read = read.after(crate::modifier_input::reconcile_modifiers);
+    app.add_systems(PreUpdate, read);
+}
+
+fn read_typed_directions(
+    mut events: MessageReader<WindowEvent>,
+    keys: Res<ButtonInput<KeyCode>>,
+    window: Single<(Entity, &Window), With<PrimaryWindow>>,
+    game: Option<Res<Game>>,
+    mut chords: ResMut<DirectionChords>,
+    mut modifiers: Local<[bool; SHORTCUT_MODIFIERS.len()]>,
+    #[cfg(feature = "doom")] doom: Option<Res<crate::doom::OwnsControls>>,
+) {
+    let (entity, window) = *window;
+    let allowed = window.focused
+        && game.is_some_and(|game| game.mode == Mode::Canvas && !game.transitioning());
+    #[cfg(feature = "doom")]
+    let allowed = allowed && doom.is_none();
+    let typed = &mut chords.typed;
+    #[cfg(target_arch = "wasm32")]
+    if crate::web_input::take_input_reset() {
+        // Losing the browser tab/window may leave the canvas element focused.
+        typed.cancel_pair();
+    }
+    typed.frame = TypedFrame {
+        edited: typed.capturing(),
+        ..default()
+    };
+    let mut focused = allowed;
+    if !allowed {
+        typed.clear();
+    }
+    for event in events.read() {
+        match event {
+            WindowEvent::WindowFocused(event) if event.window == entity => {
+                focused = allowed && event.focused;
+                if !event.focused {
+                    // Keep already-consumed edges out of live movement even
+                    // if the window regains focus in this same frame.
+                    typed.cancel_pair();
+                    *modifiers = [false; SHORTCUT_MODIFIERS.len()];
+                }
+            }
+            WindowEvent::KeyboardInput(event) if event.window == entity => {
+                if let Some(i) = SHORTCUT_MODIFIERS
+                    .iter()
+                    .position(|&key| key == event.key_code)
+                {
+                    modifiers[i] = event.state.is_pressed();
+                } else if focused
+                    && event.state.is_pressed()
+                    && !event.repeat
+                    && !modifiers.iter().any(|&down| down)
+                {
+                    let character = match &event.logical_key {
+                        Key::Character(text) => Some(text.as_str()),
+                        Key::Space => Some(" "),
+                        _ => None,
+                    };
+                    typed.press(event.key_code, character);
+                }
+            }
+            _ => {}
+        }
+    }
+    *modifiers = SHORTCUT_MODIFIERS.map(|key| keys.pressed(key));
+}
+
 #[derive(Debug)]
 struct Chord {
     buttons: [bool; 4],
@@ -27,10 +220,16 @@ struct Chord {
 pub struct DirectionChords {
     admitted: [bool; 4],
     chord: Option<Chord>,
+    pub(crate) typed: TypedDirections,
 }
 
 impl DirectionChords {
     pub fn clear(&mut self) {
+        self.clear_chord();
+        self.typed.clear();
+    }
+
+    pub(crate) fn clear_chord(&mut self) {
         self.admitted = [false; 4];
         self.chord = None;
     }
@@ -51,12 +250,12 @@ impl DirectionChords {
         flush: bool,
     ) -> Vec<Direction> {
         if !focused {
-            self.clear();
+            self.clear_chord();
             return Vec::new();
         }
         if dt > 0.25 {
             // A suspension is not permission to execute a stale chord.
-            self.clear();
+            self.clear_chord();
         }
         for (admitted, down) in self.admitted.iter_mut().zip(down) {
             *admitted &= down;

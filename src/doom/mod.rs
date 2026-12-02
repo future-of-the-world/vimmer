@@ -56,7 +56,7 @@ impl Session {
 
 // Keep the canvas suspended through the frame that closes Doom.
 #[derive(Resource)]
-struct OwnsControls;
+pub(crate) struct OwnsControls;
 
 #[cfg(target_arch = "wasm32")]
 #[derive(Resource)]

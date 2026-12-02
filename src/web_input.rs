@@ -159,6 +159,7 @@ mod browser {
         static MENU: RefCell<MenuInput> = const { RefCell::new(MenuInput { painted: None, pending: None }) };
         static PASTE: RefCell<PasteSlot> = const { RefCell::new(PasteSlot { ticket: 0, pending: None }) };
         static KEY_SCOPE: Cell<u8> = const { Cell::new(0) };
+        static INPUT_RESET: Cell<bool> = const { Cell::new(false) };
     }
 
     pub(crate) fn publish_key_scope(
@@ -167,6 +168,7 @@ mod browser {
         clear: bool,
         return_to_hub: bool,
         return_to_site: bool,
+        typed_directions: bool,
     ) {
         // The active binding groups used by the browser's default-action policy.
         KEY_SCOPE.set(
@@ -174,7 +176,8 @@ mod browser {
                 | (u8::from(fullmap) << 1)
                 | (u8::from(clear) << 2)
                 | (u8::from(return_to_hub) << 3)
-                | (u8::from(return_to_site) << 4),
+                | (u8::from(return_to_site) << 4)
+                | (u8::from(typed_directions) << 5),
         );
     }
 
@@ -228,10 +231,15 @@ mod browser {
         crate::web_pacing::wake();
     }
 
+    pub(crate) fn take_input_reset() -> bool {
+        INPUT_RESET.replace(false)
+    }
+
     #[wasm_bindgen]
     pub fn clear_web_input() {
         MENU.with_borrow_mut(MenuInput::clear);
         clear_paste();
+        INPUT_RESET.set(true);
     }
 }
 
@@ -239,7 +247,8 @@ mod browser {
 pub(crate) use browser::clear_web_input;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use browser::{
-    clear_paste, publish_fullmap, publish_key_scope, take_inspect_intent, take_paste,
+    clear_paste, publish_fullmap, publish_key_scope, take_input_reset, take_inspect_intent,
+    take_paste,
 };
 
 #[cfg(test)]

@@ -1,0 +1,276 @@
+use super::*;
+use bevy::{
+    input::{
+        ButtonState, InputPlugin,
+        keyboard::{Key, KeyboardInput},
+    },
+    window::{WindowEvent, WindowFocused},
+};
+use tests::{advance, mode_app, window_mut};
+
+fn canvas() -> App {
+    let mut app = mode_app(Mode::Canvas);
+    app.add_plugins(InputPlugin);
+    app.world_mut().resource_mut::<Preferences>().motion = MotionMode::None;
+    app
+}
+
+fn window(app: &mut App) -> Entity {
+    app.world_mut()
+        .query_filtered::<Entity, With<PrimaryWindow>>()
+        .single(app.world())
+        .unwrap()
+}
+
+fn key(app: &mut App, key_code: KeyCode, logical_key: Key, state: ButtonState, repeat: bool) {
+    let event = KeyboardInput {
+        window: window(app),
+        key_code,
+        logical_key,
+        state,
+        repeat,
+        text: None,
+    };
+    app.world_mut().write_message(event.clone());
+    app.world_mut()
+        .write_message(WindowEvent::KeyboardInput(event));
+}
+
+fn text_key(letter: char) -> KeyCode {
+    match letter {
+        '(' => KeyCode::BracketLeft, // Deliberately not a US digit key.
+        ')' => KeyCode::Digit0,
+        'h' => KeyCode::KeyH,
+        'j' => KeyCode::KeyJ,
+        'k' => KeyCode::KeyK,
+        'l' => KeyCode::KeyL,
+        'g' => KeyCode::KeyG,
+        'd' => KeyCode::KeyD,
+        'c' => KeyCode::KeyC,
+        '\'' => KeyCode::Quote,
+        '9' => KeyCode::Digit9,
+        _ => panic!("unmapped test key"),
+    }
+}
+
+fn text_events(app: &mut App, text: &str) {
+    for letter in text.chars() {
+        for state in [ButtonState::Pressed, ButtonState::Released] {
+            key(
+                app,
+                text_key(letter),
+                Key::Character(letter.to_string().into()),
+                state,
+                false,
+            );
+        }
+    }
+}
+
+fn type_text(app: &mut App, text: &str) {
+    text_events(app, text);
+    advance(app, 0.0);
+}
+
+fn motion(app: &App) -> &Motion {
+    app.world().resource::<Motion>()
+}
+
+#[test]
+fn typed_pair_waits_for_close_and_records_as_one_move() {
+    let mut app = canvas();
+    type_text(&mut app, "g");
+    type_text(&mut app, "(");
+    type_text(&mut app, "l");
+    advance(&mut app, 1.0); // Neither the chord window nor a long pause closes it.
+    type_text(&mut app, "k");
+    assert!(motion(&app).recording());
+    assert_eq!(motion(&app).moves(), 0);
+    assert_eq!(motion(&app).last_move_text(), None);
+    type_text(&mut app, ")");
+    type_text(&mut app, "g");
+    assert_eq!(motion(&app).cell, [1, 1]);
+    assert_eq!(motion(&app).moves(), 1);
+    assert_eq!(motion(&app).last_move_text(), Some("g(kl)g"));
+}
+
+#[test]
+fn ordered_pair_events_share_a_frame_and_do_not_repeat_if_held() {
+    let mut app = canvas();
+    type_text(&mut app, "d'");
+    text_events(&mut app, "(k");
+    key(
+        &mut app,
+        KeyCode::KeyL,
+        Key::Character("l".into()),
+        ButtonState::Pressed,
+        false,
+    );
+    key(
+        &mut app,
+        KeyCode::KeyL,
+        Key::Character("l".into()),
+        ButtonState::Pressed,
+        true,
+    );
+    text_events(&mut app, ")");
+    advance(&mut app, 0.0);
+    for _ in 0..8 {
+        advance(&mut app, 0.2);
+    }
+    assert_eq!(motion(&app).cell, [6, 6]);
+    assert_eq!(motion(&app).moves(), 1);
+    assert_eq!(motion(&app).last_move_text(), Some("'d(kl)"));
+}
+
+#[test]
+fn two_pairs_in_one_update_stay_separate() {
+    let mut app = canvas();
+    type_text(&mut app, "(kl)(jh)");
+    assert_eq!(motion(&app).cell, [1, 1]);
+    advance(&mut app, 0.0);
+    assert_eq!(motion(&app).cell, [0, 0]);
+    assert_eq!(motion(&app).moves(), 2);
+}
+
+#[test]
+fn typed_direction_takes_precedence_over_its_physical_key_binding() {
+    let mut app = canvas();
+    type_text(&mut app, "(h");
+    key(
+        &mut app,
+        KeyCode::KeyC,
+        Key::Character("j".into()),
+        ButtonState::Pressed,
+        false,
+    );
+    type_text(&mut app, ")");
+    assert_eq!(motion(&app).cell, [-1, -1]);
+}
+
+#[test]
+fn modified_parenthesis_is_not_admitted_even_if_released_in_the_same_update() {
+    let mut app = canvas();
+    key(
+        &mut app,
+        KeyCode::ControlLeft,
+        Key::Control,
+        ButtonState::Pressed,
+        false,
+    );
+    text_events(&mut app, "(");
+    key(
+        &mut app,
+        KeyCode::ControlLeft,
+        Key::Control,
+        ButtonState::Released,
+        false,
+    );
+    type_text(&mut app, "l)");
+    assert_eq!(motion(&app).cell, [1, 0]);
+}
+
+#[test]
+fn invalid_pair_rejects_early_and_discards_input_through_the_close() {
+    for (bad, rest) in [
+        ("(klk", "j"),
+        ("(jk", "l"),
+        ("(hl", "j"),
+        ("(g", "kl"),
+        ("(kl(", "hj"),
+    ] {
+        let mut app = canvas();
+        type_text(&mut app, bad);
+        type_text(&mut app, rest);
+        type_text(&mut app, ")");
+        assert!(!motion(&app).recording(), "{bad}");
+        assert_eq!(motion(&app).cell, [0, 0], "{bad}");
+        assert_eq!(motion(&app).moves(), 0, "{bad}");
+        type_text(&mut app, "(kl)");
+        assert_eq!(motion(&app).cell, [1, 1], "{bad}");
+    }
+}
+
+#[test]
+fn incomplete_and_unmatched_delimiters_do_not_stop_or_initiate_movement() {
+    let mut app = canvas();
+    type_text(&mut app, "9)()(k)");
+    assert_eq!(motion(&app).moves(), 0);
+    // A fresh ordinary direction typed in the same frame as a rejection
+    // should not be swallowed with the incomplete pair.
+    type_text(&mut app, "(k)l");
+    assert_eq!(motion(&app).cell, [1, 0]);
+    app.world_mut().resource_mut::<Preferences>().motion = MotionMode::Full;
+    type_text(&mut app, "(kl)");
+    assert!(motion(&app).moving());
+    type_text(&mut app, ")");
+    assert!(motion(&app).moving());
+}
+
+#[test]
+fn typed_pair_is_live_with_fullmap_open() {
+    let mut app = canvas();
+    app.world_mut().resource_mut::<Preferences>().minimap_size = 3;
+    advance(&mut app, 0.0);
+    key(
+        &mut app,
+        KeyCode::Equal,
+        Key::Character("=".into()),
+        ButtonState::Pressed,
+        false,
+    );
+    advance(&mut app, 0.0);
+    type_text(&mut app, "(k");
+    for _ in 0..4 {
+        advance(&mut app, 0.25);
+    }
+    key(
+        &mut app,
+        KeyCode::Equal,
+        Key::Character("=".into()),
+        ButtonState::Released,
+        false,
+    );
+    advance(&mut app, 0.0);
+    assert!(app.world().resource::<map_view::MapState>().active);
+    // The pending pair survives full-map entry and commits there.
+    type_text(&mut app, "l)");
+    assert!(app.world().resource::<map_view::MapState>().active);
+    assert_eq!(motion(&app).cell, [1, 1]);
+}
+
+#[test]
+fn interrupt_focus_loss_and_paste_discard_unfinished_pairs() {
+    let mut app = canvas();
+    type_text(&mut app, "(kl");
+    type_text(&mut app, "c");
+    type_text(&mut app, ")");
+    assert_eq!(motion(&app).moves(), 0);
+    type_text(&mut app, "(k");
+    text_events(&mut app, "l");
+    let entity = window(&mut app);
+    // A blur and restore can arrive before the next game update. The already
+    // absorbed 'l' must not become an ordinary move when the pair is canceled.
+    for focused in [false, true] {
+        app.world_mut()
+            .write_message(WindowEvent::WindowFocused(WindowFocused {
+                window: entity,
+                focused,
+            }));
+    }
+    type_text(&mut app, ")");
+    assert_eq!(motion(&app).moves(), 0);
+    type_text(&mut app, "(kl");
+    window_mut(&mut app).focused = false;
+    advance(&mut app, 0.0);
+    window_mut(&mut app).focused = true;
+    type_text(&mut app, ")");
+    assert_eq!(motion(&app).moves(), 0);
+    type_text(&mut app, "(kl");
+    app.world_mut()
+        .resource_mut::<buffer::TextBuffer>()
+        .paste("l");
+    advance(&mut app, 0.0);
+    type_text(&mut app, ")");
+    assert_eq!(motion(&app).cell, [1, 0]);
+}

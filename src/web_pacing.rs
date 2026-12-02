@@ -52,6 +52,7 @@ pub(super) fn schedule(
         && !motion.needs_frames()
         && !buffer.pending()
         && !chords.pending()
+        && !chords.typed.queued()
         && keys.get_pressed().next().is_none()
         && mouse.get_pressed().next().is_none()
         && overlay.is_none()

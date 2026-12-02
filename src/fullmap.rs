@@ -641,6 +641,7 @@ pub fn paint(
     >,
     root: Single<(Entity, &mut Visibility), With<FullmapRoot>>,
     mut paper: Single<&mut FullmapPaper>,
+    #[cfg(target_arch = "wasm32")] text_buffer: Res<crate::buffer::TextBuffer>,
 ) {
     let _span = crate::profile::span(crate::profile::Stage::Fullmap);
     let start = bevy::platform::time::Instant::now();
@@ -933,6 +934,10 @@ pub fn paint(
                 && overlay.is_none()
                 && !motion.recording()
                 && !motion.replaying(),
+            canvas
+                && !game.transitioning()
+                && overlay.is_none()
+                && !text_buffer.owns_movement(&motion),
         );
         crate::web_input::publish_fullmap(
             size,

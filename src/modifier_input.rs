@@ -18,7 +18,7 @@ pub fn plugin(app: &mut App) {
     app.add_systems(PreUpdate, reconcile_modifiers.after(InputSystems));
 }
 
-fn reconcile_modifiers(
+pub(super) fn reconcile_modifiers(
     mut events: MessageReader<RawWinitWindowEvent>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut logical: ResMut<ButtonInput<Key>>,

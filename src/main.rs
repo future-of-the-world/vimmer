@@ -33,6 +33,8 @@ mod motion;
 mod profile;
 mod scene;
 mod sound;
+#[cfg(test)]
+mod typed_diagonal_tests;
 #[cfg(any(target_arch = "wasm32", test))]
 mod web_input;
 #[cfg(target_arch = "wasm32")]
@@ -445,6 +447,7 @@ fn run(
         )
         .add_plugins(hud::plugin)
         .add_systems(PostUpdate, hud::smoke::measure.after(hud::apply_visibility));
+    input::install_typed_directions(&mut app);
     #[cfg(feature = "doom")]
     app.add_plugins(doom::plugin);
     #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
@@ -870,15 +873,35 @@ fn drive(
     if map.active || was_active {
         pointer.captured = None;
     }
+    let typed_frame = std::mem::take(&mut chords.typed.frame);
+    let interrupt = focused
+        && keyboard
+        && !typed_frame.consumed(KeyCode::KeyC)
+        && keys.just_pressed(KeyCode::KeyC);
+    if capture.smoke
+        || !focused
+        || !input_allowed
+        || interrupt
+        || text_buffer.owns_movement(&motion)
+    {
+        chords.typed.clear();
+    }
+    let capturing_directions = chords.typed.capturing();
+    if typed_frame.edited {
+        // Don't combine a held direction or a half-collected chord with the
+        // explicit diagonal, or let a direction typed in it start repeating.
+        pointer.captured = None;
+        chords.clear_chord();
+    }
+    let key_pressed = |key| keyboard && !typed_frame.consumed(key) && keys.just_pressed(key);
     let mut charge = 0;
-    let mut minus_half = focused && keyboard && input_allowed && keys.just_pressed(KeyCode::KeyF);
+    let mut minus_half = focused && input_allowed && key_pressed(KeyCode::KeyF);
     let mut presses = Vec::with_capacity(4);
     if !input_allowed {
         text_buffer.clear();
     } else if !focused {
         text_buffer.cancel_clipboard_read();
     }
-    let interrupt = focused && keyboard && keys.just_pressed(KeyCode::KeyC);
     if interrupt {
         text_buffer.clear();
     }
@@ -888,11 +911,11 @@ fn drive(
     if focused {
         // Apply charging before movement so a same-update speed + direction chord works.
         for (key, amount) in SPEED_KEYS {
-            if keyboard && keys.just_pressed(key) {
+            if key_pressed(key) {
                 charge += amount;
             }
         }
-        if keyboard && keys.just_pressed(KeyCode::KeyM) {
+        if key_pressed(KeyCode::KeyM) {
             prefs.muted = !prefs.muted;
         }
         if keyboard && input::plain_key(&keys) && keys.just_pressed(KeyCode::Tab) {
@@ -903,7 +926,7 @@ fn drive(
         }
         // Gather every edge; Motion combines the full button set independently per axis.
         for direction in Direction::ALL {
-            if keyboard && keys.just_pressed(KEY_CODES[direction.index()]) {
+            if !capturing_directions && key_pressed(KEY_CODES[direction.index()]) {
                 presses.push(direction);
             }
         }
@@ -921,10 +944,11 @@ fn drive(
             })
         {
             match hit {
-                Hit::Key(d) => {
+                Hit::Key(d) if !capturing_directions && !typed_frame.edited => {
                     pointer.captured = Some(d);
                     presses.push(d);
                 }
+                Hit::Key(_) => {}
                 Hit::Speed(index) => charge += SPEED_KEYS[index].1,
                 Hit::MinusHalf => minus_half = true,
                 Hit::Sound => prefs.muted = !prefs.muted,
@@ -946,8 +970,11 @@ fn drive(
         motion.cancel_input();
     }
     let down = Direction::ALL.map(|d| {
+        let key = KEY_CODES[d.index()];
         input_allowed
-            && ((keyboard && keys.pressed(KEY_CODES[d.index()])) || pointer.captured == Some(d))
+            && !capturing_directions
+            && ((keyboard && keys.pressed(key) && (!typed_frame.edited || key_pressed(key)))
+                || pointer.captured == Some(d))
     });
     #[cfg(target_arch = "wasm32")]
     let dt = web_playback::frame_delta();
@@ -1009,10 +1036,9 @@ fn drive(
         return;
     }
     let g_pressed = focused
-        && keyboard
         && input_allowed
         && (!capture.smoke || capture.levels)
-        && keys.just_pressed(KeyCode::KeyG)
+        && key_pressed(KeyCode::KeyG)
         && !motion.replaying();
     if input_allowed && interrupt {
         // C wins over same-update movement and cycle input.
@@ -1032,20 +1058,27 @@ fn drive(
         return;
     }
     if (g_pressed && !motion.recording()) || motion.replaying() {
-        chords.clear();
+        chords.clear_chord();
     }
-    let reverse_ink = focused && keyboard && input_allowed && keys.just_pressed(KeyCode::Quote);
+    let reverse_ink = focused && input_allowed && key_pressed(KeyCode::Quote);
     let boundary = (g_pressed || reverse_ink) && motion.recording();
     // Commit an older tap before G, and keep fresh same-frame taps on the
     // inside of the boundary: after an open, or before a close.
     let prior = if boundary {
         let prior = chords.resolve(0.0, &[], down, focused, true);
-        chords.clear();
+        chords.clear_chord();
         prior
     } else {
         Vec::new()
     };
-    let presses = if motion.replaying() {
+    let typed_move = if !motion.moving() || motion.recording() {
+        chords.typed.take_move()
+    } else {
+        None
+    };
+    let presses = if let Some(pair) = typed_move {
+        pair.to_vec()
+    } else if motion.replaying() || chords.typed.queued() {
         Vec::new()
     } else {
         chords.resolve(dt, &presses, down, focused, boundary)
@@ -1059,7 +1092,11 @@ fn drive(
         prior,
         presses,
         // Do not repeat the old direction while a new chord is collecting.
-        down: if chords.pending() { [false; 4] } else { down },
+        down: if typed_move.is_some() || chords.typed.queued() || chords.pending() {
+            [false; 4]
+        } else {
+            down
+        },
         ..default()
     };
     arrival.0 = motion.handle_input(input, dt, focused, prefs.motion, frame);
@@ -1636,7 +1673,9 @@ mod tests {
 
     pub(super) fn input_app() -> App {
         let mut app = App::new();
-        app.init_resource::<Time<Real>>()
+        input::install_typed_directions(&mut app);
+        app.add_message::<bevy::window::WindowEvent>()
+            .init_resource::<Time<Real>>()
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<ButtonInput<MouseButton>>()
             .init_resource::<Pointer>()

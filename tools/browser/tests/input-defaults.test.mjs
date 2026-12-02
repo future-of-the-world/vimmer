@@ -122,6 +122,29 @@ test('only bindings for the active Vimmer mode are claimed', () => {
   expect(['Backspace', 'Delete', 'ArrowDown'], false);
 });
 
+test('only logical parentheses are claimed when typed diagonals are available', () => {
+  const { canvas, document, state } = fixture();
+  for (const scope of [4 | 32, 2 | 4 | 32]) {
+    state.scope = scope;
+    shortcut(canvas, { code: 'Digit9', key: '(', shiftKey: true }, true);
+    shortcut(canvas, { code: 'Digit0', key: ')', shiftKey: true }, true);
+    shortcut(canvas, { code: 'BracketRight', key: ')' }, true); // Another layout.
+    shortcut(canvas, { code: 'Digit9', key: '9' }, false);
+    shortcut(canvas, { code: 'Digit0', key: '0' }, false);
+    shortcut(canvas, { code: 'Digit9', key: '(', isComposing: true }, false);
+    for (const modifier of ['metaKey', 'ctrlKey', 'altKey']) {
+      shortcut(canvas, { code: 'Digit9', key: '(', [modifier]: true }, false);
+    }
+  }
+  for (const scope of [0, 4, 2 | 4, 1 | 4]) {
+    state.scope = scope;
+    shortcut(canvas, { code: 'Digit9', key: '(' }, false);
+  }
+  state.scope = 4 | 32;
+  document.activeElement = null;
+  shortcut(canvas, { code: 'Digit9', key: '(' }, false);
+});
+
 test('only a fresh unmodified Escape in normal Canvas returns to the site', () => {
   const { canvas, document, navigation, state } = fixture();
   assert(!canvas.emit('keydown', { code: 'Escape' })); // Recording or playback.
