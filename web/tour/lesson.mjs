@@ -157,15 +157,24 @@ document.querySelector('.guide-shortcuts').hidden = false;
 
 let jumpScrollY;
 document.addEventListener('keydown', event => {
-  if (event.key !== 'j' && event.key !== 'k') return;
+  if (!['h', 'j', 'k', 'l'].includes(event.key)) return;
   if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
   const active = document.activeElement;
   if (active.isContentEditable || (active !== document.body && active !== document.documentElement &&
       !active.matches('.guide h2, .guide-actions button, .guide-actions a'))) return;
 
+  const guide = active.closest('.guide');
+  if (event.key === 'h' || event.key === 'l') {
+    if (!guide) return;
+    event.preventDefault();
+    guide.querySelector(event.key === 'h' ? '.guide-try' : '.guide-play').focus();
+    jumpScrollY = window.scrollY;
+    return;
+  }
+
   // Keep the focused lesson as the anchor for consecutive jumps, even when
   // the end of the page prevents its card from aligning with the viewport top.
-  const focused = jumpScrollY === window.scrollY ? headings.indexOf(active) : -1;
+  const focused = jumpScrollY === window.scrollY ? guides.indexOf(guide) : -1;
   let current = focused;
   if (current < 0) {
     const { scrollHeight, clientHeight } = document.scrollingElement;

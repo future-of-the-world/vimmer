@@ -215,6 +215,11 @@ for (const name of names) {
     await firstTry.waitFor();
     await page.keyboard.press(tab);
     assert.equal(await firstTry.evaluate(button => button === document.activeElement), true);
+    await page.keyboard.press('l');
+    assert.equal(await page.locator(':focus').textContent(), 'Play on canvas →');
+    await page.keyboard.press('h');
+    assert.equal(await page.locator(':focus').textContent(), 'Try the keys');
+    assert(await first.locator('.practice').isHidden(), 'h focuses the practice action without opening it');
     await page.keyboard.press('Enter');
     const practice = first.getByRole('region', { name: 'First steps practice' });
     assert.equal(await practice.evaluate(panel => panel === document.activeElement), true);
@@ -315,6 +320,9 @@ for (const name of names) {
     }
     await page.keyboard.press('j');
     assert(await focusIsLesson(9), 'j does not wrap after the last lesson');
+    await page.keyboard.press('l');
+    assert(await cards.last().locator('.guide-play').evaluate(link => link === document.activeElement),
+      'l focuses the selected lesson’s Canvas link');
     await page.keyboard.press('k');
     assert(await focusIsLesson(8), 'k steps back from the last lesson even when scrolling is clamped');
 
@@ -420,7 +428,8 @@ for (const name of names) {
     // Activate a guide with an apostrophe and confirm play happened without a paste.
     const guide = cards.nth(7);
     const expected = links[7].script;
-    await guide.locator('.guide-play').focus();
+    await guide.locator('h2').focus();
+    await page.keyboard.press('l');
     await page.keyboard.press('Enter');
     await page.waitForURL(links[7].url);
     await page.waitForFunction(() => window.__vimmerProbe?.firstDrawMs != null, null, { timeout: 90000 });
