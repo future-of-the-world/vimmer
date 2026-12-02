@@ -29,7 +29,7 @@ p { max-width: 64ch; }
 .page-intro > p { margin: 0; }
 .label { display: block; font-size: var(--text-label); letter-spacing: .09em; text-transform: uppercase; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin: 2rem 0; }
-.button { padding: .55rem .9rem; }
+.button, .guide-try, .guide-play { padding: .55rem .9rem; }
 .button, .guide-actions .is-selected { background: #353b34; color: #f2f3ee; text-decoration: none; }
 .actions a:not(.button) .selection-arrow { display: none; }
 .selection-arrow { margin-inline-start: .6ch; }
@@ -83,20 +83,15 @@ pre { overflow-x: auto; padding: 1rem; background: #e1e3dd; }
 .guide.is-practising .guide-script, .guide.is-practising .guide-copy > p { display: none; }
 .guide-actions, .practice-sequence { display: flex; flex-wrap: wrap; gap: .45rem; }
 .guide-actions { align-items: center; column-gap: 1rem; margin-top: 1rem; }
-.guide-try, .guide-play {
-  border: 1px solid transparent;
-  border-radius: .25rem;
-  padding: .4rem .65rem;
-}
 .guide-try {
-  border-color: #353b34;
-  min-height: 2.5rem;
+  border: 0;
   background: transparent;
   color: inherit;
   font: inherit;
+  text-decoration: underline;
+  text-underline-offset: .25em;
   cursor: pointer;
 }
-.guide-try:not(.is-selected):hover { background: #e1e3dd; }
 .guides-page button:focus-visible, .guide-play:focus-visible, .guide h2:focus-visible, .practice:focus-visible { outline: 2px solid #424940; outline-offset: 3px; }
 .practice { margin-top: 1.1rem; padding-top: .85rem; border-top: 1px solid #abb0a6; }
 .practice p { margin: 0 0 .65rem; }

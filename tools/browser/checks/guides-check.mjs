@@ -164,10 +164,14 @@ for (const name of names) {
     assert.deepEqual(await introStyles('.guide-try'), homeIntro);
     const cards = page.locator('.guide');
     const expectGuideAction = async (index, name) => {
-      const highlight = page.locator('.guide-actions .is-selected');
+      const actions = cards.nth(index).locator('.guide-actions');
+      const highlight = actions.locator('.is-selected');
       assert.equal(await highlight.count(), 1);
-      assert.equal(await cards.nth(index).locator('.guide-actions .is-selected').textContent(), name);
+      assert.equal(await highlight.textContent(), name);
       assert.deepEqual(await actionColors(highlight), homeActionColors);
+      const decoration = locator => locator.evaluate(element => getComputedStyle(element).textDecorationLine);
+      assert.equal(await decoration(highlight), 'none');
+      assert.equal(await decoration(actions.locator(':is(button, a):not(.is-selected)')), 'underline');
     };
     assert.deepEqual(await headingStyles(page.locator('h1')), [wordmark]);
     const withoutSize = ({ fontFamily, fontWeight, letterSpacing }) => ({ fontFamily, fontWeight, letterSpacing });
@@ -177,6 +181,18 @@ for (const name of names) {
       url: link.querySelector('.guide-play').href,
     })));
     assert.equal(links.length, 10);
+    const expectDefaultActions = async () => {
+      await page.locator('.guide-try.is-selected').last().waitFor();
+      assert.deepEqual(await page.locator('.guide-actions .is-selected').allTextContents(), Array(links.length).fill('Try the keys'));
+    };
+    await expectDefaultActions();
+    assert(await page.evaluate(() => document.activeElement === document.body && scrollY === 0), 'default actions do not move focus or scroll');
+    assert.equal(await page.locator('.guide-shortcuts').count(), 0);
+    await page.keyboard.press('l');
+    await expectGuideAction(0, 'Play on canvas →');
+    assert.equal(await page.locator('.guide-try.is-selected').count(), links.length - 1, 'switching one lesson leaves the other defaults intact');
+    await page.reload();
+    await expectDefaultActions();
     for (const { script, url } of links) {
       const link = new URL(url);
       assert.equal(link.pathname, '/canvas');
@@ -304,7 +320,6 @@ for (const name of names) {
     assert.notEqual(await nestedCanvas.evaluate(canvas => canvas.toDataURL()), recording);
     await nested.getByRole('button', { name: 'Watch example' }).click();
 
-    assert(await page.locator('.guide-shortcuts').isVisible());
     const focusIsLesson = index => cards.nth(index).locator('h2').evaluate(heading => heading === document.activeElement);
     await page.evaluate(() => {
       document.activeElement.blur();
@@ -483,8 +498,6 @@ for (const name of names) {
     await page.keyboard.press('Enter');
     await page.waitForURL(new URL('/tour', base).href);
     await firstTry.waitFor();
-    await page.keyboard.press('k');
-    assert(await focusIsLesson(0));
     await expectGuideAction(0, 'Try the keys');
     await page.keyboard.press('Enter');
     await practice.waitFor();

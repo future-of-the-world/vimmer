@@ -144,14 +144,6 @@ function addPractice(guide, source, index) {
   return toggle;
 }
 
-let selectedAction;
-function selectAction(action) {
-  if (action === selectedAction) return;
-  selectedAction?.classList.remove('is-selected');
-  action.classList.add('is-selected');
-  selectedAction = action;
-}
-
 const guides = [...document.querySelectorAll('.guide')];
 const headings = guides.map(guide => guide.querySelector('h2'));
 for (const [index, guide] of guides.entries()) {
@@ -163,49 +155,49 @@ for (const [index, guide] of guides.entries()) {
   demo.setAttribute('width', '960');
   demo.setAttribute('script', script);
   const practice = addPractice(guide, script.replace(/[ \t\r\n]/g, ''), index);
+  function selectAction(action) {
+    practice.classList.toggle('is-selected', action === practice);
+    play.classList.toggle('is-selected', action === play);
+  }
+  selectAction(practice);
   heading.addEventListener('focus', () => selectAction(practice));
   practice.addEventListener('focus', () => selectAction(practice));
   play.addEventListener('focus', () => selectAction(play));
 }
-document.querySelector('.guide-shortcuts').hidden = false;
+
+function lessonAtScroll() {
+  const { scrollHeight, clientHeight } = document.scrollingElement;
+  const atEnd = window.scrollY > 0 && scrollHeight - clientHeight - window.scrollY <= 1;
+  return atEnd ? guides.length - 1 : Math.max(0, guides.findLastIndex(guide => guide.getBoundingClientRect().top <= 1));
+}
 
 let jumpScrollY;
 document.addEventListener('keydown', event => {
   if (!['h', 'j', 'k', 'l', 'Enter'].includes(event.key)) return;
   if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
   const active = document.activeElement;
-  if (active.isContentEditable || (active !== document.body && active !== document.documentElement &&
-      !active.matches('.guide h2, .guide-actions button, .guide-actions a'))) return;
-
-  if (event.key === 'Enter') {
-    // Buttons and links already handle Enter natively when they have focus.
-    if (!headings.includes(active)) return;
-    event.preventDefault();
-    if (!event.repeat) {
-      selectedAction.focus();
-      selectedAction.click();
-    }
-    return;
-  }
+  const onPage = active === document.body || active === document.documentElement;
+  if (active.isContentEditable || (!onPage && !active.matches('.guide h2, .guide-actions button, .guide-actions a'))) return;
 
   const guide = active.closest('.guide');
-  if (event.key === 'h' || event.key === 'l') {
-    if (!guide) return;
+  if (event.key === 'h' || event.key === 'l' || event.key === 'Enter') {
+    const enter = event.key === 'Enter';
+    // Buttons and links already handle Enter natively when they have focus.
+    if (enter && !onPage && !headings.includes(active)) return;
     event.preventDefault();
-    guide.querySelector(event.key === 'h' ? '.guide-try' : '.guide-play').focus();
+    if (enter && event.repeat) return;
+    const lesson = guide ?? guides[lessonAtScroll()];
+    const action = lesson.querySelector(enter ? '.guide-actions .is-selected' : event.key === 'h' ? '.guide-try' : '.guide-play');
+    action.focus();
     jumpScrollY = window.scrollY;
+    if (enter) action.click();
     return;
   }
 
   // Keep the focused lesson as the anchor for consecutive jumps, even when
   // the end of the page prevents its card from aligning with the viewport top.
   const focused = jumpScrollY === window.scrollY ? guides.indexOf(guide) : -1;
-  let current = focused;
-  if (current < 0) {
-    const { scrollHeight, clientHeight } = document.scrollingElement;
-    const atEnd = window.scrollY > 0 && scrollHeight - clientHeight - window.scrollY <= 1;
-    current = atEnd ? guides.length - 1 : Math.max(0, guides.findLastIndex(guide => guide.getBoundingClientRect().top <= 1));
-  }
+  const current = focused < 0 ? lessonAtScroll() : focused;
   const next = event.key === 'j' ? current + 1 : Math.max(0, current - 1);
   event.preventDefault();
   if (!guides[next]) return;
