@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { beginCell } from '@ton/core';
 import { createReader, readDrawing } from './collection-reader.mjs';
-import { packVma } from './client.mjs';
 
 const config = { collection: `0:${'f'.repeat(64)}`, network: 'testnet', rpc: 'https://rpc.invalid' };
 const result = num => Response.json({ ok: true, result: { exit_code: 0, stack: [['num', num.toString()]] } });
@@ -38,7 +37,13 @@ test('rate limits retry without resetting the hash cursor; backwards cursors fai
 
 test('drawing chains preserve byte order and reject branching or unaligned cells', () => {
   const bytes = Uint8Array.from({ length: 8192 }, (_, i) => i & 255);
-  assert.deepEqual(readDrawing(packVma(bytes)), bytes);
+  let chain;
+  for (let offset = Math.floor((bytes.length - 1) / 127) * 127; offset >= 0; offset -= 127) {
+    const cell = beginCell().storeBuffer(Buffer.from(bytes.subarray(offset, offset + 127)));
+    if (chain) cell.storeRef(chain);
+    chain = cell.endCell();
+  }
+  assert.deepEqual(readDrawing(chain), bytes);
   const byte = beginCell().storeUint(1, 8).endCell();
   assert.throws(() => readDrawing(beginCell().storeUint(2, 8).storeRef(byte).storeRef(byte).endCell()), /Invalid drawing cell/);
   assert.throws(() => readDrawing(beginCell().storeBit(1).endCell()), /Invalid drawing cell/);
