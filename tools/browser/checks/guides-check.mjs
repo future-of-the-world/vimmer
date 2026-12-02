@@ -78,7 +78,6 @@ for (const name of names) {
     const page = await browser.newPage({ viewport: { width: 960, height: 640 } });
     // macOS WebKit's default links-and-controls traversal uses Option+Tab.
     const tab = name === 'webkit' ? 'Alt+Tab' : 'Tab';
-    const backTab = name === 'webkit' ? 'Alt+Shift+Tab' : 'Shift+Tab';
     const errors = [];
     const requests = new Set();
     page.on('pageerror', error => errors.push(error.message));
@@ -255,6 +254,7 @@ for (const name of names) {
     assert.equal(await practice.evaluate(panel => panel === document.activeElement), true);
     const practiceCanvas = first.locator('.guide-practice-canvas');
     assert.equal(await practice.getByRole('button').count(), 0);
+    assert(await first.locator('.guide-actions').isHidden(), 'the overview actions are hidden during practice');
     await page.waitForFunction(hasInk, await practiceCanvas.elementHandle());
     const starting = await practiceCanvas.evaluate(canvas => canvas.toDataURL());
     await page.keyboard.press('h');
@@ -279,12 +279,15 @@ for (const name of names) {
     assert.equal(await practiceCanvas.evaluate(canvas => canvas.toDataURL()), starting);
     await page.keyboard.press('l');
     assert.match(await practice.getByRole('status').textContent(), /^Step 2/);
-    await page.keyboard.press(backTab);
-    assert.equal(await page.locator(':focus').textContent(), 'Play on canvas →');
-    await page.keyboard.press(backTab);
-    assert.equal(await page.locator(':focus').textContent(), 'Watch example');
-    await page.keyboard.press('Enter');
-    assert(await practiceCanvas.isHidden());
+    await page.keyboard.down('Escape');
+    assert(await practiceCanvas.isHidden(), 'Escape closes practice');
+    assert(await first.locator('.guide-demo').isVisible(), 'Escape restores the lesson preview');
+    assert(await first.locator('.guide-actions').isVisible(), 'Escape restores the lesson actions');
+    assert(await firstTry.evaluate(button => button === document.activeElement), 'Escape returns focus to the same lesson');
+    await expectGuideAction(0, 'Try the keys');
+    await page.keyboard.down('Escape');
+    await page.keyboard.up('Escape');
+    assert.equal(new URL(page.url()).pathname, '/tour', 'holding Escape does not leave the tour');
 
     // A half-entered diagonal is retained in the sequence, but not drawn.
     const diamond = cards.nth(3);
@@ -297,7 +300,9 @@ for (const name of names) {
     await page.keyboard.press('Backspace');
     assert.match(await diamond.getByRole('status').textContent(), /closing parenthesis/);
     assert.equal(await diamondCanvas.evaluate(canvas => canvas.toDataURL()), beforeDiagonal);
-    await diamond.getByRole('button', { name: 'Watch example' }).click();
+    await page.evaluate(() => document.activeElement.blur());
+    await page.keyboard.press('Escape');
+    assert(await diamondCanvas.isHidden(), 'Escape also closes practice after focus moves off the panel');
 
     // Undoing the final g returns to the state before the outer cycle played.
     const nested = cards.last();
@@ -318,7 +323,8 @@ for (const name of names) {
     await page.keyboard.press('g');
     assert.equal(await nested.getByRole('status').textContent(), 'Lesson complete.');
     assert.notEqual(await nestedCanvas.evaluate(canvas => canvas.toDataURL()), recording);
-    await nested.getByRole('button', { name: 'Watch example' }).click();
+    await page.keyboard.press('Escape');
+    assert(await nestedCanvas.isHidden());
 
     const focusIsLesson = index => cards.nth(index).locator('h2').evaluate(heading => heading === document.activeElement);
     await page.evaluate(() => {
@@ -501,6 +507,9 @@ for (const name of names) {
     await expectGuideAction(0, 'Try the keys');
     await page.keyboard.press('Enter');
     await practice.waitFor();
+    await page.keyboard.press('Escape');
+    await practice.waitFor({ state: 'hidden' });
+    assert.equal(new URL(page.url()).pathname, '/tour');
     await page.keyboard.press('Escape');
     await page.waitForURL(base.href);
     assert.deepEqual(errors, []);

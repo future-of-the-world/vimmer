@@ -7,6 +7,7 @@ const keys = {
   '(': 'opening parenthesis', ')': 'closing parenthesis',
 };
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+let closePractice;
 
 function addPractice(guide, source, index) {
   const demo = guide.querySelector('.guide-demo');
@@ -17,6 +18,7 @@ function addPractice(guide, source, index) {
   const panel = document.createElement('section');
   panel.id = `practice-${index + 1}`;
   panel.className = 'practice';
+  panel.dataset.escapeLocal = '';
   panel.hidden = true;
   panel.tabIndex = 0;
   panel.setAttribute('aria-label', `${guide.querySelector('h2').textContent} practice`);
@@ -27,7 +29,7 @@ function addPractice(guide, source, index) {
 
   panel.innerHTML = `
     <p class="practice-task"></p>
-    <p class="practice-hint">Type the highlighted key. Use <kbd>Delete</kbd> or <kbd>Backspace</kbd> to undo one key.</p>
+    <p class="practice-hint">Type the highlighted key. Use <kbd>Delete</kbd> or <kbd>Backspace</kbd> to undo one key. Press <kbd>Esc</kbd> to return to the lesson.</p>
     <div class="practice-sequence" aria-hidden="true"></div>
     <p class="practice-status" role="status"></p>
   `;
@@ -119,15 +121,22 @@ function addPractice(guide, source, index) {
       if (!event.repeat) enter(event.key);
     }
   });
-  toggle.addEventListener('click', () => {
-    const open = panel.hidden;
+  function setPracticeOpen(open) {
     panel.hidden = canvas.hidden = !open;
     demo.hidden = open;
     guide.classList.toggle('is-practising', open);
     toggle.setAttribute('aria-expanded', String(open));
-    toggle.textContent = open ? 'Watch example' : 'Try the keys';
     restart();
-    if (!open) return;
+  }
+
+  toggle.addEventListener('click', () => {
+    closePractice?.();
+    setPracticeOpen(true);
+    closePractice = () => {
+      setPracticeOpen(false);
+      closePractice = undefined;
+      return toggle;
+    };
     panel.focus({ preventScroll: true });
     load ??= createVmsPractice(canvas, source).then(result => {
       picture = result;
@@ -173,8 +182,17 @@ function lessonAtScroll() {
 
 let jumpScrollY;
 document.addEventListener('keydown', event => {
-  if (!['h', 'j', 'k', 'l', 'Enter'].includes(event.key)) return;
+  if (!['h', 'j', 'k', 'l', 'Enter', 'Escape'].includes(event.key)) return;
   if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  if (event.key === 'Escape') {
+    if (closePractice && !event.repeat) {
+      event.preventDefault();
+      closePractice().focus();
+      jumpScrollY = window.scrollY;
+    }
+    return;
+  }
+
   const active = document.activeElement;
   const onPage = active === document.body || active === document.documentElement;
   if (active.isContentEditable || (!onPage && !active.matches('.guide h2, .guide-actions button, .guide-actions a'))) return;
@@ -184,9 +202,10 @@ document.addEventListener('keydown', event => {
     const enter = event.key === 'Enter';
     // Buttons and links already handle Enter natively when they have focus.
     if (enter && !onPage && !headings.includes(active)) return;
+    const lesson = guide ?? guides[lessonAtScroll()];
+    if (lesson.classList.contains('is-practising')) return;
     event.preventDefault();
     if (enter && event.repeat) return;
-    const lesson = guide ?? guides[lessonAtScroll()];
     const action = lesson.querySelector(enter ? '.guide-actions .is-selected' : event.key === 'h' ? '.guide-try' : '.guide-play');
     action.focus();
     jumpScrollY = window.scrollY;

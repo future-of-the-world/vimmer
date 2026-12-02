@@ -80,7 +80,7 @@ pre { overflow-x: auto; padding: 1rem; background: #e1e3dd; }
   border-left: 2px solid #9fa79a;
   overflow-wrap: anywhere;
 }
-.guide.is-practising .guide-script, .guide.is-practising .guide-copy > p { display: none; }
+.guide.is-practising :is(.guide-script, .guide-actions), .guide.is-practising .guide-copy > p { display: none; }
 .guide-actions, .practice-sequence { display: flex; flex-wrap: wrap; gap: .45rem; }
 .guide-actions { align-items: center; column-gap: 1rem; margin-top: 1rem; }
 .guide-try {
