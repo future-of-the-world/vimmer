@@ -169,7 +169,6 @@ for (const [index, guide] of guides.entries()) {
     play.classList.toggle('is-selected', action === play);
   }
   selectAction(practice);
-  heading.addEventListener('focus', () => selectAction(practice));
   practice.addEventListener('focus', () => selectAction(practice));
   play.addEventListener('focus', () => selectAction(play));
 }

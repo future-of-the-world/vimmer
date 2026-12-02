@@ -350,10 +350,15 @@ for (const name of names) {
     await cards.nth(3).evaluate(card => card.scrollIntoView());
     await page.keyboard.press('j');
     assert(await focusIsLesson(4), 'navigation follows manual scrolling');
-    for (let index = 5; index < links.length; index++) {
+    for (let index = 5; index < links.length - 1; index++) {
       await page.keyboard.press('j');
       assert(await focusIsLesson(index), `j jumps to lesson ${index + 1}`);
     }
+    await page.keyboard.press('l');
+    await expectGuideAction(8, 'Play on canvas →');
+    await page.keyboard.press('j');
+    assert(await focusIsLesson(9), 'j jumps to the last lesson');
+    await expectGuideAction(9, 'Try the keys');
     await page.keyboard.press('j');
     assert(await focusIsLesson(9), 'j does not wrap after the last lesson');
     await page.keyboard.press('l');
@@ -361,6 +366,7 @@ for (const name of names) {
       'l focuses the selected lesson’s Canvas link');
     await page.keyboard.press('k');
     assert(await focusIsLesson(8), 'k steps back from the last lesson even when scrolling is clamped');
+    await expectGuideAction(8, 'Play on canvas →');
 
     await cards.nth(8).evaluate(card => {
       const input = document.createElement('input');
@@ -466,6 +472,9 @@ for (const name of names) {
     const expected = links[7].script;
     await guide.locator('h2').focus();
     await page.keyboard.press('l');
+    await page.keyboard.press('j');
+    await page.keyboard.press('k');
+    assert(await focusIsLesson(7));
     await page.keyboard.press('Enter');
     await page.waitForURL(links[7].url);
     await page.waitForFunction(() => window.__vimmerProbe?.firstDrawMs != null, null, { timeout: 90000 });
