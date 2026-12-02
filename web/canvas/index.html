@@ -11,17 +11,38 @@
     :root { color-scheme: light; font-family: ui-monospace, monospace; color: #424940; background: #d4d6d1; }
     html, body, main { margin: 0; width: 100%; height: 100%; overflow: hidden; }
     canvas { display: block; width: 100%; height: 100%; outline: none; touch-action: none; -webkit-user-select: none; user-select: none; }
+    #canvas-loading {
+      position: fixed;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      pointer-events: none;
+      background: linear-gradient(#c9ccc6 1px, transparent 1px) center / 80px 80px,
+        linear-gradient(90deg, #c9ccc6 1px, transparent 1px) center / 80px 80px #d4d6d1;
+    }
+    #canvas-loading p {
+      margin: 0;
+      padding: .5em .75em;
+      font-size: .875rem;
+      background: #d4d6d1;
+      visibility: hidden;
+      animation: show-loading-label 0s 200ms forwards;
+    }
+    @keyframes show-loading-label { to { visibility: visible; } }
     #error { position: fixed; inset: 24px; white-space: pre-wrap; overflow-wrap: anywhere; }
     #doom-status { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 48px); padding: 8px 12px; background: #d4d6d1; color: #424940; text-align: center; pointer-events: none; }
   </style>
 </head>
 <body>
   <main><canvas id="vimmer" data-module="./vimmer.js" tabindex="0" aria-label="Vimmer live canvas. Move Vimmy with H J K L."></canvas></main>
+  <div id="canvas-loading"><p role="status">Loading Canvas…</p></div>
   <p id="error" role="alert" hidden></p>
   <output id="doom-status" role="status" hidden></output>
   <script type="module">
     const canvas = document.querySelector("#vimmer");
+    const loading = document.querySelector("#canvas-loading");
     const fail = error => {
+      loading.remove();
       const message = document.querySelector("#error");
       message.hidden = false;
       message.textContent = "Could not start Vimmer. Use a WebGL2-capable browser with hardware acceleration enabled.\n" + error;
@@ -205,7 +226,7 @@
     try {
       // Instantiate asynchronously: browsers limit synchronous Wasm module size.
       const { default: init, start, admit_fullmap_menu, clear_web_input, queue_paste,
-        begin_image_paste, finish_image_paste, canvas_key_scope, set_playback_visibility } = await import(canvas.dataset.module);
+        begin_image_paste, finish_image_paste, canvas_key_scope, set_playback_visibility, canvas_has_frame } = await import(canvas.dataset.module);
       await init();
       installInputDefaults(admit_fullmap_menu, clear_web_input, queue_paste, begin_image_paste, finish_image_paste, canvas_key_scope);
       installPlaybackVisibility(set_playback_visibility);
@@ -213,6 +234,11 @@
       releaseRendererOnDiscard(canvas);
       startWithSoundRecovery(() => start(script, /* DOOM_ASSET */ null));
       canvas.focus();
+      requestAnimationFrame(function revealCanvas() {
+        if (!loading.isConnected) return;
+        if (canvas_has_frame()) loading.remove();
+        else requestAnimationFrame(revealCanvas);
+      });
     } catch (error) {
       fail(error);
     }

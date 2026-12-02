@@ -71,6 +71,41 @@ async function checkPlaybackOptions(browser) {
   }
 }
 
+async function checkCanvasLoading(browser) {
+  const page = await browser.newPage();
+  let release;
+  const holdWasm = new Promise(resolve => { release = resolve; });
+  const wasm = new URL(manifest['vimmer_bg.wasm'], base).href;
+  try {
+    await page.addInitScript(installProbe);
+    await page.route(wasm, async route => {
+      await holdWasm;
+      await route.continue();
+    });
+    await page.goto(new URL('/canvas', base).href, { waitUntil: 'commit' });
+    const backdrop = page.locator('#canvas-loading');
+    await backdrop.waitFor();
+    assert.match(await backdrop.evaluate(element => getComputedStyle(element).backgroundImage), /linear-gradient/);
+    const label = backdrop.getByRole('status');
+    await label.waitFor();
+    assert.equal(await label.textContent(), 'Loading Canvas…');
+    assert.equal(await label.evaluate(element => getComputedStyle(element).animationDelay), '0.2s');
+    assert.equal(await page.evaluate(() => window.__vimmerProbe.firstDrawMs), null, 'the backdrop is visible while Wasm is held');
+    release();
+    await backdrop.waitFor({ state: 'detached', timeout: 30000 });
+    assert.notEqual(await page.evaluate(() => window.__vimmerProbe.firstDrawMs), null, 'Canvas draws before removing the backdrop');
+
+    await page.unroute(wasm);
+    await page.route(wasm, route => route.abort('failed'));
+    await page.reload({ waitUntil: 'commit' });
+    await page.getByRole('alert').waitFor();
+    assert.equal(await backdrop.count(), 0, 'a startup error replaces the backdrop');
+  } finally {
+    release();
+    await page.close();
+  }
+}
+
 for (const name of names) {
   const engine = { chrome: chromium, firefox, webkit }[name];
   const browser = await engine.launch({ headless: true, ...(name === 'chrome' ? { channel: 'chrome' } : {}) });
@@ -479,6 +514,7 @@ for (const name of names) {
     await page.keyboard.press('Enter');
     await page.waitForURL(links[7].url);
     await page.waitForFunction(() => window.__vimmerProbe?.firstDrawMs != null, null, { timeout: 90000 });
+    await page.locator('#canvas-loading').waitFor({ state: 'detached' });
     assert(await page.locator('#error').isHidden());
     await page.locator('#vimmer').focus();
     const deadline = Date.now() + 15000;
@@ -535,7 +571,8 @@ for (const name of names) {
     await page.waitForURL(base.href);
     assert.deepEqual(errors, []);
     await checkPlaybackOptions(browser);
-    console.log(`${name}: PASS (guides, preview playback options, route-specific Wasm, canvas autoplay)`);
+    await checkCanvasLoading(browser);
+    console.log(`${name}: PASS (guides, preview playback, route-specific Wasm, Canvas loading and autoplay)`);
   } finally {
     await browser.close();
   }

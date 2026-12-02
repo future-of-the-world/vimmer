@@ -463,9 +463,7 @@ fn run(
                 .in_set(CanvasSystems::Play),
         );
     #[cfg(target_arch = "wasm32")]
-    if let Some(startup) = startup {
-        startup.install(&mut app);
-    }
+    web_start::install(&mut app, startup);
     let exit = app.run();
     #[cfg(all(feature = "perf", not(target_arch = "wasm32")))]
     eprintln!("vimmer-perf {}", profile::snapshot());

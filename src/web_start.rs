@@ -1,4 +1,4 @@
-//! Delay URL playback independently of interactive clipboard input.
+//! Detect the first Canvas frame and delay URL playback independently of input.
 use crate::{
     buffer::{self, TextBuffer},
     motion::Motion,
@@ -15,11 +15,20 @@ use bevy::{
     window::PrimaryWindow,
 };
 use std::{
-    sync::{Arc, OnceLock},
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
 const STARTUP_DELAY: Duration = Duration::from_millis(500);
+static CANVAS_HAS_FRAME: AtomicBool = AtomicBool::new(false);
+
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn canvas_has_frame() -> bool {
+    CANVAS_HAS_FRAME.load(Ordering::Relaxed)
+}
 
 #[derive(Resource)]
 pub(crate) struct StartupScript {
@@ -40,23 +49,29 @@ impl StartupScript {
             first_frame: Arc::default(),
         })
     }
+}
 
-    pub(crate) fn install(self, app: &mut App) {
-        app.sub_app_mut(RenderApp)
-            .insert_resource(FirstCanvasFrame(self.first_frame.clone()))
-            .add_systems(
-                Render,
-                mark_first_frame
-                    .in_set(RenderSystems::Cleanup)
-                    .run_if(resource_exists::<FirstCanvasFrame>),
-            );
-        app.insert_resource(self).add_systems(
+pub(crate) fn install(app: &mut App, startup: Option<StartupScript>) {
+    CANVAS_HAS_FRAME.store(false, Ordering::Relaxed);
+    let frame = startup
+        .as_ref()
+        .map_or_else(Arc::default, |script| script.first_frame.clone());
+    app.sub_app_mut(RenderApp)
+        .insert_resource(FirstCanvasFrame(frame))
+        .add_systems(
+            Render,
+            mark_first_frame
+                .in_set(RenderSystems::Cleanup)
+                .run_if(resource_exists::<FirstCanvasFrame>),
+        );
+    if let Some(startup) = startup {
+        app.insert_resource(startup).add_systems(
             Update,
             play_startup_script
                 .in_set(crate::CanvasSystems::Play)
                 .after(buffer::input)
                 .before(crate::drive)
-                .run_if(resource_exists::<Self>),
+                .run_if(resource_exists::<StartupScript>),
         );
     }
 }
@@ -78,6 +93,7 @@ fn mark_first_frame(
         ))
     {
         let _ = frame.0.set(Instant::now());
+        CANVAS_HAS_FRAME.store(true, Ordering::Relaxed);
         commands.remove_resource::<FirstCanvasFrame>();
     }
 }
