@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""Publish an existing Vimmer web build to Cloudflare Pages."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from urllib.parse import urlsplit
+
+ROOT = Path(__file__).resolve().parents[1]
+WALLET_MANIFEST = "collection/tonconnect-manifest.json"
+WALLET_ICON = "assets/vimmy-wallet.png"
+ROUTES = (
+    "index.html", "404.html", "asset-manifest.json", "canvas/index.html",
+    "tour/index.html", "collection/index.html", WALLET_MANIFEST,
+)
+HEADERS = f"""/{WALLET_MANIFEST}
+  Access-Control-Allow-Origin: *
+  Cache-Control: no-cache
+/_immutable/*
+  Cache-Control: public, max-age=31536000, immutable
+"""
+MAX_ASSET_BYTES = 25 * 1024 * 1024
+WRANGLER = "wrangler@4.170.0"
+
+
+def https_origin(value):
+    try:
+        url = urlsplit(value)
+        if (url.scheme == "https" and url.path in ("", "/")
+                and not url.query and not url.fragment
+                and re.fullmatch(r"[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+", url.netloc)):
+            return f"https://{url.netloc.lower()}"
+    except ValueError:
+        pass
+    raise argparse.ArgumentTypeError("expected an HTTPS site origin, e.g. https://wallet.vimmer.dev")
+
+
+def stage(build, output, origin):
+    assets = json.loads((build / "asset-manifest.json").read_text())
+    if not isinstance(assets, dict) or WALLET_ICON not in assets:
+        raise ValueError(f"asset-manifest.json must list {WALLET_ICON}")
+    files = list(ROUTES)
+    for name, url in assets.items():
+        if (not isinstance(url, str)
+                or not re.fullmatch(r"/[A-Za-z0-9._/-]+", url)
+                or any(part in ("", ".", "..") for part in url[1:].split("/"))
+                or not re.fullmatch(r"/_immutable/[0-9a-f]{32}/" + re.escape(name), url)):
+            raise ValueError(f"invalid asset URL for {name}: {url!r}")
+        files.append(url[1:])
+
+    manifest = json.loads((build / WALLET_MANIFEST).read_text())
+    if not isinstance(manifest, dict) or not isinstance(manifest.get("name"), str) or not manifest["name"].strip():
+        raise ValueError(f"{WALLET_MANIFEST} must have an app name")
+    manifest.update(url=origin, iconUrl=origin + assets[WALLET_ICON])
+
+    for name in files:
+        source = (build / name).resolve(strict=True)
+        if not source.is_file() or not source.is_relative_to(build):
+            raise ValueError(f"not a file inside the build directory: {name}")
+        if source.stat().st_size > MAX_ASSET_BYTES:
+            raise ValueError(f"exceeds the Cloudflare Pages 25 MiB asset limit: {name}")
+
+    output.mkdir(parents=True)
+    for name in files:
+        dest = output / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(build / name, dest)
+    (output / WALLET_MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n")
+    (output / "_headers").write_text(HEADERS)
+    print(f"Staged {len(files) + 1} files for {origin} in {output}", flush=True)
+
+
+def publish(args, output):
+    stage(args.build_dir.resolve(), output, args.origin)
+    if args.dry_run:
+        print("Dry run: no upload.")
+        return
+    # Use the staged directory as cwd so Wrangler only sees this static release.
+    subprocess.run(
+        ["npx", "--yes", WRANGLER, "pages", "deploy", ".",
+         f"--project-name={args.project}", f"--branch={args.branch}"],
+        cwd=output, check=True,
+    )
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--build-dir", type=Path, default=os.environ.get("WEB_BUILD", str(ROOT / "target/web")),
+                        help="existing web output directory (default: $WEB_BUILD or target/web)")
+    parser.add_argument("--origin", type=https_origin, default=os.environ.get("SITE_ORIGIN"),
+                        help="public HTTPS site origin (default: $SITE_ORIGIN)")
+    parser.add_argument("--project", default=os.environ.get("CLOUDFLARE_PAGES_PROJECT"),
+                        help="existing Pages project (default: $CLOUDFLARE_PAGES_PROJECT)")
+    parser.add_argument("--branch", default=os.environ.get("CLOUDFLARE_PAGES_BRANCH"),
+                        help="Pages deploy branch (default: $CLOUDFLARE_PAGES_BRANCH)")
+    parser.add_argument("--dry-run", action="store_true", help="stage and validate without running Wrangler")
+    parser.add_argument("--stage-dir", type=Path, help="keep staged files in this new directory instead of a temporary directory")
+    args = parser.parse_args()
+    if not args.origin:
+        parser.error("--origin or SITE_ORIGIN is required")
+    if not args.dry_run and not (args.project and args.branch):
+        parser.error("upload requires both --project and --branch (or their environment variables)")
+    try:
+        if args.stage_dir:
+            publish(args, args.stage_dir.resolve())
+        else:
+            with TemporaryDirectory(prefix="vimmer-pages-") as tmp:
+                publish(args, Path(tmp) / "site")
+    except subprocess.CalledProcessError as error:
+        print(f"deploy: Wrangler exited with status {error.returncode}", file=sys.stderr)
+        return 1
+    except (OSError, ValueError) as error:
+        print(f"deploy: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
