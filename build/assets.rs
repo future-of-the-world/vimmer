@@ -108,7 +108,7 @@ pub struct Artifacts {
     pub legacy_paths: Vec<&'static str>,
 }
 
-pub fn prepare(root: &Path, doom: bool, ton_live: bool) -> io::Result<Artifacts> {
+pub fn prepare(root: &Path, doom: bool, ton_mode: Option<&str>) -> io::Result<Artifacts> {
     let mut site = Site {
         root,
         urls: BTreeMap::new(),
@@ -184,9 +184,13 @@ pub fn prepare(root: &Path, doom: bool, ton_live: bool) -> io::Result<Artifacts>
         let text = site.linked(Path::new("web").join(name), links)?;
         site.asset(name, text.as_bytes())?;
     }
-    if ton_live {
-        let name = "collection/ton-live.mjs";
-        site.asset(name, &fs::read(root.join(name))?)?;
+    for (mode, name) in [
+        ("live", "collection/ton-live.mjs"),
+        ("mock", "collection/ton-mock.mjs"),
+    ] {
+        if ton_mode == Some(mode) {
+            site.asset(name, &fs::read(root.join(name))?)?;
+        }
     }
     // Wallets fetch this stable URL without the browser's HTML or asset manifest.
     site.write(
@@ -237,11 +241,13 @@ pub fn prepare(root: &Path, doom: bool, ton_live: bool) -> io::Result<Artifacts>
         if name == "collection/index.html" {
             replace(
                 &mut text,
-                "__VIMMER_TON_LIVE__",
-                site.urls
-                    .get("collection/ton-live.mjs")
-                    .map_or("", String::as_str),
+                "__VIMMER_TON_MODE__",
+                ton_mode.unwrap_or("preview"),
             )?;
+            let module = ton_mode
+                .and_then(|mode| site.urls.get(format!("collection/ton-{mode}.mjs").as_str()))
+                .map_or("", String::as_str);
+            replace(&mut text, "__VIMMER_TON_MODULE__", module)?;
         }
         if name == "canvas/index.html" {
             let doom_url = site.urls.get(DOOM).map(serde_json::to_string).transpose()?;

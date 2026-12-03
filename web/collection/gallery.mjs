@@ -7,7 +7,8 @@ const walletNote = ui['wallet-note'];
 const all = ui['all-items'];
 const mine = ui['my-items'];
 const status = ui['shelf-status'];
-const moduleUrl = document.body.dataset.live;
+const { mode, tonModule: moduleUrl } = document.body.dataset;
+const mock = mode === 'mock';
 const cards = [];
 let reader, wallet, account, onlyMine = false;
 let cursor = -1n, pending = 0, done = false, busy = false, scanError;
@@ -82,7 +83,7 @@ function card(item) {
 function update() {
   all.setAttribute('aria-pressed', String(!onlyMine));
   mine.setAttribute('aria-pressed', String(onlyMine));
-  mine.disabled = !account?.key;
+  mine.disabled = !reader || !account?.key;
   let visible = 0;
   for (const { element, ownerKey } of cards) {
     element.hidden = onlyMine && ownerKey !== account.key;
@@ -136,9 +137,12 @@ function setAccount(next) {
   account = next;
   if (!account?.key) onlyMine = false;
   walletButton.textContent = account ? 'Disconnect wallet' : 'Connect wallet';
-  walletNote.textContent = account?.key ? `Connected · ${short(account.address)}`
+  walletNote.textContent = account?.key ? (mock
+    ? `Connected · TON ${account.network} · ${account.address}`
+    : `Connected · ${short(account.address)}`)
     : account?.wrongNetwork ? `Wrong network. Reconnect a ${networkName().toLowerCase()} wallet.`
-    : account?.invalid ? 'Wallet address unavailable.' : 'Wallet connection is only used for My items.';
+    : account?.invalid ? 'Wallet address or network unavailable.'
+    : mock ? 'No wallet connected.' : 'Wallet connection is only used for My items.';
   update();
 }
 
@@ -165,15 +169,26 @@ function enableWallet(live) {
 }
 
 async function start() {
-  if (!moduleUrl) {
-    ui.network.textContent = 'Preview';
-    walletNote.textContent = 'Wallets are off in preview mode.';
-    status.hidden = true;
+  if (mode !== 'live') {
+    ui.network.textContent = mock ? 'Mock' : 'Preview';
+    walletNote.textContent = mock ? 'No wallet connected.' : 'Wallets are off in preview mode.';
+    status.hidden = !mock;
+    if (mock) {
+      document.getElementById('mock-note').hidden = false;
+      status.textContent = 'These studio samples are not NFTs. Mock minting and My items are not available yet.';
+    }
     [
       { handle: 'vimmy', sourceUrl: '/assets/vimmy.vms' },
       { handle: 'a small diamond', source: 'a(kl)a(jl)a(hj)a(hk)' },
       { handle: 'two rooms', source: "galkahj'gdlgalkahjg" },
     ].forEach(card);
+    if (mock) {
+      try {
+        enableWallet(await import(moduleUrl));
+      } catch {
+        walletNote.textContent = 'Could not load wallet connection. Reload to try again.';
+      }
+    }
     return;
   }
   status.textContent = 'Opening the archive…';

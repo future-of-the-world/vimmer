@@ -16,7 +16,7 @@
 .collection-page button:disabled { opacity: .65; cursor: default; }
 .collection-page button:focus-visible, .collection-page summary:focus-visible { outline: 2px solid #424940; outline-offset: 3px; }
 #wallet-button { margin-top: .7rem; width: 100%; }
-#wallet-note { margin-bottom: 0; font-size: var(--text-small); overflow-wrap: anywhere; }
+#wallet-note, #mock-note { margin-bottom: 0; font-size: var(--text-small); overflow-wrap: anywhere; }
 .collection-shelf { padding-top: 1rem; border-top: 1px solid #abb0a6; }
 .shelf-top h2 { margin: 0 0 .6rem; }
 .collection-filters, .shelf-tools { display: flex; flex-wrap: wrap; gap: .5rem; }

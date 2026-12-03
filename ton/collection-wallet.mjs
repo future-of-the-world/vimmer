@@ -1,0 +1,39 @@
+import { Address } from '@ton/core';
+
+const networks = { '-239': 'mainnet', '-3': 'testnet' };
+
+export function walletAccount(account, network) {
+  if (!account) return null;
+  const actual = networks[account.chain];
+  if (!actual) return { invalid: true };
+  if (network && actual !== network) return { wrongNetwork: true };
+  let address;
+  try {
+    address = Address.parse(account.address);
+  } catch {
+    return { invalid: true };
+  }
+  return {
+    key: address.toRawString(),
+    address: address.toString({ testOnly: actual === 'testnet', bounceable: false }),
+    network: actual,
+  };
+}
+
+export async function connectWallet(onAccount, onError, network, loadUi = () => import('@tonconnect/ui')) {
+  const { TonConnectUI } = await loadUi();
+  const ui = new TonConnectUI({
+    manifestUrl: new URL('/collection/tonconnect-manifest.json', location.origin).href,
+    analytics: { mode: 'off' },
+  });
+  if (network) ui.setConnectionNetwork(network === 'testnet' ? '-3' : '-239');
+  const sync = account => onAccount(walletAccount(account, network));
+  ui.onStatusChange(wallet => sync(wallet?.account), onError);
+  await ui.connectionRestored;
+  sync(ui.account);
+  // Only expose wallet identity and connection controls, not signing APIs.
+  return {
+    open: () => ui.openModal(),
+    disconnect: () => ui.disconnect(),
+  };
+}

@@ -133,16 +133,30 @@ pub fn build(out: &Path) -> io::Result<()> {
     for var in ton_vars {
         println!("cargo:rerun-if-env-changed={var}");
     }
-    // A default build ships the studio samples and needs neither Node nor an RPC.
+    println!("cargo:rerun-if-env-changed=VIMMER_TON_MOCK");
+    // The default studio gallery needs neither Node nor wallet services.
     let ton_live = ton_vars.iter().any(|var| env::var_os(var).is_some());
-    if ton_live {
+    let ton_mock = env::var("VIMMER_TON_MOCK").as_deref() == Ok("1");
+    let ton_mode = match (ton_live, ton_mock) {
+        (true, true) => {
+            return Err(io::Error::other(
+                "TON mock and live builds are mutually exclusive",
+            ));
+        }
+        (true, false) => Some("live"),
+        (false, true) => Some("mock"),
+        (false, false) => None,
+    };
+    if ton_mode.is_some() {
         for input in [
             "ton/package.json",
             "ton/package-lock.json",
             "ton/build-collection.mjs",
             "ton/collection-buffer.mjs",
             "ton/collection-live.mjs",
+            "ton/collection-mock.mjs",
             "ton/collection-reader.mjs",
+            "ton/collection-wallet.mjs",
         ] {
             println!("cargo:rerun-if-changed={input}");
             timestamp = timestamp.max(newest(Path::new(input))?);
@@ -206,15 +220,16 @@ pub fn build(out: &Path) -> io::Result<()> {
         &bundle,
         "vimmer_preview_engine",
     )?;
-    if ton_live {
+    if let Some(mode) = ton_mode {
         run(
             Command::new("node")
                 .arg("ton/build-collection.mjs")
-                .arg(bundle.join("collection/ton-live.mjs")),
-            "install the live gallery build dependencies with npm ci --prefix ton",
+                .arg(bundle.join(format!("collection/ton-{mode}.mjs")))
+                .arg(mode),
+            "install the wallet build dependencies with npm ci --prefix ton",
         )?;
     }
-    let assets = assets::prepare(&bundle, features.iter().any(|f| f == "doom"), ton_live)?;
+    let assets = assets::prepare(&bundle, features.iter().any(|f| f == "doom"), ton_mode)?;
     let public = target_dir.join("web");
     fs::create_dir_all(&public)?;
     let brotli = Command::new("brotli")

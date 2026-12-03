@@ -123,10 +123,18 @@ fn embedded_server_negotiates_only_shipped_assets() {
         let body = String::from_utf8(body).unwrap();
         assert!(body.contains(&manifest["collection/gallery.mjs"]));
         assert!(body.contains(&manifest["return-home.mjs"]));
-        let live = manifest
-            .get("collection/ton-live.mjs")
-            .map_or("", String::as_str);
-        assert!(body.contains(&format!("data-live=\"{live}\"")));
+        let live = manifest.get("collection/ton-live.mjs");
+        let mock = manifest.get("collection/ton-mock.mjs");
+        assert!(live.is_none() || mock.is_none());
+        let (mode, module) = if let Some(url) = live {
+            ("live", url.as_str())
+        } else if let Some(url) = mock {
+            ("mock", url.as_str())
+        } else {
+            ("preview", "")
+        };
+        assert!(body.contains(&format!("data-mode=\"{mode}\"")));
+        assert!(body.contains(&format!("data-ton-module=\"{module}\"")));
     }
     let (head, body) = request(addr, "GET", "/collection/tonconnect-manifest.json", "");
     assert!(head.contains("content-type: application/json"));
