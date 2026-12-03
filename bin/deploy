@@ -38,7 +38,7 @@ def https_origin(value):
             return f"https://{url.netloc.lower()}"
     except ValueError:
         pass
-    raise argparse.ArgumentTypeError("expected an HTTPS site origin, e.g. https://wallet.vimmer.dev")
+    raise argparse.ArgumentTypeError("expected an HTTPS site origin, e.g. https://vimmer.dev")
 
 
 def stage(build, output, origin):
@@ -93,8 +93,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build-dir", type=Path, default=os.environ.get("WEB_BUILD", str(ROOT / "target/web")),
                         help="existing web output directory (default: $WEB_BUILD or target/web)")
-    parser.add_argument("--origin", type=https_origin, default=os.environ.get("SITE_ORIGIN"),
-                        help="public HTTPS site origin (default: $SITE_ORIGIN)")
+    parser.add_argument("--origin", type=https_origin, default=os.environ.get("SITE_ORIGIN", "https://vimmer.dev"),
+                        help="public HTTPS site origin (default: $SITE_ORIGIN or https://vimmer.dev)")
     parser.add_argument("--project", default=os.environ.get("CLOUDFLARE_PAGES_PROJECT"),
                         help="existing Pages project (default: $CLOUDFLARE_PAGES_PROJECT)")
     parser.add_argument("--branch", default=os.environ.get("CLOUDFLARE_PAGES_BRANCH"),
@@ -102,8 +102,6 @@ def main():
     parser.add_argument("--dry-run", action="store_true", help="stage and validate without running Wrangler")
     parser.add_argument("--stage-dir", type=Path, help="keep staged files in this new directory instead of a temporary directory")
     args = parser.parse_args()
-    if not args.origin:
-        parser.error("--origin or SITE_ORIGIN is required")
     if not args.dry_run and not (args.project and args.branch):
         parser.error("upload requires both --project and --branch (or their environment variables)")
     try:

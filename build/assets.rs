@@ -196,9 +196,9 @@ pub fn prepare(root: &Path, doom: bool, ton_mode: Option<&str>) -> io::Result<Ar
     site.write(
         "collection/tonconnect-manifest.json",
         &serde_json::to_vec_pretty(&serde_json::json!({
-            "url": "https://vimmer.lol",
+            "url": "https://vimmer.dev",
             "name": "Vimmer",
-            "iconUrl": format!("https://vimmer.lol{}", site.urls["assets/vimmy-wallet.png"]),
+            "iconUrl": format!("https://vimmer.dev{}", site.urls["assets/vimmy-wallet.png"]),
         }))?,
     )?;
     site.write(

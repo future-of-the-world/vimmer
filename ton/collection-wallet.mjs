@@ -28,9 +28,14 @@ export async function connectWallet(onAccount, onError, network, loadUi = () => 
   });
   if (network) ui.setConnectionNetwork(network === 'testnet' ? '-3' : '-239');
   const sync = account => onAccount(walletAccount(account, network));
-  ui.onStatusChange(wallet => sync(wallet?.account), onError);
+  let restorationFailed = false;
+  ui.onStatusChange(wallet => sync(wallet?.account), error => {
+    restorationFailed = true;
+    onError(error);
+  });
   await ui.connectionRestored;
-  sync(ui.account);
+  // Don't replace a network rejection with an ordinary disconnected notice.
+  if (ui.account || !restorationFailed) sync(ui.account);
   // Only expose wallet identity and connection controls, not signing APIs.
   return {
     open: () => ui.openModal(),

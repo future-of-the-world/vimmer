@@ -140,10 +140,10 @@ fn embedded_server_negotiates_only_shipped_assets() {
     assert!(head.contains("content-type: application/json"));
     assert!(head.contains("cache-control: no-cache"));
     let wallet: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(wallet["url"], "https://vimmer.lol");
+    assert_eq!(wallet["url"], "https://vimmer.dev");
     assert_eq!(
         wallet["iconUrl"],
-        format!("https://vimmer.lol{}", manifest["assets/vimmy-wallet.png"])
+        format!("https://vimmer.dev{}", manifest["assets/vimmy-wallet.png"])
     );
     let (head, _) = request(addr, "GET", "/canvas/", "");
     assert!(head.starts_with("http/1.1 308"));

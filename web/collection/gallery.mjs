@@ -133,20 +133,25 @@ mine.addEventListener('click', () => { if (account?.key) { onlyMine = true; upda
 ui.more.addEventListener('click', () => { void scan(); });
 ui.refresh.addEventListener('click', () => { void scan(true); });
 
-function setAccount(next) {
+const wrongNetwork = network => `Wrong network. Connect a TON ${networkName(network)} wallet.`;
+
+function setAccount(next, network) {
   account = next;
   if (!account?.key) onlyMine = false;
   walletButton.textContent = account ? 'Disconnect wallet' : 'Connect wallet';
   if (mock) ui.network.textContent = account?.key ? `TON ${networkName(account.network)}` : 'TON';
   walletNote.textContent = account?.key ? `Connected · ${mock ? account.address : short(account.address)}`
-    : account?.wrongNetwork ? `Wrong network. Reconnect a ${networkName(reader.network).toLowerCase()} wallet.`
+    : account?.wrongNetwork ? wrongNetwork(network)
     : account?.invalid ? 'Wallet address or network unavailable.'
     : mock ? 'No wallet connected.' : 'Wallet connection is only used for My items.';
   update();
 }
 
-function enableWallet(live) {
-  const failed = () => { walletNote.textContent = 'Could not update the wallet connection. Try again.'; };
+function enableWallet(backend, network) {
+  const failed = error => {
+    walletNote.textContent = error?.name === 'WalletWrongNetworkError' ? wrongNetwork(network)
+      : 'Could not update the wallet connection. Try again.';
+  };
   walletButton.disabled = false;
   walletButton.addEventListener('click', async () => {
     walletButton.disabled = true;
@@ -154,13 +159,13 @@ function enableWallet(live) {
       // Browsing should not contact wallet registries or try to restore a session.
       if (!wallet) {
         walletNote.textContent = 'Opening wallet options…';
-        wallet = await live.createWallet(setAccount, failed);
+        wallet = await backend.createWallet(next => setAccount(next, network), failed);
         if (account) return;
       }
       if (account) await wallet.disconnect();
       else await wallet.open();
-    } catch {
-      failed();
+    } catch (error) {
+      failed(error);
     } finally {
       walletButton.disabled = false;
     }
@@ -178,7 +183,8 @@ async function start() {
     ].forEach(card);
     if (mock) {
       try {
-        enableWallet(await import(moduleUrl));
+        const development = await import(moduleUrl);
+        enableWallet(development, development.network);
       } catch {
         walletNote.textContent = 'Could not load wallet connection. Reload to try again.';
       }
@@ -193,7 +199,7 @@ async function start() {
     ui.contract.href = explorer(reader.address);
     ui.contract.hidden = false;
     ui.refresh.hidden = false;
-    enableWallet(live);
+    enableWallet(live, reader.network);
     await scan();
   } catch {
     status.textContent = 'The collection app could not load. Reload to try again.';

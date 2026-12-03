@@ -10,7 +10,7 @@ DEPLOY = Path(__file__).resolve().parents[1] / "bin/deploy"
 ICON = "assets/vimmy-wallet.png"
 ICON_URL = f"/_immutable/{'a' * 32}/{ICON}"
 WALLET = "collection/tonconnect-manifest.json"
-ORIGIN = "https://wallet.vimmer.dev"
+ORIGIN = "https://staging.example.com"
 
 
 class DeployTest(unittest.TestCase):
@@ -39,12 +39,21 @@ class DeployTest(unittest.TestCase):
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text(text)
 
-    def deploy(self, *args):
+    def deploy(self, *args, origin=ORIGIN):
+        env = {**os.environ, "PATH": f"{self.root}:{os.environ['PATH']}", "UPLOAD": str(self.upload)}
+        env.pop("SITE_ORIGIN", None)
+        target = ["--origin", origin] if origin else []
         return subprocess.run(
-            [sys.executable, DEPLOY, "--build-dir", self.build, "--origin", ORIGIN, *args],
-            env={**os.environ, "PATH": f"{self.root}:{os.environ['PATH']}", "UPLOAD": str(self.upload)},
-            capture_output=True, text=True,
+            [sys.executable, DEPLOY, "--build-dir", self.build, *target, *args],
+            env=env, capture_output=True, text=True,
         )
+
+    def test_default_origin_is_the_vimmer_apex(self):
+        result = self.deploy("--dry-run", "--stage-dir", self.stage, origin=None)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        manifest = json.loads((self.stage / WALLET).read_text())
+        self.assertEqual(manifest["url"], "https://vimmer.dev")
+        self.assertEqual(manifest["iconUrl"], "https://vimmer.dev" + ICON_URL)
 
     def test_dry_run_stages_only_current_files_and_rewrites_wallet_origin(self):
         result = self.deploy("--dry-run", "--stage-dir", self.stage)
