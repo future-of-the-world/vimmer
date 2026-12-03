@@ -12,7 +12,7 @@ const mock = mode === 'mock';
 const cards = [];
 let reader, wallet, account, onlyMine = false;
 let cursor = -1n, pending = 0, done = false, busy = false, scanError;
-const networkName = () => reader.network === 'testnet' ? 'Testnet' : 'Mainnet';
+const networkName = network => network === 'testnet' ? 'Testnet' : 'Mainnet';
 const explorer = address => `https://${reader.network === 'testnet' ? 'testnet.' : ''}tonviewer.com/${encodeURIComponent(address)}`;
 const short = address => `${address.slice(0, 7)}…${address.slice(-4)}`;
 
@@ -137,10 +137,9 @@ function setAccount(next) {
   account = next;
   if (!account?.key) onlyMine = false;
   walletButton.textContent = account ? 'Disconnect wallet' : 'Connect wallet';
-  walletNote.textContent = account?.key ? (mock
-    ? `Connected · TON ${account.network} · ${account.address}`
-    : `Connected · ${short(account.address)}`)
-    : account?.wrongNetwork ? `Wrong network. Reconnect a ${networkName().toLowerCase()} wallet.`
+  if (mock) ui.network.textContent = account?.key ? `TON ${networkName(account.network)}` : 'TON';
+  walletNote.textContent = account?.key ? `Connected · ${mock ? account.address : short(account.address)}`
+    : account?.wrongNetwork ? `Wrong network. Reconnect a ${networkName(reader.network).toLowerCase()} wallet.`
     : account?.invalid ? 'Wallet address or network unavailable.'
     : mock ? 'No wallet connected.' : 'Wallet connection is only used for My items.';
   update();
@@ -170,13 +169,8 @@ function enableWallet(live) {
 
 async function start() {
   if (mode !== 'live') {
-    ui.network.textContent = mock ? 'Mock' : 'Preview';
-    walletNote.textContent = mock ? 'No wallet connected.' : 'Wallets are off in preview mode.';
-    status.hidden = !mock;
-    if (mock) {
-      document.getElementById('mock-note').hidden = false;
-      status.textContent = 'These studio samples are not NFTs. Mock minting and My items are not available yet.';
-    }
+    walletNote.textContent = mock ? 'No wallet connected.' : 'Wallet connection is unavailable.';
+    status.hidden = true;
     [
       { handle: 'vimmy', sourceUrl: '/assets/vimmy.vms' },
       { handle: 'a small diamond', source: 'a(kl)a(jl)a(hj)a(hk)' },
@@ -195,7 +189,7 @@ async function start() {
   try {
     const live = await import(moduleUrl);
     reader = live.reader;
-    ui.network.textContent = `TON ${networkName()}`;
+    ui.network.textContent = `TON ${networkName(reader.network)}`;
     ui.contract.href = explorer(reader.address);
     ui.contract.hidden = false;
     ui.refresh.hidden = false;
