@@ -1,6 +1,6 @@
 import { createVmsPreview, createVmaPreview } from '../vimmer-preview-core.mjs';
 
-const ui = Object.fromEntries(['network', 'wallet-button', 'wallet-note', 'all-items', 'my-items',
+const ui = Object.fromEntries(['network', 'wallet-help', 'wallet-button', 'wallet-note', 'all-items', 'my-items',
   'contract', 'refresh', 'shelf-status', 'drawings', 'more'].map(id => [id, document.getElementById(id)]));
 const walletButton = ui['wallet-button'];
 const walletNote = ui['wallet-note'];
@@ -133,13 +133,12 @@ mine.addEventListener('click', () => { if (account?.key) { onlyMine = true; upda
 ui.more.addEventListener('click', () => { void scan(); });
 ui.refresh.addEventListener('click', () => { void scan(true); });
 
-const wrongNetwork = network => `Wrong network. Connect a TON ${networkName(network)} wallet.`;
+const wrongNetwork = network => `Wrong network. Select a ${networkName(network)} account in your wallet, then reconnect.`;
 
 function setAccount(next, network) {
   account = next;
   if (!account?.key) onlyMine = false;
   walletButton.textContent = account ? 'Disconnect wallet' : 'Connect wallet';
-  if (mock) ui.network.textContent = account?.key ? `TON ${networkName(account.network)}` : 'TON';
   walletNote.textContent = account?.key ? `Connected · ${mock ? account.address : short(account.address)}`
     : account?.wrongNetwork ? wrongNetwork(network)
     : account?.invalid ? 'Wallet address or network unavailable.'
@@ -148,9 +147,31 @@ function setAccount(next, network) {
 }
 
 function enableWallet(backend, network) {
+  ui.network.textContent = `TON ${networkName(network)}`;
+  if (network === 'testnet') {
+    const help = ui['wallet-help'];
+    help.textContent = 'Select a Testnet account in your wallet before scanning. If Walt in Telegram doesn’t offer Testnet, try the standalone Keeper app.';
+    help.hidden = false;
+  }
+  setAccount(null, network);
   const failed = error => {
-    walletNote.textContent = error?.name === 'WalletWrongNetworkError' ? wrongNetwork(network)
-      : 'Could not update the wallet connection. Try again.';
+    switch (error?.name) {
+      case 'WalletWrongNetworkError':
+        walletNote.textContent = wrongNetwork(network);
+        break;
+      case 'UserRejectsError':
+        walletNote.textContent = 'Connection canceled in the wallet. You can try again.';
+        break;
+      case 'WalletTransportError':
+        walletNote.textContent = 'Could not communicate with the wallet. Check your internet connection and try again.';
+        break;
+      case 'ManifestNotFoundError':
+      case 'ManifestContentErrorError':
+        walletNote.textContent = 'The wallet could not read Vimmer’s connection information. Reload the page and try again.';
+        break;
+      default:
+        walletNote.textContent = 'Could not update the wallet connection. Try again.';
+    }
   };
   walletButton.disabled = false;
   walletButton.addEventListener('click', async () => {
@@ -195,7 +216,6 @@ async function start() {
   try {
     const live = await import(moduleUrl);
     reader = live.reader;
-    ui.network.textContent = `TON ${networkName(reader.network)}`;
     ui.contract.href = explorer(reader.address);
     ui.contract.hidden = false;
     ui.refresh.hidden = false;
