@@ -42,6 +42,7 @@
 .collection-info dt { font-weight: bold; }
 .collection-info dd { margin: 0 0 .45rem; overflow-wrap: anywhere; }
 @media (min-width: 48rem) {
+  html:not([data-phone]) .collection-page { max-width: none; }
   html:not([data-phone]) #collection-title { font-size: clamp(2.35rem, 5vw, 3.3rem); }
   html:not([data-phone]) [data-wallet-connected] #collection-name { display: inline; }
   html:not([data-phone]) #mobile-address { display: none; }

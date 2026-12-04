@@ -10,7 +10,7 @@ const status = ui['shelf-status'];
 const { mode, tonModule: moduleUrl } = document.body.dataset;
 const mock = mode === 'mock';
 const cards = [];
-let reader, wallet, account, onlyMine = false, openingWallet = false;
+let reader, wallet, account, onlyMine = true, openingWallet = false;
 let cursor = -1n, pending = 0, done = false, busy = false, scanError;
 const networkName = network => network === 'testnet' ? 'Testnet' : 'Mainnet';
 const explorer = address => `https://${reader.network === 'testnet' ? 'testnet.' : ''}tonviewer.com/${encodeURIComponent(address)}`;

@@ -40,11 +40,23 @@ try {
   desktop.setDefaultTimeout(10000);
   await desktop.goto(base.href);
   assert.equal(await desktop.locator('h1').textContent(), 'Vimmer', 'a narrow desktop stays on Home');
-  await desktop.setViewportSize({ width: 1200, height: 800 });
+  await desktop.setViewportSize({ width: 1728, height: 900 });
   await desktop.goto(collection.href);
   assert.equal(await desktop.locator('body').getAttribute('data-mode'), 'mock', 'build with VIMMER_TON_MOCK=1');
   await fixture(desktop);
   await desktop.reload();
+  const all = desktop.getByRole('button', { name: 'All', exact: true });
+  async function expectMyDefault() {
+    await desktop.getByText('Studio samples aren’t owned by wallets.', { exact: true }).waitFor();
+    assert.equal(await desktop.locator('#my-items').getAttribute('aria-pressed'), 'true');
+    assert.equal(await desktop.locator('#drawings li:visible').count(), 0);
+  }
+  await expectMyDefault();
+  await all.click();
+  await desktop.locator('#drawings li:visible').last().waitFor();
+  await desktop.reload();
+  await expectMyDefault();
+  await all.click();
   const connect = desktop.getByRole('button', { name: 'Connect', exact: true });
   const reset = desktop.getByRole('button', { name: 'Reset wallet connection', exact: true });
   const note = desktop.locator('#wallet-note');
@@ -55,6 +67,9 @@ try {
   const before = await desktop.locator('#wallet-button').boundingBox();
   const rail = await desktop.locator('.collection-filters').boundingBox();
   const desktopGrid = await desktop.locator('.collection-grid').boundingBox();
+  const header = await desktop.locator('.collection-header').boundingBox();
+  assert(header.x > 0 && header.x <= 48 && 1728 - header.x - header.width <= 48,
+    'wide desktop uses the window width with side padding');
   assert(rail.x + rail.width <= desktopGrid.x, 'desktop filters sit left of the grid');
   assert.deepEqual(await desktop.locator('.collection-filters button').allTextContents(), ['My', 'All']);
   assert.equal(await desktop.locator('#all-items').getAttribute('aria-pressed'), 'true');
@@ -136,7 +151,7 @@ try {
   const mobileBefore = await mobileButton.boundingBox();
   assert.equal(await mobileTitle.innerText(), 'Vimmers');
   assert.deepEqual(await phone.locator('.collection-filters button').allTextContents(), ['My', 'All']);
-  assert.equal(await phone.locator('#all-items').getAttribute('aria-pressed'), 'true');
+  assert.equal(await phone.locator('#my-items').getAttribute('aria-pressed'), 'true');
   await mobileButton.click();
   assert.equal(await mobileTitle.innerText(), address);
   assert.equal(await mobileButton.textContent(), 'Reset');
