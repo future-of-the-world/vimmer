@@ -26,7 +26,7 @@ try {
         return {
           open() {
             if (window.walletError) fail({ name: window.walletError });
-            else account({ key: 'example', address: 'Testnet address', network });
+            else account({ key: 'example', address: '0QBj01234567890lLoi', network });
           },
           disconnect() { account(null); },
         };
@@ -47,11 +47,11 @@ try {
   }
   await page.evaluate(() => { delete window.walletError; });
   await button.click();
-  assert.equal(await note.textContent(), 'Connected · Testnet address');
+  assert.equal(await note.textContent(), 'Connected · 0QBj...lLoi');
   await page.getByRole('button', { name: 'Disconnect wallet', exact: true }).click();
   assert.equal(await note.textContent(), 'No wallet connected.');
   assert.equal(await page.locator('#network').textContent(), 'TON Testnet');
-  console.log('Testnet wallet badge, connection errors, and disconnect verified');
+  console.log('Testnet wallet badge, shortened address, connection errors, and disconnect verified');
 } finally {
   await browser.close();
 }

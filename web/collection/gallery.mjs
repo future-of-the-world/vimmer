@@ -15,6 +15,7 @@ let cursor = -1n, pending = 0, done = false, busy = false, scanError;
 const networkName = network => network === 'testnet' ? 'Testnet' : 'Mainnet';
 const explorer = address => `https://${reader.network === 'testnet' ? 'testnet.' : ''}tonviewer.com/${encodeURIComponent(address)}`;
 const short = address => `${address.slice(0, 7)}…${address.slice(-4)}`;
+const shortWallet = address => `${address.slice(0, 4)}...${address.slice(-4)}`;
 
 function node(tag, text, cls) {
   const element = document.createElement(tag);
@@ -139,7 +140,7 @@ function setAccount(next, network) {
   account = next;
   if (!account?.key) onlyMine = false;
   walletButton.textContent = account ? 'Disconnect wallet' : 'Connect wallet';
-  walletNote.textContent = account?.key ? `Connected · ${mock ? account.address : short(account.address)}`
+  walletNote.textContent = account?.key ? `Connected · ${shortWallet(account.address)}`
     : account?.wrongNetwork ? wrongNetwork(network)
     : account?.invalid ? 'Wallet address or network unavailable.'
     : mock ? 'No wallet connected.' : 'Wallet connection is only used for My items.';
