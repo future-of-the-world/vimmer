@@ -49,10 +49,20 @@ try {
   const reset = desktop.getByRole('button', { name: 'Reset wallet connection', exact: true });
   const note = desktop.locator('#wallet-note');
   assert.equal(await note.textContent(), '');
+  const samples = desktop.locator('#drawings li');
+  await samples.nth(2).waitFor();
+  assert.equal(await samples.count(), 3);
   const before = await desktop.locator('#wallet-button').boundingBox();
   const rail = await desktop.locator('.collection-filters').boundingBox();
   const desktopGrid = await desktop.locator('.collection-grid').boundingBox();
   assert(rail.x + rail.width <= desktopGrid.x, 'desktop filters sit left of the grid');
+  assert.deepEqual(await desktop.locator('.collection-filters button').allTextContents(), ['My', 'All']);
+  assert.equal(await desktop.locator('#all-items').getAttribute('aria-pressed'), 'true');
+  const firstSample = await samples.first().boundingBox();
+  const lastSample = await samples.last().boundingBox();
+  assert.equal(firstSample.y, lastSample.y, 'the samples share a row at desktop width');
+  assert(Math.abs(lastSample.x + lastSample.width - desktopGrid.x - desktopGrid.width) < 1,
+    'the desktop sample row fills the gallery');
   await desktop.evaluate(() => {
     window.walletError = 'UnknownError';
     window.walletOpenGate = new Promise(resolve => { window.finishWalletOpen = resolve; });
@@ -125,6 +135,8 @@ try {
   const mobileButton = phone.locator('#wallet-button');
   const mobileBefore = await mobileButton.boundingBox();
   assert.equal(await mobileTitle.innerText(), 'Vimmers');
+  assert.deepEqual(await phone.locator('.collection-filters button').allTextContents(), ['My', 'All']);
+  assert.equal(await phone.locator('#all-items').getAttribute('aria-pressed'), 'true');
   await mobileButton.click();
   assert.equal(await mobileTitle.innerText(), address);
   assert.equal(await mobileButton.textContent(), 'Reset');
