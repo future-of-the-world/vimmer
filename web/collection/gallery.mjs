@@ -10,7 +10,7 @@ const status = ui['shelf-status'];
 const { mode, tonModule: moduleUrl } = document.body.dataset;
 const mock = mode === 'mock';
 const cards = [];
-let reader, wallet, account, onlyMine = false;
+let reader, wallet, account, onlyMine = false, openingWallet = false;
 let cursor = -1n, pending = 0, done = false, busy = false, scanError;
 const networkName = network => network === 'testnet' ? 'Testnet' : 'Mainnet';
 const explorer = address => `https://${reader.network === 'testnet' ? 'testnet.' : ''}tonviewer.com/${encodeURIComponent(address)}`;
@@ -141,6 +141,16 @@ ui.refresh.addEventListener('click', () => { void scan(true); });
 
 const wrongNetwork = network => `Wrong network. Select a ${networkName(network)} account in your wallet, then reconnect.`;
 
+function updateWalletButton(network) {
+  const opening = openingWallet && !account;
+  walletButton.textContent = account ? 'Reset' : opening ? 'Opening…' : 'Connect';
+  if (account) walletButton.setAttribute('aria-label', 'Reset wallet connection');
+  else walletButton.removeAttribute('aria-label');
+  if (opening) walletButton.setAttribute('aria-busy', 'true');
+  else walletButton.removeAttribute('aria-busy');
+  walletButton.title = account ? 'Disconnect wallet' : opening ? '' : `Connect TON ${networkName(network)} wallet`;
+}
+
 function setAccount(next, network) {
   account = next;
   const address = account?.key ? shortWallet(account.address) : '';
@@ -149,10 +159,7 @@ function setAccount(next, network) {
     element.textContent = address;
     element.hidden = !address;
   }
-  walletButton.textContent = account ? 'Reset' : 'Connect';
-  if (account) walletButton.setAttribute('aria-label', 'Reset wallet connection');
-  else walletButton.removeAttribute('aria-label');
-  walletButton.title = account ? 'Disconnect wallet' : `Connect TON ${networkName(network)} wallet`;
+  updateWalletButton(network);
   walletNote.textContent = account?.wrongNetwork ? wrongNetwork(network)
     : account?.invalid ? 'Wallet address or network unavailable.' : '';
   update();
@@ -182,10 +189,12 @@ function enableWallet(backend, network) {
   walletButton.disabled = false;
   walletButton.addEventListener('click', async () => {
     walletButton.disabled = true;
+    openingWallet = !account;
+    if (openingWallet) walletNote.textContent = '';
+    updateWalletButton(network);
     try {
       // Browsing should not contact wallet registries or try to restore a session.
       if (!wallet) {
-        walletNote.textContent = 'Opening wallet options…';
         wallet = await backend.createWallet(next => setAccount(next, network), failed);
         if (account) return;
       }
@@ -194,6 +203,8 @@ function enableWallet(backend, network) {
     } catch (error) {
       failed(error);
     } finally {
+      openingWallet = false;
+      updateWalletButton(network);
       walletButton.disabled = false;
     }
   });

@@ -22,7 +22,9 @@ async function fixture(page) {
       export async function createWallet(account, fail) {
         account(null);
         return {
-          open() {
+          async open() {
+            window.walletOpened = true;
+            await window.walletOpenGate;
             if (window.walletError) fail({ name: window.walletError });
             else account({ key: 'example', address: '0QBj01234567890lLoi', network });
           },
@@ -51,6 +53,22 @@ try {
   const rail = await desktop.locator('.collection-filters').boundingBox();
   const desktopGrid = await desktop.locator('.collection-grid').boundingBox();
   assert(rail.x + rail.width <= desktopGrid.x, 'desktop filters sit left of the grid');
+  await desktop.evaluate(() => {
+    window.walletError = 'UnknownError';
+    window.walletOpenGate = new Promise(resolve => { window.finishWalletOpen = resolve; });
+  });
+  await connect.click();
+  await desktop.waitForFunction(() => window.walletOpened);
+  const opening = desktop.getByRole('button', { name: 'Opening…', exact: true });
+  assert(await opening.isDisabled());
+  assert.equal(await opening.getAttribute('aria-busy'), 'true');
+  assert.equal(await note.textContent(), '');
+  assert.deepEqual(await opening.boundingBox(), before);
+  assert.deepEqual(await desktop.locator('.collection-grid').boundingBox(), desktopGrid);
+  await desktop.evaluate(() => { window.finishWalletOpen(); delete window.walletOpenGate; });
+  await desktop.locator('#wallet-button:enabled').waitFor();
+  assert(await connect.isVisible());
+  assert.match(await note.textContent(), /^Could not update the wallet connection/);
   for (const [name, text] of [
     ['WalletWrongNetworkError', /^Wrong network\. Select a Testnet account/],
     ['UserRejectsError', /^Connection canceled/],
