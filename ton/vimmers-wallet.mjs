@@ -23,7 +23,7 @@ export function walletAccount(account, network) {
 export async function connectWallet(onAccount, onError, network, loadUi = () => import('@tonconnect/ui')) {
   const { TonConnectUI } = await loadUi();
   const ui = new TonConnectUI({
-    manifestUrl: new URL('/collection/tonconnect-manifest.json', location.origin).href,
+    manifestUrl: new URL('/vimmers/tonconnect-manifest.json', location.origin).href,
     analytics: { mode: 'off' },
   });
   if (network) ui.setConnectionNetwork(network === 'testnet' ? '-3' : '-239');

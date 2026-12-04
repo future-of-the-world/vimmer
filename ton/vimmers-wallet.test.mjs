@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Address } from '@ton/core';
-import { walletAccount } from './collection-wallet.mjs';
-import { createWallet } from './collection-mock.mjs';
+import { walletAccount } from './vimmers-wallet.mjs';
+import { createWallet } from './vimmers-mock.mjs';
 
 const address = `0:${'a'.repeat(64)}`;
 const mainnet = { address, chain: '-239' };
@@ -33,7 +33,7 @@ test('development wallet requests Testnet, rejects restored Mainnet, and never e
     account = mainnet;
     connectionRestored = Promise.resolve();
     constructor(options) {
-      assert.equal(options.manifestUrl, 'http://localhost:8181/collection/tonconnect-manifest.json');
+      assert.equal(options.manifestUrl, 'http://localhost:8181/vimmers/tonconnect-manifest.json');
       assert.equal(options.analytics.mode, 'off');
     }
     setConnectionNetwork(chain) { events.push(chain); }

@@ -57,8 +57,8 @@ impl Site<'_> {
             ("/canvas", "canvas/index.html"),
             ("/tour", "tour/index.html"),
             ("/tour/", "tour/index.html"),
-            ("/collection", "collection/index.html"),
-            ("/collection/", "collection/index.html"),
+            ("/vimmers", "vimmers/index.html"),
+            ("/vimmers/", "vimmers/index.html"),
         ] {
             writeln!(source, "{alias:?} => asset!({path:?}, {:?}),", mime(path)).unwrap();
         }
@@ -165,9 +165,9 @@ pub fn prepare(root: &Path, doom: bool, ton_mode: Option<&str>) -> io::Result<Ar
             "vimmer-preview.mjs",
             &[("./vimmer-preview-core.mjs", "vimmer-preview-core.mjs")][..],
         ),
-        ("collection/gallery.css", &[][..]),
+        ("vimmers/gallery.css", &[][..]),
         (
-            "collection/gallery.mjs",
+            "vimmers/gallery.mjs",
             &[
                 ("../vimmer-preview-core.mjs", "vimmer-preview-core.mjs"),
                 ("/assets/vimmy.vms", "assets/vimmy.vms"),
@@ -185,8 +185,8 @@ pub fn prepare(root: &Path, doom: bool, ton_mode: Option<&str>) -> io::Result<Ar
         site.asset(name, text.as_bytes())?;
     }
     for (mode, name) in [
-        ("live", "collection/ton-live.mjs"),
-        ("mock", "collection/ton-mock.mjs"),
+        ("live", "vimmers/ton-live.mjs"),
+        ("mock", "vimmers/ton-mock.mjs"),
     ] {
         if ton_mode == Some(mode) {
             site.asset(name, &fs::read(root.join(name))?)?;
@@ -194,7 +194,7 @@ pub fn prepare(root: &Path, doom: bool, ton_mode: Option<&str>) -> io::Result<Ar
     }
     // Wallets fetch this stable URL without the browser's HTML or asset manifest.
     site.write(
-        "collection/tonconnect-manifest.json",
+        "vimmers/tonconnect-manifest.json",
         &serde_json::to_vec_pretty(&serde_json::json!({
             "url": "https://vimmer.dev",
             "name": "Vimmer",
@@ -228,13 +228,13 @@ pub fn prepare(root: &Path, doom: bool, ton_mode: Option<&str>) -> io::Result<Ar
             &[icon, ("./vimmer.js", "vimmer.js")][..],
         ),
         (
-            "collection/index.html",
+            "vimmers/index.html",
             &[
                 icon,
                 css,
                 escape,
-                ("/collection/gallery.css", "collection/gallery.css"),
-                ("/collection/gallery.mjs", "collection/gallery.mjs"),
+                ("/vimmers/gallery.css", "vimmers/gallery.css"),
+                ("/vimmers/gallery.mjs", "vimmers/gallery.mjs"),
             ][..],
         ),
         ("404.html", &[][..]),
@@ -243,14 +243,14 @@ pub fn prepare(root: &Path, doom: bool, ton_mode: Option<&str>) -> io::Result<Ar
         if text.contains("/* PHONE_ENTRY */") {
             replace(&mut text, "/* PHONE_ENTRY */", phone_entry.trim_end())?;
         }
-        if name == "collection/index.html" {
+        if name == "vimmers/index.html" {
             replace(
                 &mut text,
                 "__VIMMER_TON_MODE__",
                 ton_mode.unwrap_or("preview"),
             )?;
             let module = ton_mode
-                .and_then(|mode| site.urls.get(format!("collection/ton-{mode}.mjs").as_str()))
+                .and_then(|mode| site.urls.get(format!("vimmers/ton-{mode}.mjs").as_str()))
                 .map_or("", String::as_str);
             replace(&mut text, "__VIMMER_TON_MODULE__", module)?;
         }

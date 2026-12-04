@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { chromium, devices } from 'playwright';
 
 const base = new URL(process.env.VIMMER_URL || 'http://127.0.0.1:8000');
-const collection = new URL('/collection', base);
-const collectionPath = /^\/collection\/?$/;
+const vimmers = new URL('/vimmers', base);
+const vimmersPath = /^\/vimmers\/?$/;
 const address = '0QBj...lLoi';
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 
@@ -13,7 +13,7 @@ async function fixture(page) {
     contentType: 'text/javascript',
     body: `
       export const network = 'testnet';
-      export const reader = { network, address: 'collection', async page() {
+      export const reader = { network, address: 'vimmers-contract', async page() {
         return { items: [
           { handle: 'Wallet item', ownerKey: 'example', source: 'a(kl)a(jl)a(hj)a(hk)' },
           { handle: 'Another item', ownerKey: 'other', source: 'a(kl)a(jl)a(hj)a(hk)' },
@@ -41,7 +41,7 @@ try {
   await desktop.goto(base.href);
   assert.equal(await desktop.locator('h1').textContent(), 'Vimmer', 'a narrow desktop stays on Home');
   await desktop.setViewportSize({ width: 1728, height: 900 });
-  await desktop.goto(collection.href);
+  await desktop.goto(vimmers.href);
   assert.equal(await desktop.locator('body').getAttribute('data-mode'), 'mock', 'build with VIMMER_TON_MOCK=1');
   await fixture(desktop);
   await desktop.reload();
@@ -65,13 +65,13 @@ try {
   await samples.nth(2).waitFor();
   assert.equal(await samples.count(), 3);
   const before = await desktop.locator('#wallet-button').boundingBox();
-  const rail = await desktop.locator('.collection-filters').boundingBox();
-  const desktopGrid = await desktop.locator('.collection-grid').boundingBox();
-  const header = await desktop.locator('.collection-header').boundingBox();
+  const rail = await desktop.locator('.vimmers-filters').boundingBox();
+  const desktopGrid = await desktop.locator('.vimmers-grid').boundingBox();
+  const header = await desktop.locator('.vimmers-header').boundingBox();
   assert(header.x > 0 && header.x <= 48 && 1728 - header.x - header.width <= 48,
     'wide desktop uses the window width with side padding');
   assert(rail.x + rail.width <= desktopGrid.x, 'desktop filters sit left of the grid');
-  assert.deepEqual(await desktop.locator('.collection-filters button').allTextContents(), ['My', 'All']);
+  assert.deepEqual(await desktop.locator('.vimmers-filters button').allTextContents(), ['My', 'All']);
   assert.equal(await desktop.locator('#all-items').getAttribute('aria-pressed'), 'true');
   const firstSample = await samples.first().boundingBox();
   const lastSample = await samples.last().boundingBox();
@@ -89,7 +89,7 @@ try {
   assert.equal(await opening.getAttribute('aria-busy'), 'true');
   assert.equal(await note.textContent(), '');
   assert.deepEqual(await opening.boundingBox(), before);
-  assert.deepEqual(await desktop.locator('.collection-grid').boundingBox(), desktopGrid);
+  assert.deepEqual(await desktop.locator('.vimmers-grid').boundingBox(), desktopGrid);
   await desktop.evaluate(() => { window.finishWalletOpen(); delete window.walletOpenGate; });
   await desktop.locator('#wallet-button:enabled').waitFor();
   assert(await connect.isVisible());
@@ -121,7 +121,7 @@ try {
   assert.equal(await desktop.locator('#drawings li:visible').count(), 3);
 
   // Exercise live ownership behavior with a local reader; neither test contacts an RPC or wallet.
-  await desktop.route(url => collectionPath.test(url.pathname), async route => {
+  await desktop.route(url => vimmersPath.test(url.pathname), async route => {
     const response = await route.fetch();
     await route.fulfill({ response, body: (await response.text()).replace('data-mode="mock"', 'data-mode="live"') });
   });
@@ -138,10 +138,10 @@ try {
   phone.setDefaultTimeout(10000);
   for (const path of ['/', '/canvas?start=al', '/tour?lesson=2']) {
     await phone.goto(new URL(path, base).href, { waitUntil: 'commit' });
-    await phone.waitForURL(url => collectionPath.test(url.pathname));
+    await phone.waitForURL(url => vimmersPath.test(url.pathname));
     await phone.getByRole('heading', { name: 'Vimmers', exact: true }).waitFor();
   }
-  const manifest = await phone.request.get(new URL('/collection/tonconnect-manifest.json', base).href);
+  const manifest = await phone.request.get(new URL('/vimmers/tonconnect-manifest.json', base).href);
   assert(manifest.ok());
   assert.equal((await manifest.json()).name, 'Vimmer');
   await fixture(phone);
@@ -150,7 +150,7 @@ try {
   const mobileButton = phone.locator('#wallet-button');
   const mobileBefore = await mobileButton.boundingBox();
   assert.equal(await mobileTitle.innerText(), 'Vimmers');
-  assert.deepEqual(await phone.locator('.collection-filters button').allTextContents(), ['My', 'All']);
+  assert.deepEqual(await phone.locator('.vimmers-filters button').allTextContents(), ['My', 'All']);
   assert.equal(await phone.locator('#my-items').getAttribute('aria-pressed'), 'true');
   await mobileButton.click();
   assert.equal(await mobileTitle.innerText(), address);
@@ -164,7 +164,7 @@ try {
   const url = phone.url();
   await phone.keyboard.press('Escape');
   assert.equal(phone.url(), url, 'Escape on a phone does not exit to Home');
-  console.log('Phone redirects, desktop and mobile wallet layouts, wallet errors, and collection ownership verified');
+  console.log('Phone redirects, desktop and mobile wallet layouts, wallet errors, and Vimmers ownership verified');
 } finally {
   await browser.close();
 }

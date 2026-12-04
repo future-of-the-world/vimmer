@@ -58,7 +58,7 @@ function readName(content) {
 }
 
 export function createReader(config, { fetcher = fetch, wait = ms => new Promise(resolve => setTimeout(resolve, ms)), now = Date.now } = {}) {
-  const collection = Address.parse(config.collection);
+  const vimmersContract = Address.parse(config.vimmersAddress);
   const testOnly = config.network === 'testnet';
   const format = address => address.toString({ testOnly, bounceable: false });
   let nextRequest = 0;
@@ -93,32 +93,32 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
     let pending = 0;
     // Limit claims scanned, not items returned: a run of pending claims is still pageable.
     for (let i = 0; i < 3; i++) {
-      const id = stackValue(await get(collection, 'next_claim_id', [numberArg(cursor)]), 0, 'num');
+      const id = stackValue(await get(vimmersContract, 'next_claim_id', [numberArg(cursor)]), 0, 'num');
       if (id === noClaim) return { items, cursor, pending, done: true };
-      if (id <= cursor || id > maxId) throw new Error('Invalid collection cursor');
+      if (id <= cursor || id > maxId) throw new Error('Invalid Vimmers cursor');
       cursor = id;
       const args = [numberArg(id)];
-      const status = stackValue(await get(collection, 'claim_status', args), 0, 'num');
+      const status = stackValue(await get(vimmersContract, 'claim_status', args), 0, 'num');
       if (status === 1n) {
         pending++;
         continue;
       }
-      if (status !== 2n) throw new Error('Claim changed; refresh the collection');
-      const address = stackValue(await get(collection, 'get_nft_address_by_index', args), 0, 'address');
+      if (status !== 2n) throw new Error('Claim changed; refresh Vimmers');
+      const address = stackValue(await get(vimmersContract, 'get_nft_address_by_index', args), 0, 'address');
       const data = await get(address, 'get_nft_data');
-      if (stackValue(data, 0, 'num') !== -1n || stackValue(data, 1, 'num') !== id || !stackValue(data, 2, 'address').equals(collection)) {
-        throw new Error('Item does not match its collection claim');
+      if (stackValue(data, 0, 'num') !== -1n || stackValue(data, 1, 'num') !== id || !stackValue(data, 2, 'address').equals(vimmersContract)) {
+        throw new Error('Item does not match its claim');
       }
       const owner = stackValue(data, 3, 'address');
       const art = stackValue(data, 4, 'cell');
       const bytes = readDrawing(art);
       if (sha256_sync(Buffer.from(bytes)).toString('hex') !== hexId(id)) throw new Error('Drawing does not match its on-chain ID');
-      const metadata = await get(collection, 'get_nft_content', [...args, cellArg(art)]);
+      const metadata = await get(vimmersContract, 'get_nft_content', [...args, cellArg(art)]);
       items.push({ id: hexId(id), handle: readName(stackValue(metadata, 0, 'cell')), address: format(address),
         owner: format(owner), ownerKey: owner.toRawString(), bytes });
     }
     return { items, cursor, pending, done: false };
   }
 
-  return { page, address: format(collection), network: config.network };
+  return { page, address: format(vimmersContract), network: config.network };
 }

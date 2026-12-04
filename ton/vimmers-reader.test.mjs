@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { beginCell } from '@ton/core';
-import { createReader, readDrawing } from './collection-reader.mjs';
+import { createReader, readDrawing } from './vimmers-reader.mjs';
 
-const config = { collection: `0:${'f'.repeat(64)}`, network: 'testnet', rpc: 'https://rpc.invalid' };
+const config = { vimmersAddress: `0:${'f'.repeat(64)}`, network: 'testnet', rpc: 'https://rpc.invalid' };
 const result = num => Response.json({ ok: true, result: { exit_code: 0, stack: [['num', num.toString()]] } });
 
-test('collection browsing pages by full-width ID; pending claims count toward the page', async () => {
+test('Vimmers browsing pages by full-width ID; pending claims count toward the page', async () => {
   const start = 1n << 255n;
   const end = start + 2n;
   const seen = [];
@@ -30,7 +30,7 @@ test('rate limits retry without resetting the hash cursor; backwards cursors fai
     if (++calls < 3) return new Response(null, { status: 429 });
     return result(3n);
   } });
-  await assert.rejects(reader.page(4n), /Invalid collection cursor/);
+  await assert.rejects(reader.page(4n), /Invalid Vimmers cursor/);
   assert.equal(calls, 3);
   assert.deepEqual(delays, [1500, 3000]);
 });

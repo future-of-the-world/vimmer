@@ -126,7 +126,7 @@ pub fn build(out: &Path) -> io::Result<()> {
         timestamp = timestamp.max(newest(Path::new(input))?);
     }
     let ton_vars = [
-        "VIMMER_TON_COLLECTION",
+        "VIMMER_TON_VIMMERS_ADDRESS",
         "VIMMER_TON_NETWORK",
         "VIMMER_TON_RPC",
     ];
@@ -151,12 +151,12 @@ pub fn build(out: &Path) -> io::Result<()> {
         for input in [
             "ton/package.json",
             "ton/package-lock.json",
-            "ton/build-collection.mjs",
-            "ton/collection-buffer.mjs",
-            "ton/collection-live.mjs",
-            "ton/collection-mock.mjs",
-            "ton/collection-reader.mjs",
-            "ton/collection-wallet.mjs",
+            "ton/build-vimmers.mjs",
+            "ton/vimmers-buffer.mjs",
+            "ton/vimmers-live.mjs",
+            "ton/vimmers-mock.mjs",
+            "ton/vimmers-reader.mjs",
+            "ton/vimmers-wallet.mjs",
         ] {
             println!("cargo:rerun-if-changed={input}");
             timestamp = timestamp.max(newest(Path::new(input))?);
@@ -223,8 +223,8 @@ pub fn build(out: &Path) -> io::Result<()> {
     if let Some(mode) = ton_mode {
         run(
             Command::new("node")
-                .arg("ton/build-collection.mjs")
-                .arg(bundle.join(format!("collection/ton-{mode}.mjs")))
+                .arg("ton/build-vimmers.mjs")
+                .arg(bundle.join(format!("vimmers/ton-{mode}.mjs")))
                 .arg(mode),
             "install the wallet build dependencies with npm ci --prefix ton",
         )?;
@@ -281,7 +281,7 @@ pub fn build(out: &Path) -> io::Result<()> {
     // payloads in new static uploads. Never remove previous immutable URLs.
     // Remove retired route trees, including their compression sidecars.
     // No current or immutable assets live under these paths.
-    for name in ["play", "guides"] {
+    for name in ["play", "guides", "collection"] {
         let retired = public.join(name);
         if retired.try_exists()? {
             fs::remove_dir_all(retired)?;

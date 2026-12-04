@@ -32,7 +32,7 @@ function addressLink(address) {
 
 function card(item) {
   const li = node('li');
-  const stage = node('div', '', 'collection-stage');
+  const stage = node('div', '', 'vimmers-stage');
   const canvas = node('canvas');
   canvas.width = 480;
   canvas.height = 270;
@@ -40,7 +40,7 @@ function card(item) {
   canvas.setAttribute('aria-label', `Preview of ${item.handle}`);
   const fallback = node('span', 'Rendering…');
   stage.append(canvas, fallback);
-  const info = node('div', '', 'collection-info');
+  const info = node('div', '', 'vimmers-info');
   info.append(node('h3', item.handle));
   const summary = node('p', item.owner ? `Owner · ${short(item.owner)}` : 'Studio sample · not on chain');
   info.append(summary);
@@ -103,7 +103,7 @@ function update() {
   const skipped = pending ? ` ${pending} pending ${pending === 1 ? 'claim' : 'claims'} skipped.` : '';
   if (onlyMine && !walletKey) status.textContent = 'Connect to see yours.';
   else if (busy) status.textContent = 'Reading TON… Each page can take a few seconds.';
-  else if (scanError) status.textContent = `Could not read the collection. ${scanError} Retry this page or refresh.`;
+  else if (scanError) status.textContent = `Could not read Vimmers. ${scanError} Retry this page or refresh.`;
   else if (!done) status.textContent = `${count} ${onlyMine ? 'owned on pages scanned' : 'loaded'}. Scan the next page to continue.${skipped}`;
   else if (!visible) status.textContent = `${onlyMine ? 'No drawings found for this wallet.' : 'No minted drawings yet.'}${skipped}`;
   else status.textContent = `${count} ${onlyMine ? 'owned by this wallet' : 'in the archive'}.${skipped}`;
@@ -238,7 +238,7 @@ async function start() {
     enableWallet(live, reader.network);
     await scan();
   } catch {
-    status.textContent = 'The collection app could not load. Reload to try again.';
+    status.textContent = 'Vimmers could not load. Reload to try again.';
   }
 }
 

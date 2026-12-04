@@ -1,5 +1,5 @@
-import { createReader } from './collection-reader.mjs';
-import { connectWallet } from './collection-wallet.mjs';
+import { createReader } from './vimmers-reader.mjs';
+import { connectWallet } from './vimmers-wallet.mjs';
 
 const config = VIMMER_TON_CONFIG;
 export const reader = createReader(config);

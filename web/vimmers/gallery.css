@@ -1,0 +1,71 @@
+.vimmers-page { max-width: 76rem; padding-inline: clamp(1rem, 4vw, 2.5rem); }
+.vimmers-page main { margin-top: clamp(1.25rem, 4vw, 2.5rem); }
+.vimmers-header { display: flex; align-items: center; justify-content: space-between; gap: .6rem; }
+#vimmers-title { margin: 0; font: 500 clamp(1.2rem, 5.6vw, 1.65rem)/1.12 "Fira Mono", ui-monospace, monospace; }
+.vimmers-wallet { display: flex; align-items: center; gap: .75rem; }
+#desktop-address, [data-wallet-connected] #vimmers-name { display: none; }
+.vimmers-button, .vimmers-filters button {
+  font: inherit; color: #353b34; background: transparent; cursor: pointer; min-height: 2.65rem;
+}
+.vimmers-button { border: 1px solid #757f71; border-radius: .3rem; padding: .35rem .6rem; }
+.vimmers-button.button { color: #f2f3ee; background: #353b34; border-color: #353b34; }
+.vimmers-page button:disabled { opacity: .65; cursor: default; }
+.vimmers-page button:focus-visible, .vimmers-page summary:focus-visible { outline: 2px solid #424940; outline-offset: 3px; }
+#wallet-button { width: 5rem; height: 2.65rem; padding-inline: .35rem; font-size: .82rem; }
+#wallet-note, #shelf-status { font-size: var(--text-small); color: #50594d; overflow-wrap: anywhere; }
+#wallet-note { margin: .55rem 0 0; }
+#wallet-note:empty, #shelf-status:empty { margin: 0; }
+.vimmers-shelf { margin-top: .8rem; }
+.vimmers-filters, .shelf-tools { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem 1rem; }
+.vimmers-filters { border-bottom: 1px solid #abb0a6; }
+.vimmers-filters button { border: 0; border-bottom: 2px solid transparent; padding: .15rem .15rem .25rem; }
+.vimmers-filters [aria-pressed="true"] { font-weight: bold; border-color: #353b34; }
+.shelf-tools { margin-top: .65rem; justify-content: end; }
+.vimmers-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start;
+  gap: .6rem; padding: 0; margin: .65rem 0; list-style: none;
+}
+.vimmers-grid:empty { margin: 0; }
+.vimmers-grid li { min-width: 0; overflow: hidden; border: 1px solid #a8b0a3; border-radius: .4rem; background: #e1e3dd; }
+.vimmers-stage {
+  display: grid; place-items: center; aspect-ratio: 16 / 9; border-bottom: 1px solid #a8b0a3;
+  background: radial-gradient(circle at 1px 1px, #8e9b8670 .8px, transparent 1px) 0 0 / 1rem 1rem, #edf0e8;
+}
+.vimmers-stage canvas { display: block; width: 100%; height: auto; grid-area: 1 / 1; }
+.vimmers-stage span { grid-area: 1 / 1; font-size: var(--text-small); }
+.vimmers-info { padding: .55rem .6rem; }
+.vimmers-info h3 { margin: 0; font-size: .95rem; overflow-wrap: anywhere; }
+.vimmers-info p { margin: .2rem 0 0; font-size: var(--text-small); }
+.vimmers-info details { margin-top: .65rem; }
+.vimmers-info summary { cursor: pointer; }
+.vimmers-info dl { margin: .5rem 0; font-size: var(--text-small); }
+.vimmers-info dt { font-weight: bold; }
+.vimmers-info dd { margin: 0 0 .45rem; overflow-wrap: anywhere; }
+@media (min-width: 48rem) {
+  html:not([data-phone]) .vimmers-page { max-width: none; }
+  html:not([data-phone]) #vimmers-title { font-size: clamp(2.35rem, 5vw, 3.3rem); }
+  html:not([data-phone]) [data-wallet-connected] #vimmers-name { display: inline; }
+  html:not([data-phone]) #mobile-address { display: none; }
+  html:not([data-phone]) #desktop-address:not([hidden]) { display: inline; }
+  html:not([data-phone]) #wallet-note { text-align: end; }
+  html:not([data-phone]) .vimmers-shelf {
+    display: grid; grid-template-columns: clamp(8rem, 16vw, 12rem) minmax(0, 1fr); gap: 1.35rem;
+    margin-top: 1.1rem; border-top: 1px solid #abb0a6;
+  }
+  html:not([data-phone]) .vimmers-filters {
+    display: grid; align-content: start; gap: .2rem; padding: .8rem .8rem 0 0;
+    border: 0; border-right: 1px solid #abb0a6;
+  }
+  html:not([data-phone]) .vimmers-filters button {
+    text-align: start; border: 0; border-inline-start: 2px solid transparent; padding-inline: .5rem;
+  }
+  html:not([data-phone]) .vimmers-filters [aria-pressed="true"] { border-color: #353b34; background: #e1e3dd; }
+  html:not([data-phone]) .vimmers-grid {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 12.5rem), 1fr)); gap: .85rem; margin-top: .85rem;
+  }
+  html:not([data-phone]) .vimmers-page:not([data-mode="live"]) .vimmers-grid {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 12.5rem), 1fr));
+  }
+  html:not([data-phone]) .vimmers-info { padding: .7rem .8rem; }
+}
+.vimmers-page [hidden] { display: none; }

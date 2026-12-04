@@ -160,7 +160,7 @@ for (const name of names) {
       const fonts = await document.fonts.load('500 32px "Fira Mono"');
       return fonts.some(font => font.status === 'loaded');
     }), 'The bundled Fira Mono Medium face did not load');
-    assert.deepEqual(await page.locator('nav a').evaluateAll(links => links.map(link => link.getAttribute('href'))), ['/canvas', '/tour', '/collection']);
+    assert.deepEqual(await page.locator('nav a').evaluateAll(links => links.map(link => link.getAttribute('href'))), ['/canvas', '/tour', '/vimmers']);
     assert.equal(await page.getByText('A live canvas', { exact: false }).count(), 0);
     assert(await page.getByText('A drawing can start', { exact: false }).isVisible());
     assert.equal(await page.locator('vimmer-preview').count(), 0);
@@ -180,10 +180,10 @@ for (const name of names) {
     await page.keyboard.press('l');
     await selected('Interactive tour');
     await page.keyboard.press('l');
-    await selected('Collection');
+    await selected('Vimmers');
     await page.keyboard.press('Enter');
-    const collection = new URL('/collection', base).href;
-    await page.waitForURL(collection);
+    const vimmers = new URL('/vimmers', base).href;
+    await page.waitForURL(vimmers);
     assert.equal(await page.locator('h1').innerText(), 'Vimmers');
     await page.evaluate(() => {
       const dialog = document.createElement('dialog');
@@ -193,10 +193,10 @@ for (const name of names) {
     });
     await page.keyboard.press('Escape');
     await page.locator('dialog').waitFor({ state: 'hidden' });
-    assert.equal(page.url(), collection, 'Escape first belongs to an open dialog');
+    assert.equal(page.url(), vimmers, 'Escape first belongs to an open dialog');
     await page.keyboard.press('Escape');
     await page.waitForURL(base.href);
-    await selected('Collection');
+    await selected('Vimmers');
     requests.clear();
     await page.keyboard.press('h');
     await selected('Interactive tour');

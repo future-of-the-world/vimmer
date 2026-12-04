@@ -13,11 +13,11 @@ from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
-WALLET_MANIFEST = "collection/tonconnect-manifest.json"
+WALLET_MANIFEST = "vimmers/tonconnect-manifest.json"
 WALLET_ICON = "assets/vimmy-wallet.png"
 ROUTES = (
     "index.html", "404.html", "asset-manifest.json", "canvas/index.html",
-    "tour/index.html", "collection/index.html", WALLET_MANIFEST,
+    "tour/index.html", "vimmers/index.html", WALLET_MANIFEST,
 )
 HEADERS = f"""/{WALLET_MANIFEST}
   Access-Control-Allow-Origin: *

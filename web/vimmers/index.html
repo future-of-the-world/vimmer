@@ -8,33 +8,33 @@
   <title>Vimmers — Vimmer</title>
   <link rel="icon" type="image/svg+xml" href="/assets/vimmy.svg">
   <link rel="stylesheet" href="/site.css">
-  <link rel="stylesheet" href="/collection/gallery.css">
+  <link rel="stylesheet" href="/vimmers/gallery.css">
   <script type="module" src="/return-home.mjs"></script>
-  <script type="module" src="/collection/gallery.mjs"></script>
+  <script type="module" src="/vimmers/gallery.mjs"></script>
 </head>
-<body class="collection-page" data-mode="__VIMMER_TON_MODE__" data-ton-module="__VIMMER_TON_MODULE__">
+<body class="vimmers-page" data-mode="__VIMMER_TON_MODE__" data-ton-module="__VIMMER_TON_MODULE__">
   <main>
-    <header class="collection-header">
-      <h1 id="collection-title"><span id="collection-name">Vimmers</span><span id="mobile-address" hidden></span></h1>
-      <div class="collection-wallet" role="group" aria-label="TON wallet">
+    <header class="vimmers-header">
+      <h1 id="vimmers-title"><span id="vimmers-name">Vimmers</span><span id="mobile-address" hidden></span></h1>
+      <div class="vimmers-wallet" role="group" aria-label="TON wallet">
         <span id="desktop-address" hidden></span>
-        <button class="collection-button button" id="wallet-button" type="button" disabled>Connect</button>
+        <button class="vimmers-button button" id="wallet-button" type="button" disabled>Connect</button>
       </div>
     </header>
     <p id="wallet-note" role="status"></p>
-    <section aria-label="Vimmer drawings" class="collection-shelf">
-      <div class="collection-filters" role="group" aria-label="Filter drawings">
+    <section aria-label="Vimmer drawings" class="vimmers-shelf">
+      <div class="vimmers-filters" role="group" aria-label="Filter drawings">
         <button type="button" id="my-items" aria-pressed="true" disabled>My</button>
         <button type="button" id="all-items" aria-pressed="false">All</button>
       </div>
       <div class="shelf-content">
         <div id="shelf-tools" class="shelf-tools" hidden>
           <a id="contract">View contract ↗</a>
-          <button class="collection-button" id="refresh" type="button">Refresh</button>
+          <button class="vimmers-button" id="refresh" type="button">Refresh</button>
         </div>
         <p id="shelf-status" role="status"></p>
-        <ul class="collection-grid" id="drawings" role="list"></ul>
-        <button class="collection-button" id="more" type="button" hidden>Scan next page ↓</button>
+        <ul class="vimmers-grid" id="drawings" role="list"></ul>
+        <button class="vimmers-button" id="more" type="button" hidden>Scan next page ↓</button>
         <noscript><p>Enable JavaScript to view the drawings.</p></noscript>
       </div>
     </section>

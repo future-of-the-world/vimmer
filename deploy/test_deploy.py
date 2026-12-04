@@ -9,7 +9,7 @@ import unittest
 DEPLOY = Path(__file__).resolve().parents[1] / "bin/deploy"
 ICON = "assets/vimmy-wallet.png"
 ICON_URL = f"/_immutable/{'a' * 32}/{ICON}"
-WALLET = "collection/tonconnect-manifest.json"
+WALLET = "vimmers/tonconnect-manifest.json"
 ORIGIN = "https://staging.example.com"
 
 
@@ -21,17 +21,19 @@ class DeployTest(unittest.TestCase):
         self.build = self.root / "build"
         self.stage = self.root / "stage"
         self.upload = self.root / "upload"
-        for name in ("index.html", "404.html", "canvas/index.html", "tour/index.html", "collection/index.html"):
+        for name in ("index.html", "404.html", "canvas/index.html", "tour/index.html", "vimmers/index.html"):
             self.write(name, "site")
         self.write("asset-manifest.json", json.dumps({ICON: ICON_URL}))
         self.write(WALLET, json.dumps({"name": "Vimmer", "url": "https://vimmer.lol"}))
+        self.write("collection/index.html", "retired page")
+        self.write("collection/tonconnect-manifest.json", "{}")
         self.write(ICON_URL[1:], "icon")
         self.write(ICON_URL[1:] + ".gz", "sidecar")
         self.write(f"_immutable/{'b' * 32}/{ICON}", "stale")
         self.write("index.html.br", "sidecar")
         # Capture the Wrangler invocation without installing anything or reaching Cloudflare.
         stub = self.root / "npx"
-        stub.write_text('#!/bin/sh\nset -eu\ntest -f collection/tonconnect-manifest.json\nprintf "%s\\n" "$@" > "$UPLOAD"\n')
+        stub.write_text('#!/bin/sh\nset -eu\ntest -f vimmers/tonconnect-manifest.json\nprintf "%s\\n" "$@" > "$UPLOAD"\n')
         stub.chmod(0o755)
 
     def write(self, name, text):
@@ -59,6 +61,7 @@ class DeployTest(unittest.TestCase):
         result = self.deploy("--dry-run", "--stage-dir", self.stage)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(self.upload.exists())
+        self.assertFalse((self.stage / "collection").exists())
         self.assertEqual(json.loads((self.stage / WALLET).read_text()), {
             "name": "Vimmer", "url": ORIGIN, "iconUrl": ORIGIN + ICON_URL,
         })
