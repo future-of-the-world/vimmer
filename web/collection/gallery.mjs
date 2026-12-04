@@ -1,6 +1,6 @@
 import { createVmsPreview, createVmaPreview } from '../vimmer-preview-core.mjs';
 
-const ui = Object.fromEntries(['network', 'wallet-help', 'wallet-button', 'wallet-note', 'all-items', 'my-items',
+const ui = Object.fromEntries(['network', 'wallet-button', 'wallet-note', 'all-items', 'my-items',
   'contract', 'refresh', 'shelf-status', 'drawings', 'more'].map(id => [id, document.getElementById(id)]));
 const walletButton = ui['wallet-button'];
 const walletNote = ui['wallet-note'];
@@ -148,11 +148,6 @@ function setAccount(next, network) {
 
 function enableWallet(backend, network) {
   ui.network.textContent = `TON ${networkName(network)}`;
-  if (network === 'testnet') {
-    const help = ui['wallet-help'];
-    help.textContent = 'Select a Testnet account in your wallet before scanning. If Walt in Telegram doesn’t offer Testnet, try the standalone Keeper app.';
-    help.hidden = false;
-  }
   setAccount(null, network);
   const failed = error => {
     switch (error?.name) {

@@ -9,12 +9,11 @@ try {
   await page.goto(url.href);
   assert.equal(await page.locator('body').getAttribute('data-mode'), 'mock', 'build with VIMMER_TON_MOCK=1');
   const button = page.getByRole('button', { name: 'Connect wallet', exact: true });
-  const help = page.locator('#wallet-help');
   const note = page.locator('#wallet-note');
-  await help.waitFor({ state: 'visible' });
-  assert.equal(await page.locator('#network').textContent(), 'TON Testnet');
-  assert.match(await help.textContent(), /Select a Testnet account.*Keeper/);
-  assert.equal(await button.getAttribute('aria-describedby'), 'wallet-help');
+  await page.getByText('TON Testnet', { exact: true }).waitFor();
+  assert(await button.isEnabled());
+  assert.equal(await note.textContent(), 'No wallet connected.');
+  assert.equal(await page.getByText('Select a Testnet account in your wallet before scanning', { exact: false }).count(), 0);
 
   // Simulate wallet replies at the gallery boundary without a wallet account or live bridge.
   const module = await page.locator('body').getAttribute('data-ton-module');
@@ -45,7 +44,6 @@ try {
     await page.evaluate(name => { window.walletError = name; }, name);
     await button.click();
     assert.match(await note.textContent(), text);
-    assert(await help.isVisible(), 'setup instructions remain visible after a connection error');
   }
   await page.evaluate(() => { delete window.walletError; });
   await button.click();
@@ -53,7 +51,7 @@ try {
   await page.getByRole('button', { name: 'Disconnect wallet', exact: true }).click();
   assert.equal(await note.textContent(), 'No wallet connected.');
   assert.equal(await page.locator('#network').textContent(), 'TON Testnet');
-  console.log('Testnet wallet guidance, connection errors, and disconnect verified');
+  console.log('Testnet wallet badge, connection errors, and disconnect verified');
 } finally {
   await browser.close();
 }
