@@ -121,7 +121,7 @@ fn embedded_server_negotiates_only_shipped_assets() {
         assert!(body.contains(&redirect));
         assert!(body.contains(&manifest["return-home.mjs"]));
     }
-    assert!(String::from_utf8_lossy(&html).contains("href=\"/vimmers\""));
+    assert!(String::from_utf8_lossy(&html).contains("href=\"https://vimmers.dev/\""));
     for path in ["/vimmers", "/vimmers/", "/vimmers/index.html"] {
         let (head, body) = request(addr, "GET", path, "");
         assert!(head.starts_with("http/1.1 200"), "{path}");
@@ -130,7 +130,7 @@ fn embedded_server_negotiates_only_shipped_assets() {
         assert!(body.contains(&manifest["vimmers/gallery.mjs"]));
         assert!(body.contains(&format!("<script>{phone}</script>")));
         assert!(!body.contains("<script data-phone-redirect>"));
-        assert!(body.contains(&manifest["return-home.mjs"]));
+        assert!(!body.contains(&manifest["return-home.mjs"]));
         let live = manifest.get("vimmers/ton-live.mjs");
         let mock = manifest.get("vimmers/ton-mock.mjs");
         assert!(live.is_none() || mock.is_none());
@@ -148,19 +148,21 @@ fn embedded_server_negotiates_only_shipped_assets() {
         "/collection",
         "/collection/",
         "/collection/tonconnect-manifest.json",
+        "/vimmers/tonconnect-manifest.json",
     ] {
         let (head, _) = request(addr, "GET", path, "");
         assert!(head.starts_with("http/1.1 404"), "{path}");
     }
-    let (head, body) = request(addr, "GET", "/vimmers/tonconnect-manifest.json", "");
+    let (head, body) = request(addr, "GET", "/tonconnect-manifest.json", "");
     assert!(head.starts_with("http/1.1 200"));
     assert!(head.contains("content-type: application/json"));
     assert!(head.contains("cache-control: no-cache"));
     let wallet: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(wallet["url"], "https://vimmer.dev");
+    assert_eq!(wallet["url"], "https://vimmers.dev");
+    assert_eq!(wallet["name"], "Vimmers");
     assert_eq!(
         wallet["iconUrl"],
-        format!("https://vimmer.dev{}", manifest["assets/vimmy-wallet.png"])
+        format!("https://vimmers.dev{}", manifest["assets/vimmy-wallet.png"])
     );
     let (head, _) = request(addr, "GET", "/canvas/", "");
     assert!(head.starts_with("http/1.1 308"));

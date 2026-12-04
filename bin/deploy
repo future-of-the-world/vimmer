@@ -13,17 +13,20 @@ from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
-WALLET_MANIFEST = "vimmers/tonconnect-manifest.json"
+WALLET_MANIFEST = "tonconnect-manifest.json"
 WALLET_ICON = "assets/vimmy-wallet.png"
-ROUTES = (
-    "index.html", "404.html", "asset-manifest.json", "canvas/index.html",
-    "tour/index.html", "vimmers/index.html", WALLET_MANIFEST,
-)
-HEADERS = f"""/{WALLET_MANIFEST}
+ORIGINS = {"vimmer": "https://vimmer.dev", "vimmers": "https://vimmers.dev"}
+VIMMERS_SHARED = {
+    WALLET_ICON, "assets/vimmy.svg", "assets/vimmy.vms", "assets/fonts/FiraMono-Medium.ttf",
+    "assets/fonts/FiraMono-OFL.txt", "site.css", "vimmer-preview-core.mjs",
+    "vimmer_preview_engine.js", "vimmer_preview_engine_bg.wasm",
+}
+HEADERS = """/_immutable/*
+  Cache-Control: public, max-age=31536000, immutable
+"""
+WALLET_HEADERS = f"""/{WALLET_MANIFEST}
   Access-Control-Allow-Origin: *
   Cache-Control: no-cache
-/_immutable/*
-  Cache-Control: public, max-age=31536000, immutable
 """
 MAX_ASSET_BYTES = 25 * 1024 * 1024
 WRANGLER = "wrangler@4.170.0"
@@ -41,25 +44,35 @@ def https_origin(value):
     raise argparse.ArgumentTypeError("expected an HTTPS site origin, e.g. https://vimmer.dev")
 
 
-def stage(build, output, origin):
+def stage(build, output, site, origin):
     assets = json.loads((build / "asset-manifest.json").read_text())
     if not isinstance(assets, dict) or WALLET_ICON not in assets:
         raise ValueError(f"asset-manifest.json must list {WALLET_ICON}")
-    files = list(ROUTES)
+    wallet_site = site == "vimmers"
+    files = {"404.html": "404.html"}
+    if wallet_site:
+        files.update({"index.html": "vimmers/index.html", WALLET_MANIFEST: WALLET_MANIFEST})
+    else:
+        files.update((name, name) for name in ("index.html", "canvas/index.html", "tour/index.html"))
+    selected = {}
     for name, url in assets.items():
         if (not isinstance(url, str)
                 or not re.fullmatch(r"/[A-Za-z0-9._/-]+", url)
                 or any(part in ("", ".", "..") for part in url[1:].split("/"))
                 or not re.fullmatch(r"/_immutable/[0-9a-f]{32}/" + re.escape(name), url)):
             raise ValueError(f"invalid asset URL for {name}: {url!r}")
-        files.append(url[1:])
+        if (wallet_site and (name.startswith("vimmers/") or name in VIMMERS_SHARED)
+                or not wallet_site and not name.startswith("vimmers/")):
+            selected[name] = url
+            files[url[1:]] = url[1:]
 
-    manifest = json.loads((build / WALLET_MANIFEST).read_text())
-    if not isinstance(manifest, dict) or not isinstance(manifest.get("name"), str) or not manifest["name"].strip():
-        raise ValueError(f"{WALLET_MANIFEST} must have an app name")
-    manifest.update(url=origin, iconUrl=origin + assets[WALLET_ICON])
+    if wallet_site:
+        manifest = json.loads((build / WALLET_MANIFEST).read_text())
+        if not isinstance(manifest, dict) or not isinstance(manifest.get("name"), str) or not manifest["name"].strip():
+            raise ValueError(f"{WALLET_MANIFEST} must have an app name")
+        manifest.update(url=origin, iconUrl=origin + selected[WALLET_ICON])
 
-    for name in files:
+    for name in files.values():
         source = (build / name).resolve(strict=True)
         if not source.is_file() or not source.is_relative_to(build):
             raise ValueError(f"not a file inside the build directory: {name}")
@@ -67,17 +80,19 @@ def stage(build, output, origin):
             raise ValueError(f"exceeds the Cloudflare Pages 25 MiB asset limit: {name}")
 
     output.mkdir(parents=True)
-    for name in files:
-        dest = output / name
+    for dest_name, source_name in files.items():
+        dest = output / dest_name
         dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(build / name, dest)
-    (output / WALLET_MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n")
-    (output / "_headers").write_text(HEADERS)
-    print(f"Staged {len(files) + 1} files for {origin} in {output}", flush=True)
+        shutil.copyfile(build / source_name, dest)
+    if wallet_site:
+        (output / WALLET_MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n")
+    (output / "asset-manifest.json").write_text(json.dumps(selected, indent=2) + "\n")
+    (output / "_headers").write_text(HEADERS + (WALLET_HEADERS if wallet_site else ""))
+    print(f"Staged {len(files) + 2} files for {origin} in {output}", flush=True)
 
 
 def publish(args, output):
-    stage(args.build_dir.resolve(), output, args.origin)
+    stage(args.build_dir.resolve(), output, args.site, args.origin)
     if args.dry_run:
         print("Dry run: no upload.")
         return
@@ -93,15 +108,23 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build-dir", type=Path, default=os.environ.get("WEB_BUILD", str(ROOT / "target/web")),
                         help="existing web output directory (default: $WEB_BUILD or target/web)")
-    parser.add_argument("--origin", type=https_origin, default=os.environ.get("SITE_ORIGIN", "https://vimmer.dev"),
-                        help="public HTTPS site origin (default: $SITE_ORIGIN or https://vimmer.dev)")
-    parser.add_argument("--project", default=os.environ.get("CLOUDFLARE_PAGES_PROJECT"),
-                        help="existing Pages project (default: $CLOUDFLARE_PAGES_PROJECT)")
+    parser.add_argument("--site", choices=ORIGINS, default="vimmer", help="select the desktop site or the Vimmers gallery")
+    parser.add_argument("--origin", type=https_origin,
+                        help="public HTTPS site origin (defaults to the selected site's domain)")
+    parser.add_argument("--project", help="existing Pages project (required explicitly for Vimmers uploads)")
     parser.add_argument("--branch", default=os.environ.get("CLOUDFLARE_PAGES_BRANCH"),
                         help="Pages deploy branch (default: $CLOUDFLARE_PAGES_BRANCH)")
     parser.add_argument("--dry-run", action="store_true", help="stage and validate without running Wrangler")
     parser.add_argument("--stage-dir", type=Path, help="keep staged files in this new directory instead of a temporary directory")
     args = parser.parse_args()
+    if args.site == "vimmer":
+        args.project = args.project or os.environ.get("CLOUDFLARE_PAGES_PROJECT")
+        if not args.origin and os.environ.get("SITE_ORIGIN"):
+            try:
+                args.origin = https_origin(os.environ["SITE_ORIGIN"])
+            except argparse.ArgumentTypeError as error:
+                parser.error(str(error))
+    args.origin = args.origin or ORIGINS[args.site]
     if not args.dry_run and not (args.project and args.branch):
         parser.error("upload requires both --project and --branch (or their environment variables)")
     try:

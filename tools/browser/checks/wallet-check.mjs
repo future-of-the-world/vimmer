@@ -2,14 +2,15 @@ import assert from 'node:assert/strict';
 import { chromium, devices } from 'playwright';
 
 const base = new URL(process.env.VIMMER_URL || 'http://127.0.0.1:8000');
-const vimmers = new URL('/vimmers', base);
-const vimmersPath = /^\/vimmers\/?$/;
+const publicVimmers = 'https://vimmers.dev/';
+const vimmers = new URL(process.env.VIMMERS_URL || '/vimmers', base);
+const onVimmers = url => url.origin === vimmers.origin && url.pathname.replace(/\/$/, '') === vimmers.pathname.replace(/\/$/, '');
 const address = '0QBj...lLoi';
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 
 async function fixture(page) {
   const module = await page.locator('body').getAttribute('data-ton-module');
-  await page.route(new URL(module, base).href, route => route.fulfill({
+  await page.route(new URL(module, page.url()).href, route => route.fulfill({
     contentType: 'text/javascript',
     body: `
       export const network = 'testnet';
@@ -121,7 +122,7 @@ try {
   assert.equal(await desktop.locator('#drawings li:visible').count(), 3);
 
   // Exercise live ownership behavior with a local reader; neither test contacts an RPC or wallet.
-  await desktop.route(url => vimmersPath.test(url.pathname), async route => {
+  await desktop.route(onVimmers, async route => {
     const response = await route.fetch();
     await route.fulfill({ response, body: (await response.text()).replace('data-mode="mock"', 'data-mode="live"') });
   });
@@ -136,14 +137,17 @@ try {
 
   const phone = await browser.newPage(devices['iPhone 13']);
   phone.setDefaultTimeout(10000);
+  if (vimmers.href !== publicVimmers) {
+    await phone.route(publicVimmers, route => route.fulfill({ status: 302, headers: { Location: vimmers.href } }));
+  }
   for (const path of ['/', '/canvas?start=al', '/tour?lesson=2']) {
     await phone.goto(new URL(path, base).href, { waitUntil: 'commit' });
-    await phone.waitForURL(url => vimmersPath.test(url.pathname));
+    await phone.waitForURL(onVimmers);
     await phone.getByRole('heading', { name: 'Vimmers', exact: true }).waitFor();
   }
-  const manifest = await phone.request.get(new URL('/vimmers/tonconnect-manifest.json', base).href);
+  const manifest = await phone.request.get(new URL('/tonconnect-manifest.json', vimmers).href);
   assert(manifest.ok());
-  assert.equal((await manifest.json()).name, 'Vimmer');
+  assert.equal((await manifest.json()).name, 'Vimmers');
   await fixture(phone);
   await phone.reload();
   const mobileTitle = phone.locator('h1');

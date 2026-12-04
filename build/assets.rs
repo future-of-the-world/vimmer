@@ -194,11 +194,11 @@ pub fn prepare(root: &Path, doom: bool, ton_mode: Option<&str>) -> io::Result<Ar
     }
     // Wallets fetch this stable URL without the browser's HTML or asset manifest.
     site.write(
-        "vimmers/tonconnect-manifest.json",
+        "tonconnect-manifest.json",
         &serde_json::to_vec_pretty(&serde_json::json!({
-            "url": "https://vimmer.dev",
-            "name": "Vimmer",
-            "iconUrl": format!("https://vimmer.dev{}", site.urls["assets/vimmy-wallet.png"]),
+            "url": "https://vimmers.dev",
+            "name": "Vimmers",
+            "iconUrl": format!("https://vimmers.dev{}", site.urls["assets/vimmy-wallet.png"]),
         }))?,
     )?;
     site.write(
@@ -232,7 +232,6 @@ pub fn prepare(root: &Path, doom: bool, ton_mode: Option<&str>) -> io::Result<Ar
             &[
                 icon,
                 css,
-                escape,
                 ("/vimmers/gallery.css", "vimmers/gallery.css"),
                 ("/vimmers/gallery.mjs", "vimmers/gallery.mjs"),
             ][..],

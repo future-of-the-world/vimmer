@@ -287,11 +287,11 @@ pub fn build(out: &Path) -> io::Result<()> {
             fs::remove_dir_all(retired)?;
         }
     }
-    for name in assets
-        .legacy_paths
-        .into_iter()
-        .chain(["docs/index.html", "docs/guides/index.html"])
-    {
+    for name in assets.legacy_paths.into_iter().chain([
+        "docs/index.html",
+        "docs/guides/index.html",
+        "vimmers/tonconnect-manifest.json",
+    ]) {
         for suffix in ["", ".gz", ".br"] {
             let file = public.join(format!("{name}{suffix}"));
             if file.try_exists()? {

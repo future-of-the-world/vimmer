@@ -33,7 +33,7 @@ test('development wallet requests Testnet, rejects restored Mainnet, and never e
     account = mainnet;
     connectionRestored = Promise.resolve();
     constructor(options) {
-      assert.equal(options.manifestUrl, 'http://localhost:8181/vimmers/tonconnect-manifest.json');
+      assert.equal(options.manifestUrl, 'http://localhost:8181/tonconnect-manifest.json');
       assert.equal(options.analytics.mode, 'off');
     }
     setConnectionNetwork(chain) { events.push(chain); }

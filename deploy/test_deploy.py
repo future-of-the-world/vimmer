@@ -9,7 +9,11 @@ import unittest
 DEPLOY = Path(__file__).resolve().parents[1] / "bin/deploy"
 ICON = "assets/vimmy-wallet.png"
 ICON_URL = f"/_immutable/{'a' * 32}/{ICON}"
-WALLET = "vimmers/tonconnect-manifest.json"
+WALLET = "tonconnect-manifest.json"
+TON = "vimmers/ton-mock.mjs"
+CANVAS = "vimmer.js"
+TON_URL = f"/_immutable/{'b' * 32}/{TON}"
+CANVAS_URL = f"/_immutable/{'c' * 32}/{CANVAS}"
 ORIGIN = "https://staging.example.com"
 
 
@@ -23,8 +27,12 @@ class DeployTest(unittest.TestCase):
         self.upload = self.root / "upload"
         for name in ("index.html", "404.html", "canvas/index.html", "tour/index.html", "vimmers/index.html"):
             self.write(name, "site")
-        self.write("asset-manifest.json", json.dumps({ICON: ICON_URL}))
-        self.write(WALLET, json.dumps({"name": "Vimmer", "url": "https://vimmer.lol"}))
+        self.write("index.html", "desktop home")
+        self.write("vimmers/index.html", "gallery home")
+        self.write("asset-manifest.json", json.dumps({ICON: ICON_URL, TON: TON_URL, CANVAS: CANVAS_URL}))
+        self.write(TON_URL[1:], "wallet bundle")
+        self.write(CANVAS_URL[1:], "canvas bundle")
+        self.write(WALLET, json.dumps({"name": "Vimmers", "url": "https://vimmer.lol"}))
         self.write("collection/index.html", "retired page")
         self.write("collection/tonconnect-manifest.json", "{}")
         self.write(ICON_URL[1:], "icon")
@@ -33,7 +41,7 @@ class DeployTest(unittest.TestCase):
         self.write("index.html.br", "sidecar")
         # Capture the Wrangler invocation without installing anything or reaching Cloudflare.
         stub = self.root / "npx"
-        stub.write_text('#!/bin/sh\nset -eu\ntest -f vimmers/tonconnect-manifest.json\nprintf "%s\\n" "$@" > "$UPLOAD"\n')
+        stub.write_text('#!/bin/sh\nset -eu\ntest -f tonconnect-manifest.json\nprintf "%s\\n" "$@" > "$UPLOAD"\n')
         stub.chmod(0o755)
 
     def write(self, name, text):
@@ -41,21 +49,31 @@ class DeployTest(unittest.TestCase):
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text(text)
 
-    def deploy(self, *args, origin=ORIGIN):
+    def deploy(self, *args, origin=ORIGIN, site="vimmers"):
         env = {**os.environ, "PATH": f"{self.root}:{os.environ['PATH']}", "UPLOAD": str(self.upload)}
         env.pop("SITE_ORIGIN", None)
         target = ["--origin", origin] if origin else []
         return subprocess.run(
-            [sys.executable, DEPLOY, "--build-dir", self.build, *target, *args],
+            [sys.executable, DEPLOY, "--site", site, "--build-dir", self.build, *target, *args],
             env=env, capture_output=True, text=True,
         )
 
-    def test_default_origin_is_the_vimmer_apex(self):
+    def test_default_origin_is_the_vimmers_apex(self):
         result = self.deploy("--dry-run", "--stage-dir", self.stage, origin=None)
         self.assertEqual(result.returncode, 0, result.stderr)
         manifest = json.loads((self.stage / WALLET).read_text())
-        self.assertEqual(manifest["url"], "https://vimmer.dev")
-        self.assertEqual(manifest["iconUrl"], "https://vimmer.dev" + ICON_URL)
+        self.assertEqual(manifest["url"], "https://vimmers.dev")
+        self.assertEqual(manifest["iconUrl"], "https://vimmers.dev" + ICON_URL)
+
+    def test_desktop_does_not_ship_the_gallery_or_wallet(self):
+        result = self.deploy("--dry-run", "--stage-dir", self.stage, site="vimmer", origin=None)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.stage / "index.html").read_text(), "desktop home")
+        self.assertTrue((self.stage / "canvas/index.html").exists())
+        self.assertFalse((self.stage / "vimmers").exists())
+        self.assertFalse((self.stage / WALLET).exists())
+        self.assertFalse((self.stage / TON_URL[1:]).exists())
+        self.assertEqual(json.loads((self.stage / "asset-manifest.json").read_text()), {ICON: ICON_URL, CANVAS: CANVAS_URL})
 
     def test_dry_run_stages_only_current_files_and_rewrites_wallet_origin(self):
         result = self.deploy("--dry-run", "--stage-dir", self.stage)
@@ -63,11 +81,15 @@ class DeployTest(unittest.TestCase):
         self.assertFalse(self.upload.exists())
         self.assertFalse((self.stage / "collection").exists())
         self.assertEqual(json.loads((self.stage / WALLET).read_text()), {
-            "name": "Vimmer", "url": ORIGIN, "iconUrl": ORIGIN + ICON_URL,
+            "name": "Vimmers", "url": ORIGIN, "iconUrl": ORIGIN + ICON_URL,
         })
         self.assertEqual(json.loads((self.build / WALLET).read_text())["url"], "https://vimmer.lol")
         self.assertEqual((self.stage / ICON_URL[1:]).read_text(), "icon")
-        self.assertEqual(len([f for f in self.stage.rglob("*") if f.is_file()]), 9)
+        self.assertEqual((self.stage / "index.html").read_text(), "gallery home")
+        self.assertFalse((self.stage / "vimmers").exists())
+        self.assertFalse((self.stage / "canvas").exists())
+        self.assertEqual(json.loads((self.stage / "asset-manifest.json").read_text()), {ICON: ICON_URL, TON: TON_URL})
+        self.assertEqual(len([f for f in self.stage.rglob("*") if f.is_file()]), 7)
         self.assertIn("Access-Control-Allow-Origin: *", (self.stage / "_headers").read_text())
 
     def test_upload_calls_wrangler_in_the_staged_release(self):
