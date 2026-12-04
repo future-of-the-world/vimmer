@@ -10,8 +10,11 @@ try {
   assert.equal(await page.locator('body').getAttribute('data-mode'), 'mock', 'build with VIMMER_TON_MOCK=1');
   const button = page.getByRole('button', { name: 'Connect wallet', exact: true });
   const note = page.locator('#wallet-note');
+  const noteAboveButton = () => note.evaluate(element =>
+    element.getBoundingClientRect().bottom <= document.getElementById('wallet-button').getBoundingClientRect().top);
   await page.getByText('TON Testnet', { exact: true }).waitFor();
   assert(await button.isEnabled());
+  assert(await noteAboveButton(), 'wallet note appears above Connect wallet');
   assert.equal(await note.textContent(), 'No wallet connected.');
   assert.equal(await page.getByText('Select a Testnet account in your wallet before scanning', { exact: false }).count(), 0);
 
@@ -48,10 +51,11 @@ try {
   await page.evaluate(() => { delete window.walletError; });
   await button.click();
   assert.equal(await note.textContent(), 'Connected · 0QBj...lLoi');
+  assert(await noteAboveButton(), 'wallet note appears above Disconnect wallet');
   await page.getByRole('button', { name: 'Disconnect wallet', exact: true }).click();
   assert.equal(await note.textContent(), 'No wallet connected.');
   assert.equal(await page.locator('#network').textContent(), 'TON Testnet');
-  console.log('Testnet wallet badge, shortened address, connection errors, and disconnect verified');
+  console.log('Testnet wallet layout, shortened address, connection errors, and disconnect verified');
 } finally {
   await browser.close();
 }
