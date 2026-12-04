@@ -1,7 +1,7 @@
 import { createVmsPreview, createVmaPreview } from '../vimmer-preview-core.mjs';
 
-const ui = Object.fromEntries(['network', 'wallet-button', 'wallet-note', 'all-items', 'my-items',
-  'contract', 'refresh', 'shelf-status', 'drawings', 'more'].map(id => [id, document.getElementById(id)]));
+const ui = Object.fromEntries(['mobile-address', 'desktop-address', 'wallet-button', 'wallet-note', 'all-items', 'my-items',
+  'shelf-tools', 'contract', 'refresh', 'shelf-status', 'drawings', 'more'].map(id => [id, document.getElementById(id)]));
 const walletButton = ui['wallet-button'];
 const walletNote = ui['wallet-note'];
 const all = ui['all-items'];
@@ -84,20 +84,25 @@ function card(item) {
 function update() {
   all.setAttribute('aria-pressed', String(!onlyMine));
   mine.setAttribute('aria-pressed', String(onlyMine));
-  mine.disabled = !reader || !account?.key;
+  mine.disabled = mode === 'live' && !reader;
+  const walletKey = account?.key;
   let visible = 0;
   for (const { element, ownerKey } of cards) {
-    element.hidden = onlyMine && ownerKey !== account.key;
+    element.hidden = onlyMine && (!reader || !walletKey || ownerKey !== walletKey);
     if (!element.hidden) visible++;
   }
-  if (!reader) return;
-  ui.more.hidden = done;
+  if (!reader) {
+    if (mode !== 'live') status.textContent = onlyMine ? 'Studio samples aren’t owned by wallets.' : '';
+    return;
+  }
+  ui.more.hidden = done || (onlyMine && !walletKey);
   ui.more.disabled = busy;
   ui.more.textContent = busy ? 'Scanning…' : scanError ? 'Retry page' : 'Scan next page ↓';
   ui.refresh.disabled = busy;
   const count = `${visible} ${visible === 1 ? 'drawing' : 'drawings'}`;
   const skipped = pending ? ` ${pending} pending ${pending === 1 ? 'claim' : 'claims'} skipped.` : '';
-  if (busy) status.textContent = 'Reading TON… Each page can take a few seconds.';
+  if (onlyMine && !walletKey) status.textContent = 'Connect to see yours.';
+  else if (busy) status.textContent = 'Reading TON… Each page can take a few seconds.';
   else if (scanError) status.textContent = `Could not read the collection. ${scanError} Retry this page or refresh.`;
   else if (!done) status.textContent = `${count} ${onlyMine ? 'owned on pages scanned' : 'loaded'}. Scan the next page to continue.${skipped}`;
   else if (!visible) status.textContent = `${onlyMine ? 'No drawings found for this wallet.' : 'No minted drawings yet.'}${skipped}`;
@@ -130,7 +135,7 @@ async function scan(refresh = false) {
 }
 
 all.addEventListener('click', () => { onlyMine = false; update(); });
-mine.addEventListener('click', () => { if (account?.key) { onlyMine = true; update(); } });
+mine.addEventListener('click', () => { onlyMine = true; update(); });
 ui.more.addEventListener('click', () => { void scan(); });
 ui.refresh.addEventListener('click', () => { void scan(true); });
 
@@ -138,17 +143,22 @@ const wrongNetwork = network => `Wrong network. Select a ${networkName(network)}
 
 function setAccount(next, network) {
   account = next;
-  if (!account?.key) onlyMine = false;
-  walletButton.textContent = account ? 'Disconnect wallet' : 'Connect wallet';
-  walletNote.textContent = account?.key ? `Connected · ${shortWallet(account.address)}`
-    : account?.wrongNetwork ? wrongNetwork(network)
-    : account?.invalid ? 'Wallet address or network unavailable.'
-    : mock ? 'No wallet connected.' : 'Wallet connection is only used for My items.';
+  const address = account?.key ? shortWallet(account.address) : '';
+  document.body.toggleAttribute('data-wallet-connected', !!address);
+  for (const element of [ui['mobile-address'], ui['desktop-address']]) {
+    element.textContent = address;
+    element.hidden = !address;
+  }
+  walletButton.textContent = account ? 'Reset' : 'Connect';
+  if (account) walletButton.setAttribute('aria-label', 'Reset wallet connection');
+  else walletButton.removeAttribute('aria-label');
+  walletButton.title = account ? 'Disconnect wallet' : `Connect TON ${networkName(network)} wallet`;
+  walletNote.textContent = account?.wrongNetwork ? wrongNetwork(network)
+    : account?.invalid ? 'Wallet address or network unavailable.' : '';
   update();
 }
 
 function enableWallet(backend, network) {
-  ui.network.textContent = `TON ${networkName(network)}`;
   setAccount(null, network);
   const failed = error => {
     switch (error?.name) {
@@ -191,13 +201,13 @@ function enableWallet(backend, network) {
 
 async function start() {
   if (mode !== 'live') {
-    walletNote.textContent = mock ? 'No wallet connected.' : 'Wallet connection is unavailable.';
-    status.hidden = true;
+    walletButton.hidden = !mock;
     [
       { handle: 'vimmy', sourceUrl: '/assets/vimmy.vms' },
       { handle: 'a small diamond', source: 'a(kl)a(jl)a(hj)a(hk)' },
       { handle: 'two rooms', source: "galkahj'gdlgalkahjg" },
     ].forEach(card);
+    update();
     if (mock) {
       try {
         const development = await import(moduleUrl);
@@ -213,8 +223,7 @@ async function start() {
     const live = await import(moduleUrl);
     reader = live.reader;
     ui.contract.href = explorer(reader.address);
-    ui.contract.hidden = false;
-    ui.refresh.hidden = false;
+    ui['shelf-tools'].hidden = false;
     enableWallet(live, reader.network);
     await scan();
   } catch {

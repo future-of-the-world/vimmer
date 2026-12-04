@@ -3,8 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <script>/* PHONE_ENTRY */</script>
   <meta name="theme-color" content="#d4d6d1">
-  <title>Collection — Vimmer</title>
+  <title>Vimmers — Vimmer</title>
   <link rel="icon" type="image/svg+xml" href="/assets/vimmy.svg">
   <link rel="stylesheet" href="/site.css">
   <link rel="stylesheet" href="/collection/gallery.css">
@@ -13,36 +14,29 @@
 </head>
 <body class="collection-page" data-mode="__VIMMER_TON_MODE__" data-ton-module="__VIMMER_TON_MODULE__">
   <main>
-    <section class="collection-intro" aria-labelledby="collection-title">
-      <div class="page-intro">
-        <p class="label collection-kicker">The drawing archive</p>
-        <h1 id="collection-title">Collection</h1>
-        <p>Drawings made of keystrokes. Browse the archive, look closely at the ink, and see who holds each piece.</p>
+    <header class="collection-header">
+      <h1 id="collection-title"><span id="collection-name">Vimmers</span><span id="mobile-address" hidden></span></h1>
+      <div class="collection-wallet" role="group" aria-label="TON wallet">
+        <span id="desktop-address" hidden></span>
+        <button class="collection-button button" id="wallet-button" type="button" disabled>Connect</button>
       </div>
-      <aside class="collection-wallet" aria-label="TON wallet">
-        <div class="wallet-heading"><span class="label">Wallet</span><span class="collection-badge" id="network">TON</span></div>
-        <p id="wallet-note" role="status">Browsing never requires a wallet.</p>
-        <button class="collection-button button" id="wallet-button" type="button" disabled>Connect wallet</button>
-      </aside>
-    </section>
-    <section aria-labelledby="drawings-title" class="collection-shelf">
-      <div class="shelf-top">
-        <div>
-          <h2 id="drawings-title" class="label">Drawings</h2>
-          <div class="collection-filters" role="group" aria-label="Filter drawings">
-            <button type="button" id="all-items" aria-pressed="true">All drawings</button>
-            <button type="button" id="my-items" aria-pressed="false" disabled>My items</button>
-          </div>
-        </div>
-        <div class="shelf-tools">
-          <a id="contract" hidden>View contract ↗</a>
-          <button class="collection-button" id="refresh" type="button" hidden>Refresh</button>
-        </div>
+    </header>
+    <p id="wallet-note" role="status"></p>
+    <section aria-label="Vimmer drawings" class="collection-shelf">
+      <div class="collection-filters" role="group" aria-label="Filter drawings">
+        <button type="button" id="all-items" aria-pressed="true">All</button>
+        <button type="button" id="my-items" aria-pressed="false" disabled>My</button>
       </div>
-      <p id="shelf-status" role="status"></p>
-      <ul class="collection-grid" id="drawings" role="list"></ul>
-      <button class="collection-button" id="more" type="button" hidden>Scan next page ↓</button>
-      <noscript><p>Enable JavaScript to view the drawings.</p></noscript>
+      <div class="shelf-content">
+        <div id="shelf-tools" class="shelf-tools" hidden>
+          <a id="contract">View contract ↗</a>
+          <button class="collection-button" id="refresh" type="button">Refresh</button>
+        </div>
+        <p id="shelf-status" role="status"></p>
+        <ul class="collection-grid" id="drawings" role="list"></ul>
+        <button class="collection-button" id="more" type="button" hidden>Scan next page ↓</button>
+        <noscript><p>Enable JavaScript to view the drawings.</p></noscript>
+      </div>
     </section>
   </main>
 </body>

@@ -208,6 +208,8 @@ pub fn prepare(root: &Path, doom: bool, ton_mode: Option<&str>) -> io::Result<Ar
     let icon = ("/assets/vimmy.svg", "assets/vimmy.svg");
     let css = ("/site.css", "site.css");
     let escape = ("/return-home.mjs", "return-home.mjs");
+    // Run the phone redirect before desktop scripts without adding a blocking request.
+    let phone_entry = fs::read_to_string("web/phone-entry.js")?;
     for (name, links) in [
         (
             "index.html",
@@ -238,6 +240,9 @@ pub fn prepare(root: &Path, doom: bool, ton_mode: Option<&str>) -> io::Result<Ar
         ("404.html", &[][..]),
     ] {
         let mut text = site.linked(Path::new("web").join(name), links)?;
+        if text.contains("/* PHONE_ENTRY */") {
+            replace(&mut text, "/* PHONE_ENTRY */", phone_entry.trim_end())?;
+        }
         if name == "collection/index.html" {
             replace(
                 &mut text,

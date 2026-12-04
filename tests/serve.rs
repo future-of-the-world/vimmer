@@ -69,6 +69,11 @@ fn embedded_server_negotiates_only_shipped_assets() {
     let immutable = "cache-control: public, max-age=31536000, immutable";
     let home = String::from_utf8_lossy(&html);
     assert!(home.contains(&manifest["home-nav.mjs"]));
+    let phone = include_str!("../web/phone-entry.js").trim_end();
+    let redirect = format!("<script data-phone-redirect>{phone}</script>");
+    assert!(home.contains(&redirect));
+    let (_, canvas) = request(addr, "GET", "/canvas", "");
+    assert!(String::from_utf8_lossy(&canvas).contains(&redirect));
     let icon = &manifest["assets/vimmy-wallet.png"];
     assert!(home.contains(&format!(
         "rel=\"icon\" type=\"image/png\" sizes=\"180x180\" href=\"{icon}\""
@@ -113,6 +118,7 @@ fn embedded_server_negotiates_only_shipped_assets() {
         );
         let body = String::from_utf8_lossy(&body);
         assert!(body.contains(&manifest["tour/lesson.mjs"]));
+        assert!(body.contains(&redirect));
         assert!(body.contains(&manifest["return-home.mjs"]));
     }
     assert!(String::from_utf8_lossy(&html).contains("href=\"/collection\""));
@@ -122,6 +128,8 @@ fn embedded_server_negotiates_only_shipped_assets() {
         assert!(head.contains("content-type: text/html"));
         let body = String::from_utf8(body).unwrap();
         assert!(body.contains(&manifest["collection/gallery.mjs"]));
+        assert!(body.contains(&format!("<script>{phone}</script>")));
+        assert!(!body.contains("<script data-phone-redirect>"));
         assert!(body.contains(&manifest["return-home.mjs"]));
         let live = manifest.get("collection/ton-live.mjs");
         let mock = manifest.get("collection/ton-mock.mjs");

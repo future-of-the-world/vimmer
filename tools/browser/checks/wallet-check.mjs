@@ -1,29 +1,24 @@
 import assert from 'node:assert/strict';
-import { chromium } from 'playwright';
+import { chromium, devices } from 'playwright';
 
-const url = new URL('/collection', process.env.VIMMER_URL || 'http://127.0.0.1:8000');
+const base = new URL(process.env.VIMMER_URL || 'http://127.0.0.1:8000');
+const collection = new URL('/collection', base);
+const collectionPath = /^\/collection\/?$/;
+const address = '0QBj...lLoi';
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
-try {
-  const page = await browser.newPage();
-  page.setDefaultTimeout(10000);
-  await page.goto(url.href);
-  assert.equal(await page.locator('body').getAttribute('data-mode'), 'mock', 'build with VIMMER_TON_MOCK=1');
-  const button = page.getByRole('button', { name: 'Connect wallet', exact: true });
-  const note = page.locator('#wallet-note');
-  const noteAboveButton = () => note.evaluate(element =>
-    element.getBoundingClientRect().bottom <= document.getElementById('wallet-button').getBoundingClientRect().top);
-  await page.getByText('TON Testnet', { exact: true }).waitFor();
-  assert(await button.isEnabled());
-  assert(await noteAboveButton(), 'wallet note appears above Connect wallet');
-  assert.equal(await note.textContent(), 'No wallet connected.');
-  assert.equal(await page.getByText('Select a Testnet account in your wallet before scanning', { exact: false }).count(), 0);
 
-  // Simulate wallet replies at the gallery boundary without a wallet account or live bridge.
+async function fixture(page) {
   const module = await page.locator('body').getAttribute('data-ton-module');
-  await page.route(new URL(module, url).href, route => route.fulfill({
+  await page.route(new URL(module, base).href, route => route.fulfill({
     contentType: 'text/javascript',
     body: `
       export const network = 'testnet';
+      export const reader = { network, address: 'collection', async page() {
+        return { items: [
+          { handle: 'Wallet item', ownerKey: 'example', source: 'a(kl)a(jl)a(hj)a(hk)' },
+          { handle: 'Another item', ownerKey: 'other', source: 'a(kl)a(jl)a(hj)a(hk)' },
+        ], done: true, pending: 0 };
+      } };
       export async function createWallet(account, fail) {
         account(null);
         return {
@@ -36,7 +31,26 @@ try {
       }
     `,
   }));
-  await page.reload();
+}
+
+try {
+  const desktop = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  desktop.setDefaultTimeout(10000);
+  await desktop.goto(base.href);
+  assert.equal(await desktop.locator('h1').textContent(), 'Vimmer', 'a narrow desktop stays on Home');
+  await desktop.setViewportSize({ width: 1200, height: 800 });
+  await desktop.goto(collection.href);
+  assert.equal(await desktop.locator('body').getAttribute('data-mode'), 'mock', 'build with VIMMER_TON_MOCK=1');
+  await fixture(desktop);
+  await desktop.reload();
+  const connect = desktop.getByRole('button', { name: 'Connect', exact: true });
+  const reset = desktop.getByRole('button', { name: 'Reset wallet connection', exact: true });
+  const note = desktop.locator('#wallet-note');
+  assert.equal(await note.textContent(), '');
+  const before = await desktop.locator('#wallet-button').boundingBox();
+  const rail = await desktop.locator('.collection-filters').boundingBox();
+  const desktopGrid = await desktop.locator('.collection-grid').boundingBox();
+  assert(rail.x + rail.width <= desktopGrid.x, 'desktop filters sit left of the grid');
   for (const [name, text] of [
     ['WalletWrongNetworkError', /^Wrong network\. Select a Testnet account/],
     ['UserRejectsError', /^Connection canceled/],
@@ -44,18 +58,68 @@ try {
     ['ManifestNotFoundError', /^The wallet could not read Vimmer/],
     ['UnknownError', /^Could not update the wallet connection/],
   ]) {
-    await page.evaluate(name => { window.walletError = name; }, name);
-    await button.click();
+    await desktop.evaluate(name => { window.walletError = name; }, name);
+    await connect.click();
     assert.match(await note.textContent(), text);
   }
-  await page.evaluate(() => { delete window.walletError; });
-  await button.click();
-  assert.equal(await note.textContent(), 'Connected · 0QBj...lLoi');
-  assert(await noteAboveButton(), 'wallet note appears above Disconnect wallet');
-  await page.getByRole('button', { name: 'Disconnect wallet', exact: true }).click();
-  assert.equal(await note.textContent(), 'No wallet connected.');
-  assert.equal(await page.locator('#network').textContent(), 'TON Testnet');
-  console.log('Testnet wallet layout, shortened address, connection errors, and disconnect verified');
+  await desktop.evaluate(() => { delete window.walletError; });
+  await connect.click();
+  assert.equal(await desktop.locator('h1').innerText(), 'Vimmers');
+  assert.equal(await desktop.locator('#desktop-address').innerText(), address);
+  assert(await desktop.locator('#desktop-address').isVisible());
+  assert.deepEqual(await reset.boundingBox(), before, 'the desktop wallet button stays in place');
+  assert.equal(await note.textContent(), '');
+  await desktop.getByRole('button', { name: 'My', exact: true }).click();
+  assert.match(await desktop.locator('#shelf-status').textContent(), /samples aren’t owned/);
+  assert.equal(await desktop.locator('#drawings li:visible').count(), 0);
+  await reset.click();
+  assert(!(await desktop.locator('#desktop-address').isVisible()));
+  await desktop.getByRole('button', { name: 'All', exact: true }).click();
+  assert.equal(await desktop.locator('#drawings li:visible').count(), 3);
+
+  // Exercise live ownership behavior with a local reader; neither test contacts an RPC or wallet.
+  await desktop.route(url => collectionPath.test(url.pathname), async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, body: (await response.text()).replace('data-mode="mock"', 'data-mode="live"') });
+  });
+  await desktop.reload();
+  const mine = desktop.getByRole('button', { name: 'My', exact: true });
+  await mine.click();
+  assert.equal(await desktop.locator('#shelf-status').textContent(), 'Connect to see yours.');
+  await connect.click();
+  assert.deepEqual(await desktop.locator('#drawings li:visible h3').allTextContents(), ['Wallet item']);
+  await reset.click();
+  assert.equal(await desktop.locator('#drawings li:visible').count(), 0);
+
+  const phone = await browser.newPage(devices['iPhone 13']);
+  phone.setDefaultTimeout(10000);
+  for (const path of ['/', '/canvas?start=al', '/tour?lesson=2']) {
+    await phone.goto(new URL(path, base).href, { waitUntil: 'commit' });
+    await phone.waitForURL(url => collectionPath.test(url.pathname));
+    await phone.getByRole('heading', { name: 'Vimmers', exact: true }).waitFor();
+  }
+  const manifest = await phone.request.get(new URL('/collection/tonconnect-manifest.json', base).href);
+  assert(manifest.ok());
+  assert.equal((await manifest.json()).name, 'Vimmer');
+  await fixture(phone);
+  await phone.reload();
+  const mobileTitle = phone.locator('h1');
+  const mobileButton = phone.locator('#wallet-button');
+  const mobileBefore = await mobileButton.boundingBox();
+  assert.equal(await mobileTitle.innerText(), 'Vimmers');
+  await mobileButton.click();
+  assert.equal(await mobileTitle.innerText(), address);
+  assert.equal(await mobileButton.textContent(), 'Reset');
+  assert.deepEqual(await mobileButton.boundingBox(), mobileBefore, 'the phone wallet button stays in place');
+  assert(!(await phone.locator('#desktop-address').isVisible()));
+  await phone.setViewportSize({ width: 844, height: 390 });
+  assert.equal(await mobileTitle.innerText(), address, 'landscape phones retain the mobile header');
+  await mobileButton.click();
+  assert.equal(await mobileTitle.innerText(), 'Vimmers');
+  const url = phone.url();
+  await phone.keyboard.press('Escape');
+  assert.equal(phone.url(), url, 'Escape on a phone does not exit to Home');
+  console.log('Phone redirects, desktop and mobile wallet layouts, wallet errors, and collection ownership verified');
 } finally {
   await browser.close();
 }

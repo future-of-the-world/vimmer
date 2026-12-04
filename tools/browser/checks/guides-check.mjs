@@ -184,7 +184,7 @@ for (const name of names) {
     await page.keyboard.press('Enter');
     const collection = new URL('/collection', base).href;
     await page.waitForURL(collection);
-    assert.deepEqual(await introStyles('#wallet-button'), homeIntro);
+    assert.equal(await page.locator('h1').innerText(), 'Vimmers');
     await page.evaluate(() => {
       const dialog = document.createElement('dialog');
       dialog.textContent = 'Test dialog';
