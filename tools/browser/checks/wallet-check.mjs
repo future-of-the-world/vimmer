@@ -93,6 +93,37 @@ try {
   await samples.locator('.vimmers-stage span').first().waitFor({ state: 'detached' });
   assert.deepEqual(await samples.allInnerTexts(), ['vimmy', 'a small diamond', 'two rooms'],
     'sample cards show only their pictures and names');
+  const detail = desktop.locator('#drawing-detail');
+  async function expectDetail(name) {
+    await detail.getByRole('heading', { name, exact: true }).waitFor();
+    await detail.locator('.vimmers-stage span').waitFor({ state: 'detached' });
+    assert(await detail.locator('canvas').isVisible());
+  }
+  await samples.nth(1).hover();
+  await desktop.keyboard.press('Enter');
+  await expectDetail('a small diamond');
+  const back = detail.getByRole('button', { name: 'Back' });
+  assert(await detail.evaluate(dialog => document.activeElement === dialog), 'open without focusing Back');
+  assert.equal(await detail.evaluate(dialog => getComputedStyle(dialog).outlineStyle), 'none');
+  const nameBox = await detail.getByRole('heading').boundingBox();
+  const stageBox = await detail.locator('.vimmers-stage').boundingBox();
+  const backBox = await back.boundingBox();
+  assert(nameBox.y + nameBox.height <= stageBox.y, 'name sits above the preview');
+  assert(nameBox.x + nameBox.width <= backBox.x &&
+    Math.abs((nameBox.y + nameBox.height / 2) - (backBox.y + backBox.height / 2)) <= 1,
+    'name and Back share a header row');
+  await desktop.keyboard.press('Tab');
+  assert(await back.evaluate(button => button.matches(':focus-visible')), 'Tab visibly focuses Back');
+  assert((await detail.locator('canvas').boundingBox()).width > (await samples.nth(1).boundingBox()).width);
+  await desktop.keyboard.press('Escape');
+  await move('l', 'two rooms');
+  await desktop.keyboard.press('Enter');
+  await expectDetail('two rooms');
+  await detail.getByRole('button', { name: 'Back' }).click();
+  assert.equal(await desktop.locator(':focus').getAttribute('aria-label'), 'two rooms');
+  await samples.first().click();
+  await expectDetail('vimmy');
+  await desktop.keyboard.press('Escape');
   const before = await desktop.locator('#wallet-button').boundingBox();
   const rail = await desktop.locator('.vimmers-filters').boundingBox();
   const desktopGrid = await desktop.locator('.vimmers-grid').boundingBox();
@@ -179,7 +210,7 @@ try {
   });
   await desktop.keyboard.press('j');
   assert.equal(await mine.getAttribute('aria-pressed'), 'true', 'shortcuts leave filters alone in a modal');
-  await desktop.locator('dialog').evaluate(dialog => dialog.remove());
+  await desktop.locator('dialog[open]').evaluate(dialog => dialog.remove());
 
   await desktop.evaluate(() => {
     const input = document.createElement('input');
@@ -208,6 +239,8 @@ try {
   await all.click();
   await move('l', 'Wallet item');
   await desktop.keyboard.press('Enter');
+  await expectDetail('Wallet item');
+  await desktop.keyboard.press('Escape');
   assert(await connect.isVisible(), 'Enter on a drawing does not connect');
   await move('h', 'All');
   assert.equal(await all.evaluate(button => getComputedStyle(button).outlineStyle), 'none');
@@ -215,7 +248,7 @@ try {
   await reset.waitFor();
   await move('l', 'Wallet item');
   assert.equal(await desktop.locator(':focus').evaluate(card => getComputedStyle(card).outlineStyle), 'solid');
-  for (const key of ['Backspace', 'Delete', 'Enter']) {
+  for (const key of ['Backspace', 'Delete']) {
     await desktop.keyboard.press(key);
     assert(await reset.isVisible(), key + ' on a drawing leaves the wallet connected');
   }

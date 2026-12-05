@@ -10,8 +10,8 @@
 .vimmers-button { border: 1px solid #757f71; border-radius: .3rem; padding: .35rem .6rem; }
 .vimmers-button.button { color: #f2f3ee; background: #353b34; border-color: #353b34; }
 .vimmers-page button:disabled { opacity: .65; cursor: default; }
-.vimmers-page button:focus-visible, .vimmers-grid li:focus-visible { outline: 2px solid #424940; outline-offset: 3px; }
-#wallet-button { width: 5rem; height: 2.65rem; padding-inline: .35rem; font-size: .82rem; }
+.vimmers-page button:focus-visible, .vimmers-grid li:focus { outline: 2px solid #424940; outline-offset: 3px; }
+.vimmers-button.button { width: 5rem; height: 2.65rem; padding-inline: .35rem; font-size: .82rem; }
 #wallet-note, #shelf-status { font-size: var(--text-small); color: #50594d; overflow-wrap: anywhere; }
 #wallet-note { margin: .55rem 0 0; }
 #wallet-note:empty, #shelf-status:empty { margin: 0; }
@@ -29,6 +29,12 @@
 }
 .vimmers-grid:empty { margin: 0; }
 .vimmers-grid li { min-width: 0; overflow: hidden; border: 1px solid #a8b0a3; border-radius: .4rem; background: #e1e3dd; }
+#drawing-detail { width: min(68rem, 92vw); max-height: 92vh; box-sizing: border-box; padding: 1rem; color: inherit; background: #e1e3dd; border: 1px solid #757f71; border-radius: .4rem; }
+#drawing-detail:focus { outline: none; }
+#drawing-detail::backdrop { background: rgb(28 32 29 / 60%); }
+#drawing-detail header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: .75rem; }
+#detail-name { margin: 0; overflow-wrap: anywhere; }
+.vimmers-grid li { cursor: pointer; }
 .vimmers-stage {
   display: grid; place-items: center; aspect-ratio: 16 / 9; border-bottom: 1px solid #a8b0a3;
   background: radial-gradient(circle at 1px 1px, #8e9b8670 .8px, transparent 1px) 0 0 / 1rem 1rem, #edf0e8;

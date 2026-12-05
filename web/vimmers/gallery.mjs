@@ -23,23 +23,15 @@ function node(tag, text, cls) {
   return element;
 }
 
-function card(item) {
-  const li = node('li');
-  li.tabIndex = -1;
-  li.setAttribute('aria-label', item.handle);
+function preview(item, width) {
   const stage = node('div', '', 'vimmers-stage');
   const canvas = node('canvas');
-  canvas.width = 480;
-  canvas.height = 270;
+  canvas.width = width;
+  canvas.height = width * 9 / 16;
   canvas.setAttribute('role', 'img');
   canvas.setAttribute('aria-label', `Preview of ${item.handle}`);
   const fallback = node('span', 'Rendering…');
   stage.append(canvas, fallback);
-  const info = node('div', '', 'vimmers-info');
-  info.append(node('h3', item.handle));
-  li.append(stage, info);
-  cards.push({ element: li, ownerKey: item.ownerKey });
-  ui.drawings.append(li);
   (async () => {
     try {
       let picture;
@@ -59,6 +51,36 @@ function card(item) {
       fallback.textContent = 'Preview unavailable';
     }
   })();
+  return stage;
+}
+
+const detail = document.getElementById('drawing-detail');
+const detailPicture = document.getElementById('detail-picture');
+detail.addEventListener('close', () => detailPicture.replaceChildren());
+
+function card(item) {
+  const li = node('li');
+  li.tabIndex = 0;
+  li.setAttribute('aria-label', item.handle);
+  li.setAttribute('aria-haspopup', 'dialog');
+  const info = node('div', '', 'vimmers-info');
+  info.append(node('h3', item.handle));
+  li.append(preview(item, 480), info);
+  li.addEventListener('pointermove', event => {
+    if (event.pointerType === 'mouse' && !event.buttons && document.activeElement !== li) {
+      li.focus({ preventScroll: true });
+    }
+  });
+  li.addEventListener('click', () => {
+    if (detail.open) return;
+    li.focus({ preventScroll: true }); // Native dialog restores this card on close.
+    document.getElementById('detail-name').textContent = item.handle;
+    detailPicture.replaceChildren(preview(item, 1600));
+    detail.showModal();
+    detail.focus({ preventScroll: true });
+  });
+  cards.push({ element: li, ownerKey: item.ownerKey });
+  ui.drawings.append(li);
 }
 
 function update() {
@@ -165,6 +187,11 @@ document.addEventListener('keydown', event => {
     case 'j': button = all; break;
     case 'k': button = mine; break;
     case 'Enter':
+      if (active?.parentElement === ui.drawings) {
+        event.preventDefault();
+        active.click();
+        return;
+      }
       if (active !== document.body && active !== mine && active !== all) return;
       // Enter here belongs to the wallet shortcut, not native filter activation.
       event.preventDefault();
