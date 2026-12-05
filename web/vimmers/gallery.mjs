@@ -242,6 +242,19 @@ function navigateDrawings(key, active) {
   return true;
 }
 
+const modalOpen = () => [...document.querySelectorAll('dialog[open], [aria-modal="true"]')]
+  .some(dialog => dialog.getClientRects().length > 0);
+
+// Check before the wallet's Escape handler can dismiss its modal.
+window.addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || event.defaultPrevented || event.repeat || event.isComposing ||
+      event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || modalOpen()) return;
+  const active = document.activeElement;
+  if (active?.isContentEditable || active?.closest('input, textarea, select')) return;
+  event.preventDefault();
+  location.assign(document.querySelector('#vimmers-name a').href);
+}, { capture: true });
+
 document.addEventListener('keydown', event => {
   if (event.defaultPrevented || event.repeat || event.isComposing ||
       event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -250,8 +263,7 @@ document.addEventListener('keydown', event => {
   if (active?.isContentEditable || active?.closest('input, textarea, select')) return;
 
   if (!['h', 'j', 'k', 'l', 'Enter', 'Backspace', 'Delete'].includes(event.key)) return;
-  if ([...document.querySelectorAll('dialog[open], [aria-modal="true"]')]
-    .some(dialog => dialog.getClientRects().length > 0)) return;
+  if (modalOpen()) return;
 
   if ('hjkl'.includes(event.key) && navigateDrawings(event.key, active)) {
     event.preventDefault();

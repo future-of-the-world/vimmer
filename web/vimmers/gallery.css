@@ -3,6 +3,7 @@
 .vimmers-header { display: flex; align-items: center; justify-content: space-between; gap: .6rem; }
 #vimmers-title { margin: 0; font: 500 clamp(1.2rem, 5.6vw, 1.65rem)/1.12 "Fira Mono", ui-monospace, monospace; }
 .vimmers-wallet { display: flex; align-items: center; gap: .75rem; }
+#vimmers-name a { text-decoration: none; }
 #desktop-address, [data-wallet-connected] #vimmers-name { display: none; }
 .vimmers-button, .vimmers-filters button {
   font: inherit; color: #353b34; background: transparent; cursor: pointer; min-height: 2.65rem;

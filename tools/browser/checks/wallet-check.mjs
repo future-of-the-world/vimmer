@@ -44,6 +44,19 @@ try {
   await desktop.setViewportSize({ width: 1728, height: 900 });
   await desktop.goto(vimmers.href);
   assert.equal(await desktop.locator('body').getAttribute('data-mode'), 'mock', 'build with VIMMER_TON_MOCK=1');
+  const home = 'https://vimmer.dev/';
+  await desktop.route(home, route => route.fulfill({ contentType: 'text/html', body: '<title>Home</title>' }));
+  const homeLink = desktop.getByRole('link', { name: 'Vimmer', exact: true });
+  assert.equal(await homeLink.getAttribute('href'), home);
+  assert.equal(await desktop.locator('#vimmers-name').textContent(), 'Vimmers');
+  await desktop.keyboard.press('Tab');
+  assert(await homeLink.evaluate(link => document.activeElement === link));
+  await desktop.keyboard.press('Enter');
+  await desktop.waitForURL(home);
+  await desktop.goto(vimmers.href);
+  await homeLink.click();
+  await desktop.waitForURL(home);
+  await desktop.goto(vimmers.href);
   await fixture(desktop);
   await desktop.reload();
   const all = desktop.getByRole('button', { name: 'All', exact: true });
@@ -320,9 +333,9 @@ try {
   assert.equal(await mobileTitle.innerText(), address, 'landscape phones retain the mobile header');
   await mobileButton.click();
   assert.equal(await mobileTitle.innerText(), 'Vimmers');
-  const url = phone.url();
+  await phone.route(home, route => route.fulfill({ contentType: 'text/html', body: '<title>Home</title>' }));
   await phone.keyboard.press('Escape');
-  assert.equal(phone.url(), url, 'Escape on a phone does not exit to Home');
+  await phone.waitForURL(home);
   console.log('Phone redirects, desktop and mobile wallet layouts, keyboard shortcuts, wallet errors, and Vimmers ownership verified');
 } finally {
   await browser.close();
