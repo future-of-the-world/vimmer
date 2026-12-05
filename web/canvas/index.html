@@ -30,14 +30,15 @@
       animation: show-loading-label 0s 200ms forwards;
     }
     @keyframes show-loading-label { to { visibility: visible; } }
-    #sound-hint { position: fixed; inset: auto 1rem 1rem; margin: 0 auto; padding: .6rem; width: fit-content; background: #d4d6d1; text-align: center; pointer-events: none; }
+    #sound-hint:not([hidden]) { position: fixed; inset: 0; display: grid; align-items: end; justify-items: center; padding: 1rem; touch-action: manipulation; }
+    #sound-hint span { padding: .6rem; background: #d4d6d1; text-align: center; }
     #error { position: fixed; inset: 24px; white-space: pre-wrap; overflow-wrap: anywhere; }
     #doom-status { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 48px); padding: 8px 12px; background: #d4d6d1; color: #424940; text-align: center; pointer-events: none; }
   </style>
 </head>
 <body>
   <main><canvas id="vimmer" data-module="./vimmer.js" tabindex="0" aria-label="Vimmer live canvas. Move Vimmy with H J K L. Type (kl) to move diagonally up and right."></canvas></main>
-  <p id="sound-hint" role="status" hidden>Click or press Enter to play with sound. Space to continue without waiting.</p>
+  <div id="sound-hint" role="status" hidden><span></span></div>
   <div id="canvas-loading"><p role="status">Loading Canvas…</p></div>
   <p id="error" role="alert" hidden></p>
   <output id="doom-status" role="status" hidden></output>
@@ -229,6 +230,7 @@
       let resuming = false;
       const resumeSound = event => {
         if (!event.isTrusted || event.repeat || event.key === "Escape" ||
+            event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
             document.visibilityState !== "visible" || window.navigator?.userActivation?.isActive === false ||
             resuming || audio.state === "running" || audio.state === "closed") return;
         resuming = true;
@@ -249,26 +251,43 @@
     function waitForPlaybackSound(audio, setReady) {
       if (!audio || audio.state === "running" || audio.state === "closed") return;
       const hint = document.querySelector("#sound-hint");
+      hint.firstElementChild.textContent = matchMedia('(pointer: coarse)').matches
+        ? 'Tap to start drawing.' : 'Press any key to start drawing.';
       setReady(false);
       hint.hidden = false;
-      const release = () => {
+      const held = new Set();
+      const listeners = new AbortController();
+      const cleanup = () => { if (hint.hidden && !held.size) listeners.abort(); };
+      const changed = () => {
+        if (hint.hidden || (audio.state !== 'running' && audio.state !== 'closed')) return;
         hint.hidden = true;
         setReady(true);
-        audio.removeEventListener("statechange", changed);
-        canvas.removeEventListener("keydown", skip);
+        cleanup();
       };
-      const changed = () => {
-        if (audio.state === "running" || audio.state === "closed") release();
+      const resume = () => {
+        // Resume inside the trusted gesture. On rejection leave the prompt available for retry.
+        audio.resume().then(changed, () => {});
       };
-      const skip = event => {
-        if (event.code === "Space" && !event.repeat && !event.isComposing &&
-            !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
-          event.preventDefault();
-          release();
-        }
-      };
-      canvas.addEventListener("keydown", skip);
-      audio.addEventListener("statechange", changed);
+      const capture = { capture: true, signal: listeners.signal };
+      window.addEventListener('keydown', event => {
+        if (!event.isTrusted || event.isComposing || event.key === 'Escape' ||
+            event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+        if (hint.hidden && !held.has(event.code)) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (!event.repeat) { held.add(event.code); resume(); }
+      }, capture);
+      window.addEventListener('keyup', event => {
+        if (!held.delete(event.code)) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        cleanup();
+      }, capture);
+      window.addEventListener('blur', () => { held.clear(); cleanup(); }, capture);
+      // The overlay takes the whole pointer sequence, so the tap can't move Vimmy.
+      hint.addEventListener('pointerdown', event => event.preventDefault(), capture);
+      hint.addEventListener('click', event => { if (event.isTrusted) resume(); }, capture);
+      audio.addEventListener('statechange', changed, { signal: listeners.signal });
       changed();
     }
 

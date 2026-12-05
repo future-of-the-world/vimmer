@@ -69,9 +69,12 @@ test('only observes the existing context during start, then resumes it on an adm
 
 test('script playback waits for running audio, but not when audio is already available', () => {
   const gate = html.match(/^    function waitForPlaybackSound\(audio, setReady\) \{[\s\S]*?^    \}/m)[0];
-  const canvas = new EventTarget();
-  const hint = { hidden: true };
-  const wait = vm.runInNewContext(`(${gate})`, { canvas, document: { querySelector: () => hint } });
+  const listeners = new Map();
+  const window = { addEventListener: (type, fn) => listeners.set(type, fn) };
+  const hint = { ...window, hidden: true, firstElementChild: {} };
+  let touch = false;
+  const wait = vm.runInNewContext(`(${gate})`, { window, AbortController,
+    matchMedia: () => ({ matches: touch }), document: { querySelector: () => hint } });
   const audio = new EventTarget();
   const calls = [];
   const ready = value => calls.push(value);
@@ -80,8 +83,23 @@ test('script playback waits for running audio, but not when audio is already ava
     wait(audio, ready);
     assert.deepEqual(calls, []);
   }
+  let resumes = 0;
+  audio.resume = () => { resumes++; return Promise.resolve(); };
   audio.state = 'suspended';
   wait(audio, ready);
+  assert.equal(hint.firstElementChild.textContent, 'Press any key to start drawing.');
+  const press = (type, fields) => {
+    let stopped = false;
+    listeners.get(type)({ isTrusted: true, code: 'KeyL', key: 'l', preventDefault() {},
+      stopImmediatePropagation() { stopped = true; }, ...fields });
+    return stopped;
+  };
+  assert(!press('keydown', { key: 'Escape' }));
+  assert(!press('keydown', { metaKey: true }));
+  assert(!press('keydown', { ctrlKey: true }));
+  assert.equal(resumes, 0);
+  assert(press('keydown'));
+  assert.equal(resumes, 1);
   assert.equal(hint.hidden, false);
   audio.dispatchEvent(new Event('statechange'));
   assert.deepEqual(calls, [false]);
@@ -89,9 +107,18 @@ test('script playback waits for running audio, but not when audio is already ava
   audio.dispatchEvent(new Event('statechange'));
   assert.deepEqual(calls, [false, true]);
   assert.equal(hint.hidden, true);
+  assert(press('keydown', { repeat: true }));
+  assert(press('keyup'));
+  assert(!press('keydown'));
+  assert.equal(resumes, 1);
+  touch = true;
   audio.state = 'interrupted';
   wait(audio, ready);
-  canvas.dispatchEvent(Object.assign(new Event('keydown'), { code: 'Space' }));
+  assert.equal(hint.firstElementChild.textContent, 'Tap to start drawing.');
+  listeners.get('click')({ isTrusted: true });
+  assert.equal(resumes, 2);
+  audio.state = 'running';
+  audio.dispatchEvent(new Event('statechange'));
   assert.deepEqual(calls, [false, true, false, true]);
   assert.equal(hint.hidden, true);
 });
