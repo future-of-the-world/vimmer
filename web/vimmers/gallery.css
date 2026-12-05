@@ -11,7 +11,7 @@
 .vimmers-button.button { color: #f2f3ee; background: #353b34; border-color: #353b34; }
 .vimmers-page button:disabled { opacity: .65; cursor: default; }
 .vimmers-page button:focus-visible, .vimmers-grid li:focus { outline: 2px solid #424940; outline-offset: 3px; }
-.vimmers-button.button { width: 5rem; height: 2.65rem; padding-inline: .35rem; font-size: .82rem; }
+.vimmers-button.button, .detail-actions button { width: 5rem; height: 2.65rem; padding-inline: .35rem; font-size: .82rem; }
 #wallet-note, #shelf-status { font-size: var(--text-small); color: #50594d; overflow-wrap: anywhere; }
 #wallet-note { margin: .55rem 0 0; }
 #wallet-note:empty, #shelf-status:empty { margin: 0; }
@@ -33,6 +33,14 @@
 #drawing-detail:focus { outline: none; }
 #drawing-detail::backdrop { background: rgb(28 32 29 / 60%); }
 #drawing-detail header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: .75rem; }
+.detail-actions { display: flex; gap: .35rem; }
+.detail-actions .is-selected { background: #353b34; color: #f2f3ee; border-color: #353b34; }
+#draw-note:empty { display: none; }
+@media (max-width: 36rem) {
+  #drawing-detail header { flex-direction: column; align-items: flex-start; }
+  .detail-actions { width: 100%; }
+  .detail-actions button { flex: 1; min-width: 0; }
+}
 #detail-name { margin: 0; overflow-wrap: anywhere; }
 .vimmers-grid li { cursor: pointer; }
 .vimmers-stage {

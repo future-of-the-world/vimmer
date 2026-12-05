@@ -41,8 +41,13 @@
   <dialog id="drawing-detail" aria-labelledby="detail-name" autofocus>
     <header>
       <h2 id="detail-name"></h2>
-      <form method="dialog"><button class="vimmers-button button">Back</button></form>
+      <div class="detail-actions" role="group" aria-label="Drawing actions">
+        <button class="vimmers-button" id="draw" type="button">Draw</button>
+        <button class="vimmers-button" id="offer" type="button" disabled>Offer</button>
+        <button class="vimmers-button" id="detail-back" type="button">Back</button>
+      </div>
     </header>
+    <p id="draw-note" role="status"></p>
     <div id="detail-picture"></div>
   </dialog>
 </body>

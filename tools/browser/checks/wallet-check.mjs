@@ -16,8 +16,8 @@ async function fixture(page) {
       export const network = 'testnet';
       export const reader = { network, address: 'vimmers-contract', async page() {
         return { items: [
-          { handle: 'Wallet item', ownerKey: 'example', source: 'a(kl)a(jl)a(hj)a(hk)' },
-          { handle: 'Another item', ownerKey: 'other', source: 'a(kl)a(jl)a(hj)a(hk)' },
+          { id: '1', handle: 'Wallet item', ownerKey: 'example', source: 'a(kl)a(jl)a(hj)a(hk)' },
+          { id: '2', handle: 'Another item', ownerKey: 'other', bytes: new Uint8Array([86,77,65,1,0,0,5]) },
         ], done: true, pending: 0 };
       } };
       export async function createWallet(account, fail) {
@@ -112,10 +112,22 @@ try {
   assert(nameBox.x + nameBox.width <= backBox.x &&
     Math.abs((nameBox.y + nameBox.height / 2) - (backBox.y + backBox.height / 2)) <= 1,
     'name and Back share a header row');
-  await desktop.keyboard.press('Tab');
-  assert(await back.evaluate(button => button.matches(':focus-visible')), 'Tab visibly focuses Back');
+  const draw = detail.getByRole('button', { name: 'Draw' });
+  const offer = detail.getByRole('button', { name: 'Offer' });
+  assert(await offer.isDisabled());
+  await desktop.keyboard.press('l');
+  assert(await back.evaluate(button => button === document.activeElement));
+  await desktop.keyboard.press('h');
+  assert(await draw.evaluate(button => button === document.activeElement));
   assert((await detail.locator('canvas').boundingBox()).width > (await samples.nth(1).boundingBox()).width);
+  await desktop.keyboard.press('Enter');
+  await desktop.waitForURL(url => url.pathname === '/canvas' && url.searchParams.get('from') === 'vimmers');
+  assert.equal(new URL(desktop.url()).searchParams.get('vms'), 'a(kl)a(jl)a(hj)a(hk)');
+  await desktop.locator('#canvas-loading').waitFor({ state: 'detached', timeout: 60000 });
+  assert(await desktop.locator('#error').isHidden());
   await desktop.keyboard.press('Escape');
+  await desktop.waitForURL(onVimmers);
+  await desktop.locator('#drawings li[aria-label="a small diamond"]:focus').waitFor();
   await move('l', 'two rooms');
   await desktop.keyboard.press('Enter');
   await expectDetail('two rooms');
@@ -199,6 +211,27 @@ try {
   assert(await reset.isVisible(), 'Enter on the connected page does not reset the wallet');
   await desktop.keyboard.press('j');
   assert.deepEqual(await desktop.locator('#drawings li:visible h3').allTextContents(), ['Wallet item', 'Another item']);
+  await desktop.locator('#drawings li').first().click();
+  assert(await offer.isDisabled(), 'cannot offer on own item');
+  await back.click();
+  await desktop.locator('#drawings li').nth(1).click();
+  await offer.hover();
+  await desktop.keyboard.press('Enter');
+  assert(await offer.isEnabled() && await detail.isVisible(), 'offer placeholder does not leave the drawing');
+  await desktop.keyboard.press('l');
+  await desktop.keyboard.press('Enter');
+  await detail.waitFor({ state: 'hidden' });
+  await desktop.locator('#drawings li').nth(1).click();
+  await draw.click();
+  await desktop.waitForURL(url => url.pathname === '/canvas' && url.searchParams.get('from') === 'vimmers');
+  assert.equal(new URL(desktop.url()).searchParams.get('vms').trim(), 'l');
+  await desktop.locator('#canvas-loading').waitFor({ state: 'detached', timeout: 60000 });
+  assert(await desktop.locator('#error').isHidden(), 'minted bytes produced a playable script');
+  await desktop.keyboard.press('Escape');
+  await desktop.waitForURL(onVimmers);
+  await desktop.locator('#drawings li[aria-label="Another item"]:focus').waitFor();
+  if (await connect.isVisible()) await connect.click(); // Fixture wallet does not persist accounts.
+  await all.focus();
   await desktop.keyboard.press('k');
   assert.deepEqual(await desktop.locator('#drawings li:visible h3').allTextContents(), ['Wallet item']);
 
@@ -240,6 +273,7 @@ try {
   await move('l', 'Wallet item');
   await desktop.keyboard.press('Enter');
   await expectDetail('Wallet item');
+  assert(await offer.isDisabled(), 'disconnected wallets cannot offer');
   await desktop.keyboard.press('Escape');
   assert(await connect.isVisible(), 'Enter on a drawing does not connect');
   await move('h', 'All');

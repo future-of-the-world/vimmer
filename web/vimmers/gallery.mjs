@@ -1,4 +1,4 @@
-import { createVmsPreview, createVmaPreview } from '../vimmer-preview-core.mjs';
+import { createVmsPreview, createVmaPreview, mintedScript } from '../vimmer-preview-core.mjs';
 
 const ui = Object.fromEntries(['mobile-address', 'desktop-address', 'wallet-button', 'wallet-note', 'all-items', 'my-items',
   'shelf-tools', 'contract', 'refresh', 'shelf-status', 'drawings', 'more'].map(id => [id, document.getElementById(id)]));
@@ -23,6 +23,13 @@ function node(tag, text, cls) {
   return element;
 }
 
+async function scriptFor(item) {
+  if (item.source != null) return item.source;
+  const response = await fetch(item.sourceUrl);
+  if (!response.ok) throw new Error('Sample unavailable');
+  return response.text();
+}
+
 function preview(item, width) {
   const stage = node('div', '', 'vimmers-stage');
   const canvas = node('canvas');
@@ -38,11 +45,7 @@ function preview(item, width) {
       if (item.bytes) {
         picture = await createVmaPreview(canvas, item.bytes);
       } else {
-        const source = item.source ?? await fetch(item.sourceUrl).then(response => {
-          if (!response.ok) throw new Error('Sample unavailable');
-          return response.text();
-        });
-        picture = await createVmsPreview(canvas, source);
+        picture = await createVmsPreview(canvas, await scriptFor(item));
       }
       picture.render();
       fallback.remove();
@@ -56,7 +59,76 @@ function preview(item, width) {
 
 const detail = document.getElementById('drawing-detail');
 const detailPicture = document.getElementById('detail-picture');
-detail.addEventListener('close', () => detailPicture.replaceChildren());
+const actions = [...detail.querySelectorAll('.detail-actions button')];
+const [draw, offer, back] = actions;
+let selectedAction, detailItem, launchToken;
+
+function selectAction(button) {
+  selectedAction = button;
+  for (const action of actions) action.classList.toggle('is-selected', action === button);
+}
+function updateOffer() {
+  offer.disabled = !(detailItem?.id && account?.key && detailItem.ownerKey && detailItem.ownerKey !== account.key);
+  if (offer.disabled && selectedAction === offer) selectAction(draw);
+}
+for (const button of actions) {
+  button.addEventListener('focus', () => selectAction(button));
+  button.addEventListener('pointermove', event => {
+    if (event.pointerType === 'mouse' && !button.disabled) button.focus({ preventScroll: true });
+  });
+}
+detail.addEventListener('keydown', event => {
+  if (event.metaKey || event.altKey || event.ctrlKey || event.shiftKey || event.isComposing) return;
+  if (!['h', 'l', 'Enter'].includes(event.key)) return;
+  event.preventDefault();
+  if (event.repeat) return;
+  const available = actions.filter(action => !action.disabled);
+  if (event.key === 'Enter') selectedAction.click();
+  else available[available.indexOf(selectedAction) + (event.key === 'h' ? -1 : 1)]?.focus();
+});
+back.addEventListener('click', () => detail.close());
+detail.addEventListener('close', () => {
+  launchToken = detailItem = null;
+  detailPicture.replaceChildren();
+});
+
+// Keep large redraws below HTTP request-target limits; fragments aren't sent to the server.
+// Keep only navigation state on the gallery history entry, never wallet data.
+draw.addEventListener('click', async () => {
+  if (!detailItem || launchToken) return;
+  const item = detailItem, token = launchToken = {};
+  const local = ['localhost', '127.0.0.1'].includes(location.hostname);
+  const url = new URL('/canvas?from=vimmers', local ? location.origin : 'https://vimmer.dev');
+  try {
+    const vms = item.sourceUrl ? '@vimmy' : item.bytes ? await mintedScript(item.bytes) : item.source;
+    url.searchParams.set('vms', vms);
+    if (url.search.length > 6000) {
+      url.searchParams.set('vms', '@fragment');
+      url.hash = new URLSearchParams({ vms }).toString();
+    }
+    if (launchToken !== token || !detail.open) return;
+    history.replaceState({ galleryReturn: { key: item.id ?? item.handle, onlyMine, connected: !!account?.key,
+      pageStart: cards.find(card => card.item === item).pageStart } }, '');
+    detail.close();
+    location.assign(url.href);
+  } catch {
+    if (launchToken === token) document.getElementById('draw-note').textContent = 'Could not open this drawing. Try again.';
+  } finally {
+    if (launchToken === token) launchToken = null;
+  }
+});
+
+function restoreSelection(saved) {
+  if (!saved) return;
+  const card = cards.find(({ item }) => (item.id ?? item.handle) === saved.key);
+  if (!card) return;
+  onlyMine = saved.onlyMine && !!account?.key;
+  update();
+  if (card.element.hidden) { onlyMine = false; update(); }
+  card.element.focus();
+  history.replaceState(null, '');
+}
+window.addEventListener('pageshow', event => { if (event.persisted) restoreSelection(history.state?.galleryReturn); });
 
 function card(item) {
   const li = node('li');
@@ -74,12 +146,16 @@ function card(item) {
   li.addEventListener('click', () => {
     if (detail.open) return;
     li.focus({ preventScroll: true }); // Native dialog restores this card on close.
+    detailItem = item;
+    document.getElementById('draw-note').textContent = '';
+    updateOffer();
+    selectAction(draw);
     document.getElementById('detail-name').textContent = item.handle;
     detailPicture.replaceChildren(preview(item, 1600));
     detail.showModal();
     detail.focus({ preventScroll: true });
   });
-  cards.push({ element: li, ownerKey: item.ownerKey });
+  cards.push({ element: li, item, ownerKey: item.ownerKey, pageStart: cursor.toString() });
   ui.drawings.append(li);
 }
 
@@ -222,6 +298,7 @@ function updateWalletButton(network) {
 
 function setAccount(next, network) {
   account = next;
+  updateOffer();
   const address = account?.key ? shortWallet(account.address) : '';
   document.body.toggleAttribute('data-wallet-connected', !!address);
   for (const element of [ui['mobile-address'], ui['desktop-address']]) {
@@ -279,7 +356,17 @@ function enableWallet(backend, network) {
   });
 }
 
+async function resumeWallet(backend, network, saved) {
+  enableWallet(backend, network);
+  if (saved?.connected) {
+    try { wallet = await backend.createWallet(next => setAccount(next, network), () => {}); }
+    catch { /* Still return to the drawing under All when restoration fails. */ }
+  }
+}
+
 async function start() {
+  // Only restore an incoming trip. Draw may start an outgoing one while the wallet module loads.
+  const saved = history.state?.galleryReturn;
   if (mode !== 'live') {
     walletButton.hidden = !mock;
     [
@@ -291,11 +378,12 @@ async function start() {
     if (mock) {
       try {
         const development = await import(moduleUrl);
-        enableWallet(development, development.network);
+        await resumeWallet(development, development.network, saved);
       } catch {
         walletNote.textContent = 'Could not load wallet connection. Reload to try again.';
       }
     }
+    restoreSelection(saved);
     return;
   }
   status.textContent = 'Opening the archive…';
@@ -304,8 +392,14 @@ async function start() {
     reader = live.reader;
     ui.contract.href = explorer(reader.address);
     ui['shelf-tools'].hidden = false;
-    enableWallet(live, reader.network);
-    await scan();
+    await resumeWallet(live, reader.network, saved);
+    const returnPage = BigInt(saved?.pageStart ?? -1);
+    do {
+      const pageStart = cursor;
+      await scan();
+      if (pageStart >= returnPage || cursor <= pageStart) break;
+    } while (!done && !scanError);
+    restoreSelection(saved);
   } catch {
     status.textContent = 'Vimmers could not load. Reload to try again.';
   }
