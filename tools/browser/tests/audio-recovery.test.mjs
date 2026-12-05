@@ -67,6 +67,35 @@ test('only observes the existing context during start, then resumes it on an adm
   assert.equal(context.calls, 3);
 });
 
+test('script playback waits for running audio, but not when audio is already available', () => {
+  const gate = html.match(/^    function waitForPlaybackSound\(audio, setReady\) \{[\s\S]*?^    \}/m)[0];
+  const canvas = new EventTarget();
+  const hint = { hidden: true };
+  const wait = vm.runInNewContext(`(${gate})`, { canvas, document: { querySelector: () => hint } });
+  const audio = new EventTarget();
+  const calls = [];
+  const ready = value => calls.push(value);
+  for (const state of ['running', 'closed']) {
+    audio.state = state;
+    wait(audio, ready);
+    assert.deepEqual(calls, []);
+  }
+  audio.state = 'suspended';
+  wait(audio, ready);
+  assert.equal(hint.hidden, false);
+  audio.dispatchEvent(new Event('statechange'));
+  assert.deepEqual(calls, [false]);
+  audio.state = 'running';
+  audio.dispatchEvent(new Event('statechange'));
+  assert.deepEqual(calls, [false, true]);
+  assert.equal(hint.hidden, true);
+  audio.state = 'interrupted';
+  wait(audio, ready);
+  canvas.dispatchEvent(Object.assign(new Event('keydown'), { code: 'Space' }));
+  assert.deepEqual(calls, [false, true, false, true]);
+  assert.equal(hint.hidden, true);
+});
+
 test('restores the method even if startup fails and does not require Web Audio', () => {
   const { Context, window, listeners, start } = fixture();
   const original = Context.prototype.resume;

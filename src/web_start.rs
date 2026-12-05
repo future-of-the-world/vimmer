@@ -22,6 +22,16 @@ use std::{
     time::Duration,
 };
 
+static AUDIO_READY: AtomicBool = AtomicBool::new(true);
+
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn set_startup_audio_ready(ready: bool) {
+    AUDIO_READY.store(ready, Ordering::Relaxed);
+    if ready {
+        crate::web_pacing::wake();
+    }
+}
+
 const STARTUP_DELAY: Duration = Duration::from_millis(500);
 static CANVAS_HAS_FRAME: AtomicBool = AtomicBool::new(false);
 
@@ -115,6 +125,7 @@ fn play_startup_script(
         .first_frame
         .get()
         .is_none_or(|first| first.elapsed() < STARTUP_DELAY)
+        || !AUDIO_READY.load(Ordering::Relaxed)
         || buffer.pending()
         || motion.replaying()
         || motion.moving()

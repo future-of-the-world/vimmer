@@ -159,7 +159,7 @@ for (const [index, guide] of guides.entries()) {
   const heading = headings[index];
   heading.tabIndex = -1;
   const play = guide.querySelector('.guide-play');
-  const script = new URL(play.href).searchParams.get('start');
+  const script = new URL(play.href).searchParams.get('vms');
   const demo = guide.querySelector('vimmer-preview');
   demo.setAttribute('width', '960');
   demo.setAttribute('script', script);

@@ -232,8 +232,8 @@ for (const name of names) {
     for (const [index, { script, url }] of links.entries()) {
       const link = new URL(url);
       assert.equal(link.pathname, '/canvas');
-      assert.equal(link.searchParams.get('start'), script);
-      assert.equal(link.searchParams.get('lesson'), String(index + 1));
+      assert.equal(link.searchParams.get('vms'), script);
+      assert.equal(link.searchParams.get('from'), `lesson-${index + 1}`);
     }
 
     const first = cards.first();

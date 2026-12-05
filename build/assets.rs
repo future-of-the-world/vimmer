@@ -225,7 +225,11 @@ pub fn prepare(root: &Path, doom: bool, ton_mode: Option<&str>) -> io::Result<Ar
         ),
         (
             "canvas/index.html",
-            &[icon, ("./vimmer.js", "vimmer.js")][..],
+            &[
+                icon,
+                ("./vimmer.js", "vimmer.js"),
+                ("/assets/vimmy.vms", "assets/vimmy.vms"),
+            ][..],
         ),
         (
             "vimmers/index.html",
