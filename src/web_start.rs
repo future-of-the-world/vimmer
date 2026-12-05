@@ -75,6 +75,7 @@ pub(crate) fn install(app: &mut App, startup: Option<StartupScript>) {
                 .run_if(resource_exists::<FirstCanvasFrame>),
         );
     if let Some(startup) = startup {
+        app.add_systems(Update, remember_launch.after(crate::game::update));
         app.insert_resource(startup).add_systems(
             Update,
             play_startup_script
@@ -110,7 +111,7 @@ fn mark_first_frame(
 
 fn play_startup_script(
     mut commands: Commands,
-    startup: Res<StartupScript>,
+    mut startup: ResMut<StartupScript>,
     mut buffer: ResMut<TextBuffer>,
     motion: Res<Motion>,
     keys: Res<ButtonInput<KeyCode>>,
@@ -133,6 +134,16 @@ fn play_startup_script(
     {
         return;
     }
-    buffer.paste(&startup.text);
+    buffer.launch(std::mem::take(&mut startup.text));
     commands.remove_resource::<StartupScript>();
+}
+
+// Commit the original text only on completion, including after hidden-tab catch-up.
+// Subsequent manual moves continue to replace last_move in the ordinary way.
+fn remember_launch(mut buffer: ResMut<TextBuffer>, mut motion: ResMut<Motion>) {
+    if buffer.has_launch_source()
+        && let Some(source) = buffer.completed_launch(&motion)
+    {
+        motion.remember_launch(source);
+    }
 }

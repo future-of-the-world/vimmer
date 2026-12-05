@@ -42,6 +42,7 @@ impl ClipboardCommands {
 #[derive(Resource, Default)]
 pub struct TextBuffer {
     pending: VecDeque<Command>,
+    launch_source: Option<String>,
     playback_rate_index: usize,
     #[cfg(feature = "doom")]
     pub(crate) open_doom: bool,
@@ -53,6 +54,7 @@ impl TextBuffer {
     pub fn clear(&mut self) {
         // An interrupted script may have reserved space for a million commands.
         self.pending = VecDeque::new();
+        self.launch_source = None;
         self.reset_playback_rate();
         #[cfg(feature = "doom")]
         {
@@ -169,6 +171,30 @@ impl TextBuffer {
         match source {
             Ok(source) => self.paste(&source),
             Err(error) => warn!("Clipboard image could not be converted: {error}"),
+        }
+    }
+
+    #[cfg(any(test, target_arch = "wasm32"))]
+    pub(crate) fn launch(&mut self, source: String) {
+        if !self.pending() {
+            self.paste(&source);
+            if self.pending() {
+                self.launch_source = Some(source);
+            }
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn has_launch_source(&self) -> bool {
+        self.launch_source.is_some()
+    }
+
+    #[cfg(any(test, target_arch = "wasm32"))]
+    pub(crate) fn completed_launch(&mut self, motion: &Motion) -> Option<String> {
+        if self.owns_movement(motion) || motion.moving() || motion.recording() {
+            None
+        } else {
+            self.launch_source.take()
         }
     }
 
@@ -361,6 +387,28 @@ pub fn input(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn completed_launch_preserves_source_but_does_not_replace_manual_history() {
+        let view = Vec2::new(960.0, 640.0);
+        let mut motion = Motion::default();
+        let mut buffer = TextBuffer::default();
+        for source in ["l j l k", "gkljhg"] {
+            buffer.launch(source.to_owned());
+            assert!(buffer.completed_launch(&motion).is_none());
+            while buffer.owns_movement(&motion) || motion.moving() {
+                buffer.advance(&mut motion, 0.016, true, MotionMode::Full, view);
+            }
+            motion.remember_launch(buffer.completed_launch(&motion).unwrap());
+            assert_eq!(motion.last_move_text(), Some(source));
+            assert!(buffer.completed_launch(&motion).is_none());
+        }
+        buffer.launch("hjkl".to_owned());
+        buffer.advance(&mut motion, 0.0, true, MotionMode::None, view);
+        buffer.clear();
+        assert!(buffer.completed_launch(&motion).is_none());
+        assert_eq!(motion.last_move_text(), Some("h"));
+    }
 
     #[test]
     fn clear_releases_the_playback_queue() {

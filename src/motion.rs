@@ -629,6 +629,11 @@ impl Motion {
 
     /// Canonical text for the last admitted move, not a history of raw key edges.
     /// Preserve it across scene resets so a level attempt can be copied/retried.
+    #[cfg(any(test, target_arch = "wasm32"))]
+    pub(crate) fn remember_launch(&mut self, source: String) {
+        self.last_move = source;
+    }
+
     pub fn last_move_text(&self) -> Option<&str> {
         (!self.last_move.is_empty()).then_some(self.last_move.as_str())
     }

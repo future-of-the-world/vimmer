@@ -574,6 +574,23 @@ for (const name of names) {
     await selected('Interactive tour');
     await page.goto(base.href);
     await selected('Canvas');
+    await page.goto(new URL('/tour', base).href);
+    // Lesson 8 is itself a recorded cycle: checking it alone cannot distinguish
+    // the complete launch source from the last recorded move. Check a plain sequence too.
+    await first.locator('.guide-play').click();
+    await page.waitForURL(links[0].url);
+    await page.locator('#vimmer').waitFor();
+    await page.locator('#canvas-loading').waitFor({ state: 'detached', timeout: 90000 });
+    if (await page.locator('#sound-hint').isVisible()) await page.keyboard.press('Enter');
+    const firstWasm = await page.evaluateHandle(() => import(document.querySelector('#vimmer').dataset.module));
+    await page.waitForFunction(wasm => !(wasm.canvas_key_scope() & 32), firstWasm);
+    await page.waitForFunction(wasm => !!(wasm.canvas_key_scope() & 32), firstWasm);
+    await page.keyboard.press('Control+c', { delay: 70 });
+    await page.waitForFunction(script => window.__vimmerClipboard === script, links[0].script);
+    await page.keyboard.press('h', { delay: 80 });
+    await page.keyboard.press('Control+c', { delay: 70 });
+    await page.waitForFunction(() => window.__vimmerClipboard === 'h');
+
     assert.deepEqual(errors, []);
     await checkPlaybackOptions(browser);
     await checkCanvasLoading(browser);
