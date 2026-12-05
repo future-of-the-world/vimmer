@@ -5,6 +5,7 @@ __pycache__/
 /tools/browser/node_modules/
 /ton/node_modules/
 /web/node_modules/
+/.wrangler/
 /.pi/npm/
 /.pi/subagents/
 .DS_Store
