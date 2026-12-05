@@ -748,7 +748,9 @@ pub fn paint(
     };
     for (node, mut transform, text, font) in &mut nodes {
         let Some(rectangle) = rectangle else {
-            transform.scale = Vec3::ZERO;
+            if transform.scale != Vec3::ZERO {
+                transform.scale = Vec3::ZERO;
+            }
             continue;
         };
         let (point, label, visible) = match *node {
@@ -816,13 +818,17 @@ pub fn paint(
                 font.font_size = size;
             }
         }
-        transform.translation = (pose.camera + Vec2::new(rectangle.min.x, rectangle.max.y) + point)
+        let translation = (pose.camera + Vec2::new(rectangle.min.x, rectangle.max.y) + point)
             .extend(if matches!(node, Node::Canvas) {
                 110.0
             } else {
                 111.0
             });
-        transform.scale = if visible { Vec3::ONE } else { Vec3::ZERO };
+        let scale = if visible { Vec3::ONE } else { Vec3::ZERO };
+        if transform.translation != translation || transform.scale != scale {
+            transform.translation = translation;
+            transform.scale = scale;
+        }
     }
 }
 
@@ -2657,6 +2663,26 @@ mod tests {
             }
         }
         assert_eq!(zero_rulers, 2);
+    }
+
+    #[test]
+    fn settled_minimap_does_not_dirty_transforms() {
+        #[derive(Resource, Default)]
+        struct Changes(usize);
+        let mut app = paint_app();
+        app.init_resource::<Changes>().add_systems(
+            Update,
+            (|nodes: Query<(), (With<Node>, Changed<Transform>)>, mut changed: ResMut<Changes>| {
+                changed.0 = nodes.iter().count();
+            })
+            .after(paint),
+        );
+        app.update();
+        app.update();
+        assert_eq!(app.world().resource::<Changes>().0, 0);
+        app.world_mut().resource_mut::<Preferences>().minimap_size = 3;
+        app.update();
+        assert!(app.world().resource::<Changes>().0 > 0);
     }
 
     #[test]
