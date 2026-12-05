@@ -9,6 +9,10 @@ function loadEngine() {
   });
 }
 
+export async function mintedScript(bytes) {
+  return (await loadEngine()).minted_script(bytes);
+}
+
 function layout(records, stride, width, height) {
   const unit = Math.min(width, height) / 270;
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;

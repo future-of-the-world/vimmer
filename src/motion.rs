@@ -9,7 +9,6 @@ use bevy::{math::DVec2, prelude::*};
 use num_bigint::BigUint;
 use std::{collections::VecDeque, f32::consts::PI};
 
-#[cfg(not(target_arch = "wasm32"))]
 #[path = "vma.rs"]
 pub(crate) mod vma;
 

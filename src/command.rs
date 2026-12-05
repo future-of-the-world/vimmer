@@ -118,34 +118,10 @@ pub fn parse(text: &str) -> Option<Vec<Command>> {
     )
 }
 
-pub fn write_charge(text: &mut String, charge: u32) {
-    let mut extra = charge - 1;
-    for (letter, amount) in [('d', 5), ('s', 3), ('a', 1)] {
-        while extra >= amount {
-            text.push(letter);
-            extra -= amount;
-        }
-    }
-}
+pub use vimmer_script::write_charge;
 
 pub fn write_direction(text: &mut String, direction: Vec2) {
-    let diagonal = direction.x != 0.0 && direction.y != 0.0;
-    if diagonal {
-        text.push('(');
-    }
-    for (active, letter) in [
-        (direction.x < 0.0, 'h'),
-        (direction.y < 0.0, 'j'),
-        (direction.y > 0.0, 'k'),
-        (direction.x > 0.0, 'l'),
-    ] {
-        if active {
-            text.push(letter);
-        }
-    }
-    if diagonal {
-        text.push(')');
-    }
+    vimmer_script::write_direction(text, direction.x, direction.y);
 }
 
 #[cfg(test)]

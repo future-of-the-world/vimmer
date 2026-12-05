@@ -1,4 +1,5 @@
 //! Vimmerscript and VimmerAssembly for empty canvases, without a game or renderer.
+mod decompile;
 mod picture;
 mod program;
 mod syntax;
@@ -6,6 +7,7 @@ mod vma;
 #[cfg(feature = "preview-wasm")]
 mod wasm;
 
+pub use decompile::{decompile_vma, write_charge, write_direction};
 pub use picture::{
     canonical_strokes, compile_vms, compile_with_budget, encode_strokes, validate_mint_vma,
 };

@@ -11,6 +11,14 @@ pub fn validate_mint_vma(bytes: &[u8], max_bytes: usize, max_strokes: usize) -> 
     crate::validate_mint_vma(bytes, max_bytes, max_strokes).map_err(str::to_string)
 }
 
+#[wasm_bindgen]
+pub fn minted_script(bytes: &[u8]) -> Result<String, String> {
+    if bytes.len() > 8192 {
+        return Err("Minted drawing exceeds the gallery limit".into());
+    }
+    crate::decompile_vma(bytes).map_err(str::to_owned)
+}
+
 const MAX_PREVIEW_STROKES: usize = 8192;
 
 // x0, y0, x1, y1, then line/start-dot/end-dot bits in a Float64Array.

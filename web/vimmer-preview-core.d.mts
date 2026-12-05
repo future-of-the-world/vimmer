@@ -1,3 +1,5 @@
+export function mintedScript(bytes: Uint8Array): Promise<string>;
+
 export interface PreviewOptions {
   ink?: string;
   pen?: string;

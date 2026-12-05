@@ -1,20 +1,24 @@
+#[cfg(not(target_arch = "wasm32"))]
 use std::{error::Error, io::Write};
-use vimmer_script::{AXES, Point, Stroke, canonical_strokes, decode_vma, encode_strokes as encode};
+pub(crate) use vimmer_script::compile_vms as compile;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use vimmer_script::compile_with_budget;
 #[cfg(test)]
 use vimmer_script::{MAGIC, trace};
-pub(crate) use vimmer_script::{compile_vms as compile, compile_with_budget};
+#[cfg(test)]
+use vimmer_script::{Point, canonical_strokes, encode_strokes as encode};
+#[cfg(not(target_arch = "wasm32"))]
+use vimmer_script::{Stroke, decode_vma};
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const MAX_BINARY: usize = 16 << 20;
 
+#[cfg(not(target_arch = "wasm32"))]
 fn decode(bytes: &[u8]) -> Result<Vec<Stroke>, &'static str> {
     decode_vma(bytes, usize::MAX)
 }
-#[path = "vma_decompile.rs"]
-mod decompiler;
+pub(crate) use vimmer_script::decompile_vma as decompile;
 
-pub(crate) fn decompile(bytes: &[u8]) -> Result<String, &'static str> {
-    decompiler::script(bytes)
-}
-
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn dump_text(bytes: &[u8]) -> Result<Vec<u8>, Box<dyn Error>> {
     let mut out = Vec::new();
     for s in decode(bytes)? {

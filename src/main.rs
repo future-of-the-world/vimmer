@@ -208,6 +208,17 @@ fn main() -> std::process::ExitCode {
     }
 }
 
+// Minted drawings store geometry rather than a pen path. Use the same checked
+// reconstruction as `vimmer vma decompile` before scheduling lesson playback.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn gallery_script(bytes: &[u8]) -> Result<String, String> {
+    if bytes.len() > 8192 {
+        return Err("Minted drawing exceeds the gallery limit".into());
+    }
+    motion::vma::decompile(bytes).map_err(str::to_owned)
+}
+
 // Load/instantiate the large Wasm module asynchronously before starting Bevy.
 // Keep the browser entry separate from module initialization.
 #[cfg(target_arch = "wasm32")]
