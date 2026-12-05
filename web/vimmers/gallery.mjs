@@ -14,7 +14,6 @@ let reader, wallet, account, onlyMine = true, openingWallet = false;
 let cursor = -1n, pending = 0, done = false, busy = false, scanError;
 const networkName = network => network === 'testnet' ? 'Testnet' : 'Mainnet';
 const explorer = address => `https://${reader.network === 'testnet' ? 'testnet.' : ''}tonviewer.com/${encodeURIComponent(address)}`;
-const short = address => `${address.slice(0, 7)}…${address.slice(-4)}`;
 const shortWallet = address => `${address.slice(0, 4)}...${address.slice(-4)}`;
 
 function node(tag, text, cls) {
@@ -24,14 +23,10 @@ function node(tag, text, cls) {
   return element;
 }
 
-function addressLink(address) {
-  const link = node('a', address);
-  link.href = explorer(address);
-  return link;
-}
-
 function card(item) {
   const li = node('li');
+  li.tabIndex = -1;
+  li.setAttribute('aria-label', item.handle);
   const stage = node('div', '', 'vimmers-stage');
   const canvas = node('canvas');
   canvas.width = 480;
@@ -42,21 +37,6 @@ function card(item) {
   stage.append(canvas, fallback);
   const info = node('div', '', 'vimmers-info');
   info.append(node('h3', item.handle));
-  const summary = node('p', item.owner ? `Owner · ${short(item.owner)}` : 'Studio sample · not on chain');
-  info.append(summary);
-  if (item.owner) {
-    const details = node('details');
-    const fields = node('dl');
-    for (const [label, value] of [['Drawing ID (SHA-256)', node('code', item.id)],
-      ['Owner', addressLink(item.owner)], ['Item contract', addressLink(item.address)],
-      ['VimmerAssembly', node('span', `${item.bytes.length} bytes`)]]) {
-      const description = node('dd');
-      description.append(value);
-      fields.append(node('dt', label), description);
-    }
-    details.append(node('summary', 'On-chain details'), fields);
-    info.append(details);
-  }
   li.append(stage, info);
   cards.push({ element: li, ownerKey: item.ownerKey });
   ui.drawings.append(li);
@@ -138,6 +118,68 @@ all.addEventListener('click', () => { onlyMine = false; update(); });
 mine.addEventListener('click', () => { onlyMine = true; update(); });
 ui.more.addEventListener('click', () => { void scan(); });
 ui.refresh.addEventListener('click', () => { void scan(true); });
+
+function navigateDrawings(key, active) {
+  const visible = [...ui.drawings.children].filter(card => !card.hidden);
+  const index = visible.indexOf(active);
+  const filter = onlyMine ? mine : all;
+  if (index < 0) {
+    if (key !== 'l' || (active !== document.body && active !== mine && active !== all)) return false;
+    (visible[0] ?? filter).focus();
+    return true;
+  }
+
+  // Follow the rendered grid, including after a resize or an ownership filter.
+  const nextRow = visible.findIndex(card => card.offsetTop !== visible[0].offsetTop);
+  const columns = nextRow < 0 ? visible.length : nextRow;
+  const column = index % columns;
+  let next;
+  switch (key) {
+    case 'h': next = column ? visible[index - 1] : filter; break;
+    case 'l': if (column + 1 < columns) next = visible[index + 1]; break;
+    case 'j': next = visible[index + columns]; break;
+    case 'k': next = visible[index - columns]; break;
+  }
+  next?.focus();
+  return true;
+}
+
+document.addEventListener('keydown', event => {
+  if (event.defaultPrevented || event.repeat || event.isComposing ||
+      event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+
+  const active = document.activeElement;
+  if (active?.isContentEditable || active?.closest('input, textarea, select')) return;
+
+  if (!['h', 'j', 'k', 'l', 'Enter', 'Backspace', 'Delete'].includes(event.key)) return;
+  if ([...document.querySelectorAll('dialog[open], [aria-modal="true"]')]
+    .some(dialog => dialog.getClientRects().length > 0)) return;
+
+  if ('hjkl'.includes(event.key) && navigateDrawings(event.key, active)) {
+    event.preventDefault();
+    return;
+  }
+
+  let button;
+  switch (event.key) {
+    case 'j': button = all; break;
+    case 'k': button = mine; break;
+    case 'Enter':
+      if (active !== document.body && active !== mine && active !== all) return;
+      // Enter here belongs to the wallet shortcut, not native filter activation.
+      event.preventDefault();
+      if (!account) button = walletButton;
+      break;
+    case 'Backspace':
+    case 'Delete':
+      if (account && !ui.drawings.contains(active)) button = walletButton;
+      break;
+  }
+  if (!button || button.disabled || button.hidden) return;
+  event.preventDefault();
+  if ((active === mine || active === all) && (button === mine || button === all)) button.focus();
+  button.click();
+});
 
 const wrongNetwork = network => `Wrong network. Select a ${networkName(network)} account in your wallet, then reconnect.`;
 

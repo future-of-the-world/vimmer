@@ -53,8 +53,33 @@ try {
     assert.equal(await desktop.locator('#drawings li:visible').count(), 0);
   }
   await expectMyDefault();
-  await all.click();
-  await desktop.locator('#drawings li:visible').last().waitFor();
+  await desktop.keyboard.press('l');
+  assert.equal(await desktop.locator(':focus').getAttribute('id'), 'my-items');
+  await desktop.keyboard.press('j');
+  assert.equal(await all.getAttribute('aria-pressed'), 'true');
+  assert.equal(await desktop.locator('#drawings li:visible').count(), 3);
+  async function move(key, expected) {
+    await desktop.keyboard.press(key);
+    const focused = desktop.locator(':focus');
+    assert.equal(await focused.getAttribute('aria-label') ?? await focused.innerText(), expected, key + ' moves keyboard focus');
+  }
+  await move('l', 'vimmy');
+  await move('l', 'a small diamond');
+  await move('l', 'two rooms');
+  await move('l', 'two rooms');
+  await move('h', 'a small diamond');
+  await desktop.setViewportSize({ width: 640, height: 800 }); // two columns, partial final row
+  await move('j', 'a small diamond');
+  await move('h', 'vimmy');
+  await move('j', 'two rooms');
+  await move('k', 'vimmy');
+  await move('k', 'vimmy');
+  await move('j', 'two rooms');
+  await move('h', 'All');
+  assert.equal(await all.getAttribute('aria-pressed'), 'true');
+  await desktop.setViewportSize({ width: 1728, height: 900 });
+  await desktop.keyboard.press('k');
+  await expectMyDefault();
   await desktop.reload();
   await expectMyDefault();
   await all.click();
@@ -65,6 +90,9 @@ try {
   const samples = desktop.locator('#drawings li');
   await samples.nth(2).waitFor();
   assert.equal(await samples.count(), 3);
+  await samples.locator('.vimmers-stage span').first().waitFor({ state: 'detached' });
+  assert.deepEqual(await samples.allInnerTexts(), ['vimmy', 'a small diamond', 'two rooms'],
+    'sample cards show only their pictures and names');
   const before = await desktop.locator('#wallet-button').boundingBox();
   const rail = await desktop.locator('.vimmers-filters').boundingBox();
   const desktopGrid = await desktop.locator('.vimmers-grid').boundingBox();
@@ -116,7 +144,8 @@ try {
   await desktop.getByRole('button', { name: 'My', exact: true }).click();
   assert.match(await desktop.locator('#shelf-status').textContent(), /samples aren’t owned/);
   assert.equal(await desktop.locator('#drawings li:visible').count(), 0);
-  await reset.click();
+  await desktop.keyboard.press('Backspace');
+  await connect.waitFor();
   assert(!(await desktop.locator('#desktop-address').isVisible()));
   await desktop.getByRole('button', { name: 'All', exact: true }).click();
   assert.equal(await desktop.locator('#drawings li:visible').count(), 3);
@@ -128,12 +157,71 @@ try {
   });
   await desktop.reload();
   const mine = desktop.getByRole('button', { name: 'My', exact: true });
-  await mine.click();
+  await desktop.locator('#wallet-button:enabled').waitFor();
   assert.equal(await desktop.locator('#shelf-status').textContent(), 'Connect to see yours.');
-  await connect.click();
+  await desktop.keyboard.press('Delete');
+  assert.equal(await desktop.evaluate(() => window.walletOpened), undefined);
+  await desktop.keyboard.press('Enter');
+  await reset.waitFor();
   assert.deepEqual(await desktop.locator('#drawings li:visible h3').allTextContents(), ['Wallet item']);
-  await reset.click();
+  await desktop.keyboard.press('Enter');
+  assert(await reset.isVisible(), 'Enter on the connected page does not reset the wallet');
+  await desktop.keyboard.press('j');
+  assert.deepEqual(await desktop.locator('#drawings li:visible h3').allTextContents(), ['Wallet item', 'Another item']);
+  await desktop.keyboard.press('k');
+  assert.deepEqual(await desktop.locator('#drawings li:visible h3').allTextContents(), ['Wallet item']);
+
+  await desktop.evaluate(() => {
+    const dialog = document.createElement('dialog');
+    dialog.textContent = 'Wallet dialog';
+    document.body.append(dialog);
+    dialog.showModal();
+  });
+  await desktop.keyboard.press('j');
+  assert.equal(await mine.getAttribute('aria-pressed'), 'true', 'shortcuts leave filters alone in a modal');
+  await desktop.locator('dialog').evaluate(dialog => dialog.remove());
+
+  await desktop.evaluate(() => {
+    const input = document.createElement('input');
+    input.value = 'ab';
+    document.body.append(input);
+    input.focus();
+    input.setSelectionRange(1, 1);
+  });
+  await desktop.keyboard.press('Delete');
+  assert.equal(await desktop.locator('input').inputValue(), 'a');
+  await desktop.keyboard.press('Backspace');
+  assert.equal(await desktop.locator('input').inputValue(), '');
+  await desktop.keyboard.press('j');
+  assert.equal(await desktop.locator('input').inputValue(), 'j');
+  assert.equal(await mine.getAttribute('aria-pressed'), 'true', 'typing does not switch filters');
+  assert(await reset.isVisible(), 'editing keys leave the wallet connected');
+  await desktop.locator('input').evaluate(input => input.remove());
+  await desktop.keyboard.press('Delete');
+  await connect.waitFor();
   assert.equal(await desktop.locator('#drawings li:visible').count(), 0);
+  await mine.focus();
+  await desktop.keyboard.press('Enter');
+  await reset.waitFor(); // Enter on My connects
+  await desktop.keyboard.press('Backspace');
+  await connect.waitFor();
+  await all.click();
+  await move('l', 'Wallet item');
+  await desktop.keyboard.press('Enter');
+  assert(await connect.isVisible(), 'Enter on a drawing does not connect');
+  await move('h', 'All');
+  assert.equal(await all.evaluate(button => getComputedStyle(button).outlineStyle), 'none');
+  await desktop.keyboard.press('Enter');
+  await reset.waitFor();
+  await move('l', 'Wallet item');
+  assert.equal(await desktop.locator(':focus').evaluate(card => getComputedStyle(card).outlineStyle), 'solid');
+  for (const key of ['Backspace', 'Delete', 'Enter']) {
+    await desktop.keyboard.press(key);
+    assert(await reset.isVisible(), key + ' on a drawing leaves the wallet connected');
+  }
+  await move('h', 'All');
+  await desktop.keyboard.press('Delete');
+  await connect.waitFor();
 
   const phone = await browser.newPage(devices['iPhone 13']);
   phone.setDefaultTimeout(10000);
@@ -168,7 +256,7 @@ try {
   const url = phone.url();
   await phone.keyboard.press('Escape');
   assert.equal(phone.url(), url, 'Escape on a phone does not exit to Home');
-  console.log('Phone redirects, desktop and mobile wallet layouts, wallet errors, and Vimmers ownership verified');
+  console.log('Phone redirects, desktop and mobile wallet layouts, keyboard shortcuts, wallet errors, and Vimmers ownership verified');
 } finally {
   await browser.close();
 }
