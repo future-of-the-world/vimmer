@@ -41,6 +41,12 @@
     #drawing-export img { display: block; width: 100%; height: min(44vh, 20rem); margin-block: 1rem; background: #d4d6d1; object-fit: contain; }
     #drawing-export img[hidden] { display: none; }
     #drawing-export button, #drawing-export a { font: inherit; color: inherit; }
+    #drawing-export button {
+      appearance: none; padding: .35rem .65rem; border: 0; border-radius: 5px;
+      background: #e6e8e1; cursor: pointer;
+    }
+    #drawing-export button:hover { background: #d4d6d1; }
+    #drawing-export button:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
   </style>
 </head>
 <body>

@@ -176,8 +176,15 @@ for (const name of names) {
     assert(await exportCard.isVisible());
     await exportCard.getByText('There is no ink to export yet.').waitFor();
     assert(await exportCard.locator('[download]').isHidden());
-    await tap('Escape');
+    const closeExport = exportCard.getByRole('button', { name: 'Close' });
+    assert(await closeExport.evaluate(button => {
+      const style = getComputedStyle(button);
+      return document.activeElement === button &&
+        style.outlineStyle === 'solid' && style.outlineColor === style.color;
+    }), 'Close has a visible Vimmer-colored keyboard focus ring');
+    await tap('Enter');
     assert(await exportCard.isHidden());
+    assert(await page.locator('#vimmer').evaluate(canvas => document.activeElement === canvas));
     assert.deepEqual(await page.evaluate(() => window.__vimmerProbe.runtimeErrors), []);
     report.cases.push({ admission, landmarks, base, armed, consumed, trustedQuoteEdges: keys });
     assert.deepEqual(report.errors, []);
