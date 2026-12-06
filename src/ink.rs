@@ -10,6 +10,9 @@ use crate::{
 use bevy::{prelude::*, window::PrimaryWindow};
 use std::collections::{HashMap, HashSet};
 
+#[cfg(any(test, not(feature = "sampler-live")))]
+#[path = "canvas_ink.rs"]
+pub(crate) mod canvas;
 #[cfg(any(
     test,
     feature = "sampler-live",

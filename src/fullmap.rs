@@ -173,6 +173,8 @@ pub struct Layers {
     settled_payload: settled_payload_trial::Trial,
     ink_key: Option<InkKey>,
     settled_key: Option<SettledKey>,
+    #[cfg(not(feature = "sampler-live"))]
+    canvas_sampler: crate::ink::canvas::CanvasSampler,
     tip_key: Option<TipKey>,
     settled_segments: usize,
     settled_strokes: usize,
@@ -288,6 +290,8 @@ pub fn spawn(
         settled_payload: settled_payload_trial::Trial::new(settled_entities, material, materials),
         ink_key: None,
         settled_key: None,
+        #[cfg(not(feature = "sampler-live"))]
+        canvas_sampler: default(),
         tip_key: None,
         settled_segments: 0,
         settled_strokes: 0,
@@ -521,6 +525,7 @@ fn paint_ink_layers(
     meshes: &mut Assets<Mesh>,
     motion: &Motion,
     key: InkKey,
+    #[cfg(not(feature = "sampler-live"))] canvas: bool,
     #[cfg(all(feature = "settled-payload-trial", not(target_arch = "wasm32")))]
     bindings: &mut Query<&mut MeshMaterial2d<ColorMaterial>>,
 ) -> InkKey {
@@ -547,7 +552,13 @@ fn paint_ink_layers(
                 .live_sampler
                 .sample(&motion.ink, p.origin, bounds, key.attempt);
             #[cfg(not(feature = "sampler-live"))]
-            motion.ink.segments(p.origin, bounds)
+            if cfg!(target_arch = "wasm32") && canvas {
+                layers
+                    .canvas_sampler
+                    .sample(&motion.ink, key.attempt, p.origin, bounds)
+            } else {
+                motion.ink.segments(p.origin, bounds)
+            }
         };
         #[cfg(feature = "perf")]
         let trace = crate::profile::settled_sample(key.attempt, key.revision, p, sample);
@@ -650,6 +661,10 @@ pub fn paint(
     let ctx = context(Some(&game), Some(&levels), &motion, size, true, 0.0);
     let projection = map.projection(ctx);
     if paper.0 != projection {
+        #[cfg(not(feature = "sampler-live"))]
+        if projection.is_none() || game.mode != Mode::Canvas {
+            layers.canvas_sampler = default();
+        }
         paper.0 = projection;
     }
     // This runs even when no settled mesh is requested (e.g. fixed Inspect).
@@ -743,6 +758,8 @@ pub fn paint(
                     &mut meshes,
                     &motion,
                     ink_key,
+                    #[cfg(not(feature = "sampler-live"))]
+                    canvas,
                     #[cfg(all(feature = "settled-payload-trial", not(target_arch = "wasm32")))]
                     &mut bindings,
                 )
