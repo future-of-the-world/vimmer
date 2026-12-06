@@ -472,6 +472,10 @@ fn run(
         .add_systems(First, web_playback::tick)
         .add_systems(
             Update,
+            ink::export::browser::snapshot.before(CanvasSystems::Play),
+        )
+        .add_systems(
+            Update,
             web_playback::arm
                 .after(game::update)
                 .in_set(CanvasSystems::Play),

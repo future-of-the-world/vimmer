@@ -73,7 +73,7 @@ async function startup(page, report) {
     window.__vimmerProbe?.firstDrawMs !== undefined, null, { timeout: 90000 });
   navigatingPages.delete(page);
   assert.equal(await page.locator('#error').isHidden(), true);
-  assert.equal(await page.locator('#welcome, button').count(), 0);
+  assert.equal(await page.locator('#welcome, button:visible').count(), 0);
   const result = await page.evaluate(() => {
     const p = window.__vimmerProbe;
     return {

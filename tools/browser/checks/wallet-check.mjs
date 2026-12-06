@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { chromium, devices } from 'playwright';
 
 const base = new URL(process.env.VIMMER_URL || 'http://127.0.0.1:8000');
@@ -153,6 +154,23 @@ try {
   }
   await desktop.keyboard.press('=', { delay: 1400 });
   await waitForFullmap(true);
+  await desktop.keyboard.press('Shift+t');
+  const exportCard = desktop.getByRole('dialog', { name: 'Export drawing' });
+  assert(await exportCard.isHidden(), 'Modified export shortcut stays unclaimed');
+  await desktop.keyboard.press('t');
+  const downloadDrawing = exportCard.getByRole('link', { name: 'Download SVG' });
+  await downloadDrawing.waitFor();
+  const preview = exportCard.getByRole('img', { name: 'Preview of the entire drawing' });
+  await desktop.waitForFunction(() => document.querySelector('#drawing-export img').naturalWidth > 0);
+  assert(await preview.isVisible());
+  const [svgDownload] = await Promise.all([desktop.waitForEvent('download'), downloadDrawing.click()]);
+  assert.equal(svgDownload.suggestedFilename(), 'drawing.svg');
+  assert.match(await readFile(await svgDownload.path(), 'utf8'), /<svg [^>]+viewBox="[^"]+"[\s\S]+<path [^>]+d="M/);
+  await desktop.keyboard.press('Escape');
+  await exportCard.waitFor({ state: 'hidden' });
+  await waitForFullmap(true);
+  assert.equal(desktop.url(), drawingUrl, 'Closing the export card stays in fullmap');
+  assert(await desktop.locator('#vimmer').evaluate(canvas => document.activeElement === canvas));
   await desktop.keyboard.press('Escape', { delay: 120 });
   await waitForFullmap(false);
   assert.equal(desktop.url(), drawingUrl, 'The first Escape closes fullmap without leaving Canvas');

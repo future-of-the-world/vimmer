@@ -90,7 +90,7 @@ for (const name of names) {
     await page.waitForTimeout(900);
     await page.locator('canvas').click({ position: { x: 480, y: 320 } });
     assert(await page.locator('#error').isHidden());
-    assert.equal(await page.locator('#welcome, button').count(), 0);
+    assert.equal(await page.locator('#welcome, button:visible').count(), 0);
     const admission = await page.evaluate(async () => {
       const wasm = await import(document.querySelector('#vimmer')?.dataset.module || './vimmer.js');
       return { url: location.href, size: [innerWidth, innerHeight],
@@ -170,6 +170,14 @@ for (const name of names) {
     const keys = await page.evaluate(() => window.__penKeys);
     assert.equal(keys.filter(event => event.type === 'keydown' && event.trusted).length, 2);
     assert.equal(keys.filter(event => event.type === 'keyup' && event.trusted).length, 2);
+    await hold('Backspace');
+    await tap('t');
+    const exportCard = page.locator('#drawing-export');
+    assert(await exportCard.isVisible());
+    await exportCard.getByText('There is no ink to export yet.').waitFor();
+    assert(await exportCard.locator('[download]').isHidden());
+    await tap('Escape');
+    assert(await exportCard.isHidden());
     assert.deepEqual(await page.evaluate(() => window.__vimmerProbe.runtimeErrors), []);
     report.cases.push({ admission, landmarks, base, armed, consumed, trustedQuoteEdges: keys });
     assert.deepEqual(report.errors, []);

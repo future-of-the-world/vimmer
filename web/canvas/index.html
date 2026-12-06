@@ -34,17 +34,34 @@
     #sound-hint span { padding: .6rem; background: #d4d6d1; text-align: center; }
     #error { position: fixed; inset: 24px; white-space: pre-wrap; overflow-wrap: anywhere; }
     #doom-status { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 48px); padding: 8px 12px; background: #d4d6d1; color: #424940; text-align: center; pointer-events: none; }
+    #drawing-export { box-sizing: border-box; width: min(32rem, calc(100% - 2rem)); padding: 1rem; border: 1px solid #aeb4ac; color: inherit; background: #eeefec; }
+    #drawing-export::backdrop { background: rgb(48 53 50 / 40%); }
+    #drawing-export header { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
+    #drawing-export h2 { margin: 0; font-size: 1.125rem; }
+    #drawing-export img { display: block; width: 100%; height: min(44vh, 20rem); margin-block: 1rem; background: #d4d6d1; object-fit: contain; }
+    #drawing-export img[hidden] { display: none; }
+    #drawing-export button, #drawing-export a { font: inherit; color: inherit; }
   </style>
 </head>
 <body>
-  <main><canvas id="vimmer" data-module="./vimmer.js" tabindex="0" aria-label="Vimmer live canvas. Move Vimmy with H J K L. Type (kl) to move diagonally up and right."></canvas></main>
+  <main><canvas id="vimmer" data-module="./vimmer.js" tabindex="0" aria-keyshortcuts="T" aria-label="Vimmer live canvas. Move Vimmy with H J K L. Type (kl) to move diagonally up and right. Press T to export the drawing."></canvas></main>
   <div id="sound-hint" role="status" hidden><span></span></div>
   <div id="canvas-loading"><p role="status">Loading Canvas…</p></div>
   <p id="error" role="alert" hidden></p>
   <output id="doom-status" role="status" hidden></output>
+  <dialog id="drawing-export" aria-labelledby="drawing-export-title">
+    <header>
+      <h2 id="drawing-export-title">Export drawing</h2>
+      <form method="dialog"><button autofocus>Close</button></form>
+    </header>
+    <p role="status"></p>
+    <img alt="Preview of the entire drawing" hidden>
+    <a download="drawing.svg" hidden>Download SVG</a>
+  </dialog>
   <script type="module">
     const canvas = document.querySelector("#vimmer");
     const loading = document.querySelector("#canvas-loading");
+    const drawingExport = document.querySelector("#drawing-export");
     const params = new URLSearchParams(location.search);
     const fromGallery = params.get("from") === "vimmers";
     let readCanvasKeyScope = () => 0;
@@ -56,7 +73,7 @@
         else location.replace(gallery.href);
       };
       window.addEventListener("keydown", event => {
-        if (event.key !== "Escape" || event.repeat || event.isComposing ||
+        if (drawingExport.open || event.key !== "Escape" || event.repeat || event.isComposing ||
             event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return;
         // Let Canvas receive Escape while fullmap owns it.
         if (readCanvasKeyScope() & 2) return;
@@ -179,6 +196,48 @@
       document.addEventListener("visibilitychange", clear);
     }
 
+    function installDrawingExport(setRequested, takeExport, keyboardScope) {
+      const status = drawingExport.querySelector("[role=status]");
+      const preview = drawingExport.querySelector("img");
+      const download = drawingExport.querySelector("a");
+      let frame = 0;
+      let objectUrl;
+      const showExport = () => {
+        const svg = takeExport();
+        if (svg === undefined) {
+          frame = requestAnimationFrame(showExport);
+          return;
+        }
+        status.textContent = svg ? "" : "There is no ink to export yet.";
+        if (!svg) return;
+        objectUrl = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
+        preview.src = download.href = objectUrl;
+        preview.hidden = download.hidden = false;
+      };
+      canvas.addEventListener("keydown", event => {
+        if (event.key !== "t" || event.repeat || event.isComposing || event.defaultPrevented ||
+            event.shiftKey || event.metaKey || event.ctrlKey || event.altKey || drawingExport.open) return;
+        // The clear-ink scope identifies active Canvas, including fullmap; Doom owns its own input.
+        if ((keyboardScope() & 5) !== 4) return;
+        event.preventDefault();
+        event.stopPropagation();
+        status.textContent = "Preparing drawing…";
+        drawingExport.showModal();
+        setRequested(true);
+        frame = requestAnimationFrame(showExport);
+      });
+      drawingExport.addEventListener("close", () => {
+        cancelAnimationFrame(frame);
+        setRequested(false);
+        preview.hidden = download.hidden = true;
+        preview.removeAttribute("src");
+        download.removeAttribute("href");
+        if (objectUrl) URL.revokeObjectURL(objectUrl);
+        objectUrl = undefined;
+        canvas.focus();
+      });
+    }
+
     function installPlaybackVisibility(setPlaybackVisibility) {
       const report = () => setPlaybackVisibility(document.visibilityState === "visible");
       document.addEventListener("visibilitychange", report);
@@ -297,10 +356,12 @@
     try {
       // Instantiate asynchronously: browsers limit synchronous Wasm module size.
       const { default: init, start, set_startup_audio_ready, gallery_script, admit_fullmap_menu, clear_web_input, queue_paste,
-        begin_image_paste, finish_image_paste, canvas_key_scope, set_playback_visibility, canvas_has_frame } = await import(canvas.dataset.module);
+        begin_image_paste, finish_image_paste, canvas_key_scope, set_playback_visibility, canvas_has_frame,
+        set_canvas_export_requested, take_canvas_export } = await import(canvas.dataset.module);
       await init();
       readCanvasKeyScope = canvas_key_scope;
       installInputDefaults(admit_fullmap_menu, clear_web_input, queue_paste, begin_image_paste, finish_image_paste, canvas_key_scope);
+      installDrawingExport(set_canvas_export_requested, take_canvas_export, canvas_key_scope);
       installPlaybackVisibility(set_playback_visibility);
       let script = params.get("vms") ?? params.get("start");
       if (script === "@vimmy") {

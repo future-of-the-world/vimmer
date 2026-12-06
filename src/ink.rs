@@ -13,6 +13,9 @@ use std::collections::{HashMap, HashSet};
 #[cfg(any(test, not(feature = "sampler-live")))]
 #[path = "canvas_ink.rs"]
 pub(crate) mod canvas;
+#[cfg(any(test, target_arch = "wasm32"))]
+#[path = "ink_export.rs"]
+pub(crate) mod export;
 #[cfg(any(
     test,
     feature = "sampler-live",
