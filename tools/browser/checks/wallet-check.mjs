@@ -156,7 +156,7 @@ try {
   await desktop.keyboard.press('=', { delay: 1400 });
   await waitForFullmap(true);
   await desktop.keyboard.press('Shift+t');
-  const exportCard = desktop.getByRole('dialog', { name: 'Your Vimmer', exact: true });
+  const exportCard = desktop.getByRole('dialog', { name: 'Your Drawing', exact: true });
   assert(await exportCard.isHidden(), 'Modified export shortcut stays unclaimed');
   await desktop.keyboard.press('t');
   const downloadDrawing = exportCard.getByRole('link', { name: 'SVG', exact: true });

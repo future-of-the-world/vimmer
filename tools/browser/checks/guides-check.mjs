@@ -104,7 +104,7 @@ async function checkCanvasLoading(browser) {
     await page.keyboard.press('j', { delay: 80 });
     await page.waitForTimeout(300);
     await page.keyboard.press('t');
-    const card = page.getByRole('dialog', { name: 'Your Vimmer' });
+    const card = page.getByRole('dialog', { name: 'Your Drawing' });
     const preview = card.getByRole('img', { name: 'Preview of the entire drawing' });
     await preview.waitFor();
     assert(await preview.locator('svg').evaluate(svg => {
