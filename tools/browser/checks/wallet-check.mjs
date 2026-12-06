@@ -138,6 +138,24 @@ try {
   assert.equal(new URL(desktop.url()).searchParams.get('vms'), 'a(kl)a(jl)a(hj)a(hk)');
   await desktop.locator('#canvas-loading').waitFor({ state: 'detached', timeout: 60000 });
   assert(await desktop.locator('#error').isHidden());
+  const drawingUrl = desktop.url();
+  const soundHint = desktop.locator('#sound-hint');
+  if (await soundHint.isVisible()) {
+    await desktop.keyboard.press('Enter');
+    await soundHint.waitFor({ state: 'hidden' });
+  }
+  const wasm = await desktop.evaluateHandle(() => import(document.querySelector('#vimmer').dataset.module));
+  const waitForFullmap = active => desktop.waitForFunction(
+    ([wasm, active]) => Boolean(wasm.canvas_key_scope() & 2) === active, [wasm, active]);
+  for (let i = 0; i < 3; i++) {
+    await desktop.keyboard.press('=', { delay: 80 });
+    await desktop.waitForTimeout(120);
+  }
+  await desktop.keyboard.press('=', { delay: 1400 });
+  await waitForFullmap(true);
+  await desktop.keyboard.press('Escape', { delay: 120 });
+  await waitForFullmap(false);
+  assert.equal(desktop.url(), drawingUrl, 'The first Escape closes fullmap without leaving Canvas');
   await desktop.keyboard.press('Escape');
   await desktop.waitForURL(onVimmers);
   await desktop.locator('#drawings li[aria-label="a small diamond"]:focus').waitFor();

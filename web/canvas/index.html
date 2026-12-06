@@ -47,6 +47,7 @@
     const loading = document.querySelector("#canvas-loading");
     const params = new URLSearchParams(location.search);
     const fromGallery = params.get("from") === "vimmers";
+    let readCanvasKeyScope = () => 0;
     if (fromGallery) {
       const gallery = location.hostname === "localhost" || location.hostname === "127.0.0.1"
         ? new URL("/vimmers", location.origin) : new URL("https://vimmers.dev/");
@@ -57,6 +58,8 @@
       window.addEventListener("keydown", event => {
         if (event.key !== "Escape" || event.repeat || event.isComposing ||
             event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return;
+        // Let Canvas receive Escape while fullmap owns it.
+        if (readCanvasKeyScope() & 2) return;
         event.preventDefault();
         event.stopPropagation();
         leave();
@@ -296,6 +299,7 @@
       const { default: init, start, set_startup_audio_ready, gallery_script, admit_fullmap_menu, clear_web_input, queue_paste,
         begin_image_paste, finish_image_paste, canvas_key_scope, set_playback_visibility, canvas_has_frame } = await import(canvas.dataset.module);
       await init();
+      readCanvasKeyScope = canvas_key_scope;
       installInputDefaults(admit_fullmap_menu, clear_web_input, queue_paste, begin_image_paste, finish_image_paste, canvas_key_scope);
       installPlaybackVisibility(set_playback_visibility);
       let script = params.get("vms") ?? params.get("start");
