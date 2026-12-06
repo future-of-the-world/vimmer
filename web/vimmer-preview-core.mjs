@@ -13,7 +13,11 @@ export async function mintedScript(bytes) {
   return (await loadEngine()).minted_script(bytes);
 }
 
-function layout(records, stride, width, height) {
+export async function validateDraftVma(bytes) {
+  (await loadEngine()).validate_mint_vma(bytes, 8192, 8192);
+}
+
+function layout(records, stride, width, height, exactInk) {
   const unit = Math.min(width, height) / 270;
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
   let total = 0;
@@ -26,8 +30,9 @@ function layout(records, stride, width, height) {
     times.push(total);
   }
   if (!times.length) return { points: new Float64Array(), times, duration: 0, inkWidth: 0 };
-  const scale = Math.min((width - 76 * unit) / Math.max(1, maxX - minX),
-    (height - 76 * unit) / Math.max(1, maxY - minY), 56 * unit);
+  const strokeExtent = exactInk ? worldInkWidth : 0;
+  const scale = Math.min((width - 76 * unit) / Math.max(1, maxX - minX + strokeExtent),
+    (height - 76 * unit) / Math.max(1, maxY - minY + strokeExtent), 56 * unit);
   const duration = Math.max(1300, Math.min(7200, total * 210));
   const xToPixel = x => width / 2 + (x - (minX + maxX) / 2) * scale;
   const yToPixel = y => height / 2 - (y - (minY + maxY) / 2) * scale;
@@ -38,8 +43,8 @@ function layout(records, stride, width, height) {
     points[i + 2] = xToPixel(records[i + 2]);
     points[i + 3] = yToPixel(records[i + 3]);
   }
-  // Keep short demos from growing a giant pen when they are zoomed in.
-  const inkWidth = Math.min(worldInkWidth * scale, 5 * unit);
+  // Gallery thumbnails cap the pen; drafts match the original Canvas proportions.
+  const inkWidth = exactInk ? worldInkWidth * scale : Math.min(worldInkWidth * scale, 5 * unit);
   return { points, times: times.map(t => t / total * duration), duration, inkWidth };
 }
 
@@ -85,14 +90,14 @@ function paint(ctx, { points, times, inkWidth }, stride, width, height, elapsed,
   ctx.restore();
 }
 
-function createRenderer(canvas, records, still, { ink = '#424940', pen = ink } = {}, stride = 5) {
+function createRenderer(canvas, records, still, { ink = '#424940', pen = ink, exactInk = false } = {}, stride = 5) {
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('A Canvas 2D context is required');
   let width, height, picture;
   const measure = () => {
     if (width !== canvas.width || height !== canvas.height) {
       ({ width, height } = canvas);
-      picture = layout(records, stride, width, height);
+      picture = layout(records, stride, width, height, exactInk);
     }
   };
   const renderer = {

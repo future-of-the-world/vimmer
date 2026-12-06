@@ -1,4 +1,4 @@
-import { createVmsPreview, createVmaPreview, mintedScript } from '../vimmer-preview-core.mjs';
+import { createVmsPreview, createVmaPreview, mintedScript, validateDraftVma } from '../vimmer-preview-core.mjs';
 
 const ui = Object.fromEntries(['mobile-address', 'desktop-address', 'wallet-button', 'wallet-note', 'all-items', 'my-items',
   'shelf-tools', 'contract', 'refresh', 'shelf-status', 'drawings', 'more'].map(id => [id, document.getElementById(id)]));
@@ -30,7 +30,7 @@ async function scriptFor(item) {
   return response.text();
 }
 
-function preview(item, width) {
+function preview(item, width, options) {
   const stage = node('div', '', 'vimmers-stage');
   const canvas = node('canvas');
   canvas.width = width;
@@ -43,7 +43,7 @@ function preview(item, width) {
     try {
       let picture;
       if (item.bytes) {
-        picture = await createVmaPreview(canvas, item.bytes);
+        picture = await createVmaPreview(canvas, item.bytes, options);
       } else {
         picture = await createVmsPreview(canvas, await scriptFor(item));
       }
@@ -417,4 +417,28 @@ async function start() {
   }
 }
 
+async function openDraftFromFragment() {
+  const fragment = new URLSearchParams(location.hash.slice(1));
+  if (!fragment.has('draft')) return;
+  const encoded = fragment.get('draft');
+  // Consume the handoff so copying the gallery URL doesn't share a private draft.
+  history.replaceState(history.state, '', location.pathname + location.search);
+  const draft = document.getElementById('drawing-draft');
+  draft.showModal();
+  try {
+    if (!encoded || encoded.length > 10924 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) {
+      throw new Error('Invalid draft');
+    }
+    const bytes = Uint8Array.from(atob(encoded), c => c.charCodeAt(0));
+    await validateDraftVma(bytes);
+    if (!draft.open) return;
+    document.getElementById('draft-picture').append(
+      preview({ handle: 'drawing draft', bytes }, 960, { exactInk: true, ink: '#303532' }));
+    document.getElementById('draft-name').hidden = false;
+  } catch {
+    document.getElementById('draft-note').textContent = 'Could not open this drawing draft.';
+  }
+}
+
+void openDraftFromFragment();
 void start();

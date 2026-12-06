@@ -38,7 +38,7 @@
       </div>
     </section>
   </main>
-  <dialog id="drawing-detail" aria-labelledby="detail-name" autofocus>
+  <dialog id="drawing-detail" class="drawing-card" aria-labelledby="detail-name" autofocus>
     <header>
       <h2 id="detail-name"></h2>
       <div class="detail-actions" role="group" aria-label="Drawing actions">
@@ -49,6 +49,15 @@
     </header>
     <p id="draw-note" role="status"></p>
     <div id="detail-picture"></div>
+  </dialog>
+  <dialog id="drawing-draft" class="drawing-card" aria-labelledby="draft-title">
+    <header>
+      <h2 id="draft-title">Drawing draft</h2>
+      <form method="dialog"><button class="vimmers-button" autofocus>Back</button></form>
+    </header>
+    <div id="draft-picture"></div>
+    <p id="draft-note" role="status">Only in this tab. Not published.</p>
+    <label id="draft-name" hidden>Name <input type="text" maxlength="64" autocomplete="off"></label>
   </dialog>
 </body>
 </html>

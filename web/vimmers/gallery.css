@@ -30,10 +30,10 @@
 }
 .vimmers-grid:empty { margin: 0; }
 .vimmers-grid li { min-width: 0; overflow: hidden; border: 1px solid #a8b0a3; border-radius: .4rem; background: #e1e3dd; }
-#drawing-detail { width: min(68rem, 92vw); max-height: 92vh; box-sizing: border-box; padding: 1rem; color: inherit; background: #e1e3dd; border: 1px solid #757f71; border-radius: .4rem; }
-#drawing-detail:focus { outline: none; }
-#drawing-detail::backdrop { background: rgb(28 32 29 / 60%); }
-#drawing-detail header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: .75rem; }
+.drawing-card { width: min(68rem, 92vw); max-height: 92vh; box-sizing: border-box; padding: 1rem; color: inherit; background: #e1e3dd; border: 1px solid #757f71; border-radius: .4rem; }
+.drawing-card:focus { outline: none; }
+.drawing-card::backdrop { background: rgb(28 32 29 / 60%); }
+.drawing-card header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: .75rem; }
 .detail-actions { display: flex; gap: .35rem; }
 .detail-actions .is-selected { background: #353b34; color: #f2f3ee; border-color: #353b34; }
 #draw-note:empty { display: none; }
@@ -42,7 +42,11 @@
   .detail-actions { width: 100%; }
   .detail-actions button { flex: 1; min-width: 0; }
 }
-#detail-name { margin: 0; overflow-wrap: anywhere; }
+#detail-name, #draft-title { margin: 0; overflow-wrap: anywhere; }
+#drawing-draft { width: min(42rem, 92vw); }
+#draft-name:not([hidden]) { display: flex; align-items: center; gap: .65rem; }
+#draft-name input { min-width: 0; width: min(100%, 22rem); padding: .35rem .6rem; font: inherit; color: inherit; background: #edf0e8; border: 1px solid #757f71; border-radius: .3rem; }
+#draft-name input:focus-visible { outline: 2px solid #424940; outline-offset: 3px; }
 .vimmers-grid li { cursor: pointer; }
 .vimmers-stage {
   display: grid; place-items: center; aspect-ratio: 16 / 9; border-bottom: 1px solid #a8b0a3;

@@ -1,8 +1,10 @@
 export function mintedScript(bytes: Uint8Array): Promise<string>;
+export function validateDraftVma(bytes: Uint8Array): Promise<void>;
 
 export interface PreviewOptions {
   ink?: string;
   pen?: string;
+  exactInk?: boolean;
 }
 
 export interface Preview {

@@ -13,7 +13,7 @@ fn drawing_svg(ink: &Paths, origin: Cell, growing: Option<(Vec2, Vec2)>) -> Opti
     let mut max = [f64::NEG_INFINITY; 2];
     let mut lines = String::new();
     let mut dots = String::new();
-    let mut segment = |a: Point, b: Point| {
+    let segment = |a: Point, b: Point| {
         let [x, y] = [a[0], -a[1]];
         let [u, v] = [b[0], -b[1]];
         min[0] = min[0].min(x.min(u));
@@ -26,6 +26,25 @@ fn drawing_svg(ink: &Paths, origin: Cell, growing: Option<(Vec2, Vec2)>) -> Opti
             write!(lines, "M{x} {y}L{u} {v}").unwrap();
         }
     };
+    visit_segments(ink, origin, growing, segment);
+    if lines.is_empty() && dots.is_empty() {
+        return None;
+    }
+    let [x, y] = min.map(|v| v - radius);
+    let [width, height] = std::array::from_fn(|i| (max[i] - min[i]) + radius * 2.0);
+    let color = art::BODY_INK.to_srgba().to_hex();
+    Some(format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"{x} {y} {width} {height}\"><g fill=\"{color}\">{dots}<path fill=\"none\" stroke=\"{color}\" stroke-width=\"{}\" stroke-linecap=\"round\" d=\"{lines}\"/></g></svg>",
+        radius * 2.0,
+    ))
+}
+
+fn visit_segments(
+    ink: &Paths,
+    origin: Cell,
+    growing: Option<(Vec2, Vec2)>,
+    mut segment: impl FnMut(Point, Point),
+) {
     if !ink.hide_spawn {
         let spawn = origin.map(|n| n.wrapping_neg() as f64);
         segment(spawn, spawn);
@@ -65,16 +84,72 @@ fn drawing_svg(ink: &Paths, origin: Cell, growing: Option<(Vec2, Vec2)>) -> Opti
     if let Some((a, b)) = growing {
         segment(a.to_array().map(f64::from), b.to_array().map(f64::from));
     }
-    if lines.is_empty() && dots.is_empty() {
-        return None;
+}
+
+fn drawing_vma(
+    ink: &Paths,
+    origin: Cell,
+    growing: Option<(Vec2, Vec2)>,
+) -> Result<Vec<u8>, &'static str> {
+    use vimmer_script::{AXES, Stroke, canonical_strokes, encode_strokes};
+
+    const GRID: &str =
+        "Some ink doesn’t line up with the half-cell grid. Save SVG to keep it exactly.";
+    const RANGE: &str = "This drawing spans too far for Vimmers. You can still save it as SVG.";
+    const SIZE: &str = "This drawing exceeds Vimmers’ 8 KiB limit. You can still save it as SVG.";
+    let mut min = [i64::MAX; 2];
+    let mut max = [i64::MIN; 2];
+    let mut strokes = Vec::new();
+    let mut error = None;
+    visit_segments(ink, origin, growing, |a, b| {
+        if error.is_some() {
+            return;
+        }
+        let mut points = [[0_i64; 2]; 2];
+        for (src, dst) in [a, b].into_iter().zip(&mut points) {
+            for i in 0..2 {
+                let half = src[i] * 2.0;
+                // Stay within the exact integer range of the intermediate coordinates.
+                if half.abs() >= (1_u64 << 53) as f64 {
+                    error = Some(RANGE);
+                    return;
+                }
+                if half.fract() != 0.0 {
+                    error = Some(GRID);
+                    return;
+                }
+                dst[i] = half as i64;
+                min[i] = min[i].min(dst[i]);
+                max[i] = max[i].max(dst[i]);
+            }
+        }
+        points.sort_unstable();
+        let [start, end] = points;
+        let delta: [i64; 2] = std::array::from_fn(|i| end[i] - start[i]);
+        let len = delta[0].abs().max(delta[1].abs());
+        match AXES.iter().position(|axis| axis.map(|v| v * len) == delta) {
+            Some(axis) => strokes.push(Stroke { start, axis, len }),
+            None => error = Some(GRID),
+        }
+    });
+    if let Some(error) = error {
+        return Err(error);
     }
-    let [x, y] = min.map(|v| v - radius);
-    let [width, height] = std::array::from_fn(|i| (max[i] - min[i]) + radius * 2.0);
-    let color = art::BODY_INK.to_srgba().to_hex();
-    Some(format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"{x} {y} {width} {height}\"><g fill=\"{color}\">{dots}<path fill=\"none\" stroke=\"{color}\" stroke-width=\"{}\" stroke-linecap=\"round\" d=\"{lines}\"/></g></svg>",
-        radius * 2.0,
-    ))
+    if strokes.is_empty() {
+        return Err("There is no ink to export yet.");
+    }
+    if (0..2).any(|i| max[i] - min[i] > i64::from(i32::MAX)) {
+        return Err(RANGE);
+    }
+    for stroke in &mut strokes {
+        stroke.start = std::array::from_fn(|i| stroke.start[i] - min[i]);
+    }
+    // Merge adjacent edges and omit redundant dots before applying the gallery byte limit.
+    let bytes = encode_strokes(&canonical_strokes(&encode_strokes(&strokes), usize::MAX)?);
+    if bytes.len() > 8192 {
+        return Err(SIZE);
+    }
+    Ok(bytes)
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -88,9 +163,32 @@ pub(crate) mod browser {
     use std::cell::RefCell;
     use wasm_bindgen::prelude::wasm_bindgen;
 
+    #[derive(Default)]
+    #[wasm_bindgen]
+    pub struct CanvasExport {
+        svg: String,
+        vma: Vec<u8>,
+        draft_note: Option<String>,
+    }
+
+    #[wasm_bindgen]
+    impl CanvasExport {
+        pub fn take_svg(&mut self) -> String {
+            std::mem::take(&mut self.svg)
+        }
+
+        pub fn take_vma(&mut self) -> Vec<u8> {
+            std::mem::take(&mut self.vma)
+        }
+
+        pub fn take_draft_note(&mut self) -> Option<String> {
+            self.draft_note.take()
+        }
+    }
+
     enum Export {
         Pending,
-        Ready(String),
+        Ready(CanvasExport),
     }
 
     thread_local! {
@@ -106,7 +204,7 @@ pub(crate) mod browser {
     }
 
     #[wasm_bindgen]
-    pub fn take_canvas_export() -> Option<String> {
+    pub fn take_canvas_export() -> Option<CanvasExport> {
         match EXPORT.with_borrow_mut(|state| state.take_if(|job| matches!(job, Export::Ready(_)))) {
             Some(Export::Ready(svg)) => Some(svg),
             _ => None,
@@ -117,10 +215,18 @@ pub(crate) mod browser {
         if EXPORT.with_borrow(|state| !matches!(state, Some(Export::Pending))) {
             return;
         }
-        let svg = (game.mode == Mode::Canvas && !game.transitioning())
-            .then(|| drawing_svg(&motion.ink, motion.cell, motion.trace_tip(motion.cell)))
-            .flatten();
-        EXPORT.replace(Some(Export::Ready(svg.unwrap_or_default())));
+        let mut drawing = CanvasExport::default();
+        if game.mode == Mode::Canvas && !game.transitioning() {
+            let growing = motion.trace_tip(motion.cell);
+            if let Some(svg) = drawing_svg(&motion.ink, motion.cell, growing) {
+                drawing.svg = svg;
+                match drawing_vma(&motion.ink, motion.cell, growing) {
+                    Ok(bytes) => drawing.vma = bytes,
+                    Err(message) => drawing.draft_note = Some(message.into()),
+                }
+            }
+        }
+        EXPORT.replace(Some(Export::Ready(drawing)));
     }
 }
 
@@ -128,6 +234,42 @@ pub(crate) mod browser {
 mod tests {
     use super::*;
     use crate::world::Position;
+
+    #[test]
+    fn vma_keeps_half_cells_and_compresses_long_lines_before_checking_size() {
+        let start = [i64::MAX - 20_000, -900_000];
+        let mut ink = Paths::without_spawn();
+        ink.record(start, [10_000, 0]);
+        ink.record_exact(Position::whole(start).advance([1, 1]), [0, 1], 1.0);
+        let bytes = drawing_vma(&ink, start, None).unwrap();
+        vimmer_script::validate_mint_vma(&bytes, 8192, 8192).unwrap();
+        let strokes = vimmer_script::decode_vma(&bytes, 2).unwrap();
+        assert_eq!(strokes[0].end(), [20_000, 0]);
+        assert_eq!(strokes[1].start, [1, 1]);
+        assert_eq!(strokes[1].end(), [1, 2]);
+
+        ink.dot(start, Vec2::new(0.25, 0.0));
+        assert!(
+            drawing_vma(&ink, start, None)
+                .unwrap_err()
+                .contains("half-cell")
+        );
+        assert!(drawing_svg(&ink, start, None).is_some());
+    }
+
+    #[test]
+    fn vma_size_limit_leaves_svg_available() {
+        let mut ink = Paths::without_spawn();
+        for x in 0..3000 {
+            ink.dot([x, 0], Vec2::ZERO);
+        }
+        assert!(
+            drawing_vma(&ink, [0, 0], None)
+                .unwrap_err()
+                .contains("8 KiB")
+        );
+        assert!(drawing_svg(&ink, [0, 0], None).is_some());
+    }
 
     #[test]
     fn svg_contains_offscreen_ink_fractional_tips_stamps_and_growing_ink() {

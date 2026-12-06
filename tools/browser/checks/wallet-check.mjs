@@ -155,10 +155,10 @@ try {
   await desktop.keyboard.press('=', { delay: 1400 });
   await waitForFullmap(true);
   await desktop.keyboard.press('Shift+t');
-  const exportCard = desktop.getByRole('dialog', { name: 'Export drawing' });
+  const exportCard = desktop.getByRole('dialog', { name: 'Drawing', exact: true });
   assert(await exportCard.isHidden(), 'Modified export shortcut stays unclaimed');
   await desktop.keyboard.press('t');
-  const downloadDrawing = exportCard.getByRole('link', { name: 'Download SVG' });
+  const downloadDrawing = exportCard.getByRole('link', { name: 'Save SVG' });
   await downloadDrawing.waitFor();
   const preview = exportCard.getByRole('img', { name: 'Preview of the entire drawing' });
   await desktop.waitForFunction(() => document.querySelector('#drawing-export img').naturalWidth > 0);
@@ -166,6 +166,28 @@ try {
   const [svgDownload] = await Promise.all([desktop.waitForEvent('download'), downloadDrawing.click()]);
   assert.equal(svgDownload.suggestedFilename(), 'drawing.svg');
   assert.match(await readFile(await svgDownload.path(), 'utf8'), /<svg [^>]+viewBox="[^"]+"[\s\S]+<path [^>]+d="M/);
+  const draftLink = exportCard.getByRole('link', { name: 'Open in Vimmers (new tab)' });
+  await desktop.keyboard.press('l');
+  assert(await draftLink.evaluate(link => document.activeElement === link));
+  await desktop.keyboard.press('h');
+  assert(await downloadDrawing.evaluate(link => document.activeElement === link));
+  await desktop.keyboard.press('l');
+  const [draftPage] = await Promise.all([desktop.context().waitForEvent('page'), desktop.keyboard.press('Enter')]);
+  const draft = draftPage.getByRole('dialog', { name: 'Drawing draft' });
+  await draft.getByLabel('Name').fill('my diamond');
+  await draft.locator('.vimmers-stage span').waitFor({ state: 'detached' });
+  const draftPreview = draft.getByRole('img', { name: 'Preview of drawing draft' });
+  assert(await draftPreview.isVisible());
+  assert(await draftPreview.evaluate(canvas => {
+    const { data } = canvas.getContext('2d').getImageData(0, canvas.height / 2, canvas.width / 2, 1);
+    return data.filter((value, i) => i % 4 === 3 && value >= 250).length > 40;
+  }), 'The draft keeps the Canvas ink proportions instead of using thumbnail-width strokes');
+  assert.equal(await draft.getByLabel('Name').inputValue(), 'my diamond');
+  assert(await draft.getByText('Only in this tab. Not published.').isVisible());
+  assert(await draftPage.evaluate(() => !window.opener && !location.hash && !window.walletOpened));
+  assert.equal(desktop.url(), drawingUrl, 'Opening a draft does not navigate away from Canvas');
+  await draftPage.close();
+  await desktop.bringToFront();
   await desktop.keyboard.press('Escape');
   await exportCard.waitFor({ state: 'hidden' });
   await waitForFullmap(true);
@@ -296,20 +318,22 @@ try {
 
   await desktop.evaluate(() => {
     const input = document.createElement('input');
+    input.id = 'wallet-key-fixture';
     input.value = 'ab';
     document.body.append(input);
     input.focus();
     input.setSelectionRange(1, 1);
   });
+  const walletKeyFixture = desktop.locator('#wallet-key-fixture');
   await desktop.keyboard.press('Delete');
-  assert.equal(await desktop.locator('input').inputValue(), 'a');
+  assert.equal(await walletKeyFixture.inputValue(), 'a');
   await desktop.keyboard.press('Backspace');
-  assert.equal(await desktop.locator('input').inputValue(), '');
+  assert.equal(await walletKeyFixture.inputValue(), '');
   await desktop.keyboard.press('j');
-  assert.equal(await desktop.locator('input').inputValue(), 'j');
+  assert.equal(await walletKeyFixture.inputValue(), 'j');
   assert.equal(await mine.getAttribute('aria-pressed'), 'true', 'typing does not switch filters');
   assert(await reset.isVisible(), 'editing keys leave the wallet connected');
-  await desktop.locator('input').evaluate(input => input.remove());
+  await walletKeyFixture.evaluate(input => input.remove());
   await desktop.keyboard.press('Delete');
   await connect.waitFor();
   assert.equal(await desktop.locator('#drawings li:visible').count(), 0);

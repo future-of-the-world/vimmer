@@ -34,19 +34,27 @@
     #sound-hint span { padding: .6rem; background: #d4d6d1; text-align: center; }
     #error { position: fixed; inset: 24px; white-space: pre-wrap; overflow-wrap: anywhere; }
     #doom-status { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 48px); padding: 8px 12px; background: #d4d6d1; color: #424940; text-align: center; pointer-events: none; }
-    #drawing-export { box-sizing: border-box; width: min(32rem, calc(100% - 2rem)); padding: 1rem; border: 1px solid #aeb4ac; color: inherit; background: #eeefec; }
-    #drawing-export::backdrop { background: rgb(48 53 50 / 40%); }
-    #drawing-export header { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
+    #drawing-export { box-sizing: border-box; width: min(32rem, calc(100% - 2rem)); padding: 1rem; border: 1px solid #a8b0a3; border-radius: .4rem; color: inherit; background: #e6e8e1; }
+    #drawing-export::backdrop { background: rgb(48 53 50 / 24%); }
+    #drawing-export header, #drawing-export footer { display: flex; align-items: center; justify-content: space-between; gap: .5rem; flex-wrap: wrap; }
     #drawing-export h2 { margin: 0; font-size: 1.125rem; }
-    #drawing-export img { display: block; width: 100%; height: min(44vh, 20rem); margin-block: 1rem; background: #d4d6d1; object-fit: contain; }
-    #drawing-export img[hidden] { display: none; }
-    #drawing-export button, #drawing-export a { font: inherit; color: inherit; }
-    #drawing-export button {
-      appearance: none; padding: .35rem .65rem; border: 0; border-radius: 5px;
-      background: #e6e8e1; cursor: pointer;
+    #drawing-export img {
+      display: block; box-sizing: border-box; width: 100%; height: min(44vh, 20rem);
+      margin-block: .75rem; padding: clamp(1rem, 4vw, 2rem); object-fit: contain;
+      background: radial-gradient(circle at 1px 1px, #8e9b8659 .8px, transparent 1px) 0 0 / 1rem 1rem, #edf0e8;
     }
-    #drawing-export button:hover { background: #d4d6d1; }
-    #drawing-export button:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+    #drawing-export [hidden], #drawing-export [role=status]:empty { display: none; }
+    #drawing-export [role=status] { font-size: .875rem; }
+    #drawing-export button, #drawing-export a {
+      appearance: none; font: inherit; color: inherit; padding: .35rem .6rem;
+      border: 1px solid transparent; border-radius: 5px; background: transparent;
+      cursor: pointer; text-decoration: none;
+    }
+    #drawing-export a { border-color: #757f71; }
+    #drawing-export [download] { color: #f2f3ee; background: #353b34; border-color: #353b34; }
+    #drawing-export button:hover, #drawing-export a:not([download]):hover { background: #d4d6d1; }
+    #drawing-export [download]:hover { background: #424940; }
+    #drawing-export :is(button, a):focus-visible { outline: 2px solid #424940; outline-offset: 3px; }
   </style>
 </head>
 <body>
@@ -57,12 +65,15 @@
   <output id="doom-status" role="status" hidden></output>
   <dialog id="drawing-export" aria-labelledby="drawing-export-title">
     <header>
-      <h2 id="drawing-export-title">Export drawing</h2>
-      <form method="dialog"><button autofocus>Close</button></form>
+      <h2 id="drawing-export-title">Drawing</h2>
+      <form method="dialog"><button aria-label="Back" autofocus>esc / back</button></form>
     </header>
-    <p role="status"></p>
     <img alt="Preview of the entire drawing" hidden>
-    <a download="drawing.svg" hidden>Download SVG</a>
+    <p role="status"></p>
+    <footer>
+      <a download="drawing.svg" hidden>Save SVG</a>
+      <a id="open-vimmers-draft" target="_blank" rel="noopener noreferrer" aria-label="Open in Vimmers (new tab)" hidden>Open in Vimmers ↗</a>
+    </footer>
   </dialog>
   <script type="module">
     const canvas = document.querySelector("#vimmer");
@@ -70,10 +81,10 @@
     const drawingExport = document.querySelector("#drawing-export");
     const params = new URLSearchParams(location.search);
     const fromGallery = params.get("from") === "vimmers";
+    const gallery = location.hostname === "localhost" || location.hostname === "127.0.0.1"
+      ? new URL("/vimmers", location.origin) : new URL("https://vimmers.dev/");
     let readCanvasKeyScope = () => 0;
     if (fromGallery) {
-      const gallery = location.hostname === "localhost" || location.hostname === "127.0.0.1"
-        ? new URL("/vimmers", location.origin) : new URL("https://vimmers.dev/");
       const leave = () => {
         if (document.referrer && new URL(document.referrer).origin === gallery.origin && history.length > 1) history.back();
         else location.replace(gallery.href);
@@ -205,21 +216,48 @@
     function installDrawingExport(setRequested, takeExport, keyboardScope) {
       const status = drawingExport.querySelector("[role=status]");
       const preview = drawingExport.querySelector("img");
-      const download = drawingExport.querySelector("a");
+      const download = drawingExport.querySelector("[download]");
+      const draftLink = drawingExport.querySelector("#open-vimmers-draft");
+      const back = drawingExport.querySelector("button");
       let frame = 0;
       let objectUrl;
       const showExport = () => {
-        const svg = takeExport();
-        if (svg === undefined) {
+        const drawing = takeExport();
+        if (!drawing) {
           frame = requestAnimationFrame(showExport);
           return;
         }
-        status.textContent = svg ? "" : "There is no ink to export yet.";
-        if (!svg) return;
-        objectUrl = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
-        preview.src = download.href = objectUrl;
-        preview.hidden = download.hidden = false;
+        try {
+          const svg = drawing.take_svg();
+          if (!svg) {
+            status.textContent = "There is no ink to export yet.";
+            return;
+          }
+          objectUrl = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
+          preview.src = download.href = objectUrl;
+          preview.hidden = download.hidden = false;
+          const vma = drawing.take_vma();
+          if (vma.length) {
+            const url = new URL(gallery);
+            url.hash = new URLSearchParams({ draft: btoa(String.fromCharCode(...vma)) });
+            draftLink.href = url.href;
+            draftLink.hidden = false;
+          }
+          status.textContent = drawing.take_draft_note() ?? "";
+          if (document.activeElement === back) download.focus();
+        } finally {
+          drawing.free();
+        }
       };
+      drawingExport.addEventListener("keydown", event => {
+        if (event.defaultPrevented || event.isComposing || event.shiftKey ||
+            event.metaKey || event.ctrlKey || event.altKey) return;
+        if (event.key === "Enter" && event.repeat) event.preventDefault();
+        if (event.key !== "h" && event.key !== "l") return;
+        event.preventDefault();
+        if (event.repeat || download.hidden) return;
+        (event.key === "l" && !draftLink.hidden ? draftLink : download).focus();
+      });
       canvas.addEventListener("keydown", event => {
         if (event.key !== "t" || event.repeat || event.isComposing || event.defaultPrevented ||
             event.shiftKey || event.metaKey || event.ctrlKey || event.altKey || drawingExport.open) return;
@@ -235,9 +273,10 @@
       drawingExport.addEventListener("close", () => {
         cancelAnimationFrame(frame);
         setRequested(false);
-        preview.hidden = download.hidden = true;
+        preview.hidden = download.hidden = draftLink.hidden = true;
         preview.removeAttribute("src");
         download.removeAttribute("href");
+        draftLink.removeAttribute("href");
         if (objectUrl) URL.revokeObjectURL(objectUrl);
         objectUrl = undefined;
         canvas.focus();
