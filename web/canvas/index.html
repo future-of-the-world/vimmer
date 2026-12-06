@@ -39,11 +39,13 @@
     #drawing-export header, #drawing-export footer { display: flex; align-items: center; justify-content: space-between; gap: .5rem; flex-wrap: wrap; }
     #drawing-export h2 { margin: 0; font-size: 1.125rem; }
     #drawing-formats { display: flex; gap: .5rem; }
-    #drawing-export img {
-      display: block; box-sizing: border-box; width: 100%; height: min(44vh, 20rem);
-      margin-block: .75rem; padding: clamp(1rem, 4vw, 2rem); object-fit: contain;
+    #drawing-preview {
+      box-sizing: border-box; height: min(44vh, 20rem);
+      margin-block: .75rem; padding: clamp(1rem, 4vw, 2rem);
       background: radial-gradient(circle at 1px 1px, #8e9b8659 .8px, transparent 1px) 0 0 / 1rem 1rem, #edf0e8;
     }
+    #drawing-preview svg { display: block; width: 100%; height: 100%; }
+    #drawing-export .selection-arrow { margin-inline-start: .6ch; }
     #drawing-export [hidden], #drawing-export [role=status]:empty { display: none; }
     #drawing-export [role=status] { font-size: .875rem; }
     #drawing-export button, #drawing-export a {
@@ -67,7 +69,7 @@
       <h2 id="drawing-export-title">Your Vimmer</h2>
       <form method="dialog"><button autofocus>Back</button></form>
     </header>
-    <img alt="Preview of the entire drawing" hidden>
+    <div id="drawing-preview" role="img" aria-label="Preview of the entire drawing" hidden></div>
     <p role="status"></p>
     <footer>
       <div id="drawing-formats" hidden>
@@ -75,7 +77,7 @@
         <button type="button" data-image-type="image/png">PNG</button>
         <button type="button" data-image-type="image/jpeg">JPEG</button>
       </div>
-      <a id="open-vimmers-draft" target="_blank" rel="noopener noreferrer" aria-label="Open in Vimmers (new tab)" hidden>Open in Vimmers ↗</a>
+      <a id="open-vimmers-draft" target="_blank" rel="noopener noreferrer" aria-label="Vimmers (new tab)" hidden>Vimmers<span class="selection-arrow" aria-hidden="true">→</span></a>
     </footer>
   </dialog>
   <script type="module">
@@ -249,7 +251,7 @@
 
     function installDrawingExport(setRequested, takeExport, keyboardScope) {
       const status = drawingExport.querySelector("[role=status]");
-      const preview = drawingExport.querySelector("img");
+      const preview = drawingExport.querySelector("#drawing-preview");
       const formats = drawingExport.querySelector("#drawing-formats");
       const download = formats.querySelector("[download]");
       const rasterButtons = [...formats.querySelectorAll("[data-image-type]")];
@@ -272,8 +274,15 @@
             return;
           }
           objectUrl = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
-          preview.src = download.href = objectUrl;
-          preview.hidden = formats.hidden = false;
+          download.href = objectUrl;
+          formats.hidden = false;
+          // Render the generated vector inline; a dimensionless SVG blob need not decode as an image.
+          const vector = new DOMParser().parseFromString(svg, "image/svg+xml").documentElement;
+          const canPreview = vector.localName === "svg" && vector.namespaceURI === "http://www.w3.org/2000/svg";
+          if (canPreview) {
+            preview.replaceChildren(vector);
+            preview.hidden = false;
+          }
           const vma = drawing.take_vma();
           if (vma.length) {
             const url = new URL(gallery);
@@ -281,7 +290,8 @@
             draftLink.href = url.href;
             draftLink.hidden = false;
           }
-          status.textContent = drawing.take_draft_note() ?? "";
+          status.textContent = [canPreview ? "" : "Could not preview this drawing.", drawing.take_draft_note()]
+            .filter(Boolean).join(" ");
           if (document.activeElement === back) download.focus();
         } finally {
           drawing.free();
@@ -350,7 +360,7 @@
         setRequested(false);
         preview.hidden = formats.hidden = draftLink.hidden = true;
         svg = undefined;
-        preview.removeAttribute("src");
+        preview.replaceChildren();
         download.removeAttribute("href");
         draftLink.removeAttribute("href");
         if (objectUrl) URL.revokeObjectURL(objectUrl);

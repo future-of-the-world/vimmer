@@ -101,6 +101,19 @@ async function checkCanvasLoading(browser) {
       const { canvas_key_scope } = await import(document.querySelector('#vimmer').dataset.module);
       return (canvas_key_scope() & 16) !== 0;
     });
+    await page.keyboard.press('j', { delay: 80 });
+    await page.waitForTimeout(300);
+    await page.keyboard.press('t');
+    const card = page.getByRole('dialog', { name: 'Your Vimmer' });
+    const preview = card.getByRole('img', { name: 'Preview of the entire drawing' });
+    await preview.waitFor();
+    assert(await preview.locator('svg').evaluate(svg => {
+      const { width, height } = svg.viewBox.baseVal;
+      return height > width && svg.querySelector('path').getTotalLength() > 0;
+    }), 'a single j move is shown as a vertical stroke in the export preview');
+    await page.keyboard.press('Escape');
+    await card.waitFor({ state: 'hidden' });
+    await page.locator('#drawing-preview svg').waitFor({ state: 'detached' });
     await page.keyboard.press('Escape');
     await page.waitForURL(base.href);
     assert.equal(await page.locator('.actions .button').getAttribute('href'), '/canvas');

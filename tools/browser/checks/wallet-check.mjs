@@ -126,7 +126,8 @@ try {
   assert(nameBox.x + nameBox.width <= backBox.x &&
     Math.abs((nameBox.y + nameBox.height / 2) - (backBox.y + backBox.height / 2)) <= 1,
     'name and Back share a header row');
-  const draw = detail.getByRole('button', { name: 'Draw' });
+  const draw = detail.getByRole('button', { name: 'Draw', exact: true });
+  assert.equal(await draw.locator('.selection-arrow').textContent(), '→');
   const offer = detail.getByRole('button', { name: 'Offer' });
   assert(await offer.isDisabled());
   await desktop.keyboard.press('l');
@@ -162,8 +163,8 @@ try {
   const exportBack = exportCard.getByRole('button', { name: 'Back', exact: true });
   await downloadDrawing.waitFor();
   const preview = exportCard.getByRole('img', { name: 'Preview of the entire drawing' });
-  await desktop.waitForFunction(() => document.querySelector('#drawing-export img').naturalWidth > 0);
-  assert(await preview.isVisible());
+  await preview.waitFor();
+  assert(await preview.locator('svg path').evaluate(path => path.getTotalLength() > 0));
   const [svgDownload] = await Promise.all([desktop.waitForEvent('download'), downloadDrawing.click()]);
   assert.equal(svgDownload.suggestedFilename(), 'drawing.svg');
   assert.match(await readFile(await svgDownload.path(), 'utf8'), /<svg [^>]+viewBox="[^"]+"[\s\S]+<path [^>]+d="M/);
@@ -215,7 +216,9 @@ try {
   await move('h', 'SVG');
   await move('l', 'PNG');
   await move('l', 'JPEG');
-  await move('l', 'Open in Vimmers (new tab)');
+  await move('l', 'Vimmers (new tab)');
+  const draftAction = exportCard.getByRole('link', { name: 'Vimmers (new tab)', exact: true });
+  assert.equal(await draftAction.locator('.selection-arrow').textContent(), '→');
   const [draftPage] = await Promise.all([desktop.context().waitForEvent('page'), desktop.keyboard.press('Enter')]);
   const draft = draftPage.getByRole('dialog', { name: 'Drawing draft' });
   await draft.getByLabel('Name').fill('my diamond');
