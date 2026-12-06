@@ -58,10 +58,11 @@ enum Group {
     HubReturn,
     ClearInk,
     Pen,
+    Export,
 }
 
 impl Group {
-    const ALL: [Self; 15] = [
+    const ALL: [Self; 16] = [
         Self::Coordinates,
         Self::Mission,
         Self::Clock,
@@ -77,6 +78,7 @@ impl Group {
         Self::HubReturn,
         Self::ClearInk,
         Self::Pen,
+        Self::Export,
     ];
 
     fn read_only_header(self) -> bool {
@@ -90,6 +92,7 @@ impl Group {
         match self {
             Self::HubReturn => mode.holds_to_hub(),
             Self::ClearInk | Self::Pen => mode == Mode::Canvas,
+            Self::Export => scene::UtilityLayout::HAS_EXPORT && mode == Mode::Canvas,
             Self::Cycle => motion.recording(),
             Self::EndCycle => motion.recording() && motion.has_nested_cycle(),
             _ => true,
@@ -136,9 +139,11 @@ impl Group {
             | Self::Sound
             | Self::HubReturn
             | Self::ClearInk
-            | Self::Pen => {
+            | Self::Pen
+            | Self::Export => {
                 let point = match self {
                     Self::Pen => utility.pen(),
+                    Self::Export => utility.export(),
                     Self::ClearInk => utility.clear(),
                     Self::Hold => utility.row(2),
                     Self::Cycle => utility.row(4),
@@ -205,6 +210,9 @@ pub fn spawn(
             Visibility::Inherited,
         ));
     for group in Group::ALL {
+        if group == Group::Export && !scene::UtilityLayout::HAS_EXPORT {
+            continue;
+        }
         commands.spawn((
             Island {
                 group,
@@ -268,6 +276,8 @@ fn text_group(node: Option<&SceneNode>, world: Option<&WorldNode>) -> Option<Gro
         (Some(SceneNode::HubReturnLabel), _) => Some(Group::HubReturn),
         (Some(SceneNode::ClearInkLabel), _) => Some(Group::ClearInk),
         (Some(SceneNode::PenLabel), _) => Some(Group::Pen),
+        #[cfg(any(test, target_arch = "wasm32"))]
+        (Some(SceneNode::ExportLabel), _) => Some(Group::Export),
         (Some(SceneNode::SoundLabel), _) => Some(Group::Sound),
         _ => None,
     }
@@ -440,6 +450,7 @@ fn paint(
                 | Group::HubReturn
                 | Group::ClearInk
                 | Group::Pen
+                | Group::Export
         );
         let padding = if utility && mode == Mode::Canvas {
             Vec2::new(PADDING.x, 1.0) * scale
@@ -566,7 +577,8 @@ mod tests {
                 .into_iter()
                 .filter(|group| {
                     (!matches!(group, Group::HubReturn) || can_return_to_hub)
-                        && (!matches!(group, Group::ClearInk | Group::Pen) || mode == Mode::Canvas)
+                        && (!matches!(group, Group::ClearInk | Group::Pen | Group::Export)
+                            || mode == Mode::Canvas)
                 })
                 .map(|group| group.slot(size, mode, &utility))
                 .collect();
@@ -1015,6 +1027,7 @@ mod tests {
             SceneNode::HubReturnLabel,
             SceneNode::ClearInkLabel,
             SceneNode::PenLabel,
+            SceneNode::ExportLabel,
             SceneNode::SoundLabel,
             SceneNode::SpeedKey(0),
             SceneNode::SpeedKeyLabel(0),
@@ -1100,10 +1113,16 @@ mod tests {
                 let canvas_only = matches!(
                     app.world().get::<SceneNode>(entity),
                     Some(
-                        SceneNode::HubReturnLabel | SceneNode::ClearInkLabel | SceneNode::PenLabel
+                        SceneNode::HubReturnLabel
+                            | SceneNode::ClearInkLabel
+                            | SceneNode::PenLabel
+                            | SceneNode::ExportLabel
                     )
                 ) || app.world().get::<Island>(entity).is_some_and(|i| {
-                    matches!(i.group, Group::HubReturn | Group::ClearInk | Group::Pen)
+                    matches!(
+                        i.group,
+                        Group::HubReturn | Group::ClearInk | Group::Pen | Group::Export
+                    )
                 });
                 assert_eq!(
                     app.world().get::<Visibility>(entity),

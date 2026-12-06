@@ -684,6 +684,58 @@ fn canvas_only_closes_the_escape_gap_and_keeps_tab_clickable() {
 }
 
 #[test]
+fn export_hint_sits_between_cycle_and_sound_and_follows_control_visibility() {
+    for size in [Vec2::new(440.0, 320.0), Vec2::new(960.0, 640.0)] {
+        let mut app = app(Mode::Canvas, size, 0);
+        let mut query = app.world_mut().query::<(Entity, &SceneNode, &Transform)>();
+        let [cycle, export, sound] = [
+            SceneNode::HoldLabel,
+            SceneNode::ExportLabel,
+            SceneNode::SoundLabel,
+        ]
+        .map(|kind| {
+            query
+                .iter(app.world())
+                .find(|(_, node, _)| std::mem::discriminant(*node) == std::mem::discriminant(&kind))
+                .map(|(entity, _, transform)| (entity, transform.translation))
+                .unwrap()
+        });
+        assert_eq!(app.world().get::<Text2d>(export.0).unwrap().0, "t / export");
+        assert_eq!(cycle.1.x, export.1.x);
+        assert_eq!(export.1.x, sound.1.x);
+        assert!(cycle.1.y > export.1.y && export.1.y > sound.1.y);
+        assert!((cycle.1.y - export.1.y - (export.1.y - sound.1.y)).abs() < 0.001);
+        let mut islands = app.world_mut().query::<(Entity, &Island)>();
+        let paper = islands
+            .iter(app.world())
+            .find(|(_, island)| island.group == Group::Export && island.rectangle.is_some())
+            .unwrap()
+            .0;
+        for (fullmap, hidden) in [(false, false), (true, false), (false, true), (false, false)] {
+            app.world_mut().resource_mut::<MapState>().active = fullmap;
+            app.world_mut()
+                .resource_mut::<Preferences>()
+                .controls_hidden = hidden;
+            advance(&mut app, 0.0);
+            let expected = if fullmap || hidden {
+                Visibility::Hidden
+            } else {
+                Visibility::Inherited
+            };
+            assert_eq!(app.world().get::<Visibility>(export.0), Some(&expected));
+            assert_eq!(
+                app.world()
+                    .get::<Island>(paper)
+                    .unwrap()
+                    .rectangle
+                    .is_some(),
+                expected == Visibility::Inherited,
+            );
+        }
+    }
+}
+
+#[test]
 fn counter_ink_indicator_keeps_its_gap_and_only_hides_the_dot_when_ink_is_off() {
     for size in [
         Vec2::new(440.0, 320.0),
@@ -860,6 +912,7 @@ fn counter_ink_indicator_keeps_its_gap_and_only_hides_the_dot_when_ink_is_off() 
                             | Group::HubReturn
                             | Group::Controls
                             | Group::Sound
+                            | Group::Export
                             | Group::Hold
                             | Group::Cycle
                             | Group::EndCycle
