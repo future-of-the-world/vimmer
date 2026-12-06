@@ -167,12 +167,54 @@ try {
   const [svgDownload] = await Promise.all([desktop.waitForEvent('download'), downloadDrawing.click()]);
   assert.equal(svgDownload.suggestedFilename(), 'drawing.svg');
   assert.match(await readFile(await svgDownload.path(), 'utf8'), /<svg [^>]+viewBox="[^"]+"[\s\S]+<path [^>]+d="M/);
+  const formats = exportCard.locator('#drawing-formats');
+  assert.deepEqual(await formats.locator('a, button').allTextContents(), ['SVG', 'PNG', 'JPEG']);
+  async function expectHighlight(label) {
+    const highlighted = await exportCard.locator('a:visible, button:visible').evaluateAll(controls => controls
+      .filter(control => getComputedStyle(control).backgroundColor !== 'rgba(0, 0, 0, 0)')
+      .map(control => control.textContent));
+    assert.deepEqual(highlighted, [label], 'only the focused control is highlighted');
+  }
+  async function exportRaster(type) {
+    const [download] = await Promise.all([desktop.waitForEvent('download'), desktop.keyboard.press('Enter')]);
+    assert.equal(download.suggestedFilename(), `drawing.${type}`);
+    const bytes = await readFile(await download.path());
+    assert.equal(bytes.subarray(0, type === 'png' ? 8 : 3).toString('hex'),
+      type === 'png' ? '89504e470d0a1a0a' : 'ffd8ff');
+    const raster = await desktop.evaluate(async ({ type, base64 }) => {
+      const image = new Image();
+      image.src = `data:image/${type};base64,${base64}`;
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      const width = canvas.width = image.naturalWidth;
+      const height = canvas.height = image.naturalHeight;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(image, 0, 0);
+      const corner = [...ctx.getImageData(0, 0, 1, 1).data];
+      const row = ctx.getImageData(0, height / 2, width, 1).data;
+      return { width, height, corner, hasInk: row.some((value, i) => i % 4 === 3 && value >= 250 && row[i - 1] < 128) };
+    }, { type, base64: bytes.toString('base64') });
+    assert.equal(Math.max(raster.width, raster.height), 2048);
+    assert.deepEqual(raster.corner, type === 'png' ? [0, 0, 0, 0] : [255, 255, 255, 255]);
+    assert(raster.hasInk, `${type} preserves the drawing`);
+    return [raster.width, raster.height];
+  }
+  await expectHighlight('SVG');
   await move('k', 'Back');
+  await expectHighlight('Back');
   await move('j', 'SVG');
-  await move('l', 'Open in Vimmers (new tab)');
+  await move('l', 'PNG');
+  await expectHighlight('PNG');
+  const pngDimensions = await exportRaster('png');
+  await move('l', 'JPEG');
+  await expectHighlight('JPEG');
+  assert.deepEqual(await exportRaster('jpeg'), pngDimensions);
   await move('k', 'Back');
-  await move('j', 'Open in Vimmers (new tab)');
+  await move('j', 'JPEG');
+  await move('h', 'PNG');
   await move('h', 'SVG');
+  await move('l', 'PNG');
+  await move('l', 'JPEG');
   await move('l', 'Open in Vimmers (new tab)');
   const [draftPage] = await Promise.all([desktop.context().waitForEvent('page'), desktop.keyboard.press('Enter')]);
   const draft = draftPage.getByRole('dialog', { name: 'Drawing draft' });
