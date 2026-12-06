@@ -32,6 +32,11 @@ pub fn set_startup_audio_ready(ready: bool) {
     }
 }
 
+// The page keeps its start prompt visible while URL playback waits for audio.
+pub(crate) fn waiting_for_audio() -> bool {
+    !AUDIO_READY.load(Ordering::Relaxed)
+}
+
 const STARTUP_DELAY: Duration = Duration::from_millis(500);
 static CANVAS_HAS_FRAME: AtomicBool = AtomicBool::new(false);
 
@@ -126,7 +131,7 @@ fn play_startup_script(
         .first_frame
         .get()
         .is_none_or(|first| first.elapsed() < STARTUP_DELAY)
-        || !AUDIO_READY.load(Ordering::Relaxed)
+        || waiting_for_audio()
         || buffer.pending()
         || motion.replaying()
         || motion.moving()

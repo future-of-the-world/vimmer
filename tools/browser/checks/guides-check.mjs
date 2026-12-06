@@ -116,6 +116,60 @@ async function checkCanvasLoading(browser) {
   }
 }
 
+async function checkStartupPrompt(browser) {
+  const page = await browser.newPage({ viewport: { width: 960, height: 640 }, deviceScaleFactor: 1 });
+  try {
+    await page.addInitScript(() => {
+      // Make autoplay suspension deterministic without changing the shipped input path.
+      const audio = (window.AudioContext ?? window.webkitAudioContext).prototype;
+      Object.defineProperty(audio, 'state', { get: () => window.audioReleased ? 'running' : 'suspended' });
+      audio.resume = function () {
+        if (window.allowAudioRelease && !window.audioReleased) {
+          window.audioReleased = true;
+          this.dispatchEvent(new Event('statechange'));
+        }
+        return Promise.resolve();
+      };
+    });
+    await page.goto(new URL('/canvas?vms=j', base).href);
+    const hint = page.locator('#sound-hint');
+    await hint.waitFor();
+    await page.locator('#canvas-loading').waitFor({ state: 'detached', timeout: 90000 });
+    async function footerPaperPixels() {
+      const image = await page.screenshot({
+        // Look behind the prompt without clearing the audio gate.
+        style: '#sound-hint { visibility: hidden !important }',
+        clip: { x: 0, y: 465, width: 960, height: 175 },
+      });
+      return page.evaluate(async base64 => {
+        const img = new Image();
+        img.src = `data:image/png;base64,${base64}`;
+        await img.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = img.naturalWidth;
+        canvas.height = img.naturalHeight;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0);
+        const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const paper = [230, 232, 225]; // HUD paper, src/hud.rs
+        let count = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          if (paper.every((channel, j) => Math.abs(channel - data[i + j]) <= 1)) count++;
+        }
+        return count;
+      }, image.toString('base64'));
+    }
+    assert(await footerPaperPixels() < 40, 'the control panels are not painted behind the startup prompt');
+    await page.evaluate(() => { window.allowAudioRelease = true; });
+    await page.keyboard.press('Enter');
+    await hint.waitFor({ state: 'hidden' });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert(await footerPaperPixels() > 1000, 'the control panels return after the startup prompt');
+  } finally {
+    await page.close();
+  }
+}
+
 for (const name of names) {
   const engine = { chrome: chromium, firefox, webkit }[name];
   const browser = await engine.launch({ headless: true, ...(name === 'chrome' ? { channel: 'chrome' } : {}) });
@@ -594,7 +648,8 @@ for (const name of names) {
     assert.deepEqual(errors, []);
     await checkPlaybackOptions(browser);
     await checkCanvasLoading(browser);
-    console.log(`${name}: PASS (guides, preview playback, route-specific Wasm, Canvas loading and autoplay)`);
+    await checkStartupPrompt(browser);
+    console.log(`${name}: PASS (guides, preview playback, route-specific Wasm, Canvas loading, autoplay and startup controls)`);
   } finally {
     await browser.close();
   }

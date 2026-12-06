@@ -296,6 +296,17 @@ fn is_control(node: Option<&SceneNode>, world: Option<&WorldNode>) -> bool {
         )
 }
 
+fn startup_prompt_visible() -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        crate::web_start::waiting_for_audio()
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        false
+    }
+}
+
 // Apply one visibility rule to glyphs, keycaps, arrows and paper together. World
 // scenery/markers and minimap entities are deliberately not control entities.
 #[allow(clippy::type_complexity)]
@@ -311,6 +322,7 @@ pub fn apply_visibility(
         &mut Visibility,
     )>,
 ) {
+    let header_only = map.as_ref().is_some_and(|m| m.active) || startup_prompt_visible();
     for (node, world, island, mut visibility) in &mut nodes {
         if !is_control(node, world) && island.is_none() {
             continue;
@@ -318,8 +330,7 @@ pub fn apply_visibility(
         let group = island
             .map(|island| island.group)
             .or_else(|| text_group(node, world));
-        let next = if (map.as_ref().is_some_and(|m| m.active)
-            && !group.is_some_and(Group::read_only_header))
+        let next = if (header_only && !group.is_some_and(Group::read_only_header))
             || prefs.controls_hidden
             || group.is_some_and(|group| !group.available_in(&motion, game.as_deref()))
         {
@@ -500,12 +511,13 @@ fn paint(
                 let center = card.max.y + gap + INK_INDICATOR_RADIUS * scale;
                 Vec2::new(counter_position(size).x, center)
             });
+    let show_indicator = indicator_position.is_some() && !startup_prompt_visible();
     for (mut transform, mut visibility) in &mut ink_indicator {
         if let Some(position) = indicator_position {
             transform.translation = (camera + position).extend(BACKGROUND_Z);
             transform.scale = Vec3::splat(scale);
         }
-        visibility.set_if_neq(if indicator_position.is_some() {
+        visibility.set_if_neq(if show_indicator {
             Visibility::Inherited
         } else {
             Visibility::Hidden
