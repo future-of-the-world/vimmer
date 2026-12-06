@@ -50,9 +50,10 @@
       border: 1px solid transparent; border-radius: 5px; background: transparent;
       cursor: pointer; text-decoration: none;
     }
-    #drawing-export a { border-color: #757f71; }
-    #drawing-export [download] { color: #f2f3ee; background: #353b34; border-color: #353b34; }
+    #drawing-export button, #drawing-export a { border-color: #757f71; }
+    #drawing-export button { box-sizing: border-box; width: 5rem; height: 2.65rem; padding-inline: .35rem; font-size: .82rem; }
     #drawing-export button:hover, #drawing-export a:not([download]):hover { background: #d4d6d1; }
+    #drawing-export button:focus, #drawing-export [download] { color: #f2f3ee; background: #353b34; border-color: #353b34; }
     #drawing-export [download]:hover { background: #424940; }
     #drawing-export :is(button, a):focus-visible { outline: 2px solid #424940; outline-offset: 3px; }
   </style>
@@ -65,13 +66,13 @@
   <output id="doom-status" role="status" hidden></output>
   <dialog id="drawing-export" aria-labelledby="drawing-export-title">
     <header>
-      <h2 id="drawing-export-title">Drawing</h2>
-      <form method="dialog"><button aria-label="Back" autofocus>esc / back</button></form>
+      <h2 id="drawing-export-title">Your Vimmer</h2>
+      <form method="dialog"><button autofocus>Back</button></form>
     </header>
     <img alt="Preview of the entire drawing" hidden>
     <p role="status"></p>
     <footer>
-      <a download="drawing.svg" hidden>Save SVG</a>
+      <a download="drawing.svg" hidden>SVG</a>
       <a id="open-vimmers-draft" target="_blank" rel="noopener noreferrer" aria-label="Open in Vimmers (new tab)" hidden>Open in Vimmers ↗</a>
     </footer>
   </dialog>
@@ -221,6 +222,7 @@
       const back = drawingExport.querySelector("button");
       let frame = 0;
       let objectUrl;
+      let footerFocus = download;
       const showExport = () => {
         const drawing = takeExport();
         if (!drawing) {
@@ -253,10 +255,22 @@
         if (event.defaultPrevented || event.isComposing || event.shiftKey ||
             event.metaKey || event.ctrlKey || event.altKey) return;
         if (event.key === "Enter" && event.repeat) event.preventDefault();
-        if (event.key !== "h" && event.key !== "l") return;
+        if (!["h", "j", "k", "l"].includes(event.key)) return;
         event.preventDefault();
         if (event.repeat || download.hidden) return;
-        (event.key === "l" && !draftLink.hidden ? draftLink : download).focus();
+        const active = document.activeElement;
+        if (active === back) {
+          if (event.key === "j") footerFocus.focus();
+        } else if (active === download || active === draftLink) {
+          if (event.key === "k") {
+            footerFocus = active;
+            back.focus();
+          } else if (event.key === "h") {
+            download.focus();
+          } else if (event.key === "l" && !draftLink.hidden) {
+            draftLink.focus();
+          }
+        }
       });
       canvas.addEventListener("keydown", event => {
         if (event.key !== "t" || event.repeat || event.isComposing || event.defaultPrevented ||
@@ -266,6 +280,7 @@
         event.preventDefault();
         event.stopPropagation();
         status.textContent = "Preparing drawing…";
+        footerFocus = download;
         drawingExport.showModal();
         setRequested(true);
         frame = requestAnimationFrame(showExport);

@@ -86,17 +86,24 @@ fn visit_segments(
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum DraftError {
+    OffGrid,
+    Note(&'static str),
+}
+
 fn drawing_vma(
     ink: &Paths,
     origin: Cell,
     growing: Option<(Vec2, Vec2)>,
-) -> Result<Vec<u8>, &'static str> {
+) -> Result<Vec<u8>, DraftError> {
     use vimmer_script::{AXES, Stroke, canonical_strokes, encode_strokes};
 
-    const GRID: &str =
-        "Some ink doesn’t line up with the half-cell grid. Save SVG to keep it exactly.";
-    const RANGE: &str = "This drawing spans too far for Vimmers. You can still save it as SVG.";
-    const SIZE: &str = "This drawing exceeds Vimmers’ 8 KiB limit. You can still save it as SVG.";
+    const RANGE: DraftError =
+        DraftError::Note("This drawing spans too far for Vimmers. You can still save it as SVG.");
+    const SIZE: DraftError = DraftError::Note(
+        "This drawing exceeds Vimmers’ 8 KiB limit. You can still save it as SVG.",
+    );
     let mut min = [i64::MAX; 2];
     let mut max = [i64::MIN; 2];
     let mut strokes = Vec::new();
@@ -115,7 +122,7 @@ fn drawing_vma(
                     return;
                 }
                 if half.fract() != 0.0 {
-                    error = Some(GRID);
+                    error = Some(DraftError::OffGrid);
                     return;
                 }
                 dst[i] = half as i64;
@@ -129,14 +136,14 @@ fn drawing_vma(
         let len = delta[0].abs().max(delta[1].abs());
         match AXES.iter().position(|axis| axis.map(|v| v * len) == delta) {
             Some(axis) => strokes.push(Stroke { start, axis, len }),
-            None => error = Some(GRID),
+            None => error = Some(DraftError::OffGrid),
         }
     });
     if let Some(error) = error {
         return Err(error);
     }
     if strokes.is_empty() {
-        return Err("There is no ink to export yet.");
+        return Err(DraftError::Note("There is no ink to export yet."));
     }
     if (0..2).any(|i| max[i] - min[i] > i64::from(i32::MAX)) {
         return Err(RANGE);
@@ -145,7 +152,9 @@ fn drawing_vma(
         stroke.start = std::array::from_fn(|i| stroke.start[i] - min[i]);
     }
     // Merge adjacent edges and omit redundant dots before applying the gallery byte limit.
-    let bytes = encode_strokes(&canonical_strokes(&encode_strokes(&strokes), usize::MAX)?);
+    let canonical =
+        canonical_strokes(&encode_strokes(&strokes), usize::MAX).map_err(DraftError::Note)?;
+    let bytes = encode_strokes(&canonical);
     if bytes.len() > 8192 {
         return Err(SIZE);
     }
@@ -222,7 +231,8 @@ pub(crate) mod browser {
                 drawing.svg = svg;
                 match drawing_vma(&motion.ink, motion.cell, growing) {
                     Ok(bytes) => drawing.vma = bytes,
-                    Err(message) => drawing.draft_note = Some(message.into()),
+                    Err(DraftError::OffGrid) => {}
+                    Err(DraftError::Note(message)) => drawing.draft_note = Some(message.into()),
                 }
             }
         }
@@ -249,11 +259,7 @@ mod tests {
         assert_eq!(strokes[1].end(), [1, 2]);
 
         ink.dot(start, Vec2::new(0.25, 0.0));
-        assert!(
-            drawing_vma(&ink, start, None)
-                .unwrap_err()
-                .contains("half-cell")
-        );
+        assert_eq!(drawing_vma(&ink, start, None), Err(DraftError::OffGrid));
         assert!(drawing_svg(&ink, start, None).is_some());
     }
 
@@ -263,11 +269,10 @@ mod tests {
         for x in 0..3000 {
             ink.dot([x, 0], Vec2::ZERO);
         }
-        assert!(
-            drawing_vma(&ink, [0, 0], None)
-                .unwrap_err()
-                .contains("8 KiB")
-        );
+        assert!(matches!(
+            drawing_vma(&ink, [0, 0], None),
+            Err(DraftError::Note(message)) if message.contains("8 KiB")
+        ));
         assert!(drawing_svg(&ink, [0, 0], None).is_some());
     }
 
