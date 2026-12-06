@@ -244,6 +244,16 @@ for (const name of names) {
       assert.equal(await link.getAttribute('class'), 'button');
     };
     await selected('Canvas');
+    const tourLink = page.getByRole('link', { name: 'Interactive tour', exact: true });
+    const tourBox = await tourLink.boundingBox();
+    const pointer = [tourBox.x + tourBox.width / 2, tourBox.y + tourBox.height / 2];
+    await page.mouse.move(...pointer);
+    await selected('Interactive tour');
+    assert.deepEqual(await tourLink.boundingBox(), tourBox, 'highlighting does not move the pointer target');
+    await page.keyboard.press('h');
+    await selected('Canvas');
+    await page.mouse.move(...pointer);
+    await selected('Canvas'); // No movement: the keyboard retains control.
     await page.keyboard.press('l');
     await selected('Interactive tour');
     await page.keyboard.press('l');
@@ -294,6 +304,13 @@ for (const name of names) {
     await page.keyboard.press('l');
     await expectGuideAction(0, 'Play on canvas →');
     assert.equal(await page.locator('.guide-try.is-selected').count(), links.length - 1, 'switching one lesson leaves the other defaults intact');
+    const secondPlay = cards.nth(1).locator('.guide-play');
+    await secondPlay.hover();
+    await expectGuideAction(1, 'Play on canvas →');
+    assert(await secondPlay.evaluate(link => link === document.activeElement));
+    await page.keyboard.press('k');
+    assert(await cards.first().locator('h2').evaluate(title => title === document.activeElement),
+      'keyboard navigation continues from the hovered lesson');
     await page.reload();
     await expectDefaultActions();
     for (const [index, { script, url }] of links.entries()) {
@@ -357,6 +374,8 @@ for (const name of names) {
     await page.keyboard.press('Enter');
     const practice = first.getByRole('region', { name: 'First steps practice' });
     assert.equal(await practice.evaluate(panel => panel === document.activeElement), true);
+    await secondPlay.dispatchEvent('pointermove', { pointerType: 'mouse', clientX: 10, clientY: 10 });
+    assert(await practice.evaluate(panel => panel === document.activeElement), 'hover cannot take practice focus');
     const practiceCanvas = first.locator('.guide-practice-canvas');
     assert.equal(await practice.getByRole('button').count(), 0);
     assert(await first.locator('.guide-actions').isHidden(), 'the overview actions are hidden during practice');

@@ -130,8 +130,10 @@ try {
   assert.equal(await draw.locator('.selection-arrow').textContent(), '→');
   const offer = detail.getByRole('button', { name: 'Offer' });
   assert(await offer.isDisabled());
-  await desktop.keyboard.press('l');
+  await back.hover();
   assert(await back.evaluate(button => button === document.activeElement));
+  await offer.hover();
+  assert(await back.evaluate(button => button === document.activeElement), 'disabled actions do not take focus on hover');
   await desktop.keyboard.press('h');
   assert(await draw.evaluate(button => button === document.activeElement));
   assert((await detail.locator('canvas').boundingBox()).width > (await samples.nth(1).boundingBox()).width);
@@ -200,6 +202,16 @@ try {
     assert(raster.hasInk, `${type} preserves the drawing`);
     return [raster.width, raster.height];
   }
+  await expectHighlight('SVG');
+  const png = exportCard.getByRole('button', { name: 'PNG' });
+  const jpeg = exportCard.getByRole('button', { name: 'JPEG' });
+  await png.hover();
+  await expectHighlight('PNG');
+  for (const [pointerType, buttons] of [['touch', 0], ['pen', 0], ['mouse', 1]]) {
+    await jpeg.dispatchEvent('pointermove', { pointerType, buttons, clientX: 3, clientY: 3 });
+    await expectHighlight('PNG');
+  }
+  await move('h', 'SVG');
   await expectHighlight('SVG');
   await move('k', 'Back');
   await expectHighlight('Back');

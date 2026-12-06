@@ -81,6 +81,8 @@
     </footer>
   </dialog>
   <script type="module">
+    import { bindPointerFocus } from "/pointer-focus.mjs";
+
     const canvas = document.querySelector("#vimmer");
     const loading = document.querySelector("#canvas-loading");
     const drawingExport = document.querySelector("#drawing-export");
@@ -297,7 +299,8 @@
           drawing.free();
         }
       };
-      // Some browsers don't focus buttons on click; keep pointer and keyboard selection in sync.
+      bindPointerFocus(drawingExport, "header button, footer :is(button, a[href])");
+      // Some browsers don't focus buttons on click, including when there was no hover.
       drawingExport.addEventListener("click", event => event.target.closest("button, a")?.focus());
       for (const button of rasterButtons) {
         button.addEventListener("click", async () => {

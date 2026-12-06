@@ -1,4 +1,5 @@
 import { createVmsPractice } from '../vimmer-preview-core.mjs';
+import { bindPointerFocus } from '../pointer-focus.mjs';
 
 const keys = {
   h: 'h (left)', j: 'j (down)', k: 'k (up)', l: 'l (right)',
@@ -7,7 +8,7 @@ const keys = {
   '(': 'opening parenthesis', ')': 'closing parenthesis',
 };
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-let closePractice;
+let closePractice, jumpScrollY;
 
 function addPractice(guide, source, index) {
   const demo = guide.querySelector('.guide-demo');
@@ -155,6 +156,7 @@ function addPractice(guide, source, index) {
 
 const guides = [...document.querySelectorAll('.guide')];
 const headings = guides.map(guide => guide.querySelector('h2'));
+bindPointerFocus(document.querySelector('.guides'), '.guide-actions :is(button, a[href])', () => !closePractice);
 for (const [index, guide] of guides.entries()) {
   const heading = headings[index];
   heading.tabIndex = -1;
@@ -169,8 +171,12 @@ for (const [index, guide] of guides.entries()) {
     play.classList.toggle('is-selected', action === play);
   }
   selectAction(practice);
-  practice.addEventListener('focus', () => selectAction(practice));
-  play.addEventListener('focus', () => selectAction(play));
+  for (const action of [practice, play]) {
+    action.addEventListener('focus', () => {
+      selectAction(action);
+      jumpScrollY = window.scrollY;
+    });
+  }
 }
 
 function lessonAtScroll() {
@@ -179,7 +185,6 @@ function lessonAtScroll() {
   return atEnd ? guides.length - 1 : Math.max(0, guides.findLastIndex(guide => guide.getBoundingClientRect().top <= 1));
 }
 
-let jumpScrollY;
 function focusLesson(index, target = headings[index]) {
   if (index === 0) {
     // Keep the tour intro above the first lesson when returning to the top.

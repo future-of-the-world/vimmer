@@ -18,7 +18,7 @@ WALLET_ICON = "assets/vimmy-wallet.png"
 ORIGINS = {"vimmer": "https://vimmer.dev", "vimmers": "https://vimmers.dev"}
 VIMMERS_SHARED = {
     WALLET_ICON, "assets/vimmy.svg", "assets/vimmy.vms", "assets/fonts/FiraMono-Medium.ttf",
-    "assets/fonts/FiraMono-OFL.txt", "site.css", "vimmer-preview-core.mjs",
+    "assets/fonts/FiraMono-OFL.txt", "site.css", "pointer-focus.mjs", "vimmer-preview-core.mjs",
     "vimmer_preview_engine.js", "vimmer_preview_engine_bg.wasm",
 }
 HEADERS = """/_immutable/*

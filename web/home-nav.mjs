@@ -1,4 +1,8 @@
-const links = [...document.querySelectorAll('.actions a')];
+import { bindPointerFocus } from './pointer-focus.mjs';
+
+const navigation = document.querySelector('.actions');
+const links = [...navigation.querySelectorAll('a')];
+bindPointerFocus(navigation, 'a[href]');
 let selected = links.findIndex(link => link.classList.contains('button'));
 
 function select(index) {

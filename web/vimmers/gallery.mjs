@@ -1,4 +1,5 @@
 import { createVmsPreview, createVmaPreview, mintedScript, validateDraftVma } from '../vimmer-preview-core.mjs';
+import { bindPointerFocus } from '../pointer-focus.mjs';
 
 const ui = Object.fromEntries(['mobile-address', 'desktop-address', 'wallet-button', 'wallet-note', 'all-items', 'my-items',
   'shelf-tools', 'contract', 'refresh', 'shelf-status', 'drawings', 'more'].map(id => [id, document.getElementById(id)]));
@@ -59,7 +60,8 @@ function preview(item, width, options) {
 
 const detail = document.getElementById('drawing-detail');
 const detailPicture = document.getElementById('detail-picture');
-const actions = [...detail.querySelectorAll('.detail-actions button')];
+const actionRow = detail.querySelector('.detail-actions');
+const actions = [...actionRow.querySelectorAll('button')];
 const [draw, offer, back] = actions;
 let selectedAction, detailItem, launchToken;
 
@@ -71,11 +73,9 @@ function updateOffer() {
   offer.disabled = !(detailItem?.id && account?.key && detailItem.ownerKey && detailItem.ownerKey !== account.key);
   if (offer.disabled && selectedAction === offer) selectAction(draw);
 }
+bindPointerFocus(actionRow, 'button');
 for (const button of actions) {
   button.addEventListener('focus', () => selectAction(button));
-  button.addEventListener('pointermove', event => {
-    if (event.pointerType === 'mouse' && !button.disabled) button.focus({ preventScroll: true });
-  });
 }
 detail.addEventListener('keydown', event => {
   if (event.metaKey || event.altKey || event.ctrlKey || event.shiftKey || event.isComposing) return;
@@ -130,6 +130,8 @@ function restoreSelection(saved) {
 }
 window.addEventListener('pageshow', event => { if (event.persisted) restoreSelection(history.state?.galleryReturn); });
 
+bindPointerFocus(ui.drawings, 'li[aria-haspopup="dialog"]');
+
 function card(item) {
   const li = node('li');
   li.tabIndex = 0;
@@ -138,11 +140,6 @@ function card(item) {
   const info = node('div', '', 'vimmers-info');
   info.append(node('h3', item.handle));
   li.append(preview(item, 480), info);
-  li.addEventListener('pointermove', event => {
-    if (event.pointerType === 'mouse' && !event.buttons && document.activeElement !== li) {
-      li.focus({ preventScroll: true });
-    }
-  });
   li.addEventListener('click', () => {
     if (detail.open) return;
     li.focus({ preventScroll: true }); // Native dialog restores this card on close.
