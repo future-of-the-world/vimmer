@@ -107,6 +107,8 @@ pub(crate) enum FullNode {
     Terrain,
     Ink,
     SettledHalo,
+    InteriorHalo,
+    InteriorInk,
     TipHalo,
     TipInk,
     Dynamic,
@@ -160,10 +162,20 @@ struct TipKey {
 const SETTLED_HALO: usize = 3;
 const TIP_HALO: usize = 4;
 const TIP_INK: usize = 5;
+const INTERIOR_HALO: usize = 6;
+const INTERIOR_INK: usize = 7;
+const CACHE_INTERIOR: bool = cfg!(all(
+    target_arch = "wasm32",
+    feature = "map-layers",
+    not(feature = "sampler-live")
+));
+#[path = "fullmap_interior.rs"]
+mod interior;
 
 #[derive(Resource)]
 pub struct Layers {
     meshes: Vec<Handle<Mesh>>,
+    interior: interior::Interior,
     ruler_slots: [usize; 2],
     terrain_key: Option<(u64, Projection)>,
     grid_style: GridStyle,
@@ -229,7 +241,13 @@ pub fn spawn(
     let root = commands
         .spawn((FullmapRoot, Transform::default(), Visibility::Hidden))
         .id();
-    let count = if cfg!(feature = "map-layers") { 6 } else { 3 };
+    let count = if CACHE_INTERIOR {
+        8
+    } else if cfg!(feature = "map-layers") {
+        6
+    } else {
+        3
+    };
     let handles: Vec<_> = (0..count)
         .map(|_| meshes.add(nonempty(Geometry::default())))
         .collect();
@@ -246,6 +264,8 @@ pub fn spawn(
                 SETTLED_HALO => FullNode::SettledHalo,
                 TIP_HALO => FullNode::TipHalo,
                 TIP_INK => FullNode::TipInk,
+                INTERIOR_HALO => FullNode::InteriorHalo,
+                INTERIOR_INK => FullNode::InteriorInk,
                 _ => unreachable!("fixed fullmap layer inventory"),
             },
             Mesh2d(mesh.clone()),
@@ -281,6 +301,7 @@ pub fn spawn(
     }
     commands.insert_resource(Layers {
         meshes: handles,
+        interior: default(),
         ruler_slots: [BASE_RULER_SLOTS; 2],
         terrain_key: None,
         grid_style: GridStyle::Hidden,
@@ -571,7 +592,31 @@ fn paint_ink_layers(
         let strokes = trace.iter().filter(|(a, b)| a != b).count();
         assert!(strokes + usize::from(key.tip.is_some()) <= 32 * p.sample_count() + 1);
         let prepared = crate::profile::timed(crate::profile::Stage::FullmapInk, || {
-            let (geometry, _) = map_ink::layers(grid(p), &trace, p.content, p.sample_count());
+            #[cfg(feature = "sampler-live")]
+            let canvas = false;
+            let mut fringe = Vec::new();
+            let segments =
+                // Bound the two retained segment lists even for an unusually dense viewport.
+                if CACHE_INTERIOR && canvas && p.sample_count() > 11_000 && (1024..=65_536).contains(&trace.len()) {
+                    if let Some(pair) = layers.interior.split(p, &trace, &mut fringe) {
+                        for (i, g) in [INTERIOR_HALO, INTERIOR_INK].into_iter().zip(pair) {
+                            *meshes.get_mut(&layers.meshes[i]).unwrap() = crate::profile::built(
+                                crate::profile::Stage::FullmapInk,
+                                nonempty(g),
+                            );
+                        }
+                    }
+                    &fringe
+                } else {
+                    if layers.interior.active() {
+                        layers.interior = default();
+                        for i in [INTERIOR_HALO, INTERIOR_INK] {
+                            *meshes.get_mut(&layers.meshes[i]).unwrap() = nonempty(default());
+                        }
+                    }
+                    &trace
+                };
+            let (geometry, _) = map_ink::layers(grid(p), segments, p.content, p.sample_count());
             let built = |mesh| crate::profile::built(crate::profile::Stage::FullmapInk, mesh);
             #[cfg(all(feature = "settled-payload-trial", not(target_arch = "wasm32")))]
             {
@@ -846,6 +891,16 @@ pub fn paint(
                 true,
             ),
             FullNode::SettledHalo => (Vec2::ZERO, 116.0, String::new(), true),
+            FullNode::InteriorHalo | FullNode::InteriorInk => (
+                layers.interior.offset,
+                if matches!(node, FullNode::InteriorHalo) {
+                    116.0
+                } else {
+                    116.2
+                },
+                String::new(),
+                layers.interior.active(),
+            ),
             FullNode::TipHalo => (Vec2::ZERO, 116.1, String::new(), true),
             FullNode::TipInk => (Vec2::ZERO, 116.3, String::new(), true),
             FullNode::Dynamic => (Vec2::ZERO, 117.0, String::new(), true),
