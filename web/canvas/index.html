@@ -55,7 +55,7 @@
       <div id="drawing-formats" hidden>
         <a download="drawing.svg">SVG</a>
         <button type="button" data-image-type="image/png">PNG</button>
-        <button type="button" data-image-type="image/jpeg">JPEG</button>
+        <button type="button" data-image-type="image/gif">GIF</button>
       </div>
       <button id="open-vimmers-draft" type="button" aria-label="Open in Vimmers (new tab)" hidden>Open in Vimmers<span class="selection-arrow" aria-hidden="true">→</span></button>
     </footer>
@@ -204,9 +204,9 @@
       document.addEventListener("visibilitychange", clear);
     }
 
-    async function rasterizeDrawing(svg, type) {
+    async function rasterizeDrawing(svg, type, encodeGif) {
       const [, viewWidth, viewHeight] = /^<svg [^>]+viewBox="\S+ \S+ (\S+) (\S+)"/.exec(svg) ?? [];
-      const scale = 2048 / Math.max(viewWidth, viewHeight);
+      const scale = (type === "image/gif" ? 512 : 2048) / Math.max(viewWidth, viewHeight);
       const width = Math.max(1, Math.round(viewWidth * scale));
       const height = Math.max(1, Math.round(viewHeight * scale));
       if (!Number.isFinite(width) || !Number.isFinite(height)) throw new Error("Invalid drawing bounds");
@@ -222,12 +222,12 @@
         raster.width = width;
         raster.height = height;
         const context = raster.getContext("2d");
-        if (type === "image/jpeg") {
-          context.fillStyle = "#fff";
-          context.fillRect(0, 0, width, height);
-        }
         context.drawImage(image, 0, 0);
-        const blob = await new Promise(resolve => raster.toBlob(resolve, type, 0.92));
+        if (type === "image/gif") {
+          const { data } = context.getImageData(0, 0, width, height);
+          return new Blob([encodeGif(width, height, new Uint8Array(data.buffer))], { type });
+        }
+        const blob = await new Promise(resolve => raster.toBlob(resolve, type));
         if (blob?.type !== type) throw new Error("Image encoding failed");
         return blob;
       } finally {
@@ -235,7 +235,7 @@
       }
     }
 
-    function installDrawingExport(setRequested, takeExport, keyboardScope) {
+    function installDrawingExport(setRequested, takeExport, keyboardScope, encodeGif) {
       const status = drawingExport.querySelector("[role=status]");
       const preview = drawingExport.querySelector("#drawing-preview");
       const formats = drawingExport.querySelector("#drawing-formats");
@@ -298,7 +298,7 @@
           const snapshotUrl = objectUrl;
           const isCurrent = () => drawingExport.open && objectUrl === snapshotUrl;
           try {
-            const blob = await rasterizeDrawing(svg, button.dataset.imageType);
+            const blob = await rasterizeDrawing(svg, button.dataset.imageType, encodeGif);
             if (!isCurrent()) return;
             const link = document.createElement("a");
             const url = URL.createObjectURL(blob);
@@ -484,11 +484,11 @@
       // Instantiate asynchronously: browsers limit synchronous Wasm module size.
       const { default: init, start, set_startup_audio_ready, gallery_script, admit_fullmap_menu, clear_web_input, queue_paste,
         begin_image_paste, finish_image_paste, canvas_key_scope, set_playback_visibility, canvas_has_frame,
-        set_canvas_export_requested, take_canvas_export } = await import(canvas.dataset.module);
+        set_canvas_export_requested, take_canvas_export, encode_canvas_gif } = await import(canvas.dataset.module);
       await init();
       readCanvasKeyScope = canvas_key_scope;
       installInputDefaults(admit_fullmap_menu, clear_web_input, queue_paste, begin_image_paste, finish_image_paste, canvas_key_scope);
-      installDrawingExport(set_canvas_export_requested, take_canvas_export, canvas_key_scope);
+      installDrawingExport(set_canvas_export_requested, take_canvas_export, canvas_key_scope, encode_canvas_gif);
       installPlaybackVisibility(set_playback_visibility);
       const script = drawing?.kind === "vma" ? gallery_script(new Uint8Array(drawing.data)) : drawing?.data;
       releaseRendererOnDiscard(canvas);

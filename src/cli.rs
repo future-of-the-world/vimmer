@@ -1,7 +1,7 @@
 //! Native command dispatch. Data commands never initialize Bevy.
 mod help;
 mod serve;
-use crate::{command, convert, motion::vma};
+use crate::{command, convert, gif_export, motion::vma};
 use std::{
     error::Error,
     ffi::OsString,
@@ -128,6 +128,8 @@ fn data(op: Op, args: &[OsString]) -> Result<()> {
     let cmd = Command::Data(op);
     let mut paths = Vec::new();
     let mut opts = convert::Options::default();
+    let mut image_options = false;
+    let mut duration = None;
     let mut budget = vimmer_script::DEFAULT_COMPILE_MOVES;
     let mut i = 0;
     while i < args.len() {
@@ -138,13 +140,26 @@ fn data(op: Op, args: &[OsString]) -> Result<()> {
                     .map_err(|_| cmd.usage_error("--max-moves requires a nonnegative integer"))?;
             }
             Some("--fit") if op == Op::Convert => {
+                image_options = true;
                 opts.set_fit(value(cmd, args, &mut i, "--fit")?)
                     .map_err(|error| cmd.usage_error(format_args!("invalid --fit: {error}")))?;
             }
             Some("--threshold") if op == Op::Convert => {
+                image_options = true;
                 opts.threshold = value(cmd, args, &mut i, "--threshold")?
                     .parse()
                     .map_err(|_| cmd.usage_error("--threshold requires an integer from 0 to 255"))?
+            }
+            Some("--duration") if op == Op::Convert => {
+                duration = Some(
+                    value(cmd, args, &mut i, "--duration")?
+                        .parse::<u16>()
+                        .ok()
+                        .filter(|n| (1..=30).contains(n))
+                        .ok_or_else(|| {
+                            cmd.usage_error("--duration requires 1 to 30 whole seconds")
+                        })?,
+                );
             }
             Some(s) if s.starts_with('-') && s != "-" => {
                 return Err(cmd.usage_error(format_args!("unknown option: {s}")));
@@ -172,9 +187,29 @@ fn data(op: Op, args: &[OsString]) -> Result<()> {
             return Err(format!("expected INPUT.vms OUTPUT.{extension}").into());
         }
     }
+    let gif = op == Op::Convert
+        && dst
+            .and_then(Path::extension)
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("gif"));
+    if gif {
+        if src.is_some_and(|p| {
+            !p.extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("vms"))
+        }) {
+            return Err(cmd.usage_error("expected INPUT.vms (or stdin) for GIF output"));
+        }
+        if image_options {
+            return Err(cmd.usage_error(
+                "--fit and --threshold only apply to image-to-Vimmerscript conversion",
+            ));
+        }
+    } else if duration.is_some() {
+        return Err(cmd.usage_error("--duration requires a named .gif output file"));
+    }
     let limit = match op {
         Op::Compile | Op::Format => command::MAX_TEXT_BYTES,
         Op::Dump | Op::Decompile => vma::MAX_BINARY,
+        Op::Convert if gif => command::MAX_TEXT_BYTES,
         Op::Convert => 64 << 20,
     };
     let reader: Box<dyn Read> = match src {
@@ -204,6 +239,9 @@ fn data(op: Op, args: &[OsString]) -> Result<()> {
         }
         Op::Dump => vma::dump_text(&input)?,
         Op::Decompile => vma::decompile(&input)?.into_bytes(),
+        Op::Convert if gif => {
+            gif_export::from_vms(&input, src, duration.unwrap_or(gif_export::DEFAULT_SECONDS))?
+        }
         Op::Convert => convert::render(&input, opts)?.into_bytes(),
     };
     if op == Op::Compile && dst.is_none() && io::stdout().is_terminal() {

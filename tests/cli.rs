@@ -164,6 +164,84 @@ fn pipe_geometry_and_formats() {
     }
 }
 #[test]
+fn convert_vms_to_gif_reveals_moves_in_order_and_holds() {
+    let dir = std::env::temp_dir().join(format!("vimmer-gif-test-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let source = dir.join("art.vms");
+    let output = dir.join("art.gif");
+    let dst = output.to_str().unwrap();
+    std::fs::write(&source, "llk\n").unwrap();
+    let help = String::from_utf8(success(run(&["convert", "--help"], b""))).unwrap();
+    assert!(help.contains("art.vms art.gif") && help.contains("default: 5"));
+
+    let convert = |extra: &[&str], input| {
+        success(run(&[&["convert", "-", dst][..], extra].concat(), input));
+        std::fs::read(&output).unwrap()
+    };
+    let args = ["convert", source.to_str().unwrap(), dst];
+    assert!(success(run(&args, b"")).is_empty());
+    let bytes = std::fs::read(&output).unwrap();
+    assert_eq!(bytes, convert(&[], b"llk\n"));
+    assert!(bytes.starts_with(b"GIF89a"));
+    let mut reader = gif::Decoder::new(Cursor::new(bytes)).unwrap();
+    assert_eq!((reader.width(), reader.height()), (512, 326));
+    assert_eq!(reader.repeat(), gif::Repeat::Infinite);
+    let mut duration = 0;
+    for i in 0..=40 {
+        let frame = reader.read_next_frame().unwrap().unwrap();
+        let pixel = |x: usize, y: usize| frame.buffer[y * 512 + x];
+        duration += frame.delay;
+        match i {
+            0 => assert!(frame.buffer.iter().all(|&p| p == 0)),
+            20 => {
+                assert_ne!(pixel(230, 250), 0);
+                assert_eq!(pixel(442, 70), 0, "the final upstroke hasn't played yet");
+            }
+            40 => {
+                assert_ne!(pixel(442, 70), 0);
+                assert_eq!(frame.delay, 100);
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(duration, 500);
+    assert!(reader.read_next_frame().unwrap().is_none());
+
+    let bytes = convert(&["--duration", "2"], b"'l");
+    let mut reader = gif::Decoder::new(Cursor::new(&bytes)).unwrap();
+    let mut duration = 0;
+    while let Some(frame) = reader.read_next_frame().unwrap() {
+        duration += frame.delay;
+        if duration == 200 {
+            // A reverse move marks the endpoints without drawing the line.
+            let row = usize::from(frame.height / 2) * 512;
+            assert_ne!(frame.buffer[row + 100], 0);
+            assert_eq!(frame.buffer[row + 256], 0);
+            assert_ne!(frame.buffer[row + 412], 0);
+        }
+    }
+    assert_eq!(duration, 200);
+
+    for (extra, input, expected) in [
+        (&["--duration", "0"][..], &b"llk"[..], "whole seconds"),
+        (&["--fit", "2x2"][..], &b"llk"[..], "only apply to image"),
+        (&[][..], &b""[..], "no ink"),
+        (&[][..], &b"?"[..], "<stdin>"),
+    ] {
+        let out = run(&[&["convert", "-", dst][..], extra].concat(), input);
+        assert!(!out.status.success());
+        assert!(out.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&out.stderr).contains(expected));
+        assert_eq!(
+            std::fs::read(&output).unwrap(),
+            bytes,
+            "leave prior output intact"
+        );
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn convert_netpbm_matches_png() {
     let args = ["convert", "--fit", "2x1"];
     let gray = image::GrayImage::from_raw(4, 2, vec![0, 255, 255, 0, 255, 255, 255, 255]).unwrap();

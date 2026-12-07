@@ -62,7 +62,7 @@ Usage:
 
 Commands:
   serve      Serve the web app without opening a browser
-  convert    Convert a still image to editable Vimmerscript
+  convert    Convert still images to Vimmerscript, or Vimmerscript to GIF
   vms        Compile or format Vimmerscript (.vms)
   vma        Decompile or inspect compiled drawings (.vma)
 
@@ -120,30 +120,42 @@ Examples:
   vimmer serve              Serve at http://127.0.0.1:8000/
   vimmer serve --port 8080  Use port 8080 instead";
 
-const CONVERT: &str = "Convert a still image to centered, editable Vimmerscript.
-Applies JPEG EXIF orientation and flattens transparency onto white.
+const CONVERT: &str = "Convert between images and Vimmerscript.
+Still images become centered, editable Vimmerscript. A named .gif output
+animates Vimmerscript in execution order.
 
 Usage:
   vimmer convert [OPTIONS] [INPUT [OUTPUT]]
 
 Arguments:
   INPUT   SVG, JPEG, still PNG, BMP, or Netpbm (PBM, PGM, PPM, PAM).
-          Image formats are detected by content.
-          Omit INPUT or use - for stdin.
-  OUTPUT  Vimmerscript (omit or use - for stdout). Replaces a named file.
+          Images are detected by content. JPEG EXIF orientation is applied,
+          and transparency is flattened onto white.
+          For GIF output, use a .vms input file. Both modes accept - for stdin.
+  OUTPUT  Vimmerscript (omit or use - for stdout), or a named .gif file.
+          Replaces a named file.
 
 SVG is rendered as static vector artwork. Use outlined text and embedded paths;
 image references are ignored; patterns, filters, masks, and <use> are unsupported.
 
-Options:
+GIFs are tightly cropped (up to 512 pixels on the longest side), with charcoal
+ink on white. They loop, holding the completed drawing for the last fifth.
+Scripts that exceed 100,000 executed moves are rejected.
+
+Image-to-Vimmerscript options:
   --fit <WIDTHxHEIGHT>  Fit inside this box in Vimmer cells without stretching.
                         Use positive dimensions; two image samples per cell
                         on each axis [default: 180x180 cells = 360x360 samples].
   --threshold <N>       Draw samples darker than N [0–255; default: 139]
+GIF option:
+  --duration <SECONDS>  Duration of one loop [1–30 whole seconds; default: 5]
+
   -h, --help            Show this help
 
 Examples:
   vimmer convert artwork.svg art.vms --fit 128x128
+  vimmer convert art.vms art.gif
+  vimmer convert - art.gif --duration 8 < art.vms
   vimmer convert < artwork.svg > art.vms
   vimmer convert photo.jpeg | vimmer vms compile - art.vma";
 
