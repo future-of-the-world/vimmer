@@ -36,7 +36,7 @@ async function scriptFor(item) {
 
 function previewBytes(item) {
   if (item.bytes) return item.bytes;
-  // Keep the compiled preview separate so Draw still plays the original script.
+  // Compile samples once so their previews and playback use the same picture as mints.
   if (!samplePreviews.has(item)) {
     samplePreviews.set(item, scriptFor(item).then(compileVmsToVma).catch(error => {
       samplePreviews.delete(item);
@@ -108,9 +108,9 @@ draw.addEventListener('click', async () => {
   if (!detailItem || launchToken) return;
   const item = detailItem, token = launchToken = {};
   try {
-    await sendDrawing(new URL('/canvas?from=vimmers', canvasSite), async () => item.bytes
-      ? { kind: 'vma', data: item.bytes.slice().buffer }
-      : { kind: 'vms', data: await scriptFor(item) });
+    await sendDrawing(new URL('/canvas?from=vimmers', canvasSite), async () => ({
+      kind: 'vma', data: (await previewBytes(item)).slice().buffer,
+    }));
     if (launchToken === token && detail.open) detail.close();
   } catch {
     if (launchToken === token) document.getElementById('draw-note').textContent =

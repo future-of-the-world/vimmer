@@ -15,7 +15,7 @@ try {
   const context = await browser.newContext();
   await context.addInitScript(() => {
     window.addEventListener('message', event => {
-      if (event.data?.type === 'drawing') window.receivedDrawingKind = event.data.drawing.kind;
+      if (event.data?.type === 'drawing') window.receivedDrawing = event.data.drawing;
     });
   });
   // Run on distinct production origins without hitting either public deployment.
@@ -80,14 +80,18 @@ try {
   await canvas.locator('#canvas-loading').waitFor({ state: 'detached', timeout: 60000 });
   assert(await canvas.locator('#error').isHidden());
   assert.equal(await canvas.evaluate(() => window.opener), null);
-  assert.equal(await canvas.evaluate(() => window.receivedDrawingKind), 'vms', 'Draw still plays the original sample script');
+  const receivedBytes = page => page.evaluate(() => {
+    if (window.receivedDrawing?.kind === 'vma') return Array.from(new Uint8Array(window.receivedDrawing.data));
+  });
+  const sampleBytes = await receivedBytes(canvas);
+  assert(sampleBytes?.length, 'Draw hands the built-in Vimmy to Canvas as VMA');
   if (await canvas.locator('#sound-hint').isVisible()) {
     await canvas.keyboard.press('Enter');
     await canvas.locator('#sound-hint').waitFor({ state: 'hidden' });
   }
   const wasm = await canvas.evaluateHandle(() => import(document.querySelector('#vimmer').dataset.module));
   await canvas.waitForFunction(w => !(w.canvas_key_scope() & 32), wasm);
-  // Finish the exact sample from the gallery, including its charged half steps.
+  // Finish the sample's reconstructed playback before exporting its ink.
   for (let i = 0; i < 4; i++) {
     await canvas.keyboard.press('Shift', { delay: 75 });
     await canvas.waitForTimeout(100);
@@ -114,10 +118,26 @@ try {
   assert.equal(await vimmyDraft.getByRole('button', { name: 'Edit', exact: true }).count(), 0);
   await vimmyDraft.getByRole('button', { name: 'Enter name', exact: true }).click();
   assert(await vimmyName.evaluate(input => document.activeElement === input));
-  await vimmyDraft.keyboard.type('Keep this draft');
-  assert.equal(await vimmyName.inputValue(), 'Keep this draft');
+  await vimmyDraft.keyboard.type('Minted Vimmy');
+  assert.equal(await vimmyName.inputValue(), 'Minted Vimmy');
   assert(await vimmyDraft.locator('#draft-note').isHidden());
-  assert(await vimmyDraft.getByRole('button', { name: 'Mint', exact: true }).isEnabled());
+  await vimmyDraft.getByRole('button', { name: 'Mint', exact: true }).click();
+  await vimmyDraft.getByText('Mock minted. Saved on this device; no transaction was sent.').waitFor();
+  await vimmyDraft.getByRole('button', { name: 'Back', exact: true }).click();
+  await vimmyDraft.getByRole('listitem', { name: 'Minted Vimmy', exact: true }).click();
+  const [mintedCanvas] = await Promise.all([
+    vimmyDraft.waitForEvent('popup'), vimmyDraft.getByRole('button', { name: 'Draw', exact: true }).click(),
+  ]);
+  await mintedCanvas.locator('#canvas-loading').waitFor({ state: 'detached', timeout: 60000 });
+  assert(await mintedCanvas.locator('#error').isHidden());
+  assert.deepEqual(await receivedBytes(mintedCanvas), sampleBytes, 'the same Vimmy starts Canvas playback with identical VMA');
+  await mintedCanvas.close();
+  // Keep the later gallery-count assertions independent of this round trip.
+  await vimmyDraft.evaluate(() => new Promise((resolve, reject) => {
+    const request = indexedDB.deleteDatabase('vimmers-mock-mints');
+    request.onsuccess = resolve;
+    request.onerror = () => reject(request.error);
+  }));
   await vimmyDraft.close();
   await samples.close();
 
