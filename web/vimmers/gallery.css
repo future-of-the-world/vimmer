@@ -58,8 +58,9 @@
 }
 .vimmers-stage canvas { display: block; width: 100%; height: auto; grid-area: 1 / 1; }
 .vimmers-stage span { grid-area: 1 / 1; font-size: var(--text-small); }
-.vimmers-info { padding: .55rem .6rem; }
-.vimmers-info h3 { margin: 0; font-size: .95rem; overflow-wrap: anywhere; }
+.vimmers-info { display: flex; align-items: baseline; justify-content: space-between; gap: .45rem; padding: .55rem .6rem; }
+.vimmers-info h3 { min-width: 0; margin: 0; font-size: .95rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vimmers-info .label { flex: none; white-space: nowrap; }
 @media (min-width: 48rem) {
   html:not([data-phone]) .vimmers-page { max-width: none; }
   html:not([data-phone]) #vimmers-title { font-size: clamp(2.35rem, 5vw, 3.3rem); }
@@ -80,10 +81,14 @@
   }
   html:not([data-phone]) .vimmers-filters [aria-pressed="true"] { border-color: #353b34; background: #e1e3dd; }
   html:not([data-phone]) .vimmers-grid {
-    grid-template-columns: repeat(auto-fill, minmax(min(100%, 12.5rem), 1fr)); gap: .85rem; margin-top: .85rem;
+    --column-gap: .85rem;
+    --column-min: 12.5rem;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--column-min)), 1fr));
+    gap: var(--column-gap); margin-top: .85rem;
   }
   html:not([data-phone]) .vimmers-page:not([data-mode="live"]) .vimmers-grid {
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 12.5rem), 1fr));
+    /* Keep the studio's three-column row, including empty slots in My. */
+    --column-min: max(12.5rem, calc((100% - 2 * var(--column-gap)) / 3));
   }
   html:not([data-phone]) .vimmers-info { padding: .7rem .8rem; }
 }

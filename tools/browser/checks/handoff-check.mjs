@@ -89,14 +89,34 @@ try {
   assert.equal(await target.evaluate(() => window.opener), null);
   await sender.waitForFunction(() => Number(document.body.dataset.sent) === 9004);
   assert(await mint.isDisabled());
-  await name.fill('  Large drawing  ');
+  const handle = 'Large drawing with a very long name to test the shelf';
+  await name.fill(`  ${handle}  `);
   await mint.click();
   await draft.getByText('Mock minted. Saved on this device; no transaction was sent.').waitFor();
   await target.reload();
-  const item = target.getByRole('listitem', { name: 'Large drawing', exact: true });
+  const item = target.getByRole('listitem', { name: handle, exact: true });
   await item.getByText('Mock minted').waitFor();
-  await item.getByRole('img', { name: 'Preview of Large drawing' }).waitFor();
+  await item.getByRole('img', { name: `Preview of ${handle}` }).waitFor();
   await item.locator('.vimmers-stage span').waitFor({ state: 'detached' });
+  const my = target.getByRole('button', { name: 'My', exact: true });
+  const all = target.getByRole('button', { name: 'All', exact: true });
+  const sample = target.getByRole('listitem', { name: 'vimmy', exact: true });
+  const size = async card => {
+    const { width, height } = await card.boundingBox();
+    return [width, height].map(Math.round);
+  };
+  for (const width of [1728, 800, 390]) {
+    await target.setViewportSize({ width, height: 900 });
+    await my.click();
+    assert.equal(await target.locator('#drawings li:visible').count(), 1);
+    const mySize = await size(item);
+    const grid = await target.locator('#drawings').boundingBox();
+    assert(mySize[0] < grid.width, `a lone mint doesn't fill the row at ${width}px`);
+    await all.click();
+    await sample.waitFor();
+    assert.deepEqual(await size(item), mySize, `mint size doesn't change between My and All at ${width}px`);
+    assert.deepEqual(await size(sample), mySize, `the mint and studio cards match at ${width}px`);
+  }
   assert.equal(target.url(), gallery + '/');
   console.log('Cross-origin drafts survive Canvas closing; 9,004-byte VMA handoff, name entry, mock mint and reload verified.');
 } finally {
