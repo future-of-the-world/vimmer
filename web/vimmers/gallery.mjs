@@ -1,4 +1,4 @@
-import { createVmsPreview, createVmaPreview, renderDraftPreview } from '../vimmer-preview-core.mjs';
+import { createVmsPreview, renderVmaPreview, renderDraftPreview } from '../vimmer-preview-core.mjs';
 import { bindPointerFocus } from '../pointer-focus.mjs';
 import { canvasSite, receiveDrawing, sendDrawing } from '../drawing-handoff.mjs';
 import { loadMockMints, saveMockMint } from './mock-mints.mjs';
@@ -33,27 +33,32 @@ async function scriptFor(item) {
   return response.text();
 }
 
+function drawingSvg(label) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', label);
+  return svg;
+}
+
 function preview(item, width) {
   const stage = node('div', '', 'vimmers-stage');
-  const canvas = node('canvas');
-  canvas.width = width;
-  canvas.height = width * 9 / 16;
-  canvas.setAttribute('role', 'img');
-  canvas.setAttribute('aria-label', `Preview of ${item.handle}`);
+  const label = `Preview of ${item.handle}`;
+  const picture = item.bytes ? drawingSvg(label) : node('canvas');
+  if (!item.bytes) {
+    picture.width = width;
+    picture.height = width * 9 / 16;
+    picture.setAttribute('role', 'img');
+    picture.setAttribute('aria-label', label);
+  }
   const fallback = node('span', 'Rendering…');
-  stage.append(canvas, fallback);
+  stage.append(picture, fallback);
   (async () => {
     try {
-      let picture;
-      if (item.bytes) {
-        picture = await createVmaPreview(canvas, item.bytes);
-      } else {
-        picture = await createVmsPreview(canvas, await scriptFor(item));
-      }
-      picture.render();
+      if (item.bytes) await renderVmaPreview(picture, item.bytes);
+      else (await createVmsPreview(picture, await scriptFor(item))).render();
       fallback.remove();
     } catch {
-      canvas.hidden = true;
+      picture.setAttribute('hidden', '');
       fallback.textContent = 'Preview unavailable';
     }
   })();
@@ -411,9 +416,7 @@ async function openDraft() {
   const bytes = new Uint8Array(drawing.data);
   draft.showModal();
   try {
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.setAttribute('role', 'img');
-    svg.setAttribute('aria-label', 'Preview of drawing draft');
+    const svg = drawingSvg('Preview of drawing draft');
     await renderDraftPreview(svg, bytes);
     if (!draft.open) return;
     picture.replaceChildren(svg);

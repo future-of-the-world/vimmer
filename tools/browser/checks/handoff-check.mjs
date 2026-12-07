@@ -6,8 +6,10 @@ const desktop = 'https://vimmer.dev';
 const gallery = 'https://vimmers.dev';
 const manifestResponse = await fetch(new URL('/asset-manifest.json', base));
 assert(manifestResponse.ok);
-const handoff = (await manifestResponse.json())['drawing-handoff.mjs'];
-assert(handoff);
+const assets = await manifestResponse.json();
+const handoff = assets['drawing-handoff.mjs'];
+const previewEngine = assets['vimmer_preview_engine.js'];
+assert(handoff && previewEngine);
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 try {
   const context = await browser.newContext();
@@ -17,17 +19,44 @@ try {
     if (url.origin !== desktop && url.origin !== gallery) return route.abort();
     if (url.pathname === '/large-drawing-test' && url.origin === desktop) {
       return route.fulfill({ contentType: 'text/html', body: `
-        <button>Send large drawing</button>
+        <button data-shape="wide">Send large drawing</button>
+        <button data-shape="dense">Send dense drawing</button>
+        <button data-shape="diamond">Send diamond</button>
         <script type="module">
           import { galleryPage, sendDrawing } from '${handoff}';
-          // Canonical VMA with 3,000 dots. Each dot is a small positive X delta.
-          const bytes = new Uint8Array(4 + 3000 * 3);
-          bytes.set([86, 77, 65, 1]);
-          for (let i = 7; i < bytes.length; i += 3) bytes[i] = 4;
-          document.querySelector('button').onclick = () => {
-            sendDrawing(galleryPage, () => ({ kind: 'vma', data: bytes.buffer }))
-              .then(() => { document.body.dataset.sent = bytes.byteLength; });
-          };
+          import init, { compile_vms } from '${previewEngine}';
+          function dots(dense) {
+            // Canonical VMA with 3,000 dots, in a row or packed into a rectangle.
+            const bytes = new Uint8Array(4 + 3000 * 3);
+            bytes.set([86, 77, 65, 1]);
+            let x = 0, y = 0;
+            for (let i = 0; i < 3000; i++) {
+              const u = dense ? Math.floor(i / 50) : i * 2;
+              const v = dense ? i % 50 : 0;
+              const zigzag = n => n >= 0 ? 2 * n : -2 * n - 1;
+              bytes[4 + i * 3] = zigzag(u - x);
+              bytes[5 + i * 3] = zigzag(v - y);
+              x = u; y = v;
+            }
+            return bytes;
+          }
+          for (const button of document.querySelectorAll('button')) {
+            button.onclick = () => {
+              let length;
+              sendDrawing(galleryPage, async () => {
+                const shape = button.dataset.shape;
+                let bytes;
+                if (shape === 'diamond') {
+                  await init();
+                  bytes = compile_vms('a(kl)a(jl)a(hj)a(hk)');
+                } else {
+                  bytes = dots(shape === 'dense');
+                }
+                length = bytes.byteLength;
+                return { kind: 'vma', data: bytes.buffer };
+              }).then(() => { document.body.dataset.sent = length; });
+            };
+          }
         </script>` });
     }
     const pathname = url.origin === gallery && url.pathname === '/' ? '/vimmers' : url.pathname;
@@ -88,13 +117,48 @@ try {
 
   const sender = await context.newPage();
   await sender.goto(desktop + '/large-drawing-test');
-  const [target] = await Promise.all([
-    sender.waitForEvent('popup'), sender.getByRole('button', { name: 'Send large drawing' }).click(),
-  ]);
-  const draft = target.getByRole('dialog', { name: 'Drawing draft' });
-  const mint = draft.getByRole('button', { name: 'Mint', exact: true });
-  const name = draft.getByRole('textbox', { name: 'Name' });
-  await name.waitFor();
+  async function openFixtureDraft(button) {
+    const [page] = await Promise.all([
+      sender.waitForEvent('popup'), sender.getByRole('button', { name: button, exact: true }).click(),
+    ]);
+    const dialog = page.getByRole('dialog', { name: 'Drawing draft' });
+    const name = dialog.getByRole('textbox', { name: 'Name' });
+    await name.waitFor();
+    return { page, dialog, name, mint: dialog.getByRole('button', { name: 'Mint', exact: true }) };
+  }
+  async function artGeometry(svg) {
+    await svg.locator('path').first().waitFor({ state: 'attached' });
+    const artwork = await svg.evaluate(node => {
+      const { width, height } = node.viewBox.baseVal;
+      const box = node.getBoundingClientRect();
+      const { a, d } = node.getScreenCTM();
+      return {
+        occupied: [width * a / box.width, height * d / box.height],
+        scale: [a, d],
+        geometry: [node.getAttribute('viewBox'), node.innerHTML],
+      };
+    });
+    assert(Math.abs(artwork.scale[0] - artwork.scale[1]) < 0.00001, 'the artwork is not stretched');
+    assert(Math.abs(Math.max(...artwork.occupied) - 1) < 0.001, 'the whole drawing fits against its limiting edge');
+    return artwork.geometry;
+  }
+  async function checkGalleryArtwork(page, handle, expected) {
+    const card = page.getByRole('listitem', { name: handle, exact: true });
+    const label = `Preview of ${handle}`;
+    for (const filter of ['My', 'All']) {
+      await page.getByRole('button', { name: filter, exact: true }).click();
+      assert.deepEqual(await artGeometry(card.getByRole('img', { name: label })), expected,
+        `${handle} has the same ink and bounds in ${filter} as in the draft`);
+    }
+    await card.click();
+    const detail = page.getByRole('dialog', { name: handle, exact: true });
+    assert.deepEqual(await artGeometry(detail.getByRole('img', { name: label })), expected,
+      `${handle} has the same ink and bounds in the detail view`);
+    await detail.getByRole('button', { name: 'Back', exact: true }).click();
+  }
+  const { page: target, dialog: draft, name, mint } = await openFixtureDraft('Send large drawing');
+  const draftArtwork = dialog => dialog.getByRole('img', { name: 'Preview of drawing draft' });
+  const wideGeometry = await artGeometry(draftArtwork(draft));
   assert.equal(target.url(), gallery + '/');
   assert.equal(await target.evaluate(() => window.opener), null);
   await sender.waitForFunction(() => Number(document.body.dataset.sent) === 9004);
@@ -128,7 +192,19 @@ try {
     assert.deepEqual(await size(sample), mySize, `the mint and studio cards match at ${width}px`);
   }
   assert.equal(target.url(), gallery + '/');
-  console.log('Cross-origin drafts survive Canvas closing; 9,004-byte VMA handoff, name entry, mock mint and reload verified.');
+  await target.setViewportSize({ width: 1280, height: 900 });
+  await checkGalleryArtwork(target, handle, wideGeometry);
+  for (const [button, title] of [['Send dense drawing', 'Dense drawing'], ['Send diamond', 'Diamond drawing']]) {
+    const test = await openFixtureDraft(button);
+    const geometry = await artGeometry(draftArtwork(test.dialog));
+    await test.name.fill(title);
+    await test.mint.click();
+    await test.dialog.getByText('Mock minted. Saved on this device; no transaction was sent.').waitFor();
+    await test.dialog.getByRole('button', { name: 'Back', exact: true }).click();
+    await checkGalleryArtwork(test.page, title, geometry);
+    await test.page.close();
+  }
+  console.log('Wide, dense, and diamond VMA drawings retain their full ink geometry in drafts, thumbnails, and details.');
 } finally {
   await browser.close();
 }

@@ -10,10 +10,10 @@ function loadEngine() {
 }
 
 // Match Canvas export: a round pen and a tight viewBox enclosing the ink.
-export async function renderDraftPreview(svg, bytes) {
-  const { validate_draft_vma, preview_vma } = await loadEngine();
-  validate_draft_vma(bytes);
+export async function renderVmaPreview(svg, bytes) {
+  const { preview_vma } = await loadEngine();
   const records = preview_vma(bytes);
+  if (!records.length) throw new Error('Empty drawing');
   const radius = worldInkWidth / 2;
   let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
   const lines = [], dots = [];
@@ -39,6 +39,11 @@ export async function renderDraftPreview(svg, bytes) {
   linePath.setAttribute('stroke-linecap', 'round');
   linePath.setAttribute('d', lines.join(''));
   svg.replaceChildren(dotPath, linePath);
+}
+
+export async function renderDraftPreview(svg, bytes) {
+  (await loadEngine()).validate_draft_vma(bytes);
+  await renderVmaPreview(svg, bytes);
 }
 
 function layout(records, stride, width, height, exactInk) {

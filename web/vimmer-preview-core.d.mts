@@ -1,3 +1,4 @@
+export function renderVmaPreview(svg: SVGSVGElement, bytes: Uint8Array): Promise<void>;
 export function renderDraftPreview(svg: SVGSVGElement, bytes: Uint8Array): Promise<void>;
 
 export interface PreviewOptions {
