@@ -266,7 +266,15 @@ try {
     return { width, height };
   });
   const canvasBackSize = await backSize(exportBack);
-  assert.deepEqual(canvasBackSize, { width: '100px', height: '42.5px' });
+  assert.deepEqual(canvasBackSize, { width: '80px', height: '34px' });
+  const controlStyle = control => control.evaluate(element => {
+    const { fontSize, paddingBlockStart, paddingInlineStart } = getComputedStyle(element);
+    return { fontSize, paddingBlockStart, paddingInlineStart };
+  });
+  const compactControl = { fontSize: '16px', paddingBlockStart: '5.6px', paddingInlineStart: '9.6px' };
+  for (const control of [...await formats.locator('a, button').all(), draftAction]) {
+    assert.deepEqual(await controlStyle(control), compactControl);
+  }
   const canvasDialogStyle = await dialogStyle(exportCard);
   assert.equal(canvasDialogStyle.width, '640px');
   assert.equal(canvasDialogStyle.padding, '20px');
@@ -285,6 +293,9 @@ try {
   assert.equal(await nameEntry.getAttribute('placeholder'), 'Name');
   assert.deepEqual(await dialogStyle(draft), canvasDialogStyle, 'the draft and Canvas export share the same card style');
   assert.deepEqual(await backSize(draftBack), canvasBackSize);
+  for (const control of [nameAction, mintDraft]) {
+    assert.deepEqual(await controlStyle(control), compactControl);
+  }
   assert.equal(await nameEntry.evaluate(input => getComputedStyle(input).fontSize), canvasDialogStyle.fontSize);
   const draftViewport = draftPage.viewportSize();
   await draftPage.setViewportSize({ width: 390, height: 600 });

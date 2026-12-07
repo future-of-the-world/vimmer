@@ -29,15 +29,15 @@
 .drawing-dialog [hidden], .drawing-dialog [role=status]:empty { display: none; }
 .drawing-dialog [role=status] { font-size: .875em; }
 .drawing-dialog :is(button, a) {
-  appearance: none; font: inherit; color: inherit; padding: .35em .6em;
-  border: .0625em solid #757f71; border-radius: .3125em; background: transparent;
+  appearance: none; font: inherit; font-size: 1rem; color: inherit; padding: .35rem .6rem;
+  border: 1px solid #757f71; border-radius: 5px; background: transparent;
   cursor: pointer; text-decoration: none;
 }
 .drawing-dialog header button {
-  box-sizing: border-box; width: calc(5 * var(--dialog-unit)); height: calc(2.125 * var(--dialog-unit));
-  padding-inline: calc(.35 * var(--dialog-unit)); font-size: .82em;
+  box-sizing: border-box; width: 5rem; height: 2.125rem; padding-inline: .35rem; font-size: .82rem;
 }
 .drawing-dialog :is(button, a):focus { color: #f2f3ee; background: #353b34; border-color: #353b34; }
-.drawing-dialog :is(button, a, input):focus-visible {
+.drawing-dialog :is(button, a):focus-visible { outline: 2px solid #424940; outline-offset: 3px; }
+.drawing-dialog input:focus-visible {
   outline: calc(.125 * var(--dialog-unit)) solid #424940; outline-offset: calc(.1875 * var(--dialog-unit));
 }
