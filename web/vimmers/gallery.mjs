@@ -506,9 +506,7 @@ async function openDraft() {
       await saveMockMint(record);
       card({ ...record, mockMint: true });
       update();
-      form.hidden = true;
-      back.focus();
-      note.textContent = 'Mock minted. Saved on this device; no transaction was sent.';
+      draft.close();
     } catch {
       note.textContent = 'Could not save this mock mint on this device. Try again.';
       mint.disabled = input.disabled = false;

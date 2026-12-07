@@ -123,8 +123,7 @@ try {
   assert.equal(await vimmyName.inputValue(), 'Minted Vimmy');
   assert(await vimmyDraft.locator('#draft-note').isHidden());
   await vimmyDraft.getByRole('button', { name: 'Mint', exact: true }).click();
-  await vimmyDraft.getByText('Mock minted. Saved on this device; no transaction was sent.').waitFor();
-  await vimmyDraft.getByRole('button', { name: 'Back', exact: true }).click();
+  await vimmyDraft.getByRole('dialog', { name: 'Drawing draft' }).waitFor({ state: 'hidden' });
   await vimmyDraft.getByRole('listitem', { name: 'Minted Vimmy', exact: true }).click();
   const [mintedCanvas] = await Promise.all([
     vimmyDraft.waitForEvent('popup'), vimmyDraft.getByRole('button', { name: 'Draw', exact: true }).click(),
@@ -193,8 +192,20 @@ try {
   const handle = 'Large drawing with a very long name to test the shelf';
   await name.click();
   await name.fill(`  ${handle}  `);
+  await target.evaluate(() => {
+    const add = IDBObjectStore.prototype.add;
+    IDBObjectStore.prototype.add = function () {
+      IDBObjectStore.prototype.add = add;
+      throw new DOMException('Test save failure', 'QuotaExceededError');
+    };
+  });
   await mint.click();
-  await draft.getByText('Mock minted. Saved on this device; no transaction was sent.').waitFor();
+  await draft.getByText('Could not save this mock mint on this device. Try again.').waitFor();
+  assert(await draft.isVisible(), 'a failed mint leaves the draft open');
+  assert.equal(await name.inputValue(), `  ${handle}  `);
+  await mint.click();
+  await draft.waitFor({ state: 'hidden' });
+  await target.getByRole('listitem', { name: handle, exact: true }).waitFor();
   await target.reload();
   const item = target.getByRole('listitem', { name: handle, exact: true });
   await item.getByText('Mock minted').waitFor();
@@ -228,8 +239,7 @@ try {
     await test.name.click();
     await test.name.fill(title);
     await test.mint.click();
-    await test.dialog.getByText('Mock minted. Saved on this device; no transaction was sent.').waitFor();
-    await test.dialog.getByRole('button', { name: 'Back', exact: true }).click();
+    await test.dialog.waitFor({ state: 'hidden' });
     await checkGalleryArtwork(test.page, title, geometry);
     if (button === 'Send diamond') {
       const sample = test.page.getByRole('listitem', { name: 'a small diamond', exact: true });
