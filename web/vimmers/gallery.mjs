@@ -53,15 +53,24 @@ function drawingSvg(label) {
   return svg;
 }
 
-function preview(item) {
+function sizeLabel({ width, height }) {
+  const columns = Math.ceil(width), rows = Math.ceil(height);
+  const label = node('small', `${columns} × ${rows}`, 'drawing-size');
+  label.setAttribute('role', 'note');
+  label.setAttribute('aria-label', `Drawing size: ${columns} by ${rows} Vimmer cells`);
+  return label;
+}
+
+function preview(item, showSize = false) {
   const stage = node('div', '', 'vimmers-stage');
   const picture = drawingSvg(`Preview of ${item.handle}`);
   const fallback = node('span', 'Rendering…');
   stage.append(picture, fallback);
   (async () => {
     try {
-      await renderVmaPreview(picture, await previewBytes(item));
+      const dimensions = await renderVmaPreview(picture, await previewBytes(item));
       fallback.remove();
+      if (showSize) stage.append(sizeLabel(dimensions));
     } catch {
       picture.setAttribute('hidden', '');
       fallback.textContent = 'Preview unavailable';
@@ -139,7 +148,7 @@ function card(item) {
     updateOffer();
     selectAction(draw);
     document.getElementById('detail-name').textContent = item.handle;
-    detailPicture.replaceChildren(preview(item));
+    detailPicture.replaceChildren(preview(item, true));
     detail.showModal();
     detail.focus({ preventScroll: true });
   });
@@ -421,9 +430,9 @@ async function openDraft() {
   draft.showModal();
   try {
     const svg = drawingSvg('Preview of drawing draft');
-    await renderDraftPreview(svg, bytes);
+    const dimensions = await renderDraftPreview(svg, bytes);
     if (!draft.open) return;
-    picture.replaceChildren(svg);
+    picture.replaceChildren(svg, sizeLabel(dimensions));
     picture.hidden = form.hidden = false;
     if (document.activeElement === back) input.focus();
   } catch {

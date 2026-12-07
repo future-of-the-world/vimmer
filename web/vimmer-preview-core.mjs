@@ -30,8 +30,9 @@ export async function renderVmaPreview(svg, bytes) {
     if (flags & 1) lines.push(`M${x} ${-y}L${u} ${-v}`);
     else dots.push(`M${x - radius} ${-y}a${radius} ${radius} 0 1 0 ${worldInkWidth} 0a${radius} ${radius} 0 1 0 ${-worldInkWidth} 0Z`);
   }
-  svg.setAttribute('viewBox', [left - radius, top - radius,
-    right - left + worldInkWidth, bottom - top + worldInkWidth].join(' '));
+  const width = right - left + worldInkWidth;
+  const height = bottom - top + worldInkWidth;
+  svg.setAttribute('viewBox', [left - radius, top - radius, width, height].join(' '));
   const color = '#303532';
   const dotPath = svg.ownerDocument.createElementNS(svg.namespaceURI, 'path');
   dotPath.setAttribute('fill', color);
@@ -43,11 +44,13 @@ export async function renderVmaPreview(svg, bytes) {
   linePath.setAttribute('stroke-linecap', 'round');
   linePath.setAttribute('d', lines.join(''));
   svg.replaceChildren(dotPath, linePath);
+  // Return the same ink bounds in cells, independent of the fitted preview.
+  return { width: width / 2, height: height / 2 };
 }
 
 export async function renderDraftPreview(svg, bytes) {
   (await loadEngine()).validate_draft_vma(bytes);
-  await renderVmaPreview(svg, bytes);
+  return renderVmaPreview(svg, bytes);
 }
 
 function layout(records, stride, width, height, exactInk) {

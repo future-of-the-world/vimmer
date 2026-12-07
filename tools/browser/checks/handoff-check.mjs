@@ -27,6 +27,7 @@ try {
         <button data-shape="wide">Send large drawing</button>
         <button data-shape="dense">Send dense drawing</button>
         <button data-shape="diamond">Send diamond</button>
+        <button data-shape="scaled-diamond">Send scaled diamond</button>
         <script type="module">
           import { galleryPage, sendDrawing } from '${handoff}';
           import init, { compile_vms } from '${previewEngine}';
@@ -51,9 +52,10 @@ try {
               sendDrawing(galleryPage, async () => {
                 const shape = button.dataset.shape;
                 let bytes;
-                if (shape === 'diamond') {
+                if (shape.endsWith('diamond')) {
                   await init();
-                  bytes = compile_vms('a(kl)a(jl)a(hj)a(hk)');
+                  const charge = shape === 'diamond' ? 'a' : 'd';
+                  bytes = compile_vms(\`\${charge}(kl)\${charge}(jl)\${charge}(hj)\${charge}(hk)\`);
                 } else {
                   bytes = dots(shape === 'dense');
                 }
@@ -168,23 +170,42 @@ try {
     assert(Math.abs(Math.max(...artwork.occupied) - 1) < 0.001, 'the whole drawing fits against its limiting edge');
     return artwork.geometry;
   }
-  async function checkGalleryArtwork(page, handle, expected) {
+  async function checkDrawingSize(pane, width, height) {
+    const label = pane.getByRole('note', { name: `Drawing size: ${width} by ${height} Vimmer cells` });
+    await label.waitFor();
+    assert.equal(await label.textContent(), `${width} × ${height}`);
+    const gaps = await label.evaluate(element => {
+      const label = element.getBoundingClientRect();
+      const preview = element.parentElement.getBoundingClientRect();
+      return [preview.right - label.right, preview.bottom - label.bottom];
+    });
+    assert(gaps.every(gap => gap > 0 && gap < 16), 'size sits inside the bottom-right corner');
+  }
+  async function checkGalleryArtwork(page, handle, expected, width, height) {
     const card = page.getByRole('listitem', { name: handle, exact: true });
     const label = `Preview of ${handle}`;
     for (const filter of ['My', 'All']) {
       await page.getByRole('button', { name: filter, exact: true }).click();
       assert.deepEqual(await artGeometry(card.getByRole('img', { name: label })), expected,
         `${handle} has the same ink and bounds in ${filter} as in the draft`);
+      assert.equal(await card.locator('.drawing-size').count(), 0, 'thumbnails are unchanged');
     }
     await card.click();
     const detail = page.getByRole('dialog', { name: handle, exact: true });
     assert.deepEqual(await artGeometry(detail.getByRole('img', { name: label })), expected,
       `${handle} has the same ink and bounds in the detail view`);
+    await checkDrawingSize(detail, width, height);
     await detail.getByRole('button', { name: 'Back', exact: true }).click();
   }
   const { page: target, dialog: draft, name, mint } = await openFixtureDraft('Send large drawing');
   const draftArtwork = dialog => dialog.getByRole('img', { name: 'Preview of drawing draft' });
   const wideGeometry = await artGeometry(draftArtwork(draft));
+  // 3,000 dots one cell apart cover 2,999¾ × ¾ cells including the pen radius.
+  await checkDrawingSize(draft, 3000, 1);
+  const viewport = target.viewportSize();
+  await target.setViewportSize({ width: 390, height: 640 });
+  await checkDrawingSize(draft, 3000, 1);
+  await target.setViewportSize(viewport);
   assert.equal(target.url(), gallery + '/');
   assert.equal(await target.evaluate(() => window.opener), null);
   await sender.waitForFunction(() => Number(document.body.dataset.sent) === 9004);
@@ -232,15 +253,27 @@ try {
   }
   assert.equal(target.url(), gallery + '/');
   await target.setViewportSize({ width: 1280, height: 900 });
-  await checkGalleryArtwork(target, handle, wideGeometry);
-  for (const [button, title] of [['Send dense drawing', 'Dense drawing'], ['Send diamond', 'Diamond drawing']]) {
+  await checkGalleryArtwork(target, handle, wideGeometry, 3000, 1);
+  for (const [button, title, width, height] of [
+    ['Send dense drawing', 'Dense drawing', 31, 26],
+    ['Send diamond', 'Diamond drawing', 5, 5],
+  ]) {
     const test = await openFixtureDraft(button);
-    const geometry = await artGeometry(draftArtwork(test.dialog));
+    const artwork = draftArtwork(test.dialog);
+    const geometry = await artGeometry(artwork);
+    await checkDrawingSize(test.dialog, width, height);
+    if (button === 'Send diamond') {
+      const scaled = await openFixtureDraft('Send scaled diamond');
+      await checkDrawingSize(scaled.dialog, 13, 13);
+      assert.deepEqual(await fittedSize(draftArtwork(scaled.dialog)), await fittedSize(artwork),
+        'the badge distinguishes diamonds that fit at the same displayed size');
+      await scaled.page.close();
+    }
     await test.name.click();
     await test.name.fill(title);
     await test.mint.click();
     await test.dialog.waitFor({ state: 'hidden' });
-    await checkGalleryArtwork(test.page, title, geometry);
+    await checkGalleryArtwork(test.page, title, geometry, width, height);
     if (button === 'Send diamond') {
       const sample = test.page.getByRole('listitem', { name: 'a small diamond', exact: true });
       const sampleArt = sample.getByRole('img', { name: 'Preview of a small diamond' });
@@ -251,6 +284,7 @@ try {
       await sample.click();
       const detail = test.page.getByRole('dialog', { name: 'a small diamond', exact: true });
       assert.deepEqual(await artGeometry(detail.getByRole('img', { name: 'Preview of a small diamond' })), geometry);
+      await checkDrawingSize(detail, width, height);
     }
     await test.page.close();
   }
