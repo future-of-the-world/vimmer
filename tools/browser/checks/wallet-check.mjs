@@ -239,9 +239,9 @@ try {
   await move('h', 'SVG');
   await move('l', 'PNG');
   await move('l', 'JPEG');
-  await move('l', 'Vimmers (new tab)');
-  const draftAction = exportCard.getByRole('link', { name: 'Vimmers (new tab)', exact: true });
-  assert.equal(await draftAction.locator('.selection-arrow').textContent(), '→');
+  await move('l', 'Open in Vimmers (new tab)');
+  const draftAction = exportCard.getByRole('link', { name: 'Open in Vimmers (new tab)', exact: true });
+  assert.equal(await draftAction.textContent(), 'Open in Vimmers→');
   const [draftPage] = await Promise.all([desktop.context().waitForEvent('page'), desktop.keyboard.press('Enter')]);
   const draft = draftPage.getByRole('dialog', { name: 'Drawing draft' });
   await draft.getByLabel('Name').fill('my diamond');
