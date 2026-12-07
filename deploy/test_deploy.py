@@ -13,9 +13,11 @@ WALLET = "tonconnect-manifest.json"
 TON = "vimmers/ton-mock.mjs"
 CANVAS = "vimmer.js"
 POINTER = "pointer-focus.mjs"
+HANDOFF = "drawing-handoff.mjs"
 TON_URL = f"/_immutable/{'b' * 32}/{TON}"
 CANVAS_URL = f"/_immutable/{'c' * 32}/{CANVAS}"
 POINTER_URL = f"/_immutable/{'d' * 32}/{POINTER}"
+HANDOFF_URL = f"/_immutable/{'e' * 32}/{HANDOFF}"
 ORIGIN = "https://staging.example.com"
 
 
@@ -32,9 +34,10 @@ class DeployTest(unittest.TestCase):
         self.write("index.html", "desktop home")
         self.write("vimmers/index.html", "gallery home")
         self.write("asset-manifest.json", json.dumps({
-            ICON: ICON_URL, TON: TON_URL, CANVAS: CANVAS_URL, POINTER: POINTER_URL,
+            ICON: ICON_URL, TON: TON_URL, CANVAS: CANVAS_URL, POINTER: POINTER_URL, HANDOFF: HANDOFF_URL,
         }))
         self.write(POINTER_URL[1:], "shared pointer focus")
+        self.write(HANDOFF_URL[1:], "shared drawing handoff")
         self.write(TON_URL[1:], "wallet bundle")
         self.write(CANVAS_URL[1:], "canvas bundle")
         self.write(WALLET, json.dumps({"name": "Vimmers", "url": "https://vimmer.lol"}))
@@ -79,7 +82,7 @@ class DeployTest(unittest.TestCase):
         self.assertFalse((self.stage / WALLET).exists())
         self.assertFalse((self.stage / TON_URL[1:]).exists())
         self.assertEqual(json.loads((self.stage / "asset-manifest.json").read_text()), {
-            ICON: ICON_URL, CANVAS: CANVAS_URL, POINTER: POINTER_URL,
+            ICON: ICON_URL, CANVAS: CANVAS_URL, POINTER: POINTER_URL, HANDOFF: HANDOFF_URL,
         })
         self.assertTrue((self.stage / POINTER_URL[1:]).is_file())
 
@@ -97,10 +100,11 @@ class DeployTest(unittest.TestCase):
         self.assertFalse((self.stage / "vimmers").exists())
         self.assertFalse((self.stage / "canvas").exists())
         self.assertEqual(json.loads((self.stage / "asset-manifest.json").read_text()), {
-            ICON: ICON_URL, TON: TON_URL, POINTER: POINTER_URL,
+            ICON: ICON_URL, TON: TON_URL, POINTER: POINTER_URL, HANDOFF: HANDOFF_URL,
         })
         self.assertTrue((self.stage / POINTER_URL[1:]).is_file())
-        self.assertEqual(len([f for f in self.stage.rglob("*") if f.is_file()]), 8)
+        self.assertTrue((self.stage / HANDOFF_URL[1:]).is_file())
+        self.assertEqual(len([f for f in self.stage.rglob("*") if f.is_file()]), 9)
         self.assertIn("Access-Control-Allow-Origin: *", (self.stage / "_headers").read_text())
 
     def test_upload_calls_wrangler_in_the_staged_release(self):

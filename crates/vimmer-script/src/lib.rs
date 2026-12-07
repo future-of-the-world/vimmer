@@ -14,3 +14,7 @@ pub use picture::{
 pub use program::{DEFAULT_COMPILE_MOVES, MAX_BATCH_MOVES, MAX_COUNTER, Step, format, trace};
 pub use syntax::{Action, Diagnostic, Direction, MAX_TEXT_BYTES, parse};
 pub use vma::{AXES, MAGIC, Point, Stroke, decode_vma};
+
+// Browser export, playback and preview bounds; independent of any on-chain mint limits.
+pub const BROWSER_VMA_BYTES: usize = 256 * 1024;
+pub const BROWSER_VMA_STROKES: usize = 8192;

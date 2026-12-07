@@ -57,7 +57,10 @@
     </header>
     <div id="draft-picture"></div>
     <p id="draft-note" role="status">Only in this tab. Not published.</p>
-    <label id="draft-name" hidden>Name <input type="text" maxlength="64" autocomplete="off"></label>
+    <form id="draft-mint" hidden>
+      <label id="draft-name">Name <input name="drawing-name" type="text" required maxlength="64" autocomplete="off"></label>
+      <button class="vimmers-button" type="submit" disabled>Mock mint</button>
+    </form>
   </dialog>
 </body>
 </html>

@@ -167,13 +167,13 @@ fn embedded_server_negotiates_only_shipped_assets() {
     let (head, _) = request(addr, "GET", "/canvas/", "");
     assert!(head.starts_with("http/1.1 308"));
     assert!(head.lines().any(|line| line == "location: /canvas"));
-    let (head, _) = request(addr, "GET", "/canvas/?start=gdl%27kg", "");
+    let (head, _) = request(addr, "GET", "/canvas/?from=lesson-2", "");
     assert!(head.starts_with("http/1.1 308"));
     assert!(
         head.lines()
-            .any(|line| line == "location: /canvas?start=gdl%27kg")
+            .any(|line| line == "location: /canvas?from=lesson-2")
     );
-    let (head, body) = request(addr, "GET", "/canvas?start=gdl%27kg", "");
+    let (head, body) = request(addr, "GET", "/canvas?from=lesson-2", "");
     assert!(head.starts_with("http/1.1 200"));
     assert_eq!(
         body,
@@ -181,6 +181,7 @@ fn embedded_server_negotiates_only_shipped_assets() {
     );
     let canvas = String::from_utf8(body).unwrap();
     assert!(canvas.contains(&manifest["vimmer.js"]));
+    assert!(canvas.contains(&manifest["drawing-handoff.mjs"]));
     assert!(String::from_utf8_lossy(&html).contains(&manifest["site.css"]));
     let (glue_head, glue) = request(addr, "GET", &manifest["vimmer.js"], "");
     assert!(glue_head.contains(immutable));

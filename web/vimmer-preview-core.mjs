@@ -9,12 +9,8 @@ function loadEngine() {
   });
 }
 
-export async function mintedScript(bytes) {
-  return (await loadEngine()).minted_script(bytes);
-}
-
 export async function validateDraftVma(bytes) {
-  (await loadEngine()).validate_mint_vma(bytes, 8192, 8192);
+  (await loadEngine()).validate_draft_vma(bytes);
 }
 
 function layout(records, stride, width, height, exactInk) {

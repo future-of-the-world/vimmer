@@ -1,4 +1,6 @@
-use crate::{Point, decode_vma, program::trace_with_offsets};
+use crate::{
+    BROWSER_VMA_BYTES, BROWSER_VMA_STROKES, Point, decode_vma, program::trace_with_offsets,
+};
 use wasm_bindgen::prelude::wasm_bindgen;
 
 #[wasm_bindgen]
@@ -7,16 +9,8 @@ pub fn compile_vms(source: &str) -> Result<Vec<u8>, String> {
 }
 
 #[wasm_bindgen]
-pub fn validate_mint_vma(bytes: &[u8], max_bytes: usize, max_strokes: usize) -> Result<(), String> {
-    crate::validate_mint_vma(bytes, max_bytes, max_strokes).map_err(str::to_string)
-}
-
-#[wasm_bindgen]
-pub fn minted_script(bytes: &[u8]) -> Result<String, String> {
-    if bytes.len() > 8192 {
-        return Err("Minted drawing exceeds the gallery limit".into());
-    }
-    crate::decompile_vma(bytes).map_err(str::to_owned)
+pub fn validate_draft_vma(bytes: &[u8]) -> Result<(), String> {
+    crate::validate_mint_vma(bytes, BROWSER_VMA_BYTES, BROWSER_VMA_STROKES).map_err(str::to_string)
 }
 
 const MAX_PREVIEW_STROKES: usize = 8192;
@@ -44,10 +38,10 @@ pub fn preview_vms(source: &str, with_offsets: bool) -> Result<Vec<f64>, String>
 
 #[wasm_bindgen]
 pub fn preview_vma(bytes: &[u8]) -> Result<Vec<f64>, String> {
-    if bytes.len() > 256 * 1024 {
+    if bytes.len() > BROWSER_VMA_BYTES {
         return Err("VimmerAssembly too large for a preview".into());
     }
-    let strokes = decode_vma(bytes, MAX_PREVIEW_STROKES)?;
+    let strokes = decode_vma(bytes, BROWSER_VMA_STROKES)?;
     let mut out = Vec::with_capacity(strokes.len() * 5);
     for s in strokes {
         push(&mut out, s.start, s.end(), if s.len == 0 { 2 } else { 1 });

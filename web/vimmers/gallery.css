@@ -44,7 +44,8 @@
 }
 #detail-name, #draft-title { margin: 0; overflow-wrap: anywhere; }
 #drawing-draft { width: min(42rem, 92vw); }
-#draft-name:not([hidden]) { display: flex; align-items: center; gap: .65rem; }
+#draft-mint:not([hidden]) { display: flex; align-items: center; gap: .65rem; flex-wrap: wrap; }
+#draft-name { display: flex; align-items: center; gap: .65rem; flex: 1 1 14rem; }
 #draft-name input { min-width: 0; width: min(100%, 22rem); padding: .35rem .6rem; font: inherit; color: inherit; background: #edf0e8; border: 1px solid #757f71; border-radius: .3rem; }
 #draft-name input:focus-visible { outline: 2px solid #424940; outline-offset: 3px; }
 .vimmers-grid li { cursor: pointer; }

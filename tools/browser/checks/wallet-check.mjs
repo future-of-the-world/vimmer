@@ -148,39 +148,44 @@ try {
   await desktop.keyboard.press('h');
   assert(await draw.evaluate(button => button === document.activeElement));
   assert((await detail.locator('canvas').boundingBox()).width > (await samples.nth(1).boundingBox()).width);
-  await desktop.keyboard.press('Enter');
-  await desktop.waitForURL(url => url.pathname === '/canvas' && url.searchParams.get('from') === 'vimmers');
-  assert.equal(new URL(desktop.url()).searchParams.get('vms'), 'a(kl)a(jl)a(hj)a(hk)');
-  await desktop.locator('#canvas-loading').waitFor({ state: 'detached', timeout: 60000 });
-  assert(await desktop.locator('#error').isHidden());
-  const drawingUrl = desktop.url();
-  const soundHint = desktop.locator('#sound-hint');
+  const [canvasPage] = await Promise.all([desktop.waitForEvent('popup'), desktop.keyboard.press('Enter')]);
+  await canvasPage.waitForURL(url => url.pathname === '/canvas' && url.searchParams.get('from') === 'vimmers');
+  assert.equal(new URL(canvasPage.url()).search + new URL(canvasPage.url()).hash, '?from=vimmers');
+  await canvasPage.locator('#canvas-loading').waitFor({ state: 'detached', timeout: 60000 });
+  assert(await canvasPage.locator('#error').isHidden());
+  const drawingUrl = canvasPage.url();
+  const soundHint = canvasPage.locator('#sound-hint');
   if (await soundHint.isVisible()) {
-    await desktop.keyboard.press('Enter');
+    await canvasPage.keyboard.press('Enter');
     await soundHint.waitFor({ state: 'hidden' });
   }
-  const wasm = await desktop.evaluateHandle(() => import(document.querySelector('#vimmer').dataset.module));
-  const waitForFullmap = active => desktop.waitForFunction(
+  const wasm = await canvasPage.evaluateHandle(() => import(document.querySelector('#vimmer').dataset.module));
+  const waitForFullmap = active => canvasPage.waitForFunction(
     ([wasm, active]) => Boolean(wasm.canvas_key_scope() & 2) === active, [wasm, active]);
   for (let i = 0; i < 3; i++) {
-    await desktop.keyboard.press('=', { delay: 80 });
-    await desktop.waitForTimeout(120);
+    await canvasPage.keyboard.press('=', { delay: 80 });
+    await canvasPage.waitForTimeout(120);
   }
-  await desktop.keyboard.press('=', { delay: 1400 });
+  await canvasPage.keyboard.press('=', { delay: 1400 });
   await waitForFullmap(true);
-  await desktop.keyboard.press('Shift+t');
-  const exportCard = desktop.getByRole('dialog', { name: 'Your Drawing', exact: true });
+  await canvasPage.keyboard.press('Shift+t');
+  const exportCard = canvasPage.getByRole('dialog', { name: 'Your Drawing', exact: true });
   assert(await exportCard.isHidden(), 'Modified export shortcut stays unclaimed');
-  await desktop.keyboard.press('t');
+  await canvasPage.keyboard.press('t');
   const downloadDrawing = exportCard.getByRole('link', { name: 'SVG', exact: true });
   const exportBack = exportCard.getByRole('button', { name: 'Back', exact: true });
   await downloadDrawing.waitFor();
   const preview = exportCard.getByRole('img', { name: 'Preview of the entire drawing' });
   await preview.waitFor();
   assert(await preview.locator('svg path').evaluate(path => path.getTotalLength() > 0));
-  const [svgDownload] = await Promise.all([desktop.waitForEvent('download'), downloadDrawing.click()]);
+  const [svgDownload] = await Promise.all([canvasPage.waitForEvent('download'), downloadDrawing.click()]);
   assert.equal(svgDownload.suggestedFilename(), 'drawing.svg');
   assert.match(await readFile(await svgDownload.path(), 'utf8'), /<svg [^>]+viewBox="[^"]+"[\s\S]+<path [^>]+d="M/);
+  async function moveCanvas(key, expected) {
+    await canvasPage.keyboard.press(key);
+    const focused = canvasPage.locator(':focus');
+    assert.equal(await focused.getAttribute('aria-label') ?? await focused.innerText(), expected);
+  }
   const formats = exportCard.locator('#drawing-formats');
   assert.deepEqual(await formats.locator('a, button').allTextContents(), ['SVG', 'PNG', 'JPEG']);
   async function expectHighlight(label) {
@@ -190,12 +195,12 @@ try {
     assert.deepEqual(highlighted, [label], 'only the focused control is highlighted');
   }
   async function exportRaster(type) {
-    const [download] = await Promise.all([desktop.waitForEvent('download'), desktop.keyboard.press('Enter')]);
+    const [download] = await Promise.all([canvasPage.waitForEvent('download'), canvasPage.keyboard.press('Enter')]);
     assert.equal(download.suggestedFilename(), `drawing.${type}`);
     const bytes = await readFile(await download.path());
     assert.equal(bytes.subarray(0, type === 'png' ? 8 : 3).toString('hex'),
       type === 'png' ? '89504e470d0a1a0a' : 'ffd8ff');
-    const raster = await desktop.evaluate(async ({ type, base64 }) => {
+    const raster = await canvasPage.evaluate(async ({ type, base64 }) => {
       const image = new Image();
       image.src = `data:image/${type};base64,${base64}`;
       await image.decode();
@@ -222,27 +227,27 @@ try {
     await jpeg.dispatchEvent('pointermove', { pointerType, buttons, clientX: 3, clientY: 3 });
     await expectHighlight('PNG');
   }
-  await move('h', 'SVG');
+  await moveCanvas('h', 'SVG');
   await expectHighlight('SVG');
-  await move('k', 'Back');
+  await moveCanvas('k', 'Back');
   await expectHighlight('Back');
-  await move('j', 'SVG');
-  await move('l', 'PNG');
+  await moveCanvas('j', 'SVG');
+  await moveCanvas('l', 'PNG');
   await expectHighlight('PNG');
   const pngDimensions = await exportRaster('png');
-  await move('l', 'JPEG');
+  await moveCanvas('l', 'JPEG');
   await expectHighlight('JPEG');
   assert.deepEqual(await exportRaster('jpeg'), pngDimensions);
-  await move('k', 'Back');
-  await move('j', 'JPEG');
-  await move('h', 'PNG');
-  await move('h', 'SVG');
-  await move('l', 'PNG');
-  await move('l', 'JPEG');
-  await move('l', 'Open in Vimmers (new tab)');
-  const draftAction = exportCard.getByRole('link', { name: 'Open in Vimmers (new tab)', exact: true });
+  await moveCanvas('k', 'Back');
+  await moveCanvas('j', 'JPEG');
+  await moveCanvas('h', 'PNG');
+  await moveCanvas('h', 'SVG');
+  await moveCanvas('l', 'PNG');
+  await moveCanvas('l', 'JPEG');
+  await moveCanvas('l', 'Open in Vimmers (new tab)');
+  const draftAction = exportCard.getByRole('button', { name: 'Open in Vimmers (new tab)', exact: true });
   assert.equal(await draftAction.textContent(), 'Open in Vimmers→');
-  const [draftPage] = await Promise.all([desktop.context().waitForEvent('page'), desktop.keyboard.press('Enter')]);
+  const [draftPage] = await Promise.all([canvasPage.context().waitForEvent('page'), canvasPage.keyboard.press('Enter')]);
   const draft = draftPage.getByRole('dialog', { name: 'Drawing draft' });
   await draft.getByLabel('Name').fill('my diamond');
   await draft.locator('.vimmers-stage span').waitFor({ state: 'detached' });
@@ -255,26 +260,27 @@ try {
   assert.equal(await draft.getByLabel('Name').inputValue(), 'my diamond');
   assert(await draft.getByText('Only in this tab. Not published.').isVisible());
   assert(await draftPage.evaluate(() => !window.opener && !location.hash && !window.walletOpened));
-  assert.equal(desktop.url(), drawingUrl, 'Opening a draft does not navigate away from Canvas');
+  assert.equal(canvasPage.url(), drawingUrl, 'Opening a draft does not navigate away from Canvas');
   await draftPage.close();
-  await desktop.bringToFront();
-  await desktop.keyboard.press('Escape');
+  await canvasPage.bringToFront();
+  await canvasPage.keyboard.press('Escape');
   await exportCard.waitFor({ state: 'hidden' });
   await waitForFullmap(true);
-  assert.equal(desktop.url(), drawingUrl, 'Closing the export card stays in fullmap');
-  assert(await desktop.locator('#vimmer').evaluate(canvas => document.activeElement === canvas));
-  await desktop.keyboard.press('t');
+  assert.equal(canvasPage.url(), drawingUrl, 'Closing the export card stays in fullmap');
+  assert(await canvasPage.locator('#vimmer').evaluate(canvas => document.activeElement === canvas));
+  await canvasPage.keyboard.press('t');
   await downloadDrawing.waitFor();
-  await move('k', 'Back');
+  await moveCanvas('k', 'Back');
   assert(await exportBack.evaluate(button => button.matches(':focus-visible')));
-  await desktop.keyboard.press('Enter');
+  await canvasPage.keyboard.press('Enter');
   await exportCard.waitFor({ state: 'hidden' });
   await waitForFullmap(true);
-  await desktop.keyboard.press('Escape', { delay: 120 });
+  await canvasPage.keyboard.press('Escape', { delay: 120 });
   await waitForFullmap(false);
-  assert.equal(desktop.url(), drawingUrl, 'The first Escape closes fullmap without leaving Canvas');
-  await desktop.keyboard.press('Escape');
-  await desktop.waitForURL(onVimmers);
+  assert.equal(canvasPage.url(), drawingUrl, 'The first Escape closes fullmap without leaving Canvas');
+  await Promise.all([canvasPage.waitForEvent('close'), canvasPage.keyboard.down('Escape').catch(error => {
+    if (!canvasPage.isClosed()) throw error;
+  })]);
   await desktop.locator('#drawings li[aria-label="a small diamond"]:focus').waitFor();
   await move('l', 'two rooms');
   await desktop.keyboard.press('Enter');
@@ -382,13 +388,13 @@ try {
   await desktop.keyboard.press('Enter');
   await detail.waitFor({ state: 'hidden' });
   await desktop.locator('#drawings li').nth(1).click();
-  await draw.click();
-  await desktop.waitForURL(url => url.pathname === '/canvas' && url.searchParams.get('from') === 'vimmers');
-  assert.equal(new URL(desktop.url()).searchParams.get('vms').trim(), 'l');
-  await desktop.locator('#canvas-loading').waitFor({ state: 'detached', timeout: 60000 });
-  assert(await desktop.locator('#error').isHidden(), 'minted bytes produced a playable script');
-  await desktop.keyboard.press('Escape');
-  await desktop.waitForURL(onVimmers);
+  const [mintedCanvas] = await Promise.all([desktop.waitForEvent('popup'), draw.click()]);
+  await mintedCanvas.waitForURL(url => url.pathname === '/canvas' && url.search === '?from=vimmers' && !url.hash);
+  await mintedCanvas.locator('#canvas-loading').waitFor({ state: 'detached', timeout: 60000 });
+  assert(await mintedCanvas.locator('#error').isHidden(), 'minted bytes produced a playable script');
+  await Promise.all([mintedCanvas.waitForEvent('close'), mintedCanvas.keyboard.down('Escape').catch(error => {
+    if (!mintedCanvas.isClosed()) throw error;
+  })]);
   await desktop.locator('#drawings li[aria-label="Another item"]:focus').waitFor();
   await reset.waitFor();
   await all.focus();
@@ -469,7 +475,7 @@ try {
   if (vimmers.href !== publicVimmers) {
     await phone.route(publicVimmers, route => route.fulfill({ status: 302, headers: { Location: vimmers.href } }));
   }
-  for (const path of ['/', '/canvas?start=al', '/tour?lesson=2']) {
+  for (const path of ['/', '/canvas', '/tour?lesson=2']) {
     await phone.goto(new URL(path, base).href, { waitUntil: 'commit' });
     await phone.waitForURL(onVimmers);
     await phone.getByRole('heading', { name: 'Vimmers', exact: true }).waitFor();

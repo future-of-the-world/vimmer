@@ -97,12 +97,14 @@ fn drawing_vma(
     origin: Cell,
     growing: Option<(Vec2, Vec2)>,
 ) -> Result<Vec<u8>, DraftError> {
-    use vimmer_script::{AXES, Stroke, canonical_strokes, encode_strokes};
+    use vimmer_script::{
+        AXES, BROWSER_VMA_BYTES, BROWSER_VMA_STROKES, Stroke, canonical_strokes, encode_strokes,
+    };
 
     const RANGE: DraftError =
         DraftError::Note("This drawing spans too far for Vimmers. You can still save it as SVG.");
     const SIZE: DraftError = DraftError::Note(
-        "This drawing exceeds Vimmers’ 8 KiB limit. You can still save it as SVG.",
+        "This drawing has too many strokes or bytes for Vimmers. You can still save it as SVG.",
     );
     let mut min = [i64::MAX; 2];
     let mut max = [i64::MIN; 2];
@@ -155,7 +157,7 @@ fn drawing_vma(
     let canonical =
         canonical_strokes(&encode_strokes(&strokes), usize::MAX).map_err(DraftError::Note)?;
     let bytes = encode_strokes(&canonical);
-    if bytes.len() > 8192 {
+    if canonical.len() > BROWSER_VMA_STROKES || bytes.len() > BROWSER_VMA_BYTES {
         return Err(SIZE);
     }
     Ok(bytes)
@@ -264,14 +266,26 @@ mod tests {
     }
 
     #[test]
-    fn vma_size_limit_leaves_svg_available() {
+    fn vma_allows_large_drawings_and_keeps_svg_available_past_the_stroke_limit() {
         let mut ink = Paths::without_spawn();
         for x in 0..3000 {
             ink.dot([x, 0], Vec2::ZERO);
         }
+        let bytes = drawing_vma(&ink, [0, 0], None).unwrap();
+        assert!(bytes.len() > 8192);
+        vimmer_script::validate_mint_vma(
+            &bytes,
+            vimmer_script::BROWSER_VMA_BYTES,
+            vimmer_script::BROWSER_VMA_STROKES,
+        )
+        .unwrap();
+
+        for x in 3000..=vimmer_script::BROWSER_VMA_STROKES {
+            ink.dot([x as i64, 0], Vec2::ZERO);
+        }
         assert!(matches!(
             drawing_vma(&ink, [0, 0], None),
-            Err(DraftError::Note(message)) if message.contains("8 KiB")
+            Err(DraftError::Note(message)) if message.contains("too many strokes or bytes")
         ));
         assert!(drawing_svg(&ink, [0, 0], None).is_some());
     }

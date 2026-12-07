@@ -1,5 +1,7 @@
-import { createVmsPreview, createVmaPreview, mintedScript, validateDraftVma } from '../vimmer-preview-core.mjs';
+import { createVmsPreview, createVmaPreview, validateDraftVma } from '../vimmer-preview-core.mjs';
 import { bindPointerFocus } from '../pointer-focus.mjs';
+import { canvasSite, receiveDrawing, sendDrawing } from '../drawing-handoff.mjs';
+import { loadMockMints, saveMockMint } from './mock-mints.mjs';
 
 const ui = Object.fromEntries(['mobile-address', 'desktop-address', 'wallet-button', 'wallet-note', 'all-items', 'my-items',
   'shelf-tools', 'contract', 'refresh', 'shelf-status', 'drawings', 'more'].map(id => [id, document.getElementById(id)]));
@@ -92,43 +94,21 @@ detail.addEventListener('close', () => {
   detailPicture.replaceChildren();
 });
 
-// Keep large redraws below HTTP request-target limits; fragments aren't sent to the server.
-// Keep only navigation state on the gallery history entry, never wallet data.
 draw.addEventListener('click', async () => {
   if (!detailItem || launchToken) return;
   const item = detailItem, token = launchToken = {};
-  const local = ['localhost', '127.0.0.1'].includes(location.hostname);
-  const url = new URL('/canvas?from=vimmers', local ? location.origin : 'https://vimmer.dev');
   try {
-    const vms = item.sourceUrl ? '@vimmy' : item.bytes ? await mintedScript(item.bytes) : item.source;
-    url.searchParams.set('vms', vms);
-    if (url.search.length > 6000) {
-      url.searchParams.set('vms', '@fragment');
-      url.hash = new URLSearchParams({ vms }).toString();
-    }
-    if (launchToken !== token || !detail.open) return;
-    history.replaceState({ galleryReturn: { key: item.id ?? item.handle, onlyMine,
-      pageStart: cards.find(card => card.item === item).pageStart } }, '');
-    detail.close();
-    location.assign(url.href);
+    await sendDrawing(new URL('/canvas?from=vimmers', canvasSite), async () => item.bytes
+      ? { kind: 'vma', data: item.bytes.slice().buffer }
+      : { kind: 'vms', data: await scriptFor(item) });
+    if (launchToken === token && detail.open) detail.close();
   } catch {
-    if (launchToken === token) document.getElementById('draw-note').textContent = 'Could not open this drawing. Try again.';
+    if (launchToken === token) document.getElementById('draw-note').textContent =
+      'Could not open this drawing. Allow pop-ups and try again.';
   } finally {
     if (launchToken === token) launchToken = null;
   }
 });
-
-function restoreSelection(saved) {
-  if (!saved) return;
-  const card = cards.find(({ item }) => (item.id ?? item.handle) === saved.key);
-  if (!card) return;
-  onlyMine = saved.onlyMine && !!account?.key;
-  update();
-  if (card.element.hidden) { onlyMine = false; update(); }
-  card.element.focus();
-  history.replaceState(null, '');
-}
-window.addEventListener('pageshow', event => { if (event.persisted) restoreSelection(history.state?.galleryReturn); });
 
 bindPointerFocus(ui.drawings, 'li[aria-haspopup="dialog"]');
 
@@ -139,6 +119,7 @@ function card(item) {
   li.setAttribute('aria-haspopup', 'dialog');
   const info = node('div', '', 'vimmers-info');
   info.append(node('h3', item.handle));
+  if (item.mockMint) info.append(node('span', 'Mock minted', 'label'));
   li.append(preview(item, 480), info);
   li.addEventListener('click', () => {
     if (detail.open) return;
@@ -152,7 +133,7 @@ function card(item) {
     detail.showModal();
     detail.focus({ preventScroll: true });
   });
-  cards.push({ element: li, item, ownerKey: item.ownerKey, pageStart: cursor.toString() });
+  cards.push({ element: li, item });
   ui.drawings.append(li);
 }
 
@@ -161,13 +142,16 @@ function update() {
   mine.setAttribute('aria-pressed', String(onlyMine));
   mine.disabled = mode === 'live' && !reader;
   const walletKey = account?.key;
-  let visible = 0;
-  for (const { element, ownerKey } of cards) {
-    element.hidden = onlyMine && (!reader || !walletKey || ownerKey !== walletKey);
-    if (!element.hidden) visible++;
+  let visible = 0, mockCount = 0;
+  for (const { element, item } of cards) {
+    element.hidden = onlyMine && !item.mockMint && (!reader || !walletKey || item.ownerKey !== walletKey);
+    if (item.mockMint) mockCount++;
+    else if (!element.hidden) visible++;
   }
   if (!reader) {
-    if (mode !== 'live') status.textContent = onlyMine ? 'Studio samples aren’t owned by wallets.' : '';
+    if (mode !== 'live') status.textContent = onlyMine
+      ? mockCount ? 'Mock mints saved on this device.' : 'Studio samples aren’t owned by wallets.'
+      : '';
     return;
   }
   ui.more.hidden = done || (onlyMine && !walletKey);
@@ -176,7 +160,8 @@ function update() {
   ui.refresh.disabled = busy;
   const count = `${visible} ${visible === 1 ? 'drawing' : 'drawings'}`;
   const skipped = pending ? ` ${pending} pending ${pending === 1 ? 'claim' : 'claims'} skipped.` : '';
-  if (onlyMine && !walletKey) status.textContent = 'Connect to see yours.';
+  if (onlyMine && !walletKey) status.textContent = mockCount
+    ? 'Mock mints saved on this device. Connect to see your wallet’s drawings.' : 'Connect to see yours.';
   else if (busy) status.textContent = 'Reading TON… Each page can take a few seconds.';
   else if (scanError) status.textContent = `Could not read Vimmers. ${scanError} Retry this page or refresh.`;
   else if (!done) status.textContent = `${count} ${onlyMine ? 'owned on pages scanned' : 'loaded'}. Scan the next page to continue.${skipped}`;
@@ -190,8 +175,11 @@ async function scan(refresh = false) {
     cursor = -1n;
     pending = 0;
     done = false;
-    cards.length = 0;
-    ui.drawings.replaceChildren();
+    for (let i = cards.length - 1; i >= 0; i--) {
+      if (cards[i].item.mockMint) continue;
+      cards[i].element.remove();
+      cards.splice(i, 1);
+    }
   }
   scanError = undefined;
   busy = true;
@@ -373,8 +361,6 @@ async function enableWallet(backend, network) {
 }
 
 async function start() {
-  // Only restore selection for an incoming trip, not a new Draw while startup is pending.
-  const saved = history.state?.galleryReturn;
   if (mode !== 'live') {
     walletButton.hidden = !mock;
     [
@@ -391,7 +377,6 @@ async function start() {
         walletNote.textContent = 'Could not load wallet connection. Reload to try again.';
       }
     }
-    restoreSelection(saved);
     return;
   }
   status.textContent = 'Opening the archive…';
@@ -400,42 +385,59 @@ async function start() {
     reader = live.reader;
     ui.contract.href = explorer(reader.address);
     ui['shelf-tools'].hidden = false;
-    const walletReady = enableWallet(live, reader.network);
-    const returnPage = BigInt(saved?.pageStart ?? -1);
-    do {
-      const pageStart = cursor;
-      await scan();
-      if (pageStart >= returnPage || cursor <= pageStart) break;
-    } while (!done && !scanError);
-    await walletReady;
-    restoreSelection(saved);
+    await Promise.all([enableWallet(live, reader.network), scan()]);
   } catch {
     status.textContent = 'Vimmers could not load. Reload to try again.';
   }
 }
 
-async function openDraftFromFragment() {
-  const fragment = new URLSearchParams(location.hash.slice(1));
-  if (!fragment.has('draft')) return;
-  const encoded = fragment.get('draft');
-  // Consume the handoff so copying the gallery URL doesn't share a private draft.
-  history.replaceState(history.state, '', location.pathname + location.search);
+const incoming = receiveDrawing(canvasSite, ['vma']);
+const mockMintsLoaded = loadMockMints().then(drawings => {
+  for (const drawing of drawings) card({ ...drawing, mockMint: true });
+  if (drawings.length) update();
+}).catch(() => { /* An unavailable local store must not prevent browsing. */ });
+
+async function openDraft() {
+  const drawing = await incoming;
+  if (!drawing) return;
   const draft = document.getElementById('drawing-draft');
+  const note = document.getElementById('draft-note');
+  const form = document.getElementById('draft-mint');
+  const input = form.elements.namedItem('drawing-name');
+  const mint = form.querySelector('button');
+  const bytes = new Uint8Array(drawing.data);
   draft.showModal();
   try {
-    if (!encoded || encoded.length > 10924 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) {
-      throw new Error('Invalid draft');
-    }
-    const bytes = Uint8Array.from(atob(encoded), c => c.charCodeAt(0));
     await validateDraftVma(bytes);
     if (!draft.open) return;
     document.getElementById('draft-picture').append(
       preview({ handle: 'drawing draft', bytes }, 960, { exactInk: true, ink: '#303532' }));
-    document.getElementById('draft-name').hidden = false;
+    form.hidden = false;
   } catch {
-    document.getElementById('draft-note').textContent = 'Could not open this drawing draft.';
+    note.textContent = 'Could not open this drawing draft.';
+    return;
   }
+
+  input.addEventListener('input', () => { mint.disabled = !input.value.trim(); });
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const handle = input.value.trim();
+    if (mint.disabled || !handle) return;
+    const record = { handle, bytes };
+    mint.disabled = input.disabled = true;
+    try {
+      await mockMintsLoaded;
+      await saveMockMint(record);
+      card({ ...record, mockMint: true });
+      update();
+      form.hidden = true;
+      note.textContent = 'Mock minted. Saved on this device; no transaction was sent.';
+    } catch {
+      note.textContent = 'Could not save this mock mint on this device. Try again.';
+      mint.disabled = input.disabled = false;
+    }
+  });
 }
 
-void openDraftFromFragment();
+void openDraft();
 void start();

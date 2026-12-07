@@ -130,9 +130,10 @@ async function checkCanvasLoading(browser) {
 }
 
 async function checkStartupPrompt(browser) {
-  const page = await browser.newPage({ viewport: { width: 960, height: 640 }, deviceScaleFactor: 1 });
+  const context = await browser.newContext({ viewport: { width: 960, height: 640 }, deviceScaleFactor: 1 });
+  const tour = await context.newPage();
   try {
-    await page.addInitScript(() => {
+    await context.addInitScript(() => {
       // Make autoplay suspension deterministic without changing the shipped input path.
       const audio = (window.AudioContext ?? window.webkitAudioContext).prototype;
       Object.defineProperty(audio, 'state', { get: () => window.audioReleased ? 'running' : 'suspended' });
@@ -144,7 +145,8 @@ async function checkStartupPrompt(browser) {
         return Promise.resolve();
       };
     });
-    await page.goto(new URL('/canvas?vms=j', base).href);
+    await tour.goto(new URL('/tour', base).href);
+    const [page] = await Promise.all([tour.waitForEvent('popup'), tour.locator('.guide-play').first().click()]);
     const hint = page.locator('#sound-hint');
     await hint.waitFor();
     await page.locator('#canvas-loading').waitFor({ state: 'detached', timeout: 90000 });
@@ -179,7 +181,7 @@ async function checkStartupPrompt(browser) {
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     assert(await footerPaperPixels() > 1000, 'the control panels return after the startup prompt');
   } finally {
-    await page.close();
+    await context.close();
   }
 }
 
@@ -187,14 +189,17 @@ for (const name of names) {
   const engine = { chrome: chromium, firefox, webkit }[name];
   const browser = await engine.launch({ headless: true, ...(name === 'chrome' ? { channel: 'chrome' } : {}) });
   try {
-    const page = await browser.newPage({ viewport: { width: 960, height: 640 } });
+    const context = await browser.newContext({ viewport: { width: 960, height: 640 } });
+    const page = await context.newPage();
     // macOS WebKit's default links-and-controls traversal uses Option+Tab.
     const tab = name === 'webkit' ? 'Alt+Tab' : 'Tab';
     const errors = [];
     const requests = new Set();
-    page.on('pageerror', error => errors.push(error.message));
-    page.on('request', request => requests.add(new URL(request.url()).pathname.replace(/^\/_immutable\/[a-f0-9]{32}/, '')));
-    await page.addInitScript(installProbe);
+    const watchErrors = tab => tab.on('pageerror', error => errors.push(error.message));
+    watchErrors(page);
+    context.on('page', watchErrors);
+    context.on('request', request => requests.add(new URL(request.url()).pathname.replace(/^\/_immutable\/[a-f0-9]{32}/, '')));
+    await context.addInitScript(installProbe);
     await page.goto(base.href);
     assert.equal(await page.locator('h1').textContent(), 'Vimmer');
     const introStyles = control => page.locator('.page-intro').evaluate(async (intro, selector) => {
@@ -295,7 +300,7 @@ for (const name of names) {
     assert.deepEqual((await headingStyles(page.locator('.guide h2'))).map(withoutSize), Array(10).fill(withoutSize(wordmark)));
     const links = await cards.evaluateAll(links => links.map(link => ({
       script: link.querySelector('.guide-script').textContent,
-      url: link.querySelector('.guide-play').href,
+      isButton: link.querySelector('.guide-play').matches('button:not([href])'),
     })));
     assert.equal(links.length, 10);
     const expectDefaultActions = async () => {
@@ -317,12 +322,7 @@ for (const name of names) {
       'keyboard navigation continues from the hovered lesson');
     await page.reload();
     await expectDefaultActions();
-    for (const [index, { script, url }] of links.entries()) {
-      const link = new URL(url);
-      assert.equal(link.pathname, '/canvas');
-      assert.equal(link.searchParams.get('vms'), script);
-      assert.equal(link.searchParams.get('from'), `lesson-${index + 1}`);
-    }
+    assert(links.every(({ script, isButton }) => script && isButton), 'lessons keep their source in the page, not in URLs');
 
     const first = cards.first();
     const geometry = () => cards.evaluateAll(cards => {
@@ -603,20 +603,20 @@ for (const name of names) {
     await page.keyboard.press('j');
     await page.keyboard.press('k');
     assert(await focusIsLesson(7));
-    await page.keyboard.press('Enter');
-    await page.waitForURL(links[7].url);
-    await page.waitForFunction(() => window.__vimmerProbe?.firstDrawMs != null, null, { timeout: 90000 });
-    await page.locator('#canvas-loading').waitFor({ state: 'detached' });
-    assert(await page.locator('#error').isHidden());
-    await page.locator('#vimmer').focus();
+    const [canvasPage] = await Promise.all([page.waitForEvent('popup'), page.keyboard.press('Enter')]);
+    await canvasPage.waitForURL(new URL('/canvas?from=lesson-8', base).href);
+    await canvasPage.waitForFunction(() => window.__vimmerProbe?.firstDrawMs != null, null, { timeout: 90000 });
+    await canvasPage.locator('#canvas-loading').waitFor({ state: 'detached' });
+    assert(await canvasPage.locator('#error').isHidden());
+    await canvasPage.locator('#vimmer').focus();
     const deadline = Date.now() + 15000;
     let state;
     do {
-      await page.keyboard.press('Control+c', { delay: 50 });
-      state = await page.evaluate(() => ({ copied: window.__vimmerClipboard,
+      await canvasPage.keyboard.press('Control+c', { delay: 50 });
+      state = await canvasPage.evaluate(() => ({ copied: window.__vimmerClipboard,
         sinceFirstDraw: performance.now() - window.__vimmerProbe.firstDrawMs }));
       if (state.copied === expected) break;
-      await page.waitForTimeout(60);
+      await canvasPage.waitForTimeout(60);
     } while (Date.now() < deadline);
     assert.equal(state.copied, expected, 'Autoplay became the last copyable move');
     const delay = 500;
@@ -624,20 +624,23 @@ for (const name of names) {
       `Autoplay became available after ${state.sinceFirstDraw.toFixed()} ms, expected at least ${delay} ms`);
     for (const asset of gameAssets) assert(requests.has(asset), `Canvas did not load ${asset}`);
     for (const asset of previewAssets) assert(!requests.has(asset), `Canvas loaded ${asset}`);
-    const wasm = await page.evaluateHandle(() => import(document.querySelector('#vimmer').dataset.module));
-    const waitForScope = bit => page.waitForFunction(([wasm, bit]) => (wasm.canvas_key_scope() & bit) !== 0, [wasm, bit]);
+    const wasm = await canvasPage.evaluateHandle(() => import(document.querySelector('#vimmer').dataset.module));
+    const waitForScope = bit => canvasPage.waitForFunction(([wasm, bit]) => (wasm.canvas_key_scope() & bit) !== 0, [wasm, bit]);
     await waitForScope(16);
     for (let i = 0; i < 3; i++) {
-      await page.keyboard.press('=', { delay: 80 });
-      await page.waitForTimeout(120);
+      await canvasPage.keyboard.press('=', { delay: 80 });
+      await canvasPage.waitForTimeout(120);
     }
-    await page.keyboard.press('=', { delay: 1400 });
+    await canvasPage.keyboard.press('=', { delay: 1400 });
     await waitForScope(2);
-    await page.keyboard.press('Escape', { delay: 120 });
+    await canvasPage.keyboard.press('Escape', { delay: 120 });
     await waitForScope(16);
-    assert.equal(new URL(page.url()).pathname, '/canvas', 'The first Escape closes the full map');
-    await page.keyboard.press('Escape');
-    await page.waitForURL(new URL('/tour?lesson=8', base).href);
+    assert.equal(new URL(canvasPage.url()).pathname, '/canvas', 'The first Escape closes the full map');
+    await Promise.all([canvasPage.waitForEvent('close'), canvasPage.keyboard.down('Escape').catch(error => {
+      if (!canvasPage.isClosed()) throw error;
+    })]);
+    await page.bringToFront();
+    assert.equal(new URL(page.url()).pathname, '/tour');
     const returnedLink = guide.locator('.guide-play');
     await guide.locator('.guide-play.is-selected').waitFor();
     await expectGuideAction(7, 'Play on canvas →');
@@ -667,19 +670,22 @@ for (const name of names) {
     await page.goto(new URL('/tour', base).href);
     // Lesson 8 is itself a recorded cycle: checking it alone cannot distinguish
     // the complete launch source from the last recorded move. Check a plain sequence too.
-    await first.locator('.guide-play').click();
-    await page.waitForURL(links[0].url);
-    await page.locator('#vimmer').waitFor();
-    await page.locator('#canvas-loading').waitFor({ state: 'detached', timeout: 90000 });
-    if (await page.locator('#sound-hint').isVisible()) await page.keyboard.press('Enter');
-    const firstWasm = await page.evaluateHandle(() => import(document.querySelector('#vimmer').dataset.module));
-    await page.waitForFunction(wasm => !(wasm.canvas_key_scope() & 32), firstWasm);
-    await page.waitForFunction(wasm => !!(wasm.canvas_key_scope() & 32), firstWasm);
-    await page.keyboard.press('Control+c', { delay: 70 });
-    await page.waitForFunction(script => window.__vimmerClipboard === script, links[0].script);
-    await page.keyboard.press('h', { delay: 80 });
-    await page.keyboard.press('Control+c', { delay: 70 });
-    await page.waitForFunction(() => window.__vimmerClipboard === 'h');
+    const [firstCanvas] = await Promise.all([page.waitForEvent('popup'), first.locator('.guide-play').click()]);
+    await firstCanvas.waitForURL(new URL('/canvas?from=lesson-1', base).href);
+    await firstCanvas.locator('#vimmer').waitFor();
+    await firstCanvas.locator('#canvas-loading').waitFor({ state: 'detached', timeout: 90000 });
+    if (await firstCanvas.locator('#sound-hint').isVisible()) await firstCanvas.keyboard.press('Enter');
+    const firstWasm = await firstCanvas.evaluateHandle(() => import(document.querySelector('#vimmer').dataset.module));
+    await firstCanvas.waitForFunction(wasm => !(wasm.canvas_key_scope() & 32), firstWasm);
+    await firstCanvas.waitForFunction(wasm => !!(wasm.canvas_key_scope() & 32), firstWasm);
+    await firstCanvas.keyboard.press('Control+c', { delay: 70 });
+    await firstCanvas.waitForFunction(script => window.__vimmerClipboard === script, links[0].script);
+    await firstCanvas.keyboard.press('h', { delay: 80 });
+    await firstCanvas.keyboard.press('Control+c', { delay: 70 });
+    await firstCanvas.waitForFunction(() => window.__vimmerClipboard === 'h');
+
+    await firstCanvas.close();
+    await context.close();
 
     assert.deepEqual(errors, []);
     await checkPlaybackOptions(browser);

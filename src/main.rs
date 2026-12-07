@@ -215,9 +215,10 @@ fn main() -> std::process::ExitCode {
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub fn gallery_script(bytes: &[u8]) -> Result<String, String> {
-    if bytes.len() > 8192 {
-        return Err("Minted drawing exceeds the gallery limit".into());
+    if bytes.len() > vimmer_script::BROWSER_VMA_BYTES {
+        return Err("Drawing exceeds the Canvas byte limit".into());
     }
+    vimmer_script::decode_vma(bytes, vimmer_script::BROWSER_VMA_STROKES).map_err(str::to_owned)?;
     motion::vma::decompile(bytes).map_err(str::to_owned)
 }
 

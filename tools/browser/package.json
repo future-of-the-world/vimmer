@@ -6,6 +6,7 @@
     "check": "node checks/browser-check.mjs",
     "check:deployment": "node checks/deployment-check.mjs",
     "check:guides": "node checks/guides-check.mjs",
+    "check:handoff": "node checks/handoff-check.mjs",
     "check:pen": "node checks/pen-check.mjs",
     "check:wallet": "node checks/wallet-check.mjs",
     "test": "node --test"

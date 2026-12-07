@@ -77,24 +77,28 @@
         <button type="button" data-image-type="image/png">PNG</button>
         <button type="button" data-image-type="image/jpeg">JPEG</button>
       </div>
-      <a id="open-vimmers-draft" target="_blank" rel="noopener noreferrer" aria-label="Open in Vimmers (new tab)" hidden>Open in Vimmers<span class="selection-arrow" aria-hidden="true">→</span></a>
+      <button id="open-vimmers-draft" type="button" aria-label="Open in Vimmers (new tab)" hidden>Open in Vimmers<span class="selection-arrow" aria-hidden="true">→</span></button>
     </footer>
   </dialog>
   <script type="module">
     import { bindPointerFocus } from "/pointer-focus.mjs";
+    import { galleryPage, receiveDrawing, sendDrawing } from "/drawing-handoff.mjs";
 
     const canvas = document.querySelector("#vimmer");
     const loading = document.querySelector("#canvas-loading");
     const drawingExport = document.querySelector("#drawing-export");
     const params = new URLSearchParams(location.search);
-    const fromGallery = params.get("from") === "vimmers";
-    const gallery = location.hostname === "localhost" || location.hostname === "127.0.0.1"
-      ? new URL("/vimmers", location.origin) : new URL("https://vimmers.dev/");
+    const from = params.get("from");
+    const fromGallery = from === "vimmers";
+    const fromTour = /^lesson-(?:[1-9]|10)$/.test(from ?? "");
+    const incoming = window.opener && (fromGallery || fromTour)
+      ? receiveDrawing(fromGallery ? galleryPage.origin : location.origin, fromGallery ? ["vms", "vma"] : ["vms"])
+      : null;
     let readCanvasKeyScope = () => 0;
-    if (fromGallery) {
+    if (fromGallery || incoming) {
       const leave = () => {
-        if (document.referrer && new URL(document.referrer).origin === gallery.origin && history.length > 1) history.back();
-        else location.replace(gallery.href);
+        if (incoming) window.close();
+        else location.replace(galleryPage.href);
       };
       window.addEventListener("keydown", event => {
         if (drawingExport.open || event.key !== "Escape" || event.repeat || event.isComposing ||
@@ -260,7 +264,7 @@
       const draftLink = drawingExport.querySelector("#open-vimmers-draft");
       const back = drawingExport.querySelector("header button");
       let frame = 0;
-      let svg;
+      let svg, vma;
       let objectUrl;
       let footerFocus = download;
       const showExport = () => {
@@ -285,13 +289,8 @@
             preview.replaceChildren(vector);
             preview.hidden = false;
           }
-          const vma = drawing.take_vma();
-          if (vma.length) {
-            const url = new URL(gallery);
-            url.hash = new URLSearchParams({ draft: btoa(String.fromCharCode(...vma)) });
-            draftLink.href = url.href;
-            draftLink.hidden = false;
-          }
+          vma = drawing.take_vma();
+          draftLink.hidden = !vma.length;
           status.textContent = [canPreview ? "" : "Could not preview this drawing.", drawing.take_draft_note()]
             .filter(Boolean).join(" ");
           if (document.activeElement === back) download.focus();
@@ -299,6 +298,18 @@
           drawing.free();
         }
       };
+      draftLink.addEventListener("click", async () => {
+        if (!vma?.length || draftLink.getAttribute("aria-busy") === "true") return;
+        const snapshot = vma;
+        draftLink.setAttribute("aria-busy", "true");
+        try {
+          await sendDrawing(galleryPage, () => ({ kind: "vma", data: snapshot.buffer }));
+        } catch (error) {
+          if (vma === snapshot) status.textContent = error.message;
+        } finally {
+          if (vma === snapshot) draftLink.removeAttribute("aria-busy");
+        }
+      });
       bindPointerFocus(drawingExport, "header button, footer :is(button, a[href])");
       // Some browsers don't focus buttons on click, including when there was no hover.
       drawingExport.addEventListener("click", event => event.target.closest("button, a")?.focus());
@@ -362,10 +373,10 @@
         cancelAnimationFrame(frame);
         setRequested(false);
         preview.hidden = formats.hidden = draftLink.hidden = true;
-        svg = undefined;
+        svg = vma = undefined;
         preview.replaceChildren();
         download.removeAttribute("href");
-        draftLink.removeAttribute("href");
+        draftLink.removeAttribute("aria-busy");
         if (objectUrl) URL.revokeObjectURL(objectUrl);
         objectUrl = undefined;
         canvas.focus();
@@ -488,6 +499,8 @@
     }
 
     try {
+      const drawing = incoming ? await incoming : null;
+      if (incoming && !drawing) throw new Error("No drawing received. Open it again from the sender.");
       // Instantiate asynchronously: browsers limit synchronous Wasm module size.
       const { default: init, start, set_startup_audio_ready, gallery_script, admit_fullmap_menu, clear_web_input, queue_paste,
         begin_image_paste, finish_image_paste, canvas_key_scope, set_playback_visibility, canvas_has_frame,
@@ -497,21 +510,7 @@
       installInputDefaults(admit_fullmap_menu, clear_web_input, queue_paste, begin_image_paste, finish_image_paste, canvas_key_scope);
       installDrawingExport(set_canvas_export_requested, take_canvas_export, canvas_key_scope);
       installPlaybackVisibility(set_playback_visibility);
-      let script = params.get("vms") ?? params.get("start");
-      if (script === "@vimmy") {
-        const response = await fetch("/assets/vimmy.vms");
-        if (!response.ok) throw new Error("Could not load Vimmy");
-        script = await response.text();
-      } else if (script === "@fragment") {
-        script = new URLSearchParams(location.hash.slice(1)).get("vms");
-      } else if (fromGallery && !params.has("vms")) {
-        // Existing gallery links used fragments containing source or compiled bytes.
-        const drawing = new URLSearchParams(location.hash.slice(1));
-        const binary = drawing.get("vma");
-        if (binary !== null && binary.length > 10924) throw new Error("Minted drawing too large");
-        script = binary === null ? drawing.get("vms") : gallery_script(Uint8Array.from(atob(binary), c => c.charCodeAt(0)));
-      }
-      if ((fromGallery || params.has("vms")) && (!script || script.length > 1048576)) throw new Error("Missing or oversized drawing");
+      const script = drawing?.kind === "vma" ? gallery_script(new Uint8Array(drawing.data)) : drawing?.data;
       releaseRendererOnDiscard(canvas);
       const audio = startWithSoundRecovery(() => start(script, /* DOOM_ASSET */ null));
       if (script) waitForPlaybackSound(audio, set_startup_audio_ready);
