@@ -8,6 +8,7 @@
   <title>Vimmers — a gallery for your drawings</title>
   <link rel="icon" type="image/svg+xml" href="/assets/vimmy.svg">
   <link rel="stylesheet" href="/site.css">
+  <link rel="stylesheet" href="/drawing-dialog.css">
   <link rel="stylesheet" href="/vimmers/gallery.css">
   <script type="module" src="/vimmers/gallery.mjs"></script>
 </head>
@@ -50,16 +51,24 @@
     <p id="draw-note" role="status"></p>
     <div id="detail-picture"></div>
   </dialog>
-  <dialog id="drawing-draft" class="drawing-card" aria-labelledby="draft-title">
+  <dialog id="drawing-draft" class="drawing-dialog" aria-labelledby="draft-title">
     <header>
       <h2 id="draft-title">Drawing draft</h2>
-      <form method="dialog"><button class="vimmers-button" autofocus>Back</button></form>
+      <form method="dialog"><button id="draft-back" autofocus>Back</button></form>
     </header>
-    <div id="draft-picture"></div>
-    <p id="draft-note" role="status">Only in this tab. Not published.</p>
+    <div id="draft-picture" class="drawing-dialog-preview" hidden></div>
+    <p id="draft-note" role="status"></p>
     <form id="draft-mint" hidden>
-      <label id="draft-name">Name <input name="drawing-name" type="text" required maxlength="64" autocomplete="off"></label>
-      <button class="vimmers-button" type="submit" disabled>Mock mint</button>
+      <footer>
+        <div class="draft-name">
+          <button type="button" id="draft-name" aria-controls="draft-name-input">Name</button>
+          <input id="draft-name-input" name="drawing-name" type="text" required maxlength="64" autocomplete="off" aria-labelledby="draft-name">
+        </div>
+        <div class="draft-actions">
+          <button id="draft-edit" type="button">Edit</button>
+          <button type="submit" disabled>Mock mint</button>
+        </div>
+      </footer>
     </form>
   </dialog>
 </body>

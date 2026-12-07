@@ -8,6 +8,7 @@
   <link rel="icon" type="image/svg+xml" href="/assets/vimmy.svg">
   <base href="/">
   <title>Canvas — Vimmer</title>
+  <link rel="stylesheet" href="/drawing-dialog.css">
   <style>
     :root { color-scheme: light; font-family: ui-monospace, monospace; color: #424940; background: #d4d6d1; }
     html, body, main { margin: 0; width: 100%; height: 100%; overflow: hidden; }
@@ -34,28 +35,7 @@
     #sound-hint span { padding: .6rem; background: #d4d6d1; text-align: center; }
     #error { position: fixed; inset: 24px; white-space: pre-wrap; overflow-wrap: anywhere; }
     #doom-status { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 48px); padding: 8px 12px; background: #d4d6d1; color: #424940; text-align: center; pointer-events: none; }
-    #drawing-export { box-sizing: border-box; width: min(32rem, calc(100% - 2rem)); padding: 1rem; border: 1px solid #a8b0a3; border-radius: .4rem; color: inherit; background: #e6e8e1; }
-    #drawing-export::backdrop { background: rgb(48 53 50 / 24%); }
-    #drawing-export header, #drawing-export footer { display: flex; align-items: center; justify-content: space-between; gap: .5rem; flex-wrap: wrap; }
-    #drawing-export h2 { margin: 0; font-size: 1.125rem; }
     #drawing-formats { display: flex; gap: .5rem; }
-    #drawing-preview {
-      box-sizing: border-box; height: min(44vh, 20rem);
-      margin-block: .75rem; padding: clamp(1rem, 4vw, 2rem);
-      background: radial-gradient(circle at 1px 1px, #8e9b8659 .8px, transparent 1px) 0 0 / 1rem 1rem, #edf0e8;
-    }
-    #drawing-preview svg { display: block; width: 100%; height: 100%; }
-    #drawing-export .selection-arrow { margin-inline-start: .6ch; }
-    #drawing-export [hidden], #drawing-export [role=status]:empty { display: none; }
-    #drawing-export [role=status] { font-size: .875rem; }
-    #drawing-export button, #drawing-export a {
-      appearance: none; font: inherit; color: inherit; padding: .35rem .6rem;
-      border: 1px solid #757f71; border-radius: 5px; background: transparent;
-      cursor: pointer; text-decoration: none;
-    }
-    #drawing-export header button { box-sizing: border-box; width: 5rem; height: 2.65rem; padding-inline: .35rem; font-size: .82rem; }
-    #drawing-export :is(button, a):focus { color: #f2f3ee; background: #353b34; border-color: #353b34; }
-    #drawing-export :is(button, a):focus-visible { outline: 2px solid #424940; outline-offset: 3px; }
   </style>
 </head>
 <body>
@@ -64,12 +44,12 @@
   <div id="canvas-loading"><p role="status">Loading Canvas…</p></div>
   <p id="error" role="alert" hidden></p>
   <output id="doom-status" role="status" hidden></output>
-  <dialog id="drawing-export" aria-labelledby="drawing-export-title">
+  <dialog id="drawing-export" class="drawing-dialog" aria-labelledby="drawing-export-title">
     <header>
       <h2 id="drawing-export-title">Your Drawing</h2>
       <form method="dialog"><button autofocus>Back</button></form>
     </header>
-    <div id="drawing-preview" role="img" aria-label="Preview of the entire drawing" hidden></div>
+    <div id="drawing-preview" class="drawing-dialog-preview" role="img" aria-label="Preview of the entire drawing" hidden></div>
     <p role="status"></p>
     <footer>
       <div id="drawing-formats" hidden>
@@ -303,7 +283,12 @@
         const snapshot = vma;
         draftLink.setAttribute("aria-busy", "true");
         try {
-          await sendDrawing(galleryPage, () => ({ kind: "vma", data: snapshot.buffer }));
+          await sendDrawing(galleryPage, () => ({ kind: "vma", data: snapshot.buffer }), {
+            onEdit() {
+              if (drawingExport.open) drawingExport.close();
+              else canvas.focus();
+            },
+          });
         } catch (error) {
           if (vma === snapshot) status.textContent = error.message;
         } finally {

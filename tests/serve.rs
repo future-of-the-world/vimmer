@@ -128,6 +128,7 @@ fn embedded_server_negotiates_only_shipped_assets() {
         assert!(head.contains("content-type: text/html"));
         let body = String::from_utf8(body).unwrap();
         assert!(body.contains(&manifest["vimmers/gallery.mjs"]));
+        assert!(body.contains(&manifest["drawing-dialog.css"]));
         assert!(body.contains(&format!("<script>{phone}</script>")));
         assert!(!body.contains("<script data-phone-redirect>"));
         assert!(!body.contains(&manifest["return-home.mjs"]));
@@ -182,6 +183,7 @@ fn embedded_server_negotiates_only_shipped_assets() {
     let canvas = String::from_utf8(body).unwrap();
     assert!(canvas.contains(&manifest["vimmer.js"]));
     assert!(canvas.contains(&manifest["drawing-handoff.mjs"]));
+    assert!(canvas.contains(&manifest["drawing-dialog.css"]));
     assert!(String::from_utf8_lossy(&html).contains(&manifest["site.css"]));
     let (glue_head, glue) = request(addr, "GET", &manifest["vimmer.js"], "");
     assert!(glue_head.contains(immutable));

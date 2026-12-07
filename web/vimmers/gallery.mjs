@@ -391,7 +391,7 @@ async function start() {
   }
 }
 
-const incoming = receiveDrawing(canvasSite, ['vma']);
+const incoming = receiveDrawing(canvasSite, ['vma'], { allowEdit: true });
 const mockMintsLoaded = loadMockMints().then(drawings => {
   for (const drawing of drawings) card({ ...drawing, mockMint: true });
   if (drawings.length) update();
@@ -401,22 +401,78 @@ async function openDraft() {
   const drawing = await incoming;
   if (!drawing) return;
   const draft = document.getElementById('drawing-draft');
+  const picture = document.getElementById('draft-picture');
   const note = document.getElementById('draft-note');
   const form = document.getElementById('draft-mint');
   const input = form.elements.namedItem('drawing-name');
-  const mint = form.querySelector('button');
+  const mint = form.querySelector('button[type=submit]');
+  const back = document.getElementById('draft-back');
+  const name = document.getElementById('draft-name');
+  const edit = document.getElementById('draft-edit');
   const bytes = new Uint8Array(drawing.data);
+  draft.addEventListener('close', () => drawing.editor?.close(), { once: true });
   draft.showModal();
   try {
     await validateDraftVma(bytes);
     if (!draft.open) return;
-    document.getElementById('draft-picture').append(
-      preview({ handle: 'drawing draft', bytes }, 960, { exactInk: true, ink: '#303532' }));
-    form.hidden = false;
+    picture.replaceChildren(preview({ handle: 'drawing draft', bytes }, 960, { exactInk: true, ink: '#303532' }));
+    picture.hidden = form.hidden = false;
+    if (document.activeElement === back) name.focus();
   } catch {
     note.textContent = 'Could not open this drawing draft.';
     return;
   }
+
+  let footerFocus = name;
+  bindPointerFocus(draft, 'button');
+  name.addEventListener('click', () => input.focus());
+  draft.addEventListener('click', event => {
+    const button = event.target.closest('button');
+    if (button && button !== name && !button.disabled) button.focus();
+    else if (!form.hidden && picture.contains(event.target)) name.focus();
+  });
+  form.addEventListener('focusin', ({ target }) => {
+    footerFocus = target === input ? name : target;
+  });
+  draft.addEventListener('keydown', event => {
+    if (event.defaultPrevented || event.isComposing || event.shiftKey ||
+        event.metaKey || event.ctrlKey || event.altKey) return;
+    const active = document.activeElement;
+    if (active === input) {
+      // Finishing name entry is separate from activating Mock mint or closing the draft.
+      if (event.key === 'Escape' || event.key === 'Enter') {
+        event.preventDefault();
+        if (!event.repeat) name.focus();
+      }
+      return;
+    }
+    if (event.key === 'Enter' && event.repeat) event.preventDefault();
+    if (!['h', 'j', 'k', 'l'].includes(event.key) || form.hidden) return;
+    event.preventDefault();
+    if (event.repeat) return;
+    const actions = [name, edit, mint].filter(button => !button.disabled);
+    if (active === back) {
+      if (event.key === 'j') (actions.includes(footerFocus) ? footerFocus : name).focus();
+      return;
+    }
+    const index = actions.indexOf(active);
+    if (index < 0) return;
+    if (event.key === 'k') back.focus();
+    else if (event.key === 'h') actions[index - 1]?.focus();
+    else if (event.key === 'l') actions[index + 1]?.focus();
+  });
+  edit.addEventListener('click', async () => {
+    edit.disabled = true;
+    const resumed = await drawing.editor?.resume();
+    if (!draft.open) return;
+    if (resumed) {
+      window.close();
+      return;
+    }
+    note.textContent = 'The original Canvas is no longer available. You can still name and mock mint this draft.';
+    edit.disabled = false;
+    edit.focus();
+  });
 
   input.addEventListener('input', () => { mint.disabled = !input.value.trim(); });
   form.addEventListener('submit', async event => {
@@ -431,6 +487,7 @@ async function openDraft() {
       card({ ...record, mockMint: true });
       update();
       form.hidden = true;
+      back.focus();
       note.textContent = 'Mock minted. Saved on this device; no transaction was sent.';
     } catch {
       note.textContent = 'Could not save this mock mint on this device. Try again.';
