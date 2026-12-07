@@ -425,6 +425,7 @@ async function openDraft() {
   }
 
   let footerFocus = name;
+  let enteredWithI = false;
   bindPointerFocus(draft, 'button');
   name.addEventListener('click', () => input.focus());
   draft.addEventListener('click', event => {
@@ -440,6 +441,11 @@ async function openDraft() {
         event.metaKey || event.ctrlKey || event.altKey) return;
     const active = document.activeElement;
     if (active === input) {
+      if (event.key === 'i') {
+        // A held shortcut must not spill its repeats into the newly focused field.
+        if (event.repeat && enteredWithI) event.preventDefault();
+        else enteredWithI = false;
+      }
       // Finishing name entry is separate from minting or closing the draft.
       if (event.key === 'Escape' || event.key === 'Enter') {
         event.preventDefault();
@@ -448,7 +454,16 @@ async function openDraft() {
       return;
     }
     if (event.key === 'Enter' && event.repeat) event.preventDefault();
-    if (!['h', 'j', 'k', 'l'].includes(event.key) || form.hidden) return;
+    if (form.hidden) return;
+    if (event.key === 'i' && !input.disabled) {
+      event.preventDefault();
+      if (!event.repeat) {
+        enteredWithI = true;
+        name.click();
+      }
+      return;
+    }
+    if (!['h', 'j', 'k', 'l'].includes(event.key)) return;
     event.preventDefault();
     if (event.repeat) return;
     const actions = [name, mint].filter(button => !button.disabled);
