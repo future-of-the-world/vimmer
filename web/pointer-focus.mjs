@@ -10,7 +10,7 @@ export function bindPointerFocus(scope, selector, canFocus = () => true) {
     if (event.buttons || event.defaultPrevented || !canFocus()) return;
 
     const active = scope.ownerDocument.activeElement;
-    if (active?.isContentEditable || active?.matches('input, textarea, select')) return;
+    if (active?.isContentEditable || active?.matches('input:not([readonly]), textarea:not([readonly]), select')) return;
     const target = event.target.closest(selector);
     if (!target || target === active || !scope.contains(target) ||
         target.matches(':disabled, [aria-disabled="true"]') ||

@@ -417,7 +417,6 @@ async function openDraft() {
   const input = form.elements.namedItem('drawing-name');
   const mint = form.querySelector('button[type=submit]');
   const back = document.getElementById('draft-back');
-  const name = document.getElementById('draft-name');
   const bytes = new Uint8Array(drawing.data);
   draft.showModal();
   try {
@@ -426,29 +425,41 @@ async function openDraft() {
     if (!draft.open) return;
     picture.replaceChildren(svg);
     picture.hidden = form.hidden = false;
-    if (document.activeElement === back) name.focus();
+    if (document.activeElement === back) input.focus();
   } catch {
     note.textContent = 'Could not open this drawing draft.';
     return;
   }
 
-  let footerFocus = name;
+  let footerFocus = input;
   let enteredWithI = false;
-  bindPointerFocus(draft, 'button');
-  name.addEventListener('click', () => input.focus());
+  function editName(fromShortcut = false) {
+    if (input.disabled) return;
+    enteredWithI = fromShortcut;
+    input.readOnly = false;
+    input.focus();
+  }
+  function finishName() {
+    input.readOnly = true;
+    enteredWithI = false;
+  }
+  bindPointerFocus(draft, 'button, #draft-name-input');
+  input.addEventListener('blur', finishName);
+  input.addEventListener('click', () => { if (input.readOnly) editName(); });
   draft.addEventListener('click', event => {
     const button = event.target.closest('button');
-    if (button && button !== name && !button.disabled) button.focus();
-    else if (!form.hidden && picture.contains(event.target)) name.focus();
+    if (button && !button.disabled) button.focus();
+    else if (!form.hidden && !input.disabled && picture.contains(event.target)) {
+      finishName();
+      input.focus();
+    }
   });
-  form.addEventListener('focusin', ({ target }) => {
-    footerFocus = target === input ? name : target;
-  });
+  form.addEventListener('focusin', ({ target }) => { footerFocus = target; });
   draft.addEventListener('keydown', event => {
     if (event.defaultPrevented || event.isComposing || event.shiftKey ||
         event.metaKey || event.ctrlKey || event.altKey) return;
     const active = document.activeElement;
-    if (active === input) {
+    if (active === input && !input.readOnly) {
       if (event.key === 'i') {
         // A held shortcut must not spill its repeats into the newly focused field.
         if (event.repeat && enteredWithI) event.preventDefault();
@@ -457,26 +468,23 @@ async function openDraft() {
       // Finishing name entry is separate from minting or closing the draft.
       if (event.key === 'Escape' || event.key === 'Enter') {
         event.preventDefault();
-        if (!event.repeat) name.focus();
+        if (!event.repeat) finishName();
       }
       return;
     }
     if (event.key === 'Enter' && event.repeat) event.preventDefault();
     if (form.hidden) return;
-    if (event.key === 'i' && !input.disabled) {
+    if (!input.disabled && (event.key === 'i' || (active === input && event.key === 'Enter'))) {
       event.preventDefault();
-      if (!event.repeat) {
-        enteredWithI = true;
-        name.click();
-      }
+      if (!event.repeat) editName(event.key === 'i');
       return;
     }
     if (!['h', 'j', 'k', 'l'].includes(event.key)) return;
     event.preventDefault();
     if (event.repeat) return;
-    const actions = [name, mint].filter(button => !button.disabled);
+    const actions = [input, mint].filter(control => !control.disabled);
     if (active === back) {
-      if (event.key === 'j') (actions.includes(footerFocus) ? footerFocus : name).focus();
+      if (event.key === 'j') (actions.includes(footerFocus) ? footerFocus : actions[0])?.focus();
       return;
     }
     const index = actions.indexOf(active);

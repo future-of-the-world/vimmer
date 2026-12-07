@@ -43,12 +43,11 @@
   .detail-actions button { flex: 1; min-width: 0; }
 }
 #detail-name { margin: 0; overflow-wrap: anywhere; }
-.draft-name { display: flex; flex: 1 1 13em; gap: .5em; }
-#draft-name { white-space: nowrap; }
-.draft-name input {
+#draft-name-input {
   flex: 1; width: 0; min-width: 4em; padding: .35em .6em; font: inherit; color: inherit;
   background: #edf0e8; border: .0625em solid #757f71; border-radius: .3125em;
 }
+#draft-name-input:read-only:focus { outline: 2px solid #424940; outline-offset: 3px; }
 .vimmers-grid li { cursor: pointer; }
 .vimmers-stage {
   position: relative; display: grid; place-items: center; box-sizing: content-box; aspect-ratio: 16 / 9;

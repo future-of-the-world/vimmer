@@ -60,10 +60,7 @@
     <p id="draft-note" role="status"></p>
     <form id="draft-mint" hidden>
       <footer>
-        <div class="draft-name">
-          <button type="button" id="draft-name" aria-controls="draft-name-input" aria-label="Enter name" aria-keyshortcuts="I" title="Enter name (i)">[i]</button>
-          <input id="draft-name-input" name="drawing-name" type="text" required maxlength="64" autocomplete="off" aria-label="Name" placeholder="Name">
-        </div>
+        <input id="draft-name-input" name="drawing-name" type="text" readonly required maxlength="64" autocomplete="off" aria-label="Name" aria-keyshortcuts="Enter I" placeholder="Name">
         <button type="submit" disabled>Mint</button>
       </footer>
     </form>
