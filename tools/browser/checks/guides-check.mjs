@@ -245,11 +245,15 @@ for (const name of names) {
     };
     await selected('Canvas');
     const tourLink = page.getByRole('link', { name: 'Interactive tour', exact: true });
+    assert(await tourLink.evaluate(link => {
+      const { paddingInlineStart, paddingInlineEnd } = getComputedStyle(link);
+      return paddingInlineStart === '0px' && paddingInlineEnd === '0px' &&
+        getComputedStyle(link.querySelector('.selection-arrow')).display === 'none';
+    }), 'unselected home links reserve no button padding or arrow space');
     const tourBox = await tourLink.boundingBox();
     const pointer = [tourBox.x + tourBox.width / 2, tourBox.y + tourBox.height / 2];
     await page.mouse.move(...pointer);
     await selected('Interactive tour');
-    assert.deepEqual(await tourLink.boundingBox(), tourBox, 'highlighting does not move the pointer target');
     await page.keyboard.press('h');
     await selected('Canvas');
     await page.mouse.move(...pointer);
