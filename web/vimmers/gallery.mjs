@@ -1,4 +1,4 @@
-import { createVmsPreview, renderVmaPreview, renderDraftPreview } from '../vimmer-preview-core.mjs';
+import { compileVmsToVma, renderVmaPreview, renderDraftPreview } from '../vimmer-preview-core.mjs';
 import { bindPointerFocus } from '../pointer-focus.mjs';
 import { canvasSite, receiveDrawing, sendDrawing } from '../drawing-handoff.mjs';
 import { loadMockMints, saveMockMint } from './mock-mints.mjs';
@@ -13,6 +13,7 @@ const status = ui['shelf-status'];
 const { mode, tonModule: moduleUrl } = document.body.dataset;
 const mock = mode === 'mock';
 const cards = [];
+const samplePreviews = new WeakMap();
 let reader, wallet, account, onlyMine = true, openingWallet = false;
 let cursor = -1n, pending = 0, done = false, busy = false, scanError;
 const networkName = network => network === 'testnet' ? 'Testnet' : 'Mainnet';
@@ -33,6 +34,18 @@ async function scriptFor(item) {
   return response.text();
 }
 
+function previewBytes(item) {
+  if (item.bytes) return item.bytes;
+  // Keep the compiled preview separate so Draw still plays the original script.
+  if (!samplePreviews.has(item)) {
+    samplePreviews.set(item, scriptFor(item).then(compileVmsToVma).catch(error => {
+      samplePreviews.delete(item);
+      throw error;
+    }));
+  }
+  return samplePreviews.get(item);
+}
+
 function drawingSvg(label) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('role', 'img');
@@ -40,22 +53,14 @@ function drawingSvg(label) {
   return svg;
 }
 
-function preview(item, width) {
+function preview(item) {
   const stage = node('div', '', 'vimmers-stage');
-  const label = `Preview of ${item.handle}`;
-  const picture = item.bytes ? drawingSvg(label) : node('canvas');
-  if (!item.bytes) {
-    picture.width = width;
-    picture.height = width * 9 / 16;
-    picture.setAttribute('role', 'img');
-    picture.setAttribute('aria-label', label);
-  }
+  const picture = drawingSvg(`Preview of ${item.handle}`);
   const fallback = node('span', 'Rendering…');
   stage.append(picture, fallback);
   (async () => {
     try {
-      if (item.bytes) await renderVmaPreview(picture, item.bytes);
-      else (await createVmsPreview(picture, await scriptFor(item))).render();
+      await renderVmaPreview(picture, await previewBytes(item));
       fallback.remove();
     } catch {
       picture.setAttribute('hidden', '');
@@ -125,7 +130,7 @@ function card(item) {
   const info = node('div', '', 'vimmers-info');
   info.append(node('h3', item.handle));
   if (item.mockMint) info.append(node('span', 'Mock minted', 'label'));
-  li.append(preview(item, 480), info);
+  li.append(preview(item), info);
   li.addEventListener('click', () => {
     if (detail.open) return;
     li.focus({ preventScroll: true }); // Native dialog restores this card on close.
@@ -134,7 +139,7 @@ function card(item) {
     updateOffer();
     selectAction(draw);
     document.getElementById('detail-name').textContent = item.handle;
-    detailPicture.replaceChildren(preview(item, 1600));
+    detailPicture.replaceChildren(preview(item));
     detail.showModal();
     detail.focus({ preventScroll: true });
   });

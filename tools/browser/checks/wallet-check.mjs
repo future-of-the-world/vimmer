@@ -122,7 +122,7 @@ try {
   async function expectDetail(name) {
     await detail.getByRole('heading', { name, exact: true }).waitFor();
     await detail.locator('.vimmers-stage span').waitFor({ state: 'detached' });
-    assert(await detail.locator('canvas').isVisible());
+    assert(await detail.getByRole('img', { name: `Preview of ${name}` }).isVisible());
   }
   await samples.nth(1).hover();
   await desktop.keyboard.press('Enter');
@@ -147,7 +147,7 @@ try {
   assert(await back.evaluate(button => button === document.activeElement), 'disabled actions do not take focus on hover');
   await desktop.keyboard.press('h');
   assert(await draw.evaluate(button => button === document.activeElement));
-  assert((await detail.locator('canvas').boundingBox()).width > (await samples.nth(1).boundingBox()).width);
+  assert(stageBox.width > (await samples.nth(1).locator('.vimmers-stage').boundingBox()).width);
   const [canvasPage] = await Promise.all([desktop.waitForEvent('popup'), desktop.keyboard.press('Enter')]);
   await canvasPage.setViewportSize(desktop.viewportSize());
   await canvasPage.waitForURL(url => url.pathname === '/canvas' && url.searchParams.get('from') === 'vimmers');

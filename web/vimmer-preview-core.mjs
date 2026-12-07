@@ -9,6 +9,10 @@ function loadEngine() {
   });
 }
 
+export async function compileVmsToVma(source) {
+  return (await loadEngine()).compile_vms(source);
+}
+
 // Match Canvas export: a round pen and a tight viewBox enclosing the ink.
 export async function renderVmaPreview(svg, bytes) {
   const { preview_vma } = await loadEngine();

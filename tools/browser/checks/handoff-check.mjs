@@ -13,6 +13,11 @@ assert(handoff && previewEngine);
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 try {
   const context = await browser.newContext();
+  await context.addInitScript(() => {
+    window.addEventListener('message', event => {
+      if (event.data?.type === 'drawing') window.receivedDrawingKind = event.data.drawing.kind;
+    });
+  });
   // Run on distinct production origins without hitting either public deployment.
   await context.route('**/*', async route => {
     const url = new URL(route.request().url());
@@ -75,6 +80,7 @@ try {
   await canvas.locator('#canvas-loading').waitFor({ state: 'detached', timeout: 60000 });
   assert(await canvas.locator('#error').isHidden());
   assert.equal(await canvas.evaluate(() => window.opener), null);
+  assert.equal(await canvas.evaluate(() => window.receivedDrawingKind), 'vms', 'Draw still plays the original sample script');
   if (await canvas.locator('#sound-hint').isVisible()) {
     await canvas.keyboard.press('Enter');
     await canvas.locator('#sound-hint').waitFor({ state: 'hidden' });
@@ -202,9 +208,20 @@ try {
     await test.dialog.getByText('Mock minted. Saved on this device; no transaction was sent.').waitFor();
     await test.dialog.getByRole('button', { name: 'Back', exact: true }).click();
     await checkGalleryArtwork(test.page, title, geometry);
+    if (button === 'Send diamond') {
+      const sample = test.page.getByRole('listitem', { name: 'a small diamond', exact: true });
+      const sampleArt = sample.getByRole('img', { name: 'Preview of a small diamond' });
+      const mintedArt = test.page.getByRole('listitem', { name: title, exact: true })
+        .getByRole('img', { name: `Preview of ${title}` });
+      assert.deepEqual(await artGeometry(sampleArt), geometry, 'the built-in sample uses the same ink as its mock mint');
+      assert.deepEqual(await fittedSize(sampleArt), await fittedSize(mintedArt), 'the sample and its mint fill the same space');
+      await sample.click();
+      const detail = test.page.getByRole('dialog', { name: 'a small diamond', exact: true });
+      assert.deepEqual(await artGeometry(detail.getByRole('img', { name: 'Preview of a small diamond' })), geometry);
+    }
     await test.page.close();
   }
-  console.log('Wide, dense, and diamond VMA drawings retain their full ink geometry in drafts, thumbnails, and details.');
+  console.log('VMA previews match across drafts, thumbnails, and details, including a sample and its mock mint.');
 } finally {
   await browser.close();
 }

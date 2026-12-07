@@ -55,7 +55,6 @@
   border-bottom: 1px solid #a8b0a3;
   background: radial-gradient(circle at 1px 1px, #8e9b8670 .8px, transparent 1px) 0 0 / 1rem 1rem, #edf0e8;
 }
-.vimmers-stage canvas { display: block; width: 100%; height: auto; grid-area: 1 / 1; }
 /* Match the desktop export inset: 10% of the short side on all four edges of the 16:9 stage. */
 .vimmers-stage svg { position: absolute; inset: 0; margin: auto; width: 88.75%; height: 80%; }
 .vimmers-stage span { grid-area: 1 / 1; font-size: var(--text-small); }
