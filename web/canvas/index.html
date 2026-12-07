@@ -283,12 +283,7 @@
         const snapshot = vma;
         draftLink.setAttribute("aria-busy", "true");
         try {
-          await sendDrawing(galleryPage, () => ({ kind: "vma", data: snapshot.buffer }), {
-            onEdit() {
-              if (drawingExport.open) drawingExport.close();
-              else canvas.focus();
-            },
-          });
+          await sendDrawing(galleryPage, () => ({ kind: "vma", data: snapshot.buffer }));
         } catch (error) {
           if (vma === snapshot) status.textContent = error.message;
         } finally {

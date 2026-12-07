@@ -62,29 +62,18 @@ try {
   const [vimmyDraft] = await Promise.all([
     canvas.waitForEvent('popup'), canvas.getByRole('button', { name: 'Open in Vimmers (new tab)' }).click(),
   ]);
-  await vimmyDraft.getByRole('textbox', { name: 'Name' }).waitFor();
+  const vimmyName = vimmyDraft.getByRole('textbox', { name: 'Name' });
+  await vimmyName.waitFor();
   assert.equal(await vimmyDraft.evaluate(() => window.opener), null);
-  await Promise.all([
-    vimmyDraft.waitForEvent('close'),
-    vimmyDraft.getByRole('button', { name: 'Edit', exact: true }).click().catch(error => {
-      if (!vimmyDraft.isClosed()) throw error;
-    }),
-  ]);
-  await canvas.locator('#drawing-export').waitFor({ state: 'hidden' });
-  assert(await canvas.locator('#vimmer').evaluate(element => document.activeElement === element));
-
-  await canvas.keyboard.press('t');
-  const [orphanDraft] = await Promise.all([
-    canvas.waitForEvent('popup'), canvas.getByRole('button', { name: 'Open in Vimmers (new tab)' }).click(),
-  ]);
-  const orphanName = orphanDraft.getByRole('textbox', { name: 'Name' });
-  await orphanName.fill('Keep this draft');
   await canvas.close();
-  await orphanDraft.getByRole('button', { name: 'Edit', exact: true }).click();
-  await orphanDraft.getByText('The original Canvas is no longer available.', { exact: false }).waitFor();
-  assert.equal(await orphanName.inputValue(), 'Keep this draft');
-  assert(await orphanDraft.getByRole('button', { name: 'Mock mint', exact: true }).isEnabled());
-  await orphanDraft.close();
+  assert.equal(await vimmyDraft.getByRole('button', { name: 'Edit', exact: true }).count(), 0);
+  await vimmyDraft.getByRole('button', { name: 'Enter name', exact: true }).click();
+  assert(await vimmyName.evaluate(input => document.activeElement === input));
+  await vimmyDraft.keyboard.type('Keep this draft');
+  assert.equal(await vimmyName.inputValue(), 'Keep this draft');
+  assert(await vimmyDraft.locator('#draft-note').isHidden());
+  assert(await vimmyDraft.getByRole('button', { name: 'Mock mint', exact: true }).isEnabled());
+  await vimmyDraft.close();
   await samples.close();
 
   const sender = await context.newPage();
@@ -109,7 +98,7 @@ try {
   await item.getByRole('img', { name: 'Preview of Large drawing' }).waitFor();
   await item.locator('.vimmers-stage span').waitFor({ state: 'detached' });
   assert.equal(target.url(), gallery + '/');
-  console.log('Cross-origin Edit return, closed-origin fallback, 9,004-byte VMA handoff, mock mint and reload verified.');
+  console.log('Cross-origin drafts survive Canvas closing; 9,004-byte VMA handoff, name entry, mock mint and reload verified.');
 } finally {
   await browser.close();
 }

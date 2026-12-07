@@ -61,13 +61,10 @@
     <form id="draft-mint" hidden>
       <footer>
         <div class="draft-name">
-          <button type="button" id="draft-name" aria-controls="draft-name-input">Name</button>
-          <input id="draft-name-input" name="drawing-name" type="text" required maxlength="64" autocomplete="off" aria-labelledby="draft-name">
+          <button type="button" id="draft-name" aria-controls="draft-name-input">Enter name</button>
+          <input id="draft-name-input" name="drawing-name" type="text" required maxlength="64" autocomplete="off" aria-label="Name">
         </div>
-        <div class="draft-actions">
-          <button id="draft-edit" type="button">Edit</button>
-          <button type="submit" disabled>Mock mint</button>
-        </div>
+        <button type="submit" disabled>Mock mint</button>
       </footer>
     </form>
   </dialog>

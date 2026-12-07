@@ -391,7 +391,7 @@ async function start() {
   }
 }
 
-const incoming = receiveDrawing(canvasSite, ['vma'], { allowEdit: true });
+const incoming = receiveDrawing(canvasSite, ['vma']);
 const mockMintsLoaded = loadMockMints().then(drawings => {
   for (const drawing of drawings) card({ ...drawing, mockMint: true });
   if (drawings.length) update();
@@ -408,9 +408,7 @@ async function openDraft() {
   const mint = form.querySelector('button[type=submit]');
   const back = document.getElementById('draft-back');
   const name = document.getElementById('draft-name');
-  const edit = document.getElementById('draft-edit');
   const bytes = new Uint8Array(drawing.data);
-  draft.addEventListener('close', () => drawing.editor?.close(), { once: true });
   draft.showModal();
   try {
     await validateDraftVma(bytes);
@@ -450,7 +448,7 @@ async function openDraft() {
     if (!['h', 'j', 'k', 'l'].includes(event.key) || form.hidden) return;
     event.preventDefault();
     if (event.repeat) return;
-    const actions = [name, edit, mint].filter(button => !button.disabled);
+    const actions = [name, mint].filter(button => !button.disabled);
     if (active === back) {
       if (event.key === 'j') (actions.includes(footerFocus) ? footerFocus : name).focus();
       return;
@@ -460,18 +458,6 @@ async function openDraft() {
     if (event.key === 'k') back.focus();
     else if (event.key === 'h') actions[index - 1]?.focus();
     else if (event.key === 'l') actions[index + 1]?.focus();
-  });
-  edit.addEventListener('click', async () => {
-    edit.disabled = true;
-    const resumed = await drawing.editor?.resume();
-    if (!draft.open) return;
-    if (resumed) {
-      window.close();
-      return;
-    }
-    note.textContent = 'The original Canvas is no longer available. You can still name and mock mint this draft.';
-    edit.disabled = false;
-    edit.focus();
   });
 
   input.addEventListener('input', () => { mint.disabled = !input.value.trim(); });

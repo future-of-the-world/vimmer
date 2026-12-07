@@ -45,8 +45,8 @@
 #detail-name { margin: 0; overflow-wrap: anywhere; }
 #draft-picture .vimmers-stage { height: 100%; aspect-ratio: auto; border: 0; background: transparent; }
 #draft-picture canvas { height: 100%; min-height: 0; }
-.draft-name, .draft-actions { display: flex; gap: .5rem; }
-.draft-name { flex: 1 1 11rem; }
+.draft-name { display: flex; flex: 1 1 13rem; gap: .5rem; }
+#draft-name { white-space: nowrap; }
 .draft-name input {
   flex: 1; width: 0; min-width: 4rem; padding: .35rem .6rem; font: inherit; color: inherit;
   background: #edf0e8; border: 1px solid #757f71; border-radius: 5px;
