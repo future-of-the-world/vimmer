@@ -2,6 +2,16 @@ import { Address } from '@ton/core';
 
 const networks = { '-239': 'mainnet', '-3': 'testnet' };
 
+export function hasWalletSession() {
+  // Match the pinned TON Connect SDK's storage key so existing sessions can resume.
+  // Leave the contents and session validation to the SDK.
+  try {
+    return !!globalThis.localStorage.getItem('ton-connect-storage_bridge-connection');
+  } catch {
+    return false;
+  }
+}
+
 export function walletAccount(account, network) {
   if (!account) return null;
   const actual = networks[account.chain];

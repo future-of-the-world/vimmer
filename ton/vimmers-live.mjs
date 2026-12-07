@@ -1,6 +1,8 @@
 import { createReader } from './vimmers-reader.mjs';
 import { connectWallet } from './vimmers-wallet.mjs';
 
+export { hasWalletSession } from './vimmers-wallet.mjs';
+
 const config = VIMMER_TON_CONFIG;
 export const reader = createReader(config);
 export const createWallet = (onAccount, onError) => connectWallet(onAccount, onError, config.network);

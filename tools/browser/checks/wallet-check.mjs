@@ -9,9 +9,9 @@ const onVimmers = url => url.origin === vimmers.origin && url.pathname.replace(/
 const address = '0QBj...lLoi';
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 
-async function fixture(page) {
+async function fixture(page, target = page) {
   const module = await page.locator('body').getAttribute('data-ton-module');
-  await page.route(new URL(module, page.url()).href, route => route.fulfill({
+  await target.route(new URL(module, page.url()).href, route => route.fulfill({
     contentType: 'text/javascript',
     body: `
       export const network = 'testnet';
@@ -21,16 +21,26 @@ async function fixture(page) {
           { id: '2', handle: 'Another item', ownerKey: 'other', bytes: new Uint8Array([86,77,65,1,0,0,5]) },
         ], done: true, pending: 0 };
       } };
+      const sessionKey = 'ton-connect-storage_bridge-connection';
+      const identity = { key: 'example', address: '0QBj01234567890lLoi', network };
+      export const hasWalletSession = () => !!localStorage.getItem(sessionKey);
       export async function createWallet(account, fail) {
-        account(null);
+        window.walletInitialized = true;
+        account(localStorage.getItem(sessionKey) === 'valid' ? identity : null);
         return {
           async open() {
             window.walletOpened = true;
             await window.walletOpenGate;
             if (window.walletError) fail({ name: window.walletError });
-            else account({ key: 'example', address: '0QBj01234567890lLoi', network });
+            else {
+              localStorage.setItem(sessionKey, 'valid');
+              account(identity);
+            }
           },
-          disconnect() { account(null); },
+          disconnect() {
+            localStorage.removeItem(sessionKey);
+            account(null);
+          },
         };
       }
     `,
@@ -38,7 +48,8 @@ async function fixture(page) {
 }
 
 try {
-  const desktop = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  const desktopContext = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const desktop = await desktopContext.newPage();
   desktop.setDefaultTimeout(10000);
   await desktop.goto(base.href);
   assert.equal(await desktop.locator('h1').textContent(), 'Vimmer', 'a narrow desktop stays on Home');
@@ -331,14 +342,16 @@ try {
   assert.equal(await desktop.locator('#drawings li:visible').count(), 3);
 
   // Exercise live ownership behavior with a local reader; neither test contacts an RPC or wallet.
-  await desktop.route(onVimmers, async route => {
+  const liveFixture = async route => {
     const response = await route.fetch();
     await route.fulfill({ response, body: (await response.text()).replace('data-mode="mock"', 'data-mode="live"') });
-  });
+  };
+  await desktop.route(onVimmers, liveFixture);
   await desktop.reload();
   const mine = desktop.getByRole('button', { name: 'My', exact: true });
   await desktop.locator('#wallet-button:enabled').waitFor();
   assert.equal(await desktop.locator('#shelf-status').textContent(), 'Connect to see yours.');
+  assert.equal(await desktop.evaluate(() => window.walletInitialized), undefined, 'no wallet startup without saved state');
   await desktop.keyboard.press('Delete');
   assert.equal(await desktop.evaluate(() => window.walletOpened), undefined);
   await desktop.keyboard.press('Enter');
@@ -346,6 +359,16 @@ try {
   assert.deepEqual(await desktop.locator('#drawings li:visible h3').allTextContents(), ['Wallet item']);
   await desktop.keyboard.press('Enter');
   assert(await reset.isVisible(), 'Enter on the connected page does not reset the wallet');
+  const returningTab = await desktopContext.newPage();
+  await fixture(desktop, returningTab);
+  await returningTab.route(onVimmers, liveFixture);
+  await returningTab.goto(vimmers.href);
+  await returningTab.getByRole('button', { name: 'Reset wallet connection', exact: true }).waitFor();
+  assert.equal(await returningTab.evaluate(() => window.walletOpened), undefined, 'restoration does not open the wallet');
+  const returningDrawings = returningTab.locator('#drawings li:visible h3');
+  await returningDrawings.first().waitFor();
+  assert.deepEqual(await returningDrawings.allTextContents(), ['Wallet item']);
+  await returningTab.close();
   await desktop.keyboard.press('j');
   assert.deepEqual(await desktop.locator('#drawings li:visible h3').allTextContents(), ['Wallet item', 'Another item']);
   await desktop.locator('#drawings li').first().click();
@@ -367,7 +390,7 @@ try {
   await desktop.keyboard.press('Escape');
   await desktop.waitForURL(onVimmers);
   await desktop.locator('#drawings li[aria-label="Another item"]:focus').waitFor();
-  if (await connect.isVisible()) await connect.click(); // Fixture wallet does not persist accounts.
+  await reset.waitFor();
   await all.focus();
   await desktop.keyboard.press('k');
   assert.deepEqual(await desktop.locator('#drawings li:visible h3').allTextContents(), ['Wallet item']);
@@ -427,7 +450,19 @@ try {
   }
   await move('h', 'All');
   await desktop.keyboard.press('Delete');
-  await connect.waitFor();
+  await desktop.locator('#wallet-button:enabled').filter({ hasText: 'Connect' }).waitFor();
+  await desktop.reload();
+  await desktop.locator('#wallet-button:enabled').waitFor();
+  assert(await connect.isVisible(), 'Reset leaves the next visit disconnected');
+  assert.equal(await desktop.evaluate(() => window.walletInitialized), undefined);
+
+  await desktop.evaluate(() => localStorage.setItem('ton-connect-storage_bridge-connection', 'expired'));
+  await desktop.reload();
+  await desktop.locator('#wallet-button:enabled').waitFor();
+  assert(await connect.isVisible(), 'an expired session falls back to Connect');
+  assert.deepEqual(await desktop.evaluate(() => [window.walletInitialized, window.walletOpened]), [true, undefined]);
+  await connect.click();
+  await reset.waitFor();
 
   const phone = await browser.newPage(devices['iPhone 13']);
   phone.setDefaultTimeout(10000);
@@ -462,7 +497,7 @@ try {
   await phone.route(home, route => route.fulfill({ contentType: 'text/html', body: '<title>Home</title>' }));
   await phone.keyboard.press('Escape');
   await phone.waitForURL(home);
-  console.log('Phone redirects, desktop and mobile wallet layouts, keyboard shortcuts, wallet errors, and Vimmers ownership verified');
+  console.log('Phone redirects, wallet layouts and restoration, keyboard shortcuts, wallet errors, and Vimmers ownership verified');
 } finally {
   await browser.close();
 }

@@ -1,12 +1,33 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Address } from '@ton/core';
-import { walletAccount } from './vimmers-wallet.mjs';
+import { hasWalletSession, walletAccount } from './vimmers-wallet.mjs';
 import { createWallet } from './vimmers-mock.mjs';
 
 const address = `0:${'a'.repeat(64)}`;
 const mainnet = { address, chain: '-239' };
 const testnet = { address, chain: '-3' };
+
+test('only attempts automatic restore when TON Connect has saved state', t => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  t.after(() => {
+    if (descriptor) Object.defineProperty(globalThis, 'localStorage', descriptor);
+    else delete globalThis.localStorage;
+  });
+  const storage = new Map();
+  Object.defineProperty(globalThis, 'localStorage', {
+    value: { getItem: key => storage.get(key) ?? null },
+    configurable: true,
+  });
+  assert.equal(hasWalletSession(), false);
+  storage.set('ton-connect-storage_bridge-connection', 'opaque SDK data');
+  assert.equal(hasWalletSession(), true);
+  storage.clear();
+  assert.equal(hasWalletSession(), false);
+
+  Object.defineProperty(globalThis, 'localStorage', { get() { throw new Error('Storage blocked'); }, configurable: true });
+  assert.equal(hasWalletSession(), false);
+});
 
 test('normalizes wallet identities and rejects accounts on the wrong network', () => {
   assert.deepEqual(walletAccount(mainnet), {

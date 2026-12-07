@@ -107,7 +107,7 @@ draw.addEventListener('click', async () => {
       url.hash = new URLSearchParams({ vms }).toString();
     }
     if (launchToken !== token || !detail.open) return;
-    history.replaceState({ galleryReturn: { key: item.id ?? item.handle, onlyMine, connected: !!account?.key,
+    history.replaceState({ galleryReturn: { key: item.id ?? item.handle, onlyMine,
       pageStart: cards.find(card => card.item === item).pageStart } }, '');
     detail.close();
     location.assign(url.href);
@@ -320,7 +320,7 @@ function setAccount(next, network) {
   update();
 }
 
-function enableWallet(backend, network) {
+async function enableWallet(backend, network) {
   setAccount(null, network);
   const failed = error => {
     switch (error?.name) {
@@ -341,6 +341,14 @@ function enableWallet(backend, network) {
         walletNote.textContent = 'Could not update the wallet connection. Try again.';
     }
   };
+  const initialize = async () => {
+    wallet = await backend.createWallet(next => setAccount(next, network), failed);
+  };
+  // Only start TON Connect on entry when it has a saved connection to restore.
+  if (backend.hasWalletSession()) {
+    try { await initialize(); }
+    catch (error) { failed(error); }
+  }
   walletButton.disabled = false;
   walletButton.addEventListener('click', async () => {
     walletButton.disabled = true;
@@ -348,9 +356,8 @@ function enableWallet(backend, network) {
     if (openingWallet) walletNote.textContent = '';
     updateWalletButton(network);
     try {
-      // Browsing should not contact wallet registries or try to restore a session.
       if (!wallet) {
-        wallet = await backend.createWallet(next => setAccount(next, network), failed);
+        await initialize();
         if (account) return;
       }
       if (account) await wallet.disconnect();
@@ -365,16 +372,8 @@ function enableWallet(backend, network) {
   });
 }
 
-async function resumeWallet(backend, network, saved) {
-  enableWallet(backend, network);
-  if (saved?.connected) {
-    try { wallet = await backend.createWallet(next => setAccount(next, network), () => {}); }
-    catch { /* Still return to the drawing under All when restoration fails. */ }
-  }
-}
-
 async function start() {
-  // Only restore an incoming trip. Draw may start an outgoing one while the wallet module loads.
+  // Only restore selection for an incoming trip, not a new Draw while startup is pending.
   const saved = history.state?.galleryReturn;
   if (mode !== 'live') {
     walletButton.hidden = !mock;
@@ -387,7 +386,7 @@ async function start() {
     if (mock) {
       try {
         const development = await import(moduleUrl);
-        await resumeWallet(development, development.network, saved);
+        await enableWallet(development, development.network);
       } catch {
         walletNote.textContent = 'Could not load wallet connection. Reload to try again.';
       }
@@ -401,13 +400,14 @@ async function start() {
     reader = live.reader;
     ui.contract.href = explorer(reader.address);
     ui['shelf-tools'].hidden = false;
-    await resumeWallet(live, reader.network, saved);
+    const walletReady = enableWallet(live, reader.network);
     const returnPage = BigInt(saved?.pageStart ?? -1);
     do {
       const pageStart = cursor;
       await scan();
       if (pageStart >= returnPage || cursor <= pageStart) break;
     } while (!done && !scanError);
+    await walletReady;
     restoreSelection(saved);
   } catch {
     status.textContent = 'Vimmers could not load. Reload to try again.';
