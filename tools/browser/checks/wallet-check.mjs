@@ -149,6 +149,7 @@ try {
   assert(await draw.evaluate(button => button === document.activeElement));
   assert((await detail.locator('canvas').boundingBox()).width > (await samples.nth(1).boundingBox()).width);
   const [canvasPage] = await Promise.all([desktop.waitForEvent('popup'), desktop.keyboard.press('Enter')]);
+  await canvasPage.setViewportSize(desktop.viewportSize());
   await canvasPage.waitForURL(url => url.pathname === '/canvas' && url.searchParams.get('from') === 'vimmers');
   assert.equal(new URL(canvasPage.url()).search + new URL(canvasPage.url()).hash, '?from=vimmers');
   await canvasPage.locator('#canvas-loading').waitFor({ state: 'detached', timeout: 60000 });
@@ -256,21 +257,27 @@ try {
   });
   const canvasArtSize = await artSize(preview.locator('svg'));
   const dialogStyle = dialog => dialog.evaluate(element => {
-    const { width, padding, backgroundColor, borderColor } = getComputedStyle(element);
-    return { width, padding, backgroundColor, borderColor };
+    const { width, padding, backgroundColor, borderColor, fontSize } = getComputedStyle(element);
+    const previewHeight = getComputedStyle(element.querySelector('.drawing-dialog-preview')).height;
+    return { width, padding, backgroundColor, borderColor, fontSize, previewHeight };
   });
   const backSize = button => button.evaluate(element => {
     const { width, height } = getComputedStyle(element);
     return { width, height };
   });
   const canvasBackSize = await backSize(exportBack);
-  assert.deepEqual(canvasBackSize, { width: '80px', height: '34px' });
+  assert.deepEqual(canvasBackSize, { width: '100px', height: '42.5px' });
   const canvasDialogStyle = await dialogStyle(exportCard);
+  assert.equal(canvasDialogStyle.width, '640px');
+  assert.equal(canvasDialogStyle.padding, '20px');
+  assert.equal(canvasDialogStyle.fontSize, '20px');
+  assert.equal(canvasDialogStyle.previewHeight, '400px');
   const [draftPage] = await Promise.all([canvasPage.waitForEvent('popup'), canvasPage.keyboard.press('Enter')]);
+  await draftPage.setViewportSize(canvasPage.viewportSize());
   const draft = draftPage.getByRole('dialog', { name: 'Drawing draft' });
   const nameEntry = draft.getByRole('textbox', { name: 'Name' });
   const nameAction = draft.getByRole('button', { name: 'Enter name', exact: true });
-  const mintDraft = draft.getByRole('button', { name: 'Mock mint', exact: true });
+  const mintDraft = draft.getByRole('button', { name: 'Mint', exact: true });
   const draftBack = draft.getByRole('button', { name: 'Back', exact: true });
   const focusIs = control => control.evaluate(element => document.activeElement === element);
   await nameEntry.waitFor();
@@ -278,6 +285,15 @@ try {
   assert.equal(await nameEntry.getAttribute('placeholder'), 'Name');
   assert.deepEqual(await dialogStyle(draft), canvasDialogStyle, 'the draft and Canvas export share the same card style');
   assert.deepEqual(await backSize(draftBack), canvasBackSize);
+  assert.equal(await nameEntry.evaluate(input => getComputedStyle(input).fontSize), canvasDialogStyle.fontSize);
+  const draftViewport = draftPage.viewportSize();
+  await draftPage.setViewportSize({ width: 390, height: 600 });
+  const compact = await dialogStyle(draft);
+  assert(parseFloat(compact.width) <= 358, 'the compact card leaves room at both sides');
+  assert.equal(compact.fontSize, '16px');
+  assert.deepEqual(await backSize(draftBack), { width: '80px', height: '34px' });
+  assert(await draft.evaluate(element => element.scrollWidth <= element.clientWidth), 'compact draft fits without horizontal scrolling');
+  await draftPage.setViewportSize(draftViewport);
   assert.equal(await draft.getByRole('button', { name: 'Edit', exact: true }).count(), 0);
   assert(await focusIs(nameAction));
   await draftPage.keyboard.press('k');

@@ -82,7 +82,7 @@ try {
   await vimmyDraft.keyboard.type('Keep this draft');
   assert.equal(await vimmyName.inputValue(), 'Keep this draft');
   assert(await vimmyDraft.locator('#draft-note').isHidden());
-  assert(await vimmyDraft.getByRole('button', { name: 'Mock mint', exact: true }).isEnabled());
+  assert(await vimmyDraft.getByRole('button', { name: 'Mint', exact: true }).isEnabled());
   await vimmyDraft.close();
   await samples.close();
 
@@ -92,7 +92,7 @@ try {
     sender.waitForEvent('popup'), sender.getByRole('button', { name: 'Send large drawing' }).click(),
   ]);
   const draft = target.getByRole('dialog', { name: 'Drawing draft' });
-  const mint = draft.getByRole('button', { name: 'Mock mint', exact: true });
+  const mint = draft.getByRole('button', { name: 'Mint', exact: true });
   const name = draft.getByRole('textbox', { name: 'Name' });
   await name.waitFor();
   assert.equal(target.url(), gallery + '/');

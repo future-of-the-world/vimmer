@@ -440,7 +440,7 @@ async function openDraft() {
         event.metaKey || event.ctrlKey || event.altKey) return;
     const active = document.activeElement;
     if (active === input) {
-      // Finishing name entry is separate from activating Mock mint or closing the draft.
+      // Finishing name entry is separate from minting or closing the draft.
       if (event.key === 'Escape' || event.key === 'Enter') {
         event.preventDefault();
         if (!event.repeat) name.focus();
