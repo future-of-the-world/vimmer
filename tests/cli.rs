@@ -184,24 +184,51 @@ fn convert_vms_to_gif_reveals_moves_in_order_and_holds() {
     assert_eq!(bytes, convert(&[], b"llk\n"));
     assert!(bytes.starts_with(b"GIF89a"));
     let mut reader = gif::Decoder::new(Cursor::new(bytes)).unwrap();
-    assert_eq!((reader.width(), reader.height()), (512, 326));
+    assert_eq!((reader.width(), reader.height()), (512, 335));
     assert_eq!(reader.repeat(), gif::Repeat::Infinite);
+    let palette = reader.global_palette().unwrap().to_vec();
+    let index = |rgb: [u8; 3]| {
+        palette
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .position(|&color| color == rgb)
+            .unwrap() as u8
+    };
+    let is_ink = |pixel| {
+        let i = usize::from(pixel) * 3;
+        palette[i..i + 3] == [0x30, 0x35, 0x32]
+    };
+    let (paper, grid, eye) = (
+        index([0xd4, 0xd6, 0xd1]),
+        index([0xc8, 0xca, 0xc5]),
+        index([0xe5, 0xe8, 0xdc]),
+    );
     let mut duration = 0;
-    for i in 0..=40 {
+    for i in 0..=80 {
         let frame = reader.read_next_frame().unwrap().unwrap();
         let pixel = |x: usize, y: usize| frame.buffer[y * 512 + x];
         duration += frame.delay;
         match i {
-            0 => assert!(frame.buffer.iter().all(|&p| p == 0)),
-            20 => {
-                assert_ne!(pixel(230, 250), 0);
-                assert_eq!(pixel(442, 70), 0, "the final upstroke hasn't played yet");
+            0 => {
+                assert!(frame.buffer.contains(&paper) && frame.buffer.contains(&grid));
+                assert!((230..280).any(|y| (50..105).any(|x| pixel(x, y) == eye)));
+                assert!([paper, grid].contains(&pixel(230, 250)));
             }
             40 => {
-                assert_ne!(pixel(442, 70), 0);
+                assert!(is_ink(pixel(230, 250)));
+                assert!(
+                    [paper, grid].contains(&pixel(433, 79)),
+                    "the final upstroke hasn't played yet"
+                );
+                assert!((230..280).any(|y| (190..420).any(|x| pixel(x, y) == eye)));
+            }
+            80 => {
+                assert!(is_ink(pixel(433, 79)));
+                assert!(!frame.buffer.contains(&eye), "the hold is free of Vimmy");
                 assert_eq!(frame.delay, 100);
             }
-            _ => {}
+            _ => assert_eq!(frame.delay, 5),
         }
     }
     assert_eq!(duration, 500);
@@ -212,12 +239,17 @@ fn convert_vms_to_gif_reveals_moves_in_order_and_holds() {
     let mut duration = 0;
     while let Some(frame) = reader.read_next_frame().unwrap() {
         duration += frame.delay;
+        if duration == 85 {
+            // Halfway through inkless travel, only the moving avatar occupies the gap.
+            assert!((95..138).any(|y| (230..283).any(|x| frame.buffer[y * 512 + x] == eye)));
+        }
         if duration == 200 {
             // A reverse move marks the endpoints without drawing the line.
             let row = usize::from(frame.height / 2) * 512;
-            assert_ne!(frame.buffer[row + 100], 0);
-            assert_eq!(frame.buffer[row + 256], 0);
-            assert_ne!(frame.buffer[row + 412], 0);
+            assert!(is_ink(frame.buffer[row + 100]));
+            assert!([paper, grid].contains(&frame.buffer[row + 256]));
+            assert!(is_ink(frame.buffer[row + 412]));
+            assert!(!frame.buffer.contains(&eye));
         }
     }
     assert_eq!(duration, 200);

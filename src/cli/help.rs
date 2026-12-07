@@ -138,8 +138,9 @@ Arguments:
 SVG is rendered as static vector artwork. Use outlined text and embedded paths;
 image references are ignored; patterns, filters, masks, and <use> are unsupported.
 
-GIFs are tightly cropped (up to 512 pixels on the longest side), with charcoal
-ink on white. They loop, holding the completed drawing for the last fifth.
+GIFs frame the drawing on muted grid paper (up to 512 pixels on the longest
+side). Vimmy follows the script, then fades out so the completed drawing is
+unobstructed during the last fifth of each loop.
 Scripts that exceed 100,000 executed moves are rejected.
 
 Image-to-Vimmerscript options:

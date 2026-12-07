@@ -10,7 +10,6 @@ use std::borrow::Cow;
 
 pub(crate) const DEFAULT_SECONDS: u16 = 5;
 const MAX_SIDE: u16 = 512;
-const FRAME_DELAY: u16 = 10; // GIF delays are in hundredths of a second.
 const PALETTE_STEPS: u8 = 15;
 
 fn shade(alpha: u8) -> u8 {
@@ -21,17 +20,15 @@ fn encode(
     width: u16,
     height: u16,
     seconds: u16,
+    frame_delay: u16, // GIF delays are in hundredths of a second.
+    palette: &[u8],
     mut paint: impl FnMut(&mut [u8], f64),
 ) -> Result<Vec<u8>, EncodingError> {
-    // A fixed opaque palette blends Vimmer's charcoal ink onto white.
-    let palette: Vec<u8> = (0..=PALETTE_STEPS)
-        .flat_map(|i| [0x30, 0x35, 0x32].map(|ink| 255 - ((255 - ink) * u16::from(i) / 15) as u8))
-        .collect();
-    let mut gif = Encoder::new(Vec::new(), width, height, &palette)?;
+    let mut gif = Encoder::new(Vec::new(), width, height, palette)?;
     gif.set_repeat(Repeat::Infinite)?;
     let mut pixels = vec![0; usize::from(width) * usize::from(height)];
     // Spend 80% of the loop revealing ink, then hold the completed picture.
-    let reveal_frames = seconds * 8;
+    let reveal_frames = seconds * 80 / frame_delay;
     for frame in 0..=reveal_frames {
         paint(&mut pixels, f64::from(frame) / f64::from(reveal_frames));
         gif.write_frame(&Frame {
@@ -40,7 +37,7 @@ fn encode(
             delay: if frame == reveal_frames {
                 seconds * 20
             } else {
-                FRAME_DELAY
+                frame_delay
             },
             buffer: Cow::Borrowed(&pixels),
             ..Frame::default()
@@ -64,19 +61,30 @@ fn from_snapshot(width: u16, height: u16, rgba: &[u8]) -> Result<Vec<u8>, String
         .iter()
         .map(|p| shade(p[3]))
         .collect();
+    // Blend Vimmer's charcoal ink onto white as in the snapshot export.
+    let palette: Vec<u8> = (0..=PALETTE_STEPS)
+        .flat_map(|i| [0x30, 0x35, 0x32].map(|ink| 255 - ((255 - ink) * u16::from(i) / 15) as u8))
+        .collect();
     // The live canvas has geometry but no playback order. Wipe along the
     // longer axis so even a very tall or wide drawing reveals smoothly.
-    encode(width, height, DEFAULT_SECONDS, |frame, progress| {
-        let edge = (progress * w.max(h) as f64).round() as usize;
-        frame.fill(0);
-        if w >= h {
-            for (row, source) in frame.chunks_exact_mut(w).zip(ink.chunks_exact(w)) {
-                row[..edge].copy_from_slice(&source[..edge]);
+    encode(
+        width,
+        height,
+        DEFAULT_SECONDS,
+        10,
+        &palette,
+        |frame, progress| {
+            let edge = (progress * w.max(h) as f64).round() as usize;
+            frame.fill(0);
+            if w >= h {
+                for (row, source) in frame.chunks_exact_mut(w).zip(ink.chunks_exact(w)) {
+                    row[..edge].copy_from_slice(&source[..edge]);
+                }
+            } else {
+                frame[..edge * w].copy_from_slice(&ink[..edge * w]);
             }
-        } else {
-            frame[..edge * w].copy_from_slice(&ink[..edge * w]);
-        }
-    })
+        },
+    )
     .map_err(|error| error.to_string())
 }
 

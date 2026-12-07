@@ -1,6 +1,9 @@
-use super::{MAX_SIDE, encode, shade};
+mod stage;
+
+use super::encode;
 use crate::{art::INK_RADIUS, motion::CELL};
 use resvg::tiny_skia::{FillRule, LineCap, Paint, PathBuilder, Pixmap, Stroke, Transform};
+use stage::Stage;
 use std::{error::Error, path::Path};
 use vimmer_script::{Diagnostic, Point, Step};
 
@@ -46,16 +49,16 @@ pub(crate) fn from_vms(
     if min[0] > max[0] {
         return Err("Vimmerscript has no ink to export".into());
     }
-    let [w, h] = std::array::from_fn(|i| (max[i] - min[i]) as f64 + 2.0 * RADIUS);
-    let scale = f64::from(MAX_SIDE) / w.max(h);
-    let dimension = |length: f64| (length * scale).ceil().clamp(1.0, f64::from(MAX_SIDE)) as u16;
-    let (width, height) = (dimension(w), dimension(h));
-    let project = |[x, y]: Point| {
-        let coords = [x, -y];
-        std::array::from_fn(|i| (((coords[i] - min[i]) as f64 + RADIUS) * scale) as f32)
+    let stage = Stage::new(min, max, RADIUS)?;
+    let (width, height) = (stage.width, stage.height);
+    let project = |point| stage.project(point).map(|v| v as f32);
+    let tip_at = |step: Step, portion: f32| {
+        let from = project(step.from);
+        let to = project(step.to);
+        std::array::from_fn(|i| from[i] + (to[i] - from[i]) * portion)
     };
     let paint = Paint::default();
-    let radius = (RADIUS * scale) as f32;
+    let radius = (RADIUS * stage.scale) as f32;
     let stroke = Stroke {
         width: radius * 2.0,
         line_cap: LineCap::Round,
@@ -79,7 +82,7 @@ pub(crate) fn from_vms(
         let from = project(step.from);
         let to = project(step.to);
         if step.ink & 1 != 0 && portion > 0.0 {
-            let tip: [f32; 2] = std::array::from_fn(|i| from[i] + (to[i] - from[i]) * portion);
+            let tip = tip_at(step, portion);
             if from == tip {
                 dot(image, from);
             } else {
@@ -102,26 +105,39 @@ pub(crate) fn from_vms(
     let mut preview = settled.clone();
     let mut i = 0;
     let mut start = 0.0;
-    Ok(encode(width, height, seconds, |frame, progress| {
-        let time = total * progress;
-        while let Some(&(step, end)) = steps.get(i) {
-            if end > time {
-                break;
+    Ok(encode(
+        width,
+        height,
+        seconds,
+        5,
+        stage.palette(),
+        |frame, progress| {
+            let time = total * progress;
+            while let Some(&(step, end)) = steps.get(i) {
+                if end > time {
+                    break;
+                }
+                draw(&mut settled, step, 1.0);
+                i += 1;
+                start = end;
             }
-            draw(&mut settled, step, 1.0);
-            i += 1;
-            start = end;
-        }
-        let mut image = &settled;
-        if let Some(&(step, end)) = steps.get(i)
-            && step.ink != 0
-        {
-            preview.data_mut().copy_from_slice(settled.data());
-            draw(&mut preview, step, ((time - start) / (end - start)) as f32);
-            image = &preview;
-        }
-        for (pixel, source) in frame.iter_mut().zip(image.pixels()) {
-            *pixel = shade(source.alpha());
-        }
-    })?)
+            if let Some(&(step, end)) = steps.get(i) {
+                let portion = ((time - start) / (end - start)) as f32;
+                if step.ink != 0 {
+                    preview.data_mut().copy_from_slice(settled.data());
+                    draw(&mut preview, step, portion);
+                    stage.paint(frame, &preview);
+                } else {
+                    stage.paint(frame, &settled);
+                }
+                let direction = std::array::from_fn(|i| step.to[i] - step.from[i]);
+                let remaining = (1.0 - progress) * 0.8 * f64::from(seconds);
+                let opacity = (remaining / 0.15).min(1.0) as f32;
+                stage.paint_actor(frame, tip_at(step, portion), direction, opacity);
+            } else {
+                // Unlike paint strokes, the avatar is never baked into the ink.
+                stage.paint(frame, &settled);
+            }
+        },
+    )?)
 }
