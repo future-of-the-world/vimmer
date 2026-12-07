@@ -118,18 +118,30 @@ impl Paths {
         if length == 0 {
             return;
         }
-        let cells = length.div_ceil(2);
-        let delta = halves.map(|axis| axis.signum() * cells as i64);
-        let progress = length as f32 * 0.5 / cells as f32 * travel;
-        if from.half == [0; 2] {
-            self.record_progress(from.cell, delta, progress);
+        let direction = halves.map(i64::signum);
+        let shifted = from.half != [0; 2];
+        let path = if shifted {
+            self.shifted.entry(from.half).or_default().as_mut()
         } else {
-            let path = self.shifted.entry(from.half).or_default();
-            let before = path.revision;
-            path.record_progress(from.cell, delta, progress);
-            if path.revision != before {
-                self.revision = self.revision.wrapping_add(1);
+            &mut *self
+        };
+        let before = path.revision;
+        if travel >= 1.0 {
+            // A settled move has an exact half-cell length. Don't round-trip
+            // through a progress ratio or the stored half tip can drift off-grid.
+            let covered = direction.map(|axis| axis * (length / 2) as i64);
+            path.record(from.cell, covered);
+            if length % 2 != 0 {
+                path.record_tip(offset(from.cell, covered), direction, 0.5);
             }
+        } else {
+            let cells = length.div_ceil(2);
+            let delta = direction.map(|axis| axis * cells as i64);
+            let progress = length as f32 * 0.5 / cells as f32 * travel;
+            path.record_progress(from.cell, delta, progress);
+        }
+        if shifted && path.revision != before {
+            self.revision = self.revision.wrapping_add(1);
         }
     }
 
@@ -155,11 +167,13 @@ impl Paths {
         let covered = delta.map(|axis| axis.signum() * whole);
         self.record(from, covered);
         let fraction = (distance - whole as f64) as f32;
-        if fraction <= 0.0 {
-            return;
+        if fraction > 0.0 {
+            self.record_tip(offset(from, covered), delta.map(i64::signum), fraction);
         }
-        let a = offset(from, covered);
-        let b = offset(a, delta.map(i64::signum));
+    }
+
+    fn record_tip(&mut self, a: Cell, direction: Cell, fraction: f32) {
+        let b = offset(a, direction);
         let (edge, side) = if a < b { ((a, b), 0) } else { ((b, a), 1) };
         if self.edges.contains(&edge) {
             return;

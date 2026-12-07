@@ -46,6 +46,24 @@ try {
   await canvas.locator('#canvas-loading').waitFor({ state: 'detached', timeout: 60000 });
   assert(await canvas.locator('#error').isHidden());
   assert.equal(await canvas.evaluate(() => window.opener), null);
+  if (await canvas.locator('#sound-hint').isVisible()) {
+    await canvas.keyboard.press('Enter');
+    await canvas.locator('#sound-hint').waitFor({ state: 'hidden' });
+  }
+  const wasm = await canvas.evaluateHandle(() => import(document.querySelector('#vimmer').dataset.module));
+  await canvas.waitForFunction(w => !(w.canvas_key_scope() & 32), wasm);
+  // Finish the exact sample from the gallery, including its charged half steps.
+  for (let i = 0; i < 4; i++) {
+    await canvas.keyboard.press('Shift', { delay: 75 });
+    await canvas.waitForTimeout(100);
+  }
+  await canvas.waitForFunction(w => Boolean(w.canvas_key_scope() & 32), wasm, { timeout: 90000 });
+  await canvas.keyboard.press('t');
+  const [vimmyDraft] = await Promise.all([
+    canvas.waitForEvent('popup'), canvas.getByRole('button', { name: 'Open in Vimmers (new tab)' }).click(),
+  ]);
+  await vimmyDraft.getByRole('textbox', { name: 'Name' }).waitFor();
+  await vimmyDraft.close();
   await canvas.close();
   await samples.close();
 
@@ -71,7 +89,7 @@ try {
   await item.getByRole('img', { name: 'Preview of Large drawing' }).waitFor();
   await item.locator('.vimmers-stage span').waitFor({ state: 'detached' });
   assert.equal(target.url(), gallery + '/');
-  console.log('Cross-origin Vimmy playback and 9,004-byte VMA handoff, mock mint and reload verified.');
+  console.log('Cross-origin Vimmy playback/export and 9,004-byte VMA handoff, mock mint and reload verified.');
 } finally {
   await browser.close();
 }

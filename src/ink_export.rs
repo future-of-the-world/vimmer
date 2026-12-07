@@ -233,7 +233,14 @@ pub(crate) mod browser {
                 drawing.svg = svg;
                 match drawing_vma(&motion.ink, motion.cell, growing) {
                     Ok(bytes) => drawing.vma = bytes,
-                    Err(DraftError::OffGrid) => {}
+                    Err(DraftError::OffGrid) => {
+                        let message = if growing.is_some() {
+                            "Vimmers needs ink on the half-cell grid. Let Vimmy stop, then try exporting again."
+                        } else {
+                            "Some ink is off the half-cell grid and can’t be sent to Vimmers. You can still save it as SVG."
+                        };
+                        drawing.draft_note = Some(message.into());
+                    }
                     Err(DraftError::Note(message)) => drawing.draft_note = Some(message.into()),
                 }
             }
@@ -263,6 +270,27 @@ mod tests {
         ink.dot(start, Vec2::new(0.25, 0.0));
         assert_eq!(drawing_vma(&ink, start, None), Err(DraftError::OffGrid));
         assert!(drawing_svg(&ink, start, None).is_some());
+    }
+
+    #[test]
+    fn vma_exports_completed_multicell_half_steps_without_rounding() {
+        for phase in [[0, 0], [1, 0], [0, 1], [1, 1]] {
+            let from = Position {
+                cell: [0, 0],
+                half: phase,
+            };
+            for delta in [[5, 0], [0, -5], [5, 5], [-5, 5], [67, 0]] {
+                let mut ink = Paths::without_spawn();
+                ink.record_exact(from, delta, 1.0);
+                let bytes = drawing_vma(&ink, [0, 0], None).unwrap();
+                let strokes = vimmer_script::decode_vma(&bytes, 1).unwrap();
+                assert_eq!(
+                    strokes[0].len,
+                    delta[0].abs().max(delta[1].abs()),
+                    "phase {phase:?}, step {delta:?}"
+                );
+            }
+        }
     }
 
     #[test]
