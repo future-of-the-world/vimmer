@@ -248,6 +248,13 @@ try {
   const draftAction = exportCard.getByRole('button', { name: 'Open in Vimmers (new tab)', exact: true });
   assert.equal(await draftAction.textContent(), 'Open in Vimmers→');
   const exportSvg = await preview.locator('svg').evaluate(svg => svg.outerHTML);
+  const artSize = svg => svg.evaluate(node => {
+    const { width, height } = node.viewBox.baseVal;
+    const { a, d } = node.getScreenCTM();
+    const stroke = Number(node.querySelector('[stroke-width]').getAttribute('stroke-width'));
+    return [width * a, height * d, stroke * a].map(value => Math.round(value * 10) / 10);
+  });
+  const canvasArtSize = await artSize(preview.locator('svg'));
   const dialogStyle = dialog => dialog.evaluate(element => {
     const { width, padding, backgroundColor, borderColor } = getComputedStyle(element);
     return { width, padding, backgroundColor, borderColor };
@@ -267,6 +274,8 @@ try {
   const draftBack = draft.getByRole('button', { name: 'Back', exact: true });
   const focusIs = control => control.evaluate(element => document.activeElement === element);
   await nameEntry.waitFor();
+  assert.equal(await nameAction.textContent(), '[i]');
+  assert.equal(await nameEntry.getAttribute('placeholder'), 'Name');
   assert.deepEqual(await dialogStyle(draft), canvasDialogStyle, 'the draft and Canvas export share the same card style');
   assert.deepEqual(await backSize(draftBack), canvasBackSize);
   assert.equal(await draft.getByRole('button', { name: 'Edit', exact: true }).count(), 0);
@@ -288,13 +297,9 @@ try {
   assert(await focusIs(nameAction), 'Enter finishes typing without minting');
   await nameAction.click();
   assert(await focusIs(nameEntry));
-  await draft.locator('.vimmers-stage span').waitFor({ state: 'detached' });
   const draftPreview = draft.getByRole('img', { name: 'Preview of drawing draft' });
   assert(await draftPreview.isVisible());
-  assert(await draftPreview.evaluate(canvas => {
-    const { data } = canvas.getContext('2d').getImageData(0, canvas.height / 2, canvas.width / 2, 1);
-    return data.filter((value, i) => i % 4 === 3 && value >= 250).length > 40;
-  }), 'The draft keeps the Canvas ink proportions instead of using thumbnail-width strokes');
+  assert.deepEqual(await artSize(draftPreview), canvasArtSize, 'draft matches the Canvas ink bounds and pen width');
   assert.equal(await nameEntry.inputValue(), 'my diamond');
   assert(await draft.locator('#draft-note').isHidden(), 'there is no idle draft note');
   await draftPreview.click();

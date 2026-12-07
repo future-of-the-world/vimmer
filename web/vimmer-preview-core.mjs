@@ -9,8 +9,36 @@ function loadEngine() {
   });
 }
 
-export async function validateDraftVma(bytes) {
-  (await loadEngine()).validate_draft_vma(bytes);
+// Match Canvas export: a round pen and a tight viewBox enclosing the ink.
+export async function renderDraftPreview(svg, bytes) {
+  const { validate_draft_vma, preview_vma } = await loadEngine();
+  validate_draft_vma(bytes);
+  const records = preview_vma(bytes);
+  const radius = worldInkWidth / 2;
+  let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+  const lines = [], dots = [];
+  for (let i = 0; i < records.length; i += 5) {
+    const [x, y, u, v, flags] = records.subarray(i, i + 5);
+    left = Math.min(left, x, u);
+    top = Math.min(top, -y, -v);
+    right = Math.max(right, x, u);
+    bottom = Math.max(bottom, -y, -v);
+    if (flags & 1) lines.push(`M${x} ${-y}L${u} ${-v}`);
+    else dots.push(`M${x - radius} ${-y}a${radius} ${radius} 0 1 0 ${worldInkWidth} 0a${radius} ${radius} 0 1 0 ${-worldInkWidth} 0Z`);
+  }
+  svg.setAttribute('viewBox', [left - radius, top - radius,
+    right - left + worldInkWidth, bottom - top + worldInkWidth].join(' '));
+  const color = '#303532';
+  const dotPath = svg.ownerDocument.createElementNS(svg.namespaceURI, 'path');
+  dotPath.setAttribute('fill', color);
+  dotPath.setAttribute('d', dots.join(''));
+  const linePath = svg.ownerDocument.createElementNS(svg.namespaceURI, 'path');
+  linePath.setAttribute('fill', 'none');
+  linePath.setAttribute('stroke', color);
+  linePath.setAttribute('stroke-width', worldInkWidth);
+  linePath.setAttribute('stroke-linecap', 'round');
+  linePath.setAttribute('d', lines.join(''));
+  svg.replaceChildren(dotPath, linePath);
 }
 
 function layout(records, stride, width, height, exactInk) {
@@ -39,7 +67,7 @@ function layout(records, stride, width, height, exactInk) {
     points[i + 2] = xToPixel(records[i + 2]);
     points[i + 3] = yToPixel(records[i + 3]);
   }
-  // Gallery thumbnails cap the pen; drafts match the original Canvas proportions.
+  // Thumbnails cap pen width unless exact proportions were requested.
   const inkWidth = exactInk ? worldInkWidth * scale : Math.min(worldInkWidth * scale, 5 * unit);
   return { points, times: times.map(t => t / total * duration), duration, inkWidth };
 }

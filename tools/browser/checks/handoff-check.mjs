@@ -59,11 +59,21 @@ try {
   }
   await canvas.waitForFunction(w => Boolean(w.canvas_key_scope() & 32), wasm, { timeout: 90000 });
   await canvas.keyboard.press('t');
+  const exportSvg = canvas.locator('#drawing-preview svg');
+  await exportSvg.waitFor();
+  const fittedSize = svg => svg.evaluate(node => {
+    const { width, height } = node.viewBox.baseVal;
+    const { a, d } = node.getScreenCTM();
+    return [width * a, height * d].map(Math.round);
+  });
+  const exportSize = await fittedSize(exportSvg);
   const [vimmyDraft] = await Promise.all([
     canvas.waitForEvent('popup'), canvas.getByRole('button', { name: 'Open in Vimmers (new tab)' }).click(),
   ]);
   const vimmyName = vimmyDraft.getByRole('textbox', { name: 'Name' });
   await vimmyName.waitFor();
+  const vimmyArtwork = vimmyDraft.getByRole('img', { name: 'Preview of drawing draft' });
+  assert.deepEqual(await fittedSize(vimmyArtwork), exportSize, 'Vimmy fills the same space in both previews');
   assert.equal(await vimmyDraft.evaluate(() => window.opener), null);
   await canvas.close();
   assert.equal(await vimmyDraft.getByRole('button', { name: 'Edit', exact: true }).count(), 0);

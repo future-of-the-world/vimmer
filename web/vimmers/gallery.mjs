@@ -1,4 +1,4 @@
-import { createVmsPreview, createVmaPreview, validateDraftVma } from '../vimmer-preview-core.mjs';
+import { createVmsPreview, createVmaPreview, renderDraftPreview } from '../vimmer-preview-core.mjs';
 import { bindPointerFocus } from '../pointer-focus.mjs';
 import { canvasSite, receiveDrawing, sendDrawing } from '../drawing-handoff.mjs';
 import { loadMockMints, saveMockMint } from './mock-mints.mjs';
@@ -33,7 +33,7 @@ async function scriptFor(item) {
   return response.text();
 }
 
-function preview(item, width, options) {
+function preview(item, width) {
   const stage = node('div', '', 'vimmers-stage');
   const canvas = node('canvas');
   canvas.width = width;
@@ -46,7 +46,7 @@ function preview(item, width, options) {
     try {
       let picture;
       if (item.bytes) {
-        picture = await createVmaPreview(canvas, item.bytes, options);
+        picture = await createVmaPreview(canvas, item.bytes);
       } else {
         picture = await createVmsPreview(canvas, await scriptFor(item));
       }
@@ -411,9 +411,12 @@ async function openDraft() {
   const bytes = new Uint8Array(drawing.data);
   draft.showModal();
   try {
-    await validateDraftVma(bytes);
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('role', 'img');
+    svg.setAttribute('aria-label', 'Preview of drawing draft');
+    await renderDraftPreview(svg, bytes);
     if (!draft.open) return;
-    picture.replaceChildren(preview({ handle: 'drawing draft', bytes }, 960, { exactInk: true, ink: '#303532' }));
+    picture.replaceChildren(svg);
     picture.hidden = form.hidden = false;
     if (document.activeElement === back) name.focus();
   } catch {
