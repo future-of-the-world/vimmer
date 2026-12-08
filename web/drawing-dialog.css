@@ -26,8 +26,9 @@
 .drawing-dialog-preview :is(svg, canvas) { display: block; width: 100%; height: 100%; object-fit: contain; }
 .drawing-size {
   position: absolute; inset-inline-end: .5rem; inset-block-end: .35rem; pointer-events: none;
-  padding: .125rem .3rem; border-radius: .2rem; white-space: nowrap;
-  color: #424940; background: #edf0e8; font: .75rem/1.25 ui-monospace, monospace;
+  padding: .125rem .4rem; border-radius: 999px; white-space: nowrap;
+  color: #353b34; background: #d5dbd0; font: .75rem/1.2 ui-monospace, monospace;
+  letter-spacing: .03em;
 }
 .drawing-dialog .selection-arrow { margin-inline-start: .6ch; }
 .drawing-dialog [hidden], .drawing-dialog [role=status]:empty { display: none; }

@@ -15,6 +15,8 @@ export interface PreviewOptions {
 }
 
 export interface Preview {
+  /** Bounds of the finished ink, or null for an inkless preview. */
+  readonly inkSize: InkSize | null;
   /** Playback duration in milliseconds. Zero for still or empty pictures. */
   readonly duration: number;
   /** Render at a playback time, or omit the time to draw the complete picture. */

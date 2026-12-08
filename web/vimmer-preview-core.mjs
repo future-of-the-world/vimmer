@@ -13,26 +13,42 @@ export async function compileVmsToVma(source) {
   return (await loadEngine()).compile_vms(source);
 }
 
+// Half-cell bounds of the visible ink, not the pen's travel or fitted zoom.
+function inkBounds(records, stride = 5) {
+  let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+  const include = (x, y) => {
+    left = Math.min(left, x);
+    right = Math.max(right, x);
+    top = Math.min(top, -y);
+    bottom = Math.max(bottom, -y);
+  };
+  for (let i = 0; i < records.length; i += stride) {
+    const flags = records[i + 4];
+    // Include each endpoint only for a line or a dot at that endpoint.
+    if (flags & 3) include(records[i], records[i + 1]);
+    if (flags & 5) include(records[i + 2], records[i + 3]);
+  }
+  if (left === Infinity) return null;
+  const radius = worldInkWidth / 2;
+  return { left: left - radius, top: top - radius,
+    width: right - left + worldInkWidth, height: bottom - top + worldInkWidth };
+}
+
 // Match Canvas export: a round pen and a tight viewBox enclosing the ink.
 export async function renderVmaPreview(svg, bytes) {
   const { preview_vma } = await loadEngine();
   const records = preview_vma(bytes);
-  if (!records.length) throw new Error('Empty drawing');
+  const bounds = inkBounds(records);
+  if (!bounds) throw new Error('Empty drawing');
+  const { left, top, width, height } = bounds;
   const radius = worldInkWidth / 2;
-  let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
   const lines = [], dots = [];
   for (let i = 0; i < records.length; i += 5) {
     const [x, y, u, v, flags] = records.subarray(i, i + 5);
-    left = Math.min(left, x, u);
-    top = Math.min(top, -y, -v);
-    right = Math.max(right, x, u);
-    bottom = Math.max(bottom, -y, -v);
     if (flags & 1) lines.push(`M${x} ${-y}L${u} ${-v}`);
     else dots.push(`M${x - radius} ${-y}a${radius} ${radius} 0 1 0 ${worldInkWidth} 0a${radius} ${radius} 0 1 0 ${-worldInkWidth} 0Z`);
   }
-  const width = right - left + worldInkWidth;
-  const height = bottom - top + worldInkWidth;
-  svg.setAttribute('viewBox', [left - radius, top - radius, width, height].join(' '));
+  svg.setAttribute('viewBox', [left, top, width, height].join(' '));
   const color = '#303532';
   const dotPath = svg.ownerDocument.createElementNS(svg.namespaceURI, 'path');
   dotPath.setAttribute('fill', color);
@@ -137,6 +153,10 @@ function createRenderer(canvas, records, still, { ink = '#424940', pen = ink, ex
     }
   };
   const renderer = {
+    get inkSize() {
+      const bounds = inkBounds(records, stride);
+      return bounds && { width: bounds.width / 2, height: bounds.height / 2 };
+    },
     get duration() {
       measure();
       return still ? 0 : picture.duration;

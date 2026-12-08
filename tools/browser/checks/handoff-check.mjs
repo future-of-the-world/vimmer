@@ -188,7 +188,7 @@ try {
       await page.getByRole('button', { name: filter, exact: true }).click();
       assert.deepEqual(await artGeometry(card.getByRole('img', { name: label })), expected,
         `${handle} has the same ink and bounds in ${filter} as in the draft`);
-      assert.equal(await card.locator('.drawing-size').count(), 0, 'thumbnails are unchanged');
+      await checkDrawingSize(card, width, height);
     }
     await card.click();
     const detail = page.getByRole('dialog', { name: handle, exact: true });

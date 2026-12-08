@@ -345,24 +345,42 @@ for (const name of names) {
     await page.setViewportSize({ width: 960, height: 640 });
 
     await first.scrollIntoViewIfNeeded();
-    const preview = first.locator('vimmer-preview canvas');
+    const demo = first.locator('vimmer-preview');
+    const preview = demo.locator('canvas');
+    const badge = demo.getByRole('note', { name: 'Drawing size: 3 by 2 Vimmer cells' });
+    await badge.waitFor();
+    assert.equal(await badge.textContent(), '3 × 2');
+    await page.waitForFunction(label => getComputedStyle(label).position === 'absolute',
+      await badge.elementHandle());
+    const gaps = await badge.evaluate(label => {
+      const box = label.getBoundingClientRect(), preview = label.getRootNode().host.getBoundingClientRect();
+      return [preview.right - box.right, preview.bottom - box.bottom];
+    });
+    assert(gaps.every(gap => gap > 0 && gap < 16), 'the lesson size badge sits inside the bottom-right corner');
     const hasInk = canvas => canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data.some(Boolean);
     await page.waitForFunction(hasInk, await preview.elementHandle(), { timeout: 30000 });
     const initial = await preview.evaluate(canvas => canvas.toDataURL());
     await page.waitForFunction(([canvas, before]) => canvas.toDataURL() !== before,
       [await preview.elementHandle(), initial]);
     const finished = await preview.evaluate(async (canvas, { script, core }) => {
-      const { createVmsPreview } = await import(core);
+      const { compileVmsToVma, createVmaPreview, createVmsPreview } = await import(core);
       const reference = document.createElement('canvas');
       reference.width = canvas.width;
       reference.height = canvas.height;
-      (await createVmsPreview(reference, script)).render();
-      return reference.toDataURL();
+      const animated = await createVmsPreview(reference, script);
+      animated.render();
+      const image = reference.toDataURL();
+      // Reverse a cycle (draw only its endpoints) and finish with a normal stroke.
+      const travel = "'glkgj";
+      const ordered = await createVmsPreview(reference, travel);
+      const still = await createVmaPreview(reference, await compileVmsToVma(travel));
+      return { image, ordered: ordered.inkSize, still: still.inkSize };
     }, { script: links[0].script, core: previewCore });
-    assert.notEqual(finished, initial);
+    assert.notEqual(finished.image, initial);
+    assert.deepEqual(finished.ordered, finished.still, 'the animated preview and the compiled drawing measure the same ink');
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.waitForFunction(([canvas, image]) => canvas.toDataURL() === image,
-      [await preview.elementHandle(), finished]);
+      [await preview.elementHandle(), finished.image]);
 
     // Practice accepts keys only, keeps wrong keys out, and undoes accepted input one key at a time.
     const firstTry = first.getByRole('button', { name: 'Try the keys' });

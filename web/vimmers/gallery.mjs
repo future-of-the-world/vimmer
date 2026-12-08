@@ -54,7 +54,7 @@ function drawingSvg(label) {
   return svg;
 }
 
-function preview(item, showSize = false) {
+function preview(item) {
   const stage = node('div', '', 'vimmers-stage');
   const picture = drawingSvg(`Preview of ${item.handle}`);
   const fallback = node('span', 'Rendering…');
@@ -63,7 +63,7 @@ function preview(item, showSize = false) {
     try {
       const dimensions = await renderVmaPreview(picture, await previewBytes(item));
       fallback.remove();
-      if (showSize) stage.append(drawingSizeLabel(dimensions));
+      stage.append(drawingSizeLabel(dimensions));
     } catch {
       picture.setAttribute('hidden', '');
       fallback.textContent = 'Preview unavailable';
@@ -141,7 +141,7 @@ function card(item) {
     updateOffer();
     selectAction(draw);
     document.getElementById('detail-name').textContent = item.handle;
-    detailPicture.replaceChildren(preview(item, true));
+    detailPicture.replaceChildren(preview(item));
     detail.showModal();
     detail.focus({ preventScroll: true });
   });

@@ -170,7 +170,11 @@ pub fn prepare(root: &Path, doom: bool, ton_mode: Option<&str>) -> io::Result<Ar
         ),
         (
             "vimmer-preview.mjs",
-            &[("./vimmer-preview-core.mjs", "vimmer-preview-core.mjs")][..],
+            &[
+                ("./vimmer-preview-core.mjs", "vimmer-preview-core.mjs"),
+                ("./drawing-dialog.mjs", "drawing-dialog.mjs"),
+                ("./drawing-dialog.css", "drawing-dialog.css"),
+            ][..],
         ),
         ("vimmers/gallery.css", &[][..]),
         ("vimmers/mock-mints.mjs", &[][..]),

@@ -116,8 +116,9 @@ try {
   await samples.nth(2).waitFor();
   assert.equal(await samples.count(), 3);
   await samples.locator('.vimmers-stage span').first().waitFor({ state: 'detached' });
-  assert.deepEqual(await samples.allInnerTexts(), ['vimmy', 'a small diamond', 'two rooms'],
-    'sample cards show only their pictures and names');
+  assert.deepEqual(await samples.getByRole('heading').allInnerTexts(), ['vimmy', 'a small diamond', 'two rooms']);
+  assert.deepEqual(await samples.getByRole('note', { name: /^Drawing size:/ }).allInnerTexts(),
+    ['143 × 143', '5 × 5', '9 × 2'], 'sample thumbnails show their ink dimensions');
   const detail = desktop.locator('#drawing-detail');
   async function expectDetail(name) {
     await detail.getByRole('heading', { name, exact: true }).waitFor();
@@ -184,9 +185,9 @@ try {
   assert.match(canvasSizeText, /^\d+ × \d+$/);
   const gaps = await canvasSize.evaluate(label => {
     const box = label.getBoundingClientRect(), preview = label.parentElement.getBoundingClientRect();
-    return [box.left - preview.left, preview.bottom - box.bottom];
+    return [preview.right - box.right, preview.bottom - box.bottom];
   });
-  assert(gaps.every(gap => gap > 0 && gap < 16), 'size sits inside the bottom-left corner');
+  assert(gaps.every(gap => gap > 0 && gap < 16), 'size sits inside the bottom-right corner');
   assert(await preview.locator('svg path').evaluate(path => path.getTotalLength() > 0));
   const [svgDownload] = await Promise.all([canvasPage.waitForEvent('download'), downloadDrawing.click()]);
   assert.equal(svgDownload.suggestedFilename(), 'drawing.svg');
