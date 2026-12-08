@@ -1,22 +1,27 @@
-const zoomLevels = [0.5, 0.75, 1, 1.5, 2, 3, 4];
+const zoomOutFactors = [1, 2, 3, 5, 10];
 const panLimit = 1_000_000;
 const clampPan = value => Math.max(-panLimit, Math.min(panLimit, value));
 
 export function bindCanvasGestures(surface, zoomOut, zoomIn, setView) {
   if (typeof setView !== "function") return false;
   let drag = null;
-  let level = zoomLevels.indexOf(1), x = 0, y = 0;
-  const apply = () => setView(x, y, zoomLevels[level]);
+  let level = 0, x = 0, y = 0;
+  const last = zoomOutFactors.length - 1;
+  const apply = () => setView(x, y, 1 / zoomOutFactors[level]);
+  const syncButtons = () => {
+    zoomIn.disabled = level === 0;
+    zoomOut.disabled = level === last;
+  };
   const zoomBy = step => {
-    const next = Math.min(zoomLevels.length - 1, Math.max(0, level + step));
+    const next = Math.min(last, Math.max(0, level + step));
     if (next === level) return;
     level = next;
-    zoomOut.disabled = level === 0;
-    zoomIn.disabled = level === zoomLevels.length - 1;
+    syncButtons();
     apply(); // Keep the current drawing point at the center.
   };
-  zoomOut.addEventListener("click", () => zoomBy(-1));
-  zoomIn.addEventListener("click", () => zoomBy(1));
+  syncButtons();
+  zoomOut.addEventListener("click", () => zoomBy(1));
+  zoomIn.addEventListener("click", () => zoomBy(-1));
 
   surface.addEventListener("pointerdown", event => {
     if (event.pointerType !== "touch") return;
@@ -40,8 +45,8 @@ export function bindCanvasGestures(surface, zoomOut, zoomIn, setView) {
     if (dx === 0 && dy === 0) return;
     drag.x = event.clientX;
     drag.y = event.clientY;
-    x = clampPan(x + dx / zoomLevels[level]);
-    y = clampPan(y + dy / zoomLevels[level]);
+    x = clampPan(x + dx * zoomOutFactors[level]);
+    y = clampPan(y + dy * zoomOutFactors[level]);
     apply();
   });
   return true;
