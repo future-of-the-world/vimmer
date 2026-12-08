@@ -352,11 +352,15 @@ for (const name of names) {
     assert.equal(await badge.textContent(), '3 × 2');
     await page.waitForFunction(label => getComputedStyle(label).position === 'absolute',
       await badge.elementHandle());
-    const gaps = await badge.evaluate(label => {
+    const { gaps, background, padding } = await badge.evaluate(label => {
       const box = label.getBoundingClientRect(), preview = label.getRootNode().host.getBoundingClientRect();
-      return [preview.right - box.right, preview.bottom - box.bottom];
+      const style = getComputedStyle(label);
+      return { gaps: [preview.right - box.right, preview.bottom - box.bottom],
+        background: style.backgroundColor, padding: style.padding };
     });
-    assert(gaps.every(gap => gap > 0 && gap < 16), 'the lesson size badge sits inside the bottom-right corner');
+    assert(gaps.every(gap => gap > 0 && gap < 16), 'the lesson size sits inside the bottom-right corner');
+    assert.equal(background, 'rgba(0, 0, 0, 0)', 'size text has no badge background');
+    assert.equal(padding, '0px');
     const hasInk = canvas => canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data.some(Boolean);
     await page.waitForFunction(hasInk, await preview.elementHandle(), { timeout: 30000 });
     const initial = await preview.evaluate(canvas => canvas.toDataURL());
