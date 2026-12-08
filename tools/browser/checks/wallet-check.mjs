@@ -47,6 +47,29 @@ async function fixture(page, target = page) {
   }));
 }
 
+async function expectFilterWidths(filters, count) {
+  const { width, widths } = await filters.evaluate(row => ({
+    width: row.getBoundingClientRect().width,
+    widths: [...row.querySelectorAll('button')].map(button => button.getBoundingClientRect().width),
+  }));
+  assert.equal(widths.length, count);
+  assert(widths.every(buttonWidth => Math.abs(buttonWidth - width / count) < 1),
+    `${count} filters share the full compact row equally`);
+}
+
+async function expectSingleDrawingColumn(page) {
+  const cards = page.locator('#drawings > li:visible');
+  await cards.nth(2).waitFor();
+  const { grid, boxes } = await cards.evaluateAll(items => ({
+    grid: items[0].parentElement.getBoundingClientRect().toJSON(),
+    boxes: items.map(item => item.getBoundingClientRect().toJSON()),
+  }));
+  assert.equal(boxes.length, 3);
+  assert(boxes.every((box, i) => Math.abs(box.left - grid.left) < 1 &&
+    Math.abs(box.width - grid.width) < 1 && (i === 0 || box.top >= boxes[i - 1].bottom)),
+  'each drawing fills its own compact row');
+}
+
 try {
   const desktopContext = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const desktop = await desktopContext.newPage();
@@ -93,13 +116,16 @@ try {
   await move('l', 'two rooms');
   await move('l', 'two rooms');
   await move('h', 'a small diamond');
-  await desktop.setViewportSize({ width: 640, height: 800 }); // two columns, partial final row
+  await desktop.setViewportSize({ width: 640, height: 800 });
+  assert.equal(await desktop.locator('html').getAttribute('data-phone'), null);
+  await expectFilterWidths(desktop.getByRole('group', { name: 'Filter drawings' }), 2);
+  await expectSingleDrawingColumn(desktop);
+  await move('l', 'a small diamond');
+  await move('j', 'two rooms');
+  await move('k', 'a small diamond');
+  await move('k', 'vimmy');
+  await move('k', 'vimmy');
   await move('j', 'a small diamond');
-  await move('h', 'vimmy');
-  await move('j', 'two rooms');
-  await move('k', 'vimmy');
-  await move('k', 'vimmy');
-  await move('j', 'two rooms');
   await move('h', 'All');
   assert.equal(await all.getAttribute('aria-pressed'), 'true');
   await desktop.setViewportSize({ width: 1728, height: 900 });
@@ -585,36 +611,18 @@ try {
   const phoneMy = phoneFilters.getByRole('button', { name: 'My', exact: true });
   assert.deepEqual(await phoneFilters.getByRole('button').allTextContents(), ['My', 'All']);
   assert.equal(await phoneMy.getAttribute('aria-pressed'), 'true');
-  async function expectPhoneFilterWidths(count) {
-    const { width, widths } = await phoneFilters.evaluate(row => ({
-      width: row.getBoundingClientRect().width,
-      widths: [...row.querySelectorAll('button')].map(button => button.getBoundingClientRect().width),
-    }));
-    assert.equal(widths.length, count);
-    assert(widths.every(buttonWidth => Math.abs(buttonWidth - width / count) < 1),
-      `${count} phone filters share the full row equally`);
-  }
   async function expectPhoneDrawingRows() {
     await phoneAll.click();
-    const cards = phone.locator('#drawings > li');
-    await cards.nth(2).waitFor();
-    const { grid, boxes } = await cards.evaluateAll(items => ({
-      grid: items[0].parentElement.getBoundingClientRect().toJSON(),
-      boxes: items.map(item => item.getBoundingClientRect().toJSON()),
-    }));
-    assert.equal(boxes.length, 3);
-    assert(boxes.every((box, i) => Math.abs(box.left - grid.left) < 1 &&
-      Math.abs(box.width - grid.width) < 1 && (i === 0 || box.top >= boxes[i - 1].bottom)),
-    'each phone drawing fills its own row');
+    await expectSingleDrawingColumn(phone);
     await phoneMy.click();
   }
-  await expectPhoneFilterWidths(2);
+  await expectFilterWidths(phoneFilters, 2);
   await phoneFilters.evaluate(row => {
     const button = document.createElement('button');
     button.textContent = 'Third filter';
     row.append(button);
   });
-  await expectPhoneFilterWidths(3);
+  await expectFilterWidths(phoneFilters, 3);
   await phoneFilters.getByRole('button', { name: 'Third filter' }).evaluate(button => button.remove());
   await expectPhoneDrawingRows();
   await mobileButton.click();
@@ -624,7 +632,7 @@ try {
   assert(!(await phone.locator('#desktop-address').isVisible()));
   await phone.setViewportSize({ width: 844, height: 390 });
   assert.equal(await mobileTitle.innerText(), address, 'landscape phones retain the mobile header');
-  await expectPhoneFilterWidths(2);
+  await expectFilterWidths(phoneFilters, 2);
   await expectPhoneDrawingRows();
   await mobileButton.click();
   assert.equal(await mobileTitle.innerText(), 'Vimmers');

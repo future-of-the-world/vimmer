@@ -240,13 +240,14 @@ try {
     const { width, height } = await card.boundingBox();
     return [width, height].map(Math.round);
   };
-  for (const width of [1728, 800, 390]) {
+  for (const width of [1728, 800, 768, 767, 390]) {
     await target.setViewportSize({ width, height: 900 });
     await my.click();
     assert.equal(await target.locator('#drawings li:visible').count(), 1);
     const mySize = await size(item);
     const grid = await target.locator('#drawings').boundingBox();
-    assert(mySize[0] < grid.width, `a lone mint doesn't fill the row at ${width}px`);
+    if (width < 768) assert(Math.abs(mySize[0] - grid.width) < 1, `a drawing fills the compact row at ${width}px`);
+    else assert(mySize[0] < grid.width, `a lone mint doesn't fill the row at ${width}px`);
     await all.click();
     await sample.waitFor();
     assert.deepEqual(await size(item), mySize, `mint size doesn't change between My and All at ${width}px`);
