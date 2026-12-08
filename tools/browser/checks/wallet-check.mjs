@@ -668,9 +668,28 @@ try {
         for (const fraction of [.25, .5, 1]) await touch('touchMove', x + dx * fraction, y + dy * fraction);
         await touch('touchEnd');
       }
-      const shelf = await phone.locator('.shelf-content').boundingBox();
-      await swipe(shelf.x + 230, shelf.y + 75, -120, 0);
-      assert.equal(await phoneAll.getAttribute('aria-pressed'), 'true', 'swipe left on My opens All');
+      const viewport = phone.locator('.shelf-viewport');
+      const content = viewport.locator('.shelf-content').first();
+      const preview = viewport.locator('.shelf-slide-preview');
+      const shelf = await viewport.boundingBox();
+      const startX = shelf.x + 230, startY = shelf.y + 75;
+      await touch('touchStart', startX, startY);
+      await touch('touchMove', startX - 60, startY);
+      assert.equal(await phoneMy.getAttribute('aria-pressed'), 'true', 'dragging does not yet switch filters');
+      assert.equal(await preview.locator('li:not([hidden])').count(), 3, 'All drawings enter during the drag');
+      assert(Math.abs((await content.boundingBox()).x - (shelf.x - 60)) < 1, 'My follows the finger');
+      assert(Math.abs((await preview.boundingBox()).x - (shelf.x + shelf.width - 60)) < 1, 'All slides in beside My');
+      assert(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'the preview does not widen the page');
+      const watchRelease = () => content.evaluate(panel => {
+        document.addEventListener('touchend', () => {
+          panel.dataset.settling = String(panel.getAnimations().length > 0);
+        }, { once: true });
+      });
+      await watchRelease();
+      await touch('touchEnd');
+      assert.equal(await content.getAttribute('data-settling'), 'true', 'release animates the rest of the slide');
+      await phone.locator('#all-items[aria-pressed="true"]').waitFor();
+      await preview.waitFor({ state: 'detached' });
       const drawing = await phone.locator('#drawings li:visible').first().boundingBox();
       const x = drawing.x + 130, y = drawing.y + 125;
       if (phone.viewportSize().height < 500) {
@@ -679,9 +698,22 @@ try {
         assert.equal(await phoneAll.getAttribute('aria-pressed'), 'true', 'vertical scrolling leaves All selected');
         await phone.evaluate(() => window.scrollTo(0, 0));
       }
+      await watchRelease();
+      await swipe(x, y, 35, 0);
+      assert.equal(await content.getAttribute('data-settling'), 'true', 'a short drag animates back');
+      await preview.waitFor({ state: 'detached' });
+      assert.equal(await phoneAll.getAttribute('aria-pressed'), 'true', 'a short drag leaves All selected');
+      assert(await phone.locator('#drawing-detail').isHidden(), 'a short drag does not open the drawing');
       await swipe(x, y, 120, 0);
-      assert.equal(await phoneMy.getAttribute('aria-pressed'), 'true', 'swipe right on All opens My');
+      await phone.locator('#my-items[aria-pressed="true"]').waitFor();
       assert(await phone.locator('#drawing-detail').isHidden(), 'swiping a drawing does not open it');
+
+      await phone.emulateMedia({ reducedMotion: 'reduce' });
+      await watchRelease();
+      await swipe(startX, startY, -120, 0);
+      assert.equal(await phoneAll.getAttribute('aria-pressed'), 'true', 'swipe still works with reduced motion');
+      assert.equal(await content.getAttribute('data-settling'), 'false', 'reduced motion skips the slide');
+      await phone.emulateMedia({ reducedMotion: 'no-preference' });
     } finally {
       await cdp.detach();
     }

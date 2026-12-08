@@ -28,15 +28,17 @@
         <button type="button" id="my-items" aria-pressed="true" disabled>My</button>
         <button type="button" id="all-items" aria-pressed="false">All</button>
       </div>
-      <div class="shelf-content">
-        <div id="shelf-tools" class="shelf-tools" hidden>
-          <a id="contract">View contract ↗</a>
-          <button class="vimmers-button" id="refresh" type="button">Refresh</button>
+      <div class="shelf-viewport">
+        <div class="shelf-content">
+          <div id="shelf-tools" class="shelf-tools" hidden>
+            <a id="contract">View contract ↗</a>
+            <button class="vimmers-button" id="refresh" type="button">Refresh</button>
+          </div>
+          <p id="shelf-status" class="shelf-status" role="status"></p>
+          <ul class="vimmers-grid" id="drawings" role="list"></ul>
+          <button class="vimmers-button" id="more" type="button" hidden>Scan next page ↓</button>
+          <noscript><p>Enable JavaScript to view the drawings.</p></noscript>
         </div>
-        <p id="shelf-status" role="status"></p>
-        <ul class="vimmers-grid" id="drawings" role="list"></ul>
-        <button class="vimmers-button" id="more" type="button" hidden>Scan next page ↓</button>
-        <noscript><p>Enable JavaScript to view the drawings.</p></noscript>
       </div>
     </section>
   </main>

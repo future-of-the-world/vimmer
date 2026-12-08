@@ -152,22 +152,27 @@ function update() {
   all.setAttribute('aria-pressed', String(!onlyMine));
   mine.setAttribute('aria-pressed', String(onlyMine));
   mine.disabled = mode === 'live' && !reader;
+  renderShelf(onlyMine, ui);
+}
+
+function renderShelf(onlyMine, { drawings, 'shelf-status': status, more, refresh }) {
   const walletKey = account?.key;
   let visible = 0, hasLocalDrawings = false;
-  for (const { element, item } of cards) {
-    element.hidden = onlyMine && !item.mockMint && (!reader || !walletKey || item.ownerKey !== walletKey);
+  for (const [index, { item }] of cards.entries()) {
+    const hidden = onlyMine && !item.mockMint && (!reader || !walletKey || item.ownerKey !== walletKey);
+    drawings.children[index].hidden = hidden;
     if (item.mockMint) hasLocalDrawings = true;
-    else if (!element.hidden) visible++;
+    else if (!hidden) visible++;
   }
   if (!reader) {
     if (mode !== 'live') status.textContent = onlyMine && !hasLocalDrawings
       ? 'Studio samples aren’t owned by wallets.' : '';
     return;
   }
-  ui.more.hidden = done || (onlyMine && !walletKey);
-  ui.more.disabled = busy;
-  ui.more.textContent = busy ? 'Scanning…' : scanError ? 'Retry page' : 'Scan next page ↓';
-  ui.refresh.disabled = busy;
+  more.hidden = done || (onlyMine && !walletKey);
+  more.disabled = busy;
+  more.textContent = busy ? 'Scanning…' : scanError ? 'Retry page' : 'Scan next page ↓';
+  refresh.disabled = busy;
   const count = `${visible} ${visible === 1 ? 'drawing' : 'drawings'}`;
   const skipped = pending ? ` ${pending} pending ${pending === 1 ? 'claim' : 'claims'} skipped.` : '';
   if (onlyMine && !walletKey) status.textContent = 'Connect to see your wallet’s drawings.';
@@ -206,8 +211,8 @@ async function scan(refresh = false) {
   }
 }
 
-all.addEventListener('click', () => { onlyMine = false; update(); });
-mine.addEventListener('click', () => { onlyMine = true; update(); });
+all.addEventListener('click', () => selectFilter(false));
+mine.addEventListener('click', () => selectFilter(true));
 ui.more.addEventListener('click', () => { void scan(); });
 ui.refresh.addEventListener('click', () => { void scan(true); });
 
@@ -239,34 +244,117 @@ function navigateDrawings(key, active) {
 const modalOpen = () => [...document.querySelectorAll('dialog[open], [aria-modal="true"]')]
   .some(dialog => dialog.getClientRects().length > 0);
 
-// Keep native vertical scrolling and pinch zoom; only a deliberate sideways
-// gesture in the shelf should switch filters or suppress a card's tap.
 const shelf = ui.drawings.closest('.vimmers-shelf');
-let swipeStart;
+const content = ui.drawings.closest('.shelf-content');
+const viewport = content.parentElement;
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+let swipe, slide;
+const shift = x => `translateX(${x}px)`;
+const towardNext = dx => onlyMine ? dx < 0 : dx > 0 && !mine.disabled;
+
+function clearSlide() {
+  if (!slide) return;
+  for (const animation of slide.animations ?? []) animation.cancel();
+  slide.preview.remove();
+  content.style.removeProperty('transform');
+  viewport.classList.remove('is-sliding');
+  slide = null;
+}
+
+function selectFilter(next) {
+  swipe = null;
+  clearSlide();
+  onlyMine = next;
+  update();
+}
+
+function dragSlide(dx) {
+  if (reducedMotion.matches) return;
+  if (!slide) {
+    if (!towardNext(dx)) return;
+    // Use a visual copy so focus, live status and card actions stay on the
+    // selected filter until the slide lands. Reuse the rendered previews.
+    const preview = content.cloneNode(true);
+    renderShelf(!onlyMine, Object.fromEntries([...preview.querySelectorAll('[id]')]
+      .map(element => [element.id, element])));
+    for (const element of preview.querySelectorAll('[id]')) element.removeAttribute('id');
+    preview.inert = true;
+    preview.setAttribute('aria-hidden', 'true');
+    preview.classList.add('shelf-slide-preview');
+    slide = { preview, distance: viewport.clientWidth * (onlyMine ? -1 : 1) };
+    viewport.classList.add('is-sliding');
+    viewport.append(preview);
+  }
+  const { preview, distance } = slide;
+  slide.offset = towardNext(dx) ? Math.sign(distance) * Math.min(Math.abs(dx), Math.abs(distance)) : 0;
+  content.style.transform = shift(slide.offset);
+  preview.style.transform = shift(slide.offset - distance);
+}
+
+function settleSlide(commit) {
+  const next = commit ? !onlyMine : onlyMine;
+  if (!slide || reducedMotion.matches) {
+    if (commit) selectFilter(next);
+    else clearSlide();
+    return;
+  }
+  const { preview, offset, distance } = slide;
+  const end = commit ? distance : 0;
+  const options = { duration: 220, easing: 'ease-out', fill: 'forwards' };
+  const animate = (element, base) => element.animate([
+    { transform: shift(offset + base) }, { transform: shift(end + base) },
+  ], options);
+  slide.destination = next;
+  slide.animations = [animate(content, 0), animate(preview, -distance)];
+  slide.animations[0].onfinish = () => commit ? selectFilter(next) : clearSlide();
+}
+
+// Keep native vertical scrolling and pinch zoom, and don't turn a drag into
+// a card tap even when it falls short of switching filters.
 document.addEventListener('touchstart', event => {
-  swipeStart = event.touches.length === 1 && shelf.contains(event.target) && !modalOpen()
-    ? event.touches[0] : null;
+  if (slide?.animations && slide.destination !== onlyMine) selectFilter(slide.destination);
+  else clearSlide();
+  swipe = event.touches.length === 1 && shelf.contains(event.target) && !modalOpen()
+    ? { start: event.touches[0], horizontal: false } : null;
 }, { capture: true, passive: true });
 shelf.addEventListener('touchmove', event => {
-  if (!swipeStart) return;
+  if (!swipe) return;
   const { clientX, clientY } = event.touches[0];
-  const dy = Math.abs(clientY - swipeStart.clientY);
-  if (dy > 12 && dy >= Math.abs(clientX - swipeStart.clientX)) swipeStart = null;
+  const dx = clientX - swipe.start.clientX;
+  const dy = Math.abs(clientY - swipe.start.clientY);
+  if (!swipe.horizontal) {
+    if (dy > 12 && dy >= Math.abs(dx)) swipe = null;
+    if (!swipe || Math.abs(dx) < 12 || Math.abs(dx) < 1.5 * dy) return;
+    swipe.horizontal = true;
+  }
+  dragSlide(dx);
 }, { passive: true });
-shelf.addEventListener('touchcancel', () => { swipeStart = null; });
+shelf.addEventListener('touchcancel', () => {
+  if (!swipe) return;
+  swipe = null;
+  settleSlide(false);
+});
 shelf.addEventListener('touchend', event => {
-  const start = swipeStart;
-  swipeStart = null;
-  if (!start || event.touches.length || modalOpen()) return;
+  const gesture = swipe;
+  swipe = null;
+  if (!gesture || event.touches.length || modalOpen()) return clearSlide();
+  const { start, horizontal } = gesture;
   const end = event.changedTouches[0];
-  if (end?.identifier !== start.identifier) return;
+  if (end?.identifier !== start.identifier) return clearSlide();
   const dx = end.clientX - start.clientX;
   const dy = end.clientY - start.clientY;
-  if (Math.abs(dx) < 48 || Math.abs(dx) < 1.5 * Math.abs(dy)) return;
-  event.preventDefault();
-  if (dx < 0 && onlyMine) all.click();
-  else if (dx > 0 && !onlyMine && !mine.disabled) mine.click();
+  const deliberate = Math.abs(dx) >= 48 && Math.abs(dx) >= 1.5 * Math.abs(dy);
+  if (horizontal || deliberate) event.preventDefault();
+  if (deliberate) dragSlide(dx);
+  settleSlide(deliberate && towardNext(dx));
 }, { passive: false });
+window.addEventListener('resize', () => {
+  if (slide?.animations && slide.destination !== onlyMine) selectFilter(slide.destination);
+  else {
+    swipe = null;
+    clearSlide();
+  }
+});
 
 // Check before the wallet's Escape handler can dismiss its modal.
 window.addEventListener('keydown', event => {

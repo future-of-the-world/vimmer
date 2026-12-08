@@ -14,13 +14,17 @@
 .vimmers-page button:focus-visible, .vimmers-grid li:focus { outline: 2px solid #424940; outline-offset: 3px; }
 .vimmers-button.button, .detail-actions button { height: 2.65rem; padding-inline: .35rem; font-size: .82rem; }
 .vimmers-button.button { width: 5rem; }
-#wallet-note, #shelf-status { font-size: var(--text-small); color: #50594d; overflow-wrap: anywhere; }
+#wallet-note, .shelf-status { font-size: var(--text-small); color: #50594d; overflow-wrap: anywhere; }
 #wallet-note { margin: .55rem 0 0; }
-#wallet-note:empty, #shelf-status:empty { margin: 0; }
+#wallet-note:empty, .shelf-status:empty { margin: 0; }
 .vimmers-shelf { margin-top: .8rem; touch-action: pan-y pinch-zoom; }
+.shelf-viewport { position: relative; }
+.shelf-content { display: flow-root; }
+.shelf-viewport.is-sliding { overflow-x: clip; }
+.shelf-slide-preview { position: absolute; inset: 0 0 auto; pointer-events: none; }
 @media (any-pointer: coarse) {
   /* Leave room to swipe even when My has no drawings. */
-  .vimmers-shelf { min-height: 50vh; }
+  .shelf-viewport { min-height: 50vh; }
 }
 .vimmers-filters {
   display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); align-items: center;
