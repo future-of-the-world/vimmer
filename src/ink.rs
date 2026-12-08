@@ -16,6 +16,8 @@ pub(crate) mod canvas;
 #[cfg(any(test, target_arch = "wasm32"))]
 #[path = "ink_export.rs"]
 pub(crate) mod export;
+#[path = "ink_pan.rs"]
+mod pan;
 #[cfg(any(
     test,
     feature = "sampler-live",
@@ -289,6 +291,7 @@ pub struct Canvas {
     growing: Handle<Mesh>,
     entities: [Entity; 2],
     cached: Option<(u64, u64, Cell, [i32; 4])>,
+    overview: pan::Overview,
     tip: Option<(Vec2, Vec2)>,
 }
 
@@ -322,6 +325,7 @@ pub fn spawn(
         growing,
         entities,
         cached: None,
+        overview: pan::Overview::default(),
         tip: None,
     });
 }
@@ -331,6 +335,7 @@ pub fn paint(
     motion: Res<Motion>,
     game: Res<Game>,
     prefs: Res<Preferences>,
+    buffer: Option<Res<crate::buffer::TextBuffer>>,
     window: Single<&Window, With<PrimaryWindow>>,
     mut canvas: ResMut<Canvas>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -353,23 +358,48 @@ pub fn paint(
         min.y.floor() as i32,
         max.y.ceil() as i32,
     ];
-    let key = (game.revision, motion.ink.revision, pose.origin, bounds);
+    let use_overview = prefs.mobile_viewer
+        && scale >= 20.0
+        && !motion.moving()
+        && !buffer.is_some_and(|buffer| buffer.owns_movement(&motion));
+    let overview = if use_overview {
+        canvas
+            .overview
+            .bounds(&motion.ink, game.revision, pose.origin)
+    } else {
+        None
+    };
+    let sample_bounds = overview.unwrap_or(bounds);
+    let key = (
+        game.revision,
+        motion.ink.revision,
+        pose.origin,
+        sample_bounds,
+    );
     if canvas.cached != Some(key) {
-        let segments = crate::profile::timed(crate::profile::Stage::WorldInkSample, || {
-            motion.ink.visible(pose.origin, bounds)
-        });
-        *strokes.get_mut(canvas.entities[0]).expect("settled stroke") = if segments.is_empty() {
-            Visibility::Hidden
-        } else {
-            *meshes.get_mut(&canvas.settled).expect("settled ink mesh") =
-                crate::profile::timed(crate::profile::Stage::WorldInkMesh, || {
-                    crate::profile::built(
-                        crate::profile::Stage::WorldInkMesh,
-                        art::ink_mesh(&segments),
-                    )
-                });
-            Visibility::Inherited
-        };
+        // If the last viewport already included every anchor, keep its mesh
+        // when playback settles rather than uploading the same drawing again.
+        let already_complete = overview.is_some()
+            && canvas.cached.is_some_and(|(scene, ink, origin, old)| {
+                (scene, ink, origin) == (key.0, key.1, key.2) && pan::contains(old, sample_bounds)
+            });
+        if !already_complete {
+            let segments = crate::profile::timed(crate::profile::Stage::WorldInkSample, || {
+                motion.ink.visible(pose.origin, sample_bounds)
+            });
+            *strokes.get_mut(canvas.entities[0]).expect("settled stroke") = if segments.is_empty() {
+                Visibility::Hidden
+            } else {
+                *meshes.get_mut(&canvas.settled).expect("settled ink mesh") =
+                    crate::profile::timed(crate::profile::Stage::WorldInkMesh, || {
+                        crate::profile::built(
+                            crate::profile::Stage::WorldInkMesh,
+                            art::ink_mesh(&segments),
+                        )
+                    });
+                Visibility::Inherited
+            };
+        }
         canvas.cached = Some(key);
     }
     let tip = motion
