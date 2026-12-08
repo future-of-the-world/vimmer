@@ -154,26 +154,26 @@ try {
   await samples.nth(1).hover();
   await desktop.keyboard.press('Enter');
   await expectDetail('a small diamond');
-  const back = detail.getByRole('button', { name: 'Back' });
-  assert(await detail.evaluate(dialog => document.activeElement === dialog), 'open without focusing Back');
+  assert.equal(await detail.getByRole('button').count(), 2, 'the detail has no Back button');
+  assert(await detail.evaluate(dialog => document.activeElement === dialog), 'open without focusing an action');
   assert.equal(await detail.evaluate(dialog => getComputedStyle(dialog).outlineStyle), 'none');
   const nameBox = await detail.getByRole('heading').boundingBox();
   const stageBox = await detail.locator('.vimmers-stage').boundingBox();
-  const backBox = await back.boundingBox();
   assert(nameBox.y + nameBox.height <= stageBox.y, 'name sits above the preview');
-  assert(nameBox.x + nameBox.width <= backBox.x &&
-    Math.abs((nameBox.y + nameBox.height / 2) - (backBox.y + backBox.height / 2)) <= 1,
-    'name and Back share a header row');
   const draw = detail.getByRole('button', { name: 'Draw', exact: true });
   assert.equal(await draw.locator('.selection-arrow').textContent(), '→');
   const offer = detail.getByRole('button', { name: 'Offer' });
   assert(await offer.isDisabled());
-  await back.hover();
-  assert(await back.evaluate(button => button === document.activeElement));
-  await offer.hover();
-  assert(await back.evaluate(button => button === document.activeElement), 'disabled actions do not take focus on hover');
-  await desktop.keyboard.press('h');
+  const drawBox = await draw.boundingBox(), offerBox = await offer.boundingBox();
+  assert(drawBox.y >= stageBox.y + stageBox.height && drawBox.y === offerBox.y, 'actions sit below the preview');
+  assert(Math.abs((drawBox.x + offerBox.x + offerBox.width) / 2 - (stageBox.x + stageBox.width / 2)) < 1,
+    'actions are centered on desktop');
+  await draw.hover();
   assert(await draw.evaluate(button => button === document.activeElement));
+  await offer.hover();
+  assert(await draw.evaluate(button => button === document.activeElement), 'disabled actions do not take focus on hover');
+  await desktop.keyboard.press('l');
+  assert(await draw.evaluate(button => button === document.activeElement), 'keyboard navigation skips the disabled action');
   assert(stageBox.width > (await samples.nth(1).locator('.vimmers-stage').boundingBox()).width);
   const [canvasPage] = await Promise.all([desktop.waitForEvent('popup'), desktop.keyboard.press('Enter')]);
   await canvasPage.setViewportSize(desktop.viewportSize());
@@ -402,7 +402,10 @@ try {
   await move('l', 'two rooms');
   await desktop.keyboard.press('Enter');
   await expectDetail('two rooms');
-  await detail.getByRole('button', { name: 'Back' }).click();
+  await detail.locator('.vimmers-stage').click();
+  assert(await detail.isVisible(), 'clicking the preview keeps the card open');
+  await desktop.mouse.click(2, 2);
+  await detail.waitFor({ state: 'hidden' });
   assert.equal(await desktop.locator(':focus').getAttribute('aria-label'), 'two rooms');
   await samples.first().click();
   await expectDetail('vimmy');
@@ -496,13 +499,15 @@ try {
   assert.deepEqual(await desktop.locator('#drawings li:visible h3').allTextContents(), ['Wallet item', 'Another item']);
   await desktop.locator('#drawings li').first().click();
   assert(await offer.isDisabled(), 'cannot offer on own item');
-  await back.click();
+  await desktop.keyboard.press('Escape');
+  await detail.waitFor({ state: 'hidden' });
   await desktop.locator('#drawings li').nth(1).click();
   await offer.hover();
   await desktop.keyboard.press('Enter');
   assert(await offer.isEnabled() && await detail.isVisible(), 'offer placeholder does not leave the drawing');
-  await desktop.keyboard.press('l');
-  await desktop.keyboard.press('Enter');
+  await desktop.keyboard.press('h');
+  assert(await draw.evaluate(button => button === document.activeElement), 'h moves from Offer to Draw');
+  await desktop.keyboard.press('Escape');
   await detail.waitFor({ state: 'hidden' });
   await desktop.locator('#drawings li').nth(1).click();
   const [mintedCanvas] = await Promise.all([desktop.waitForEvent('popup'), draw.click()]);
@@ -614,6 +619,18 @@ try {
   async function expectPhoneDrawingRows() {
     await phoneAll.click();
     await expectSingleDrawingColumn(phone);
+    await phone.locator('#drawings li:visible').first().tap();
+    const card = phone.locator('#drawing-detail');
+    const stage = await card.locator('.vimmers-stage').boundingBox();
+    const draw = await card.getByRole('button', { name: 'Draw', exact: true }).boundingBox();
+    const offer = await card.getByRole('button', { name: 'Offer', exact: true }).boundingBox();
+    assert(draw.y >= stage.y + stage.height && draw.y === offer.y, 'phone actions sit below the preview');
+    assert(Math.abs(draw.width - offer.width) < 1 && offer.x > draw.x + draw.width,
+      'phone actions have equal widths with a gap');
+    assert(Math.abs(draw.x - stage.x) < 1 && Math.abs(offer.x + offer.width - stage.x - stage.width) < 1,
+      'phone actions fill the preview width with matching side padding');
+    await phone.touchscreen.tap(2, 2);
+    await card.waitFor({ state: 'hidden' });
     await phoneMy.click();
   }
   await expectFilterWidths(phoneFilters, 2);

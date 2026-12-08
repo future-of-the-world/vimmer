@@ -43,14 +43,13 @@
   <dialog id="drawing-detail" class="drawing-card" aria-labelledby="detail-name" autofocus>
     <header>
       <h2 id="detail-name"></h2>
-      <div class="detail-actions" role="group" aria-label="Drawing actions">
-        <button class="vimmers-button" id="draw" type="button">Draw<span class="selection-arrow" aria-hidden="true">→</span></button>
-        <button class="vimmers-button" id="offer" type="button" disabled>Offer</button>
-        <button class="vimmers-button" id="detail-back" type="button">Back</button>
-      </div>
     </header>
-    <p id="draw-note" role="status"></p>
     <div id="detail-picture"></div>
+    <p id="draw-note" role="status"></p>
+    <footer class="detail-actions" role="group" aria-label="Drawing actions">
+      <button class="vimmers-button" id="draw" type="button">Draw<span class="selection-arrow" aria-hidden="true">→</span></button>
+      <button class="vimmers-button" id="offer" type="button" disabled>Offer</button>
+    </footer>
   </dialog>
   <dialog id="drawing-draft" class="drawing-dialog" aria-label="Drawing draft">
     <div id="draft-picture" class="drawing-dialog-preview" hidden></div>

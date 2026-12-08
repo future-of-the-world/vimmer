@@ -76,7 +76,7 @@ const detail = document.getElementById('drawing-detail');
 const detailPicture = document.getElementById('detail-picture');
 const actionRow = detail.querySelector('.detail-actions');
 const actions = [...actionRow.querySelectorAll('button')];
-const [draw, offer, back] = actions;
+const [draw, offer] = actions;
 let selectedAction, detailItem, launchToken;
 
 function selectAction(button) {
@@ -100,7 +100,7 @@ detail.addEventListener('keydown', event => {
   if (event.key === 'Enter') selectedAction.click();
   else available[available.indexOf(selectedAction) + (event.key === 'h' ? -1 : 1)]?.focus();
 });
-back.addEventListener('click', () => detail.close());
+bindBackdropDismiss(detail, () => detail.close());
 detail.addEventListener('close', () => {
   launchToken = detailItem = null;
   detailPicture.replaceChildren();
