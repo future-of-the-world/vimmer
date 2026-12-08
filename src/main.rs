@@ -117,6 +117,7 @@ struct Preferences {
     motion: MotionMode,
     minimap_size: i8,
     controls_hidden: bool,
+    mobile_viewer: bool,
     #[cfg(feature = "canvas-grid-trial")]
     compact_canvas_grid: bool,
     #[cfg(all(feature = "settled-payload-trial", not(target_arch = "wasm32")))]
@@ -155,10 +156,39 @@ impl KeycapMaterials {
     }
 }
 
+#[derive(Component)]
+struct GridPlane;
+
 #[derive(Resource)]
 struct Grid {
     mesh: Handle<Mesh>,
     bounds: Option<[i32; 4]>,
+}
+
+fn grid_frame(center: Vec2, size: Vec2, scale: f32, recycle: bool) -> ([i32; 4], Vec2) {
+    let half = size * (0.5 * scale) + Vec2::splat(CELL);
+    let (center, half, anchor) = if recycle {
+        // A whole-cell translation preserves grid phase. Half a cell of extra
+        // coverage keeps the view inside the same mesh between anchor changes.
+        (
+            Vec2::ZERO,
+            half + Vec2::splat(CELL * 0.5),
+            (center / CELL).round() * CELL,
+        )
+    } else {
+        (center, half, Vec2::ZERO)
+    };
+    let min = center - half;
+    let max = center + half;
+    (
+        [
+            ((min.x - 40.0) / CELL).floor() as i32,
+            ((max.x - 40.0) / CELL).ceil() as i32,
+            ((min.y + 10.0) / CELL).floor() as i32,
+            ((max.y + 10.0) / CELL).ceil() as i32,
+        ],
+        anchor,
+    )
 }
 
 #[derive(Component)]
@@ -252,6 +282,7 @@ fn run(
     let mut prefs = Preferences::default();
     #[cfg(target_arch = "wasm32")]
     if read_only {
+        prefs.mobile_viewer = true;
         prefs.controls_hidden = true;
         prefs.muted = true;
     }
@@ -644,6 +675,7 @@ fn setup(
     let grid_layer = scene::world_layer(&mut commands);
     let grid_mesh = meshes.add(art::grid_mesh([0, 1, 0, 1]));
     commands.spawn((
+        GridPlane,
         ChildOf(grid_layer),
         Mesh2d(grid_mesh.clone()),
         MeshMaterial2d(materials.add(Color::srgba_u8(0xC4, 0xC7, 0xC1, 166))),
@@ -1239,6 +1271,10 @@ fn paint(
     pointer: Res<Pointer>,
     window: Single<&Window, With<PrimaryWindow>>,
     mut camera: Single<(&mut Transform, &mut Projection), (With<Camera2d>, Without<SceneNode>)>,
+    mut grid_plane: Single<
+        &mut Transform,
+        (With<GridPlane>, Without<Camera2d>, Without<SceneNode>),
+    >,
     mut nodes: Query<(
         &SceneNode,
         &mut Transform,
@@ -1265,16 +1301,11 @@ fn paint(
     {
         ortho.scale = scale;
     }
-    let half = size * (0.5 * scale) + Vec2::splat(CELL);
-    let min = center - half;
-    let max = center + half;
-    // One reused mesh: no growing grid inventory or per-frame allocation while idle.
-    let bounds = [
-        ((min.x - 40.0) / CELL).floor() as i32,
-        ((max.x - 40.0) / CELL).ceil() as i32,
-        ((min.y + 10.0) / CELL).floor() as i32,
-        ((max.y + 10.0) / CELL).ceil() as i32,
-    ];
+    let (bounds, anchor) = grid_frame(center, size, scale, prefs.mobile_viewer);
+    if !fullmap && grid_plane.translation.truncate() != anchor {
+        grid_plane.translation = anchor.extend(0.0);
+    }
+    // Mobile pans translate the existing mesh; only a new view size changes its bounds.
     if !fullmap && grid.bounds != Some(bounds) {
         *meshes
             .get_mut(&grid.mesh)
@@ -1723,6 +1754,29 @@ fn capture_screen(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mobile_grid_reuses_its_mesh_without_exposing_edges_as_the_camera_pans() {
+        let size = Vec2::new(390.0, 844.0);
+        for scale in [1.0, 5.0, 10.0] {
+            let (initial, _) = grid_frame(Vec2::ZERO, size, scale, true);
+            for center in [
+                Vec2::new(39.9, -40.0),
+                Vec2::new(-40.1, 120.0),
+                Vec2::new(1_234.0, -5_678.0),
+            ] {
+                let (bounds, anchor) = grid_frame(center, size, scale, true);
+                assert_eq!(bounds, initial);
+                assert_eq!((anchor / CELL).fract(), Vec2::ZERO);
+                let [left, right, bottom, top] = bounds.map(|edge| edge as f32 * CELL);
+                let mesh_min = anchor + Vec2::new(left + 40.0, bottom - 10.0);
+                let mesh_max = anchor + Vec2::new(right + 40.0, top - 10.0);
+                let half = size * (0.5 * scale);
+                assert!(mesh_min.cmple(center - half).all());
+                assert!(mesh_max.cmpge(center + half).all());
+            }
+        }
+    }
 
     pub(super) fn input_app() -> App {
         let mut app = App::new();

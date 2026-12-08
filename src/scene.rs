@@ -501,15 +501,21 @@ pub fn paint(
         ((min.y - 30.0) / CELL).floor() as i32,
         ((max.y - 30.0) / CELL).ceil() as i32,
     ];
-    if !map.active && cache.cached != Some((game.revision, pose.origin, bounds)) {
+    let terrain = motion.terrain();
+    if !map.active && terrain.is_empty_layout() {
+        // Canvas has no obstacles. At wide zoom, walking every visible cell
+        // just to confirm that wastes work on each camera update.
+        if cache.cached.take().is_some() {
+            for entity in cache.entities {
+                *scenery.get_mut(entity).expect("scenery entity") = Visibility::Hidden;
+            }
+        }
+    } else if !map.active && cache.cached != Some((game.revision, pose.origin, bounds)) {
         let _span = crate::profile::span(crate::profile::Stage::WorldTerrain);
         let mut centers = Vec::new();
         for x in bounds[0]..=bounds[1] {
             for y in bounds[2]..=bounds[3] {
-                if motion
-                    .terrain()
-                    .blocked(offset(pose.origin, [i64::from(x), i64::from(y)]))
-                {
+                if terrain.blocked(offset(pose.origin, [i64::from(x), i64::from(y)])) {
                     centers.push(Vec2::new(x as f32 * CELL, y as f32 * CELL + 30.0));
                 }
             }
