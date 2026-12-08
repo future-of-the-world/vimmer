@@ -343,9 +343,10 @@ pub fn paint(
         return;
     }
     let pose = motion.pose(prefs.motion.reduced());
-    let half = Vec2::new(window.width(), window.height()) * 0.5 + Vec2::splat(CELL * 2.0);
-    let min = (pose.camera - half) / CELL;
-    let max = (pose.camera + half) / CELL;
+    let (center, scale) = crate::canvas_framing(&pose);
+    let half = Vec2::new(window.width(), window.height()) * (0.5 * scale) + Vec2::splat(CELL * 2.0);
+    let min = (center - half) / CELL;
+    let max = (center + half) / CELL;
     let bounds = [
         min.x.floor() as i32,
         max.x.ceil() as i32,

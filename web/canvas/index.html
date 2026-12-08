@@ -14,7 +14,8 @@
     :root { color-scheme: light; color: #424940; background: #d4d6d1; }
     html, body, main { margin: 0; width: 100%; height: 100%; overflow: hidden; }
     canvas { display: block; width: 100%; height: 100%; outline: none; touch-action: none; -webkit-user-select: none; user-select: none; }
-    canvas[inert] { pointer-events: none; touch-action: auto; }
+    canvas[inert] { pointer-events: none; }
+    main[data-viewer] { touch-action: none; }
     #canvas-loading {
       position: fixed;
       inset: 0;
@@ -61,6 +62,7 @@
     </footer>
   </dialog>
   <script type="module">
+    import { bindCanvasGestures } from "/canvas-gestures.mjs";
     import { bindPointerFocus } from "/pointer-focus.mjs";
     import { bindBackdropDismiss, drawingSizeLabel } from "/drawing-dialog.mjs";
     import { galleryPage, receiveDrawing, sendDrawing } from "/drawing-handoff.mjs";
@@ -75,8 +77,9 @@
       // Winit listens on the canvas. Keep it out of hit testing and focus, even with a hardware keyboard.
       canvas.inert = true;
       canvas.removeAttribute("tabindex");
+      canvas.parentElement.setAttribute("data-viewer", "");
       canvas.parentElement.setAttribute("role", "img");
-      canvas.parentElement.setAttribute("aria-label", "Vimmer drawing playback");
+      canvas.parentElement.setAttribute("aria-label", "Vimmer drawing playback. Drag to pan, pinch to zoom.");
     }
     const from = params.get("from");
     const fromGallery = from === "vimmers";
@@ -480,7 +483,7 @@
       // Instantiate asynchronously: browsers limit synchronous Wasm module size.
       const { default: init, start, set_startup_audio_ready, gallery_script, admit_fullmap_menu, clear_web_input, queue_paste,
         begin_image_paste, finish_image_paste, canvas_key_scope, set_playback_visibility, canvas_has_frame,
-        set_canvas_export_requested, take_canvas_export } = await import(canvas.dataset.module);
+        set_canvas_export_requested, take_canvas_export, set_mobile_canvas_view } = await import(canvas.dataset.module);
       await init();
       readCanvasKeyScope = canvas_key_scope;
       if (!readOnly) {
@@ -494,6 +497,7 @@
       if (readOnly) {
         // Play silently without waiting for a browser audio-unlock gesture.
         startCanvas();
+        bindCanvasGestures(canvas.parentElement, set_mobile_canvas_view);
       } else {
         const audio = startWithSoundRecovery(startCanvas);
         if (script) waitForPlaybackSound(audio, set_startup_audio_ready);

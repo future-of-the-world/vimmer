@@ -43,6 +43,8 @@ mod web_pacing;
 mod web_playback;
 #[cfg(target_arch = "wasm32")]
 mod web_start;
+#[cfg(any(target_arch = "wasm32", test))]
+mod web_view;
 mod world;
 
 use bevy::{
@@ -236,6 +238,7 @@ pub fn start(
 ) -> Result<(), wasm_bindgen::JsValue> {
     #[cfg(feature = "doom")]
     doom::set_web_url(_doom_url);
+    web_view::enable(read_only);
     let startup = script.and_then(web_start::StartupScript::new);
     run(startup, read_only).map_err(|error| wasm_bindgen::JsValue::from_str(&error.to_string()))
 }
@@ -1218,6 +1221,14 @@ fn audio(
     }
 }
 
+// World culling and the orthographic camera must use the same frame.
+fn canvas_framing(pose: &motion::Pose) -> (Vec2, f32) {
+    #[cfg(target_arch = "wasm32")]
+    return web_view::framing(pose);
+    #[cfg(not(target_arch = "wasm32"))]
+    (pose.camera, 1.0)
+}
+
 // Queries are disjoint by SceneNode; the camera cannot also be a scene node.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn paint(
@@ -1227,7 +1238,7 @@ fn paint(
     keys: Res<ButtonInput<KeyCode>>,
     pointer: Res<Pointer>,
     window: Single<&Window, With<PrimaryWindow>>,
-    mut camera: Single<&mut Transform, (With<Camera2d>, Without<SceneNode>)>,
+    mut camera: Single<(&mut Transform, &mut Projection), (With<Camera2d>, Without<SceneNode>)>,
     mut nodes: Query<(
         &SceneNode,
         &mut Transform,
@@ -1245,11 +1256,18 @@ fn paint(
     let fullmap = map.as_ref().is_some_and(|m| m.active);
     let utility = scene::UtilityLayout::for_game(size, game.as_deref());
     let pose = motion.pose(prefs.motion.reduced());
-    camera.translation.x = pose.camera.x;
-    camera.translation.y = pose.camera.y;
-    let half = size * 0.5 + Vec2::splat(CELL);
-    let min = pose.camera - half;
-    let max = pose.camera + half;
+    let (center, scale) = canvas_framing(&pose);
+    let (transform, projection) = &mut *camera;
+    transform.translation.x = center.x;
+    transform.translation.y = center.y;
+    if matches!(&**projection, Projection::Orthographic(ortho) if ortho.scale != scale)
+        && let Projection::Orthographic(ortho) = &mut **projection
+    {
+        ortho.scale = scale;
+    }
+    let half = size * (0.5 * scale) + Vec2::splat(CELL);
+    let min = center - half;
+    let max = center + half;
     // One reused mesh: no growing grid inventory or per-frame allocation while idle.
     let bounds = [
         ((min.x - 40.0) / CELL).floor() as i32,

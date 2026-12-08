@@ -491,8 +491,10 @@ pub fn paint(
     let _span = crate::profile::span(crate::profile::Stage::ScenePaint);
     let size = Vec2::new(window.width(), window.height());
     let pose = motion.pose(prefs.motion.reduced());
-    let min = pose.camera - size * 0.5 - Vec2::splat(CELL);
-    let max = pose.camera + size * 0.5 + Vec2::splat(CELL);
+    let (center, scale) = crate::canvas_framing(&pose);
+    let half = size * (0.5 * scale) + Vec2::splat(CELL);
+    let min = center - half;
+    let max = center + half;
     let bounds = [
         (min.x / CELL).floor() as i32,
         (max.x / CELL).ceil() as i32,
