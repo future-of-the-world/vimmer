@@ -86,6 +86,7 @@ try {
   assert.equal(canvas.url(), desktop + '/canvas?from=vimmers');
   await canvas.locator('#canvas-loading').waitFor({ state: 'detached', timeout: 60000 });
   assert(await canvas.locator('#error').isHidden());
+  assert(await canvas.locator('#canvas-zoom').isHidden(), 'desktop Canvas has no mobile zoom controls');
   assert.equal(await canvas.evaluate(() => window.opener), null);
   const receivedBytes = page => page.evaluate(() => {
     if (window.receivedDrawing?.kind === 'vma') return Array.from(new Uint8Array(window.receivedDrawing.data));

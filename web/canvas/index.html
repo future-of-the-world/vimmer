@@ -15,7 +15,26 @@
     html, body, main { margin: 0; width: 100%; height: 100%; overflow: hidden; }
     canvas { display: block; width: 100%; height: 100%; outline: none; touch-action: none; -webkit-user-select: none; user-select: none; }
     canvas[inert] { pointer-events: none; }
-    main[data-viewer] { touch-action: none; }
+    main[data-viewer], #canvas-zoom { touch-action: none; }
+    #canvas-zoom:not([hidden]) {
+      position: fixed;
+      right: max(12px, env(safe-area-inset-right));
+      bottom: max(12px, env(safe-area-inset-bottom));
+      display: flex;
+      gap: .35rem;
+    }
+    #canvas-zoom button {
+      width: 44px;
+      height: 44px;
+      padding: 0;
+      border: 1px solid #878d83;
+      border-radius: .35rem;
+      background: #e1e3dd;
+      color: #424940;
+      font: inherit;
+      font-size: 1.5rem;
+    }
+    #canvas-zoom button:disabled { opacity: .5; }
     #canvas-loading {
       position: fixed;
       inset: 0;
@@ -46,6 +65,10 @@
 </head>
 <body>
   <main><canvas id="vimmer" data-module="./vimmer.js" tabindex="0" aria-keyshortcuts="T" aria-label="Vimmer live canvas. Move Vimmy with H J K L. Type (kl) to move diagonally up and right. Press T to export the drawing."></canvas></main>
+  <div id="canvas-zoom" role="group" aria-label="Canvas zoom" hidden>
+    <button id="zoom-out" type="button" aria-label="Zoom out">−</button>
+    <button id="zoom-in" type="button" aria-label="Zoom in">+</button>
+  </div>
   <div id="sound-hint" role="status" hidden><span></span></div>
   <div id="canvas-loading"><p role="status">Loading Canvas…</p></div>
   <p id="error" role="alert" hidden></p>
@@ -69,6 +92,7 @@
 
     const canvas = document.querySelector("#vimmer");
     const loading = document.querySelector("#canvas-loading");
+    const zoomControls = document.querySelector("#canvas-zoom");
     const drawingExport = document.querySelector("#drawing-export");
     const params = new URLSearchParams(location.search);
     const readOnly = document.documentElement.hasAttribute("data-phone") ||
@@ -104,6 +128,7 @@
     }
     const fail = error => {
       loading.remove();
+      zoomControls.hidden = true;
       const message = document.querySelector("#error");
       message.hidden = false;
       message.textContent = "Could not start Vimmer. Use a WebGL2-capable browser with hardware acceleration enabled.\n" + error;
@@ -497,9 +522,10 @@
         // Play silently without waiting for a browser audio-unlock gesture.
         startCanvas();
         const viewer = canvas.parentElement;
-        if (bindCanvasGestures(viewer, set_mobile_canvas_view)) {
+        if (bindCanvasGestures(viewer, zoomControls.querySelector("#zoom-out"),
+          zoomControls.querySelector("#zoom-in"), set_mobile_canvas_view)) {
           viewer.setAttribute("data-viewer", "");
-          viewer.setAttribute("aria-label", "Vimmer drawing playback. Drag to pan, pinch to zoom.");
+          viewer.setAttribute("aria-label", "Vimmer drawing playback. Drag with one finger to pan.");
         }
       } else {
         const audio = startWithSoundRecovery(startCanvas);
@@ -508,8 +534,10 @@
       }
       requestAnimationFrame(function revealCanvas() {
         if (!loading.isConnected) return;
-        if (canvas_has_frame()) loading.remove();
-        else requestAnimationFrame(revealCanvas);
+        if (canvas_has_frame()) {
+          loading.remove();
+          zoomControls.hidden = !canvas.parentElement.hasAttribute("data-viewer");
+        } else requestAnimationFrame(revealCanvas);
       });
     } catch (error) {
       fail(error);

@@ -4,25 +4,29 @@ import { bindCanvasGestures } from '../../../web/canvas-gestures.mjs';
 
 function fixture() {
   const handlers = new Map(), captures = [], updates = [];
+  const button = () => ({
+    disabled: false,
+    addEventListener(type, handler) { this[type] = handler; },
+  });
+  const zoomOut = button(), zoomIn = button();
   bindCanvasGestures({
     addEventListener: (type, handler) => handlers.set(type, handler),
     setPointerCapture: id => captures.push(id),
-    getBoundingClientRect: () => ({ left: 10, top: 20, width: 200, height: 100 }),
-  }, (...view) => updates.push(view));
-  const emit = (type, pointerId, clientX, clientY, pointerType = 'touch') =>
-    handlers.get(type)({ pointerId, clientX, clientY, pointerType });
-  return { emit, captures, updates };
+  }, zoomOut, zoomIn, (...view) => updates.push(view));
+  const emit = (type, pointerId, clientX, clientY, isPrimary = true, pointerType = 'touch') =>
+    handlers.get(type)({ pointerId, clientX, clientY, pointerType, isPrimary });
+  return { emit, captures, updates, zoomOut, zoomIn };
 }
 
 test('a stale module without a camera setter leaves the viewer passive', () => {
   const surface = { addEventListener: () => assert.fail('must not capture gestures') };
-  assert.equal(bindCanvasGestures(surface, undefined), false);
+  assert.equal(bindCanvasGestures(surface, null, null, undefined), false);
 });
 
 test('a tap and mouse input do not move the view, and cancellation ends a drag', () => {
   const { emit, captures, updates } = fixture();
-  emit('pointerdown', 1, 120, 80, 'mouse');
-  emit('pointermove', 1, 150, 100, 'mouse');
+  emit('pointerdown', 1, 120, 80, true, 'mouse');
+  emit('pointermove', 1, 150, 100, true, 'mouse');
   emit('pointerdown', 2, 120, 80);
   emit('pointerup', 2, 120, 80);
   assert.deepEqual(updates, []);
@@ -34,20 +38,38 @@ test('a tap and mouse input do not move the view, and cancellation ends a drag',
   assert.deepEqual(updates, [[-30, 10, 1]]);
 });
 
-test('pinching preserves the point under its midpoint, including at the zoom limit', () => {
+test('a second finger cancels panning until a new primary touch', () => {
   const { emit, captures, updates } = fixture();
   emit('pointerdown', 1, 140, 90);
-  emit('pointerdown', 2, 160, 90);
-  emit('pointerdown', 3, 180, 100);
-  emit('pointermove', 3, 190, 110);
-  assert.deepEqual(captures, [1, 2]);
+  emit('pointerdown', 2, 160, 90, false);
+  emit('pointermove', 2, 190, 90, false);
+  emit('pointermove', 1, 105, 90);
+  emit('pointerup', 2, 190, 90, false);
+  emit('pointermove', 1, 100, 90);
   assert.deepEqual(updates, []);
-  emit('pointermove', 2, 180, 90);
-  assert.deepEqual(updates.at(-1), [15, 10, 2]);
-  emit('pointermove', 2, 260, 90);
-  assert.deepEqual(updates.at(-1), [17.5, 15, 4]);
-  emit('lostpointercapture', 2);
-  assert.equal(updates.length, 2);
-  emit('pointermove', 1, 160, 98);
-  assert.deepEqual(updates.at(-1), [12.5, 13, 4]);
+  emit('pointerup', 1, 100, 90);
+  emit('pointerdown', 3, 140, 90);
+  emit('pointermove', 3, 150, 100);
+  assert.deepEqual(captures, [1, 3]);
+  assert.deepEqual(updates, [[-10, -10, 1]]);
+});
+
+test('zoom buttons change the scale around the current center and stop at both limits', () => {
+  const { emit, zoomOut, zoomIn, updates } = fixture();
+  emit('pointerdown', 1, 10, 10);
+  emit('pointermove', 1, 30, 10);
+  emit('pointerup', 1, 30, 10);
+  zoomIn.click();
+  assert.deepEqual(updates, [[-20, 0, 1], [-20, 0, 1.5]]);
+  emit('pointerdown', 2, 50, 50);
+  emit('pointermove', 2, 65, 50);
+  emit('pointerup', 2, 65, 50);
+  assert.deepEqual(updates.at(-1), [-30, 0, 1.5]);
+  for (let i = 0; i < 10; i++) zoomIn.click();
+  assert.equal(zoomIn.disabled, true);
+  assert.deepEqual(updates.at(-1), [-30, 0, 4]);
+  for (let i = 0; i < 10; i++) zoomOut.click();
+  assert.equal(zoomIn.disabled, false);
+  assert.equal(zoomOut.disabled, true);
+  assert.deepEqual(updates.at(-1), [-30, 0, 0.5]);
 });
