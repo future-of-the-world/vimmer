@@ -232,19 +232,26 @@ fn main() {}
 pub fn start(
     script: Option<String>,
     _doom_url: Option<String>,
+    read_only: bool,
 ) -> Result<(), wasm_bindgen::JsValue> {
     #[cfg(feature = "doom")]
     doom::set_web_url(_doom_url);
     let startup = script.and_then(web_start::StartupScript::new);
-    run(startup).map_err(|error| wasm_bindgen::JsValue::from_str(&error.to_string()))
+    run(startup, read_only).map_err(|error| wasm_bindgen::JsValue::from_str(&error.to_string()))
 }
 
 fn run(
     #[cfg(target_arch = "wasm32")] startup: Option<web_start::StartupScript>,
+    #[cfg(target_arch = "wasm32")] read_only: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(feature = "perf")]
     profile::reset();
     let mut prefs = Preferences::default();
+    #[cfg(target_arch = "wasm32")]
+    if read_only {
+        prefs.controls_hidden = true;
+        prefs.muted = true;
+    }
     let mut capture = Capture::default();
     let mut hud_smoke = hud::smoke::Smoke::default();
     let mut ink_smoke = ink::smoke::Smoke::default();

@@ -14,6 +14,7 @@
     :root { color-scheme: light; color: #424940; background: #d4d6d1; }
     html, body, main { margin: 0; width: 100%; height: 100%; overflow: hidden; }
     canvas { display: block; width: 100%; height: 100%; outline: none; touch-action: none; -webkit-user-select: none; user-select: none; }
+    canvas[inert] { pointer-events: none; touch-action: auto; }
     #canvas-loading {
       position: fixed;
       inset: 0;
@@ -68,6 +69,15 @@
     const loading = document.querySelector("#canvas-loading");
     const drawingExport = document.querySelector("#drawing-export");
     const params = new URLSearchParams(location.search);
+    const readOnly = document.documentElement.hasAttribute("data-phone") ||
+      matchMedia("(pointer: coarse) and (hover: none)").matches;
+    if (readOnly) {
+      // Winit listens on the canvas. Keep it out of hit testing and focus, even with a hardware keyboard.
+      canvas.inert = true;
+      canvas.removeAttribute("tabindex");
+      canvas.parentElement.setAttribute("role", "img");
+      canvas.parentElement.setAttribute("aria-label", "Vimmer drawing playback");
+    }
     const from = params.get("from");
     const fromGallery = from === "vimmers";
     const fromTour = /^lesson-(?:[1-9]|10)$/.test(from ?? "");
@@ -75,7 +85,7 @@
       ? receiveDrawing(fromGallery ? galleryPage.origin : location.origin, fromGallery ? ["vms", "vma"] : ["vms"])
       : null;
     let readCanvasKeyScope = () => 0;
-    if (fromGallery || incoming) {
+    if (!readOnly && (fromGallery || incoming)) {
       const leave = () => {
         if (incoming) window.close();
         else location.replace(galleryPage.href);
@@ -473,14 +483,22 @@
         set_canvas_export_requested, take_canvas_export } = await import(canvas.dataset.module);
       await init();
       readCanvasKeyScope = canvas_key_scope;
-      installInputDefaults(admit_fullmap_menu, clear_web_input, queue_paste, begin_image_paste, finish_image_paste, canvas_key_scope);
-      installDrawingExport(set_canvas_export_requested, take_canvas_export, canvas_key_scope);
+      if (!readOnly) {
+        installInputDefaults(admit_fullmap_menu, clear_web_input, queue_paste, begin_image_paste, finish_image_paste, canvas_key_scope);
+        installDrawingExport(set_canvas_export_requested, take_canvas_export, canvas_key_scope);
+      }
       installPlaybackVisibility(set_playback_visibility);
       const script = drawing?.kind === "vma" ? gallery_script(new Uint8Array(drawing.data)) : drawing?.data;
       releaseRendererOnDiscard(canvas);
-      const audio = startWithSoundRecovery(() => start(script, /* DOOM_ASSET */ null));
-      if (script) waitForPlaybackSound(audio, set_startup_audio_ready);
-      canvas.focus();
+      const startCanvas = () => start(script, /* DOOM_ASSET */ null, readOnly);
+      if (readOnly) {
+        // Play silently without waiting for a browser audio-unlock gesture.
+        startCanvas();
+      } else {
+        const audio = startWithSoundRecovery(startCanvas);
+        if (script) waitForPlaybackSound(audio, set_startup_audio_ready);
+        canvas.focus();
+      }
       requestAnimationFrame(function revealCanvas() {
         if (!loading.isConnected) return;
         if (canvas_has_frame()) loading.remove();

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chromium } from 'playwright';
+import { chromium, devices } from 'playwright';
 
 const base = new URL(process.env.VIMMER_URL || 'http://127.0.0.1:8000');
 const desktop = 'https://vimmer.dev';
@@ -11,8 +11,8 @@ const handoff = assets['drawing-handoff.mjs'];
 const previewEngine = assets['vimmer_preview_engine.js'];
 assert(handoff && previewEngine);
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
-try {
-  const context = await browser.newContext();
+async function openContext(options) {
+  const context = await browser.newContext(options);
   await context.addInitScript(() => {
     window.addEventListener('message', event => {
       if (event.data?.type === 'drawing') window.receivedDrawing = event.data.drawing;
@@ -70,7 +70,11 @@ try {
     const response = await route.fetch({ url: new URL(pathname + url.search, base).href });
     await route.fulfill({ response });
   });
+  return context;
+}
 
+try {
+  const context = await openContext();
   const samples = await context.newPage();
   await samples.goto(gallery);
   await samples.getByRole('button', { name: 'All', exact: true }).click();
@@ -142,6 +146,37 @@ try {
   }));
   await vimmyDraft.close();
   await samples.close();
+
+  const mobile = await openContext(devices['iPhone 13']);
+  const mobileGallery = await mobile.newPage();
+  await mobileGallery.goto(gallery);
+  await mobileGallery.getByRole('button', { name: 'All', exact: true }).tap();
+  await mobileGallery.getByRole('listitem', { name: 'a small diamond', exact: true }).tap();
+  const [viewer] = await Promise.all([
+    mobileGallery.waitForEvent('popup'), mobileGallery.getByRole('button', { name: 'Draw', exact: true }).tap(),
+  ]);
+  assert.equal(viewer.url(), desktop + '/canvas?from=vimmers');
+  await viewer.locator('#canvas-loading').waitFor({ state: 'detached', timeout: 60000 });
+  assert(await viewer.locator('#error').isHidden());
+  assert((await receivedBytes(viewer))?.length);
+  assert(await viewer.locator('#sound-hint').isHidden());
+  const mobileWasm = await viewer.evaluateHandle(() => import(document.querySelector('#vimmer').dataset.module));
+  await viewer.waitForFunction(w => !(w.canvas_key_scope() & 32), mobileWasm);
+  await viewer.waitForFunction(w => Boolean(w.canvas_key_scope() & 32), mobileWasm);
+  await viewer.setViewportSize({ width: 844, height: 390 });
+  const surface = viewer.locator('#vimmer');
+  assert(await surface.evaluate(canvas => {
+    canvas.focus();
+    const { width, height } = canvas.getBoundingClientRect();
+    return width > 0 && height > 0 && canvas.inert && document.activeElement !== canvas &&
+      document.elementFromPoint(width / 2, height / 2) !== canvas;
+  }));
+  await viewer.touchscreen.tap(420, 190);
+  for (const key of ['Tab', 'j', 't', 'Escape']) await viewer.keyboard.press(key);
+  assert.equal(viewer.url(), desktop + '/canvas?from=vimmers');
+  assert(await viewer.locator('#drawing-export').isHidden());
+  assert(await surface.evaluate(canvas => document.activeElement !== canvas));
+  await mobile.close();
 
   const sender = await context.newPage();
   await sender.goto(desktop + '/large-drawing-test');
