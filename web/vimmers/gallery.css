@@ -57,12 +57,6 @@
 /* Match the desktop export inset: 10% of the short side on all four edges of the 16:9 stage. */
 .vimmers-stage svg { position: absolute; inset: 0; margin: auto; width: 88.75%; height: 80%; }
 .vimmers-stage span { grid-area: 1 / 1; font-size: var(--text-small); }
-#draft-picture { position: relative; }
-.drawing-size {
-  position: absolute; inset-inline-end: .5rem; inset-block-end: .35rem; pointer-events: none;
-  padding: .125rem .3rem; border-radius: .2rem; white-space: nowrap;
-  color: #424940; background: #edf0e8; font: .75rem/1.25 ui-monospace, monospace;
-}
 .vimmers-info { display: flex; align-items: baseline; justify-content: space-between; gap: .45rem; padding: .55rem .6rem; }
 .vimmers-info h3 { min-width: 0; margin: 0; font-size: .95rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vimmers-info .label { flex: none; white-space: nowrap; }

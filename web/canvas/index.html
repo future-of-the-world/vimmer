@@ -35,7 +35,7 @@
     #sound-hint span { padding: .6rem; background: #d4d6d1; text-align: center; }
     #error { position: fixed; inset: 24px; white-space: pre-wrap; overflow-wrap: anywhere; }
     #doom-status { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 48px); padding: 8px 12px; background: #d4d6d1; color: #424940; text-align: center; pointer-events: none; }
-    #drawing-preview { margin-block-start: 0; }
+    #drawing-preview .drawing-size { inset-inline: .5rem auto; }
     #drawing-export > p { margin-block-start: 0; }
     #drawing-export > p:has(+ footer[hidden]) { margin-block-end: 0; }
     #drawing-formats { display: flex; gap: .5em; }
@@ -48,7 +48,7 @@
   <p id="error" role="alert" hidden></p>
   <output id="doom-status" role="status" hidden></output>
   <dialog id="drawing-export" class="drawing-dialog" aria-label="Your Drawing">
-    <div id="drawing-preview" class="drawing-dialog-preview" role="img" aria-label="Preview of the entire drawing" hidden></div>
+    <div id="drawing-preview" class="drawing-dialog-preview" hidden></div>
     <p role="status"></p>
     <footer hidden>
       <div id="drawing-formats">
@@ -60,6 +60,7 @@
   </dialog>
   <script type="module">
     import { bindPointerFocus } from "/pointer-focus.mjs";
+    import { bindBackdropDismiss, drawingSizeLabel } from "/drawing-dialog.mjs";
     import { galleryPage, receiveDrawing, sendDrawing } from "/drawing-handoff.mjs";
 
     const canvas = document.querySelector("#vimmer");
@@ -238,7 +239,6 @@
       let frame = 0;
       let svg, vma;
       let objectUrl;
-      let startedOnBackdrop = false;
       const showExport = () => {
         const drawing = takeExport();
         if (!drawing) {
@@ -258,7 +258,9 @@
           const vector = new DOMParser().parseFromString(svg, "image/svg+xml").documentElement;
           const canPreview = vector.localName === "svg" && vector.namespaceURI === "http://www.w3.org/2000/svg";
           if (canPreview) {
-            preview.replaceChildren(vector);
+            vector.setAttribute("role", "img");
+            vector.setAttribute("aria-label", "Preview of the entire drawing");
+            preview.replaceChildren(vector, drawingSizeLabel(vector.viewBox.baseVal));
             preview.hidden = false;
           }
           vma = drawing.take_vma();
@@ -285,7 +287,6 @@
       const dismissExport = () => {
         cancelAnimationFrame(frame);
         setRequested(false);
-        startedOnBackdrop = false;
         preview.hidden = footer.hidden = draftLink.hidden = true;
         svg = vma = undefined;
         preview.replaceChildren();
@@ -302,23 +303,9 @@
         dismissExport();
       });
       bindPointerFocus(drawingExport, "footer :is(button, a[href])");
-      const isBackdrop = event => {
-        if (event.target !== drawingExport) return false;
-        const { left, top, right, bottom } = drawingExport.getBoundingClientRect();
-        return event.clientX < left || event.clientX >= right ||
-          event.clientY < top || event.clientY >= bottom;
-      };
-      // A drag from inside the card must not count as a backdrop click.
-      drawingExport.addEventListener("pointerdown", event => {
-        startedOnBackdrop = event.button === 0 && isBackdrop(event);
-      });
-      drawingExport.addEventListener("click", event => {
-        const dismiss = startedOnBackdrop && isBackdrop(event);
-        startedOnBackdrop = false;
-        if (dismiss) dismissExport();
-        // Some browsers don't focus buttons on click, including when there was no hover.
-        else event.target.closest("button, a")?.focus();
-      });
+      bindBackdropDismiss(drawingExport, dismissExport);
+      // Some browsers don't focus buttons on click, including when there was no hover.
+      drawingExport.addEventListener("click", event => event.target.closest("button, a")?.focus());
       png.addEventListener("click", async () => {
         const snapshotUrl = objectUrl;
         const isCurrent = () => drawingExport.open && objectUrl === snapshotUrl;

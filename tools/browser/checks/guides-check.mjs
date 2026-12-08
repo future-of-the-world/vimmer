@@ -107,10 +107,12 @@ async function checkCanvasLoading(browser) {
     const card = page.getByRole('dialog', { name: 'Your Drawing' });
     const preview = card.getByRole('img', { name: 'Preview of the entire drawing' });
     await preview.waitFor();
-    assert(await preview.locator('svg').evaluate(svg => {
+    assert(await preview.evaluate(svg => {
       const { width, height } = svg.viewBox.baseVal;
       return height > width && svg.querySelector('path').getTotalLength() > 0;
     }), 'a single j move is shown as a vertical stroke in the export preview');
+    const size = card.getByRole('note', { name: 'Drawing size: 1 by 2 Vimmer cells' });
+    assert.equal(await size.textContent(), '1 × 2');
     await page.keyboard.press('Escape');
     await card.waitFor({ state: 'hidden' });
     await page.locator('#drawing-preview svg').waitFor({ state: 'detached' });

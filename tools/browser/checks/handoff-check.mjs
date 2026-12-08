@@ -267,6 +267,10 @@ try {
       await checkDrawingSize(scaled.dialog, 13, 13);
       assert.deepEqual(await fittedSize(draftArtwork(scaled.dialog)), await fittedSize(artwork),
         'the badge distinguishes diamonds that fit at the same displayed size');
+      await scaled.name.click();
+      assert(await scaled.name.isEditable());
+      await scaled.page.mouse.click(2, 2);
+      await scaled.dialog.waitFor({ state: 'hidden' });
       await scaled.page.close();
     }
     await test.name.click();

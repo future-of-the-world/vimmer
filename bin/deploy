@@ -19,7 +19,8 @@ ORIGINS = {"vimmer": "https://vimmer.dev", "vimmers": "https://vimmers.dev"}
 VIMMERS_SHARED = {
     WALLET_ICON, "assets/vimmy.svg", "assets/vimmy.vms", "assets/fonts/FiraMono-Medium.ttf",
     "assets/fonts/FiraMono-OFL.txt", "site.css", "pointer-focus.mjs", "vimmer-preview-core.mjs",
-    "vimmer_preview_engine.js", "vimmer_preview_engine_bg.wasm", "drawing-handoff.mjs", "drawing-dialog.css",
+    "vimmer_preview_engine.js", "vimmer_preview_engine_bg.wasm", "drawing-handoff.mjs",
+    "drawing-dialog.css", "drawing-dialog.mjs",
 }
 HEADERS = """/_immutable/*
   Cache-Control: public, max-age=31536000, immutable

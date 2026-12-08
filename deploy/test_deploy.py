@@ -15,11 +15,13 @@ CANVAS = "vimmer.js"
 POINTER = "pointer-focus.mjs"
 HANDOFF = "drawing-handoff.mjs"
 DIALOG = "drawing-dialog.css"
+DIALOG_JS = "drawing-dialog.mjs"
 TON_URL = f"/_immutable/{'b' * 32}/{TON}"
 CANVAS_URL = f"/_immutable/{'c' * 32}/{CANVAS}"
 POINTER_URL = f"/_immutable/{'d' * 32}/{POINTER}"
 HANDOFF_URL = f"/_immutable/{'e' * 32}/{HANDOFF}"
 DIALOG_URL = f"/_immutable/{'f' * 32}/{DIALOG}"
+DIALOG_JS_URL = f"/_immutable/{'1' * 32}/{DIALOG_JS}"
 ORIGIN = "https://staging.example.com"
 
 
@@ -37,11 +39,12 @@ class DeployTest(unittest.TestCase):
         self.write("vimmers/index.html", "gallery home")
         self.write("asset-manifest.json", json.dumps({
             ICON: ICON_URL, TON: TON_URL, CANVAS: CANVAS_URL, POINTER: POINTER_URL,
-            HANDOFF: HANDOFF_URL, DIALOG: DIALOG_URL,
+            HANDOFF: HANDOFF_URL, DIALOG: DIALOG_URL, DIALOG_JS: DIALOG_JS_URL,
         }))
         self.write(POINTER_URL[1:], "shared pointer focus")
         self.write(HANDOFF_URL[1:], "shared drawing handoff")
-        self.write(DIALOG_URL[1:], "shared drawing dialog")
+        self.write(DIALOG_URL[1:], "shared drawing dialog style")
+        self.write(DIALOG_JS_URL[1:], "shared drawing dialog behavior")
         self.write(TON_URL[1:], "wallet bundle")
         self.write(CANVAS_URL[1:], "canvas bundle")
         self.write(WALLET, json.dumps({"name": "Vimmers", "url": "https://vimmer.lol"}))
@@ -87,7 +90,7 @@ class DeployTest(unittest.TestCase):
         self.assertFalse((self.stage / TON_URL[1:]).exists())
         self.assertEqual(json.loads((self.stage / "asset-manifest.json").read_text()), {
             ICON: ICON_URL, CANVAS: CANVAS_URL, POINTER: POINTER_URL,
-            HANDOFF: HANDOFF_URL, DIALOG: DIALOG_URL,
+            HANDOFF: HANDOFF_URL, DIALOG: DIALOG_URL, DIALOG_JS: DIALOG_JS_URL,
         })
         self.assertTrue((self.stage / POINTER_URL[1:]).is_file())
 
@@ -105,12 +108,14 @@ class DeployTest(unittest.TestCase):
         self.assertFalse((self.stage / "vimmers").exists())
         self.assertFalse((self.stage / "canvas").exists())
         self.assertEqual(json.loads((self.stage / "asset-manifest.json").read_text()), {
-            ICON: ICON_URL, TON: TON_URL, POINTER: POINTER_URL, HANDOFF: HANDOFF_URL, DIALOG: DIALOG_URL,
+            ICON: ICON_URL, TON: TON_URL, POINTER: POINTER_URL, HANDOFF: HANDOFF_URL,
+            DIALOG: DIALOG_URL, DIALOG_JS: DIALOG_JS_URL,
         })
         self.assertTrue((self.stage / POINTER_URL[1:]).is_file())
         self.assertTrue((self.stage / HANDOFF_URL[1:]).is_file())
         self.assertTrue((self.stage / DIALOG_URL[1:]).is_file())
-        self.assertEqual(len([f for f in self.stage.rglob("*") if f.is_file()]), 10)
+        self.assertTrue((self.stage / DIALOG_JS_URL[1:]).is_file())
+        self.assertEqual(len([f for f in self.stage.rglob("*") if f.is_file()]), 11)
         self.assertIn("Access-Control-Allow-Origin: *", (self.stage / "_headers").read_text())
 
     def test_upload_calls_wrangler_in_the_staged_release(self):

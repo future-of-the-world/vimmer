@@ -1,5 +1,6 @@
 import { compileVmsToVma, renderVmaPreview, renderDraftPreview } from '../vimmer-preview-core.mjs';
 import { bindPointerFocus } from '../pointer-focus.mjs';
+import { bindBackdropDismiss, drawingSizeLabel } from '../drawing-dialog.mjs';
 import { canvasSite, receiveDrawing, sendDrawing } from '../drawing-handoff.mjs';
 import { loadMockMints, saveMockMint } from './mock-mints.mjs';
 
@@ -53,14 +54,6 @@ function drawingSvg(label) {
   return svg;
 }
 
-function sizeLabel({ width, height }) {
-  const columns = Math.ceil(width), rows = Math.ceil(height);
-  const label = node('small', `${columns} × ${rows}`, 'drawing-size');
-  label.setAttribute('role', 'note');
-  label.setAttribute('aria-label', `Drawing size: ${columns} by ${rows} Vimmer cells`);
-  return label;
-}
-
 function preview(item, showSize = false) {
   const stage = node('div', '', 'vimmers-stage');
   const picture = drawingSvg(`Preview of ${item.handle}`);
@@ -70,7 +63,7 @@ function preview(item, showSize = false) {
     try {
       const dimensions = await renderVmaPreview(picture, await previewBytes(item));
       fallback.remove();
-      if (showSize) stage.append(sizeLabel(dimensions));
+      if (showSize) stage.append(drawingSizeLabel(dimensions));
     } catch {
       picture.setAttribute('hidden', '');
       fallback.textContent = 'Preview unavailable';
@@ -425,22 +418,21 @@ async function openDraft() {
   const form = document.getElementById('draft-mint');
   const input = form.elements.namedItem('drawing-name');
   const mint = form.querySelector('button[type=submit]');
-  const back = document.getElementById('draft-back');
   const bytes = new Uint8Array(drawing.data);
+  bindBackdropDismiss(draft, () => draft.close());
   draft.showModal();
   try {
     const svg = drawingSvg('Preview of drawing draft');
     const dimensions = await renderDraftPreview(svg, bytes);
     if (!draft.open) return;
-    picture.replaceChildren(svg, sizeLabel(dimensions));
+    picture.replaceChildren(svg, drawingSizeLabel(dimensions));
     picture.hidden = form.hidden = false;
-    if (document.activeElement === back) input.focus();
+    if (document.activeElement === draft) input.focus();
   } catch {
     note.textContent = 'Could not open this drawing draft.';
     return;
   }
 
-  let footerFocus = input;
   let enteredWithI = false;
   function editName(fromShortcut = false) {
     if (input.disabled) return;
@@ -463,7 +455,6 @@ async function openDraft() {
       input.focus();
     }
   });
-  form.addEventListener('focusin', ({ target }) => { footerFocus = target; });
   draft.addEventListener('keydown', event => {
     if (event.defaultPrevented || event.isComposing || event.shiftKey ||
         event.metaKey || event.ctrlKey || event.altKey) return;
@@ -481,26 +472,19 @@ async function openDraft() {
       }
       return;
     }
-    if (event.key === 'Enter' && event.repeat) event.preventDefault();
+    if (event.repeat && (event.key === 'Enter' || event.key === 'Escape')) event.preventDefault();
     if (form.hidden) return;
     if (!input.disabled && (event.key === 'i' || (active === input && event.key === 'Enter'))) {
       event.preventDefault();
       if (!event.repeat) editName(event.key === 'i');
       return;
     }
-    if (!['h', 'j', 'k', 'l'].includes(event.key)) return;
+    if (event.key !== 'h' && event.key !== 'l') return;
     event.preventDefault();
     if (event.repeat) return;
     const actions = [input, mint].filter(control => !control.disabled);
-    if (active === back) {
-      if (event.key === 'j') (actions.includes(footerFocus) ? footerFocus : actions[0])?.focus();
-      return;
-    }
     const index = actions.indexOf(active);
-    if (index < 0) return;
-    if (event.key === 'k') back.focus();
-    else if (event.key === 'h') actions[index - 1]?.focus();
-    else if (event.key === 'l') actions[index + 1]?.focus();
+    if (index >= 0) actions[index + (event.key === 'h' ? -1 : 1)]?.focus();
   });
 
   input.addEventListener('input', () => { mint.disabled = !input.value.trim(); });

@@ -157,6 +157,7 @@ pub fn prepare(root: &Path, doom: bool, ton_mode: Option<&str>) -> io::Result<Ar
         ("pointer-focus.mjs", &[][..]),
         ("drawing-handoff.mjs", &[][..]),
         ("drawing-dialog.css", &[][..]),
+        ("drawing-dialog.mjs", &[][..]),
         (
             "home-nav.mjs",
             &[("./pointer-focus.mjs", "pointer-focus.mjs")][..],
@@ -179,6 +180,7 @@ pub fn prepare(root: &Path, doom: bool, ton_mode: Option<&str>) -> io::Result<Ar
                 ("../vimmer-preview-core.mjs", "vimmer-preview-core.mjs"),
                 ("../pointer-focus.mjs", "pointer-focus.mjs"),
                 ("../drawing-handoff.mjs", "drawing-handoff.mjs"),
+                ("../drawing-dialog.mjs", "drawing-dialog.mjs"),
                 ("./mock-mints.mjs", "vimmers/mock-mints.mjs"),
                 ("/assets/vimmy.vms", "assets/vimmy.vms"),
             ][..],
@@ -242,6 +244,7 @@ pub fn prepare(root: &Path, doom: bool, ton_mode: Option<&str>) -> io::Result<Ar
                 ("./vimmer.js", "vimmer.js"),
                 ("/pointer-focus.mjs", "pointer-focus.mjs"),
                 ("/drawing-handoff.mjs", "drawing-handoff.mjs"),
+                ("/drawing-dialog.mjs", "drawing-dialog.mjs"),
                 ("/drawing-dialog.css", "drawing-dialog.css"),
             ][..],
         ),
