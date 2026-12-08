@@ -328,6 +328,7 @@ try {
       assert.equal(control.x, preview.x, 'draft controls align with the preview');
       assert.equal(control.width, preview.width, 'draft controls span the preview width');
     }
+    assert.equal(button.height, name.height, 'both draft controls have the same height');
     assert(name.y > preview.y + preview.height, 'the name is below the preview');
     assert(button.y > name.y + name.height, 'Continue is below the name');
   }
@@ -366,13 +367,24 @@ try {
   await draftPage.keyboard.type('my hjkl diamond');
   await continueDraft.hover();
   assert(await editingName(), 'pointer hover does not steal focus while typing');
-  await draftPage.keyboard.press('Escape');
-  assert(await nameSelected());
+  await draftPage.keyboard.down('Escape');
+  assert(await focusIs(continueDraft), 'Escape moves focus from a filled name to Continue');
+  await draftPage.keyboard.down('Escape');
+  await draftPage.keyboard.up('Escape');
+  assert(await draft.isVisible(), 'holding Escape after focus moves does not dismiss the draft');
   assert.equal(await nameEntry.inputValue(), 'my hjkl diamond');
   await nameEntry.click();
-  await nameEntry.fill('my diamond');
+  await nameEntry.fill('   ');
   await draftPage.keyboard.press('Enter');
-  assert(await nameSelected(), 'Enter finishes typing without minting');
+  assert(await nameSelected(), 'a whitespace-only name keeps focus when editing ends');
+  assert(await continueDraft.isDisabled());
+  await nameEntry.click();
+  await nameEntry.fill('my diamond');
+  await draftPage.keyboard.down('Enter');
+  assert(await focusIs(continueDraft), 'Enter moves focus from a filled name to Continue');
+  await draftPage.keyboard.down('Enter');
+  await draftPage.keyboard.up('Enter');
+  assert(await draft.isVisible(), 'moving focus, even with Enter held, does not submit');
   await nameEntry.click();
   assert(await editingName(), 'clicking the field starts editing');
   const draftPreview = draft.getByRole('img', { name: 'Preview of drawing draft' });
@@ -381,9 +393,8 @@ try {
   assert.equal(await nameEntry.inputValue(), 'my diamond');
   assert(await draft.locator('#draft-note').isHidden(), 'there is no idle draft note');
   await draftPreview.click();
-  assert(await nameSelected(), 'clicking the preview finishes editing');
-  await continueDraft.hover();
-  assert(await focusIs(continueDraft));
+  assert(await focusIs(continueDraft), 'clicking the preview moves focus from a filled name to Continue');
+  assert(await draft.isVisible(), 'clicking the preview does not submit');
   await draftPage.keyboard.press('k');
   assert(await nameSelected(), 'k moves up from Continue to the name');
   await draftPage.keyboard.press('j');

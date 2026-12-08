@@ -441,6 +441,10 @@ async function openDraft() {
     input.readOnly = true;
     enteredWithI = false;
   }
+  function finishNameAndFocus() {
+    finishName();
+    (continueButton.disabled ? input : continueButton).focus();
+  }
   bindPointerFocus(draft, 'button, #draft-name-input');
   input.addEventListener('blur', finishName);
   input.addEventListener('click', () => { if (input.readOnly) editName(); });
@@ -448,8 +452,7 @@ async function openDraft() {
     const button = event.target.closest('button');
     if (button && !button.disabled) button.focus();
     else if (!form.hidden && !input.disabled && picture.contains(event.target)) {
-      finishName();
-      input.focus();
+      finishNameAndFocus();
     }
   });
   draft.addEventListener('keydown', event => {
@@ -465,7 +468,7 @@ async function openDraft() {
       // Finishing name entry is separate from minting or closing the draft.
       if (event.key === 'Escape' || event.key === 'Enter') {
         event.preventDefault();
-        if (!event.repeat) finishName();
+        if (!event.repeat) finishNameAndFocus();
       }
       return;
     }
