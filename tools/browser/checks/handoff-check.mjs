@@ -127,9 +127,8 @@ try {
   assert.equal(await vimmyDraft.evaluate(() => window.opener), null);
   await canvas.close();
   assert.equal(await vimmyDraft.getByRole('button', { name: 'Edit', exact: true }).count(), 0);
-  assert(await vimmyName.evaluate(input => document.activeElement === input && input.readOnly));
-  await vimmyDraft.keyboard.press('Enter');
-  assert(await vimmyName.isEditable());
+  assert(await vimmyName.evaluate(input => document.activeElement === input && !input.readOnly),
+    'the name is ready for typing as soon as the draft opens');
   await vimmyDraft.keyboard.type('Minted Vimmy');
   assert.equal(await vimmyName.inputValue(), 'Minted Vimmy');
   assert(await vimmyDraft.locator('#draft-note').isHidden());

@@ -424,7 +424,6 @@ async function openDraft() {
     if (!draft.open) return;
     picture.replaceChildren(svg, drawingSizeLabel(dimensions));
     picture.hidden = form.hidden = false;
-    if (document.activeElement === draft) input.focus();
   } catch {
     note.textContent = 'Could not open this drawing draft.';
     return;
@@ -507,6 +506,7 @@ async function openDraft() {
       continueButton.disabled = input.disabled = false;
     }
   });
+  editName();
 }
 
 void openDraft();

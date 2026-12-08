@@ -344,7 +344,12 @@ try {
   assert.equal(await draft.getByRole('button', { name: 'Edit', exact: true }).count(), 0);
   const nameSelected = async () => await focusIs(nameEntry) && !await nameEntry.isEditable();
   const editingName = async () => await focusIs(nameEntry) && await nameEntry.isEditable();
-  assert(await nameSelected(), 'the name field starts selected but not editing');
+  assert(await editingName(), 'the name field starts focused and editable');
+  await draftPage.keyboard.press('i');
+  assert.equal(await nameEntry.inputValue(), 'i', 'typing a name needs no activation shortcut');
+  await draftPage.keyboard.press('Backspace');
+  await draftPage.keyboard.press('Escape');
+  assert(await nameSelected(), 'Escape leaves the empty name field selected but not editing');
   await draftPage.keyboard.press('Shift+i');
   assert(await nameSelected(), 'modified i is not a name shortcut');
   await draftPage.keyboard.down('i');
