@@ -113,6 +113,11 @@ async function checkCanvasLoading(browser) {
     }), 'a single j move is shown as a vertical stroke in the export preview');
     const size = card.getByRole('note', { name: 'Drawing size: 1 by 2 Vimmer cells' });
     assert.equal(await size.textContent(), '1 × 2');
+    assert(await size.evaluate(label => {
+      const style = getComputedStyle(label);
+      return style.backgroundColor === getComputedStyle(label.parentElement).backgroundColor &&
+        parseFloat(style.paddingInlineStart) > 0;
+    }), 'the Canvas size label uses the preview color with a small inset around the text');
     await page.keyboard.press('Escape');
     await card.waitFor({ state: 'hidden' });
     await page.locator('#drawing-preview svg').waitFor({ state: 'detached' });
@@ -352,15 +357,17 @@ for (const name of names) {
     assert.equal(await badge.textContent(), '3 × 2');
     await page.waitForFunction(label => getComputedStyle(label).position === 'absolute',
       await badge.elementHandle());
-    const { gaps, background, padding } = await badge.evaluate(label => {
-      const box = label.getBoundingClientRect(), preview = label.getRootNode().host.getBoundingClientRect();
+    const { gaps, background, stageBackground, radius } = await badge.evaluate(label => {
+      const host = label.getRootNode().host;
+      const box = label.getBoundingClientRect(), preview = host.getBoundingClientRect();
       const style = getComputedStyle(label);
       return { gaps: [preview.right - box.right, preview.bottom - box.bottom],
-        background: style.backgroundColor, padding: style.padding };
+        background: style.backgroundColor, stageBackground: getComputedStyle(host.closest('.guide-stage')).backgroundColor,
+        radius: parseFloat(style.borderTopLeftRadius) };
     });
     assert(gaps.every(gap => gap > 0 && gap < 16), 'the lesson size sits inside the bottom-right corner');
-    assert.equal(background, 'rgba(0, 0, 0, 0)', 'size text has no badge background');
-    assert.equal(padding, '0px');
+    assert.equal(background, stageBackground, 'the size label covers the grid dots in the stage color');
+    assert(radius > 3 && radius < 4, 'the size label has slightly rounded corners, not a pill');
     const hasInk = canvas => canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data.some(Boolean);
     await page.waitForFunction(hasInk, await preview.elementHandle(), { timeout: 30000 });
     const initial = await preview.evaluate(canvas => canvas.toDataURL());
