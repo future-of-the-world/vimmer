@@ -167,6 +167,16 @@ class DeployTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("missing the observe_mobile_playback_speed export", result.stderr)
 
+    def test_fullmap_button_requires_the_mobile_map_exports(self):
+        wasm = self.mobile_canvas_release()
+        canvas = self.build / "canvas/index.html"
+        canvas.write_text(canvas.read_text() + '<button id="canvas-map"></button>')
+        glue = "export function set_mobile_canvas_view() {}\n"
+        self.write(CANVAS_URL[1:], glue + f"new URL('{wasm}', import.meta.url);")
+        result = self.deploy("--dry-run", site="vimmer")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("missing the observe_mobile_fullmap export", result.stderr)
+
     def test_canvas_gestures_stage_only_with_matching_wasm(self):
         wasm = self.mobile_canvas_release()
         glue = "export function set_mobile_canvas_view(x, y, zoom) {}\n"

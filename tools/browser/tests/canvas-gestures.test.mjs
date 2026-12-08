@@ -2,20 +2,20 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { bindCanvasGestures } from '../../../web/canvas-gestures.mjs';
 
-function fixture() {
+function fixture(moveMap) {
   const handlers = new Map(), captures = [], updates = [];
   const button = () => ({
     disabled: false,
     addEventListener(type, handler) { this[type] = handler; },
   });
   const zoomOut = button(), zoomIn = button();
-  bindCanvasGestures({
+  const gestures = bindCanvasGestures({
     addEventListener: (type, handler) => handlers.set(type, handler),
     setPointerCapture: id => captures.push(id),
-  }, zoomOut, zoomIn, (...view) => updates.push(view));
+  }, zoomOut, zoomIn, (...view) => updates.push(view), moveMap);
   const emit = (type, pointerId, clientX, clientY, isPrimary = true, pointerType = 'touch') =>
     handlers.get(type)({ pointerId, clientX, clientY, pointerType, isPrimary });
-  return { emit, captures, updates, zoomOut, zoomIn };
+  return { emit, captures, updates, zoomOut, zoomIn, gestures };
 }
 
 test('a stale module without a camera setter leaves the viewer passive', () => {
@@ -52,6 +52,26 @@ test('a second finger cancels panning until a new primary touch', () => {
   emit('pointermove', 3, 150, 100);
   assert.deepEqual(captures, [1, 3]);
   assert.deepEqual(updates, [[-10, -10, 1]]);
+});
+
+test('Fullmap gets touch deltas and zoom requests without changing the saved Canvas view', () => {
+  const mapUpdates = [];
+  const { emit, gestures, zoomOut, zoomIn, updates } = fixture((...request) => mapUpdates.push(request));
+  zoomOut.click();
+  const saved = updates.at(-1);
+  gestures.setFullmap(true, false, true);
+  assert(zoomOut.disabled && !zoomIn.disabled);
+  emit('pointerdown', 1, 120, 80);
+  emit('pointermove', 1, 150, 70);
+  emit('pointerup', 1, 150, 70);
+  zoomIn.click();
+  assert.deepEqual(mapUpdates, [[-30, 10, 0], [0, 0, 1]]);
+  assert.deepEqual(updates, [saved]);
+  gestures.setFullmap(false, false, false);
+  assert(!zoomOut.disabled && !zoomIn.disabled);
+  emit('pointerdown', 2, 120, 80);
+  emit('pointermove', 2, 150, 70);
+  assert.deepEqual(updates.at(-1), [-60, 20, 0.5]);
 });
 
 test('zoom buttons change the scale around the current center and stop at both limits', () => {

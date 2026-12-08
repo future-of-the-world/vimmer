@@ -109,6 +109,22 @@ pub struct Context {
     pub content: Rect,
     pub player: MapPoint,
 }
+
+impl Context {
+    pub(crate) fn with_mobile_footer(mut self, size: Vec2) -> Self {
+        self.content.min.y = self.content.min.y.max(-size.y * 0.5 + 64.0);
+        self
+    }
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+#[derive(Default)]
+pub(crate) struct MobileMapInput {
+    pub open: Option<bool>,
+    pub pan: Vec2,
+    pub zoom: i8,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 enum Hold {
     #[default]
@@ -251,6 +267,78 @@ impl MapState {
             self.pan_time = [0.0; 4];
         }
     }
+    fn open_following(&mut self, player: MapPoint) {
+        self.active = true;
+        self.anchor = player;
+        // Recenter without discarding the scene's zoom.
+        self.framing = Framing::Follow;
+        self.center = player;
+    }
+
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub(crate) fn advance_mobile(&mut self, context: Context, input: MobileMapInput) {
+        self.just_closed = false;
+        self.reconcile(context.scene, context.player);
+        if !matches!(context.scene, Some(MapScene::Canvas { .. })) {
+            return;
+        }
+        if input.open == Some(!self.active) {
+            if self.active {
+                self.active = false;
+                self.just_closed = true;
+            } else {
+                self.open_following(context.player);
+            }
+        }
+        let Some(p) = self.projection(context) else {
+            return;
+        };
+        self.center = p.center_point();
+        if self.pitch == 0.0 {
+            self.pitch = self.entry_pitch(context.content);
+        }
+        for _ in 0..input.zoom.unsigned_abs() {
+            self.step_zoom(context, input.zoom > 0);
+        }
+        if input.pan != Vec2::ZERO {
+            // Drag in logical screen pixels, independent of the ruler interval.
+            let pitch = self.projection(context).unwrap().pitch;
+            self.framing = Framing::Inspect;
+            self.center = self.center.shifted(input.pan / pitch);
+        }
+    }
+
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub(crate) fn mobile_zoom_availability(&self, context: Context) -> (bool, bool) {
+        self.projection(context).map_or((false, false), |p| {
+            (p.pitch > ZOOM[0].0, p.pitch < ZOOM[4].0)
+        })
+    }
+
+    fn step_zoom(&mut self, context: Context, inward: bool) {
+        if self.framing == Framing::Overview {
+            self.framing = Framing::Inspect;
+        }
+        // A fitted Level can start between stops. Skip any stop that would
+        // repeat its current ruler interval instead of advancing the ladder.
+        let stride = stride_at_pitch(self.pitch, 1.0);
+        let stops = self.zoom_stops(context.content);
+        self.pitch = if inward {
+            stops
+                .into_iter()
+                .zip(ZOOM)
+                .find_map(|(pitch, (_, interval))| (interval < stride).then_some(pitch))
+                .unwrap_or(stops[4])
+        } else {
+            stops
+                .into_iter()
+                .zip(ZOOM)
+                .rev()
+                .find_map(|(pitch, (_, interval))| (interval > stride).then_some(pitch))
+                .unwrap_or(stops[0])
+        };
+    }
+
     fn dimensions(&self) -> Option<Vec2> {
         match self.scene? {
             MapScene::Journey { .. } | MapScene::Canvas { .. } => None,
@@ -430,11 +518,7 @@ impl MapState {
             }
             Hold::Enter(t) if !conflict && keys.down[0] => {
                 if t + context.seconds >= 1.0 {
-                    self.active = true;
-                    self.anchor = context.player;
-                    // Recenter on the player without discarding the scene's zoom.
-                    self.framing = Framing::Follow;
-                    self.center = self.anchor;
+                    self.open_following(context.player);
                     self.blocked = keys.down;
                     Hold::Release
                 } else {
@@ -492,26 +576,7 @@ impl MapState {
             0
         };
         if zoom != 0 {
-            if self.framing == Framing::Overview {
-                self.framing = Framing::Inspect;
-            }
-            // A fitted Level can start between stops. Skip any stop that would
-            // repeat its current ruler interval instead of advancing the ladder.
-            let stride = stride_at_pitch(self.pitch, 1.0);
-            self.pitch = if zoom < 0 {
-                stops
-                    .into_iter()
-                    .zip(ZOOM)
-                    .rev()
-                    .find_map(|(pitch, (_, interval))| (interval > stride).then_some(pitch))
-                    .unwrap_or(stops[0])
-            } else {
-                stops
-                    .into_iter()
-                    .zip(ZOOM)
-                    .find_map(|(pitch, (_, interval))| (interval < stride).then_some(pitch))
-                    .unwrap_or(stops[4])
-            };
+            self.step_zoom(context, zoom > 0);
         }
         if self.framing == Framing::Follow
             && let Some(p) = self.projection(context)
@@ -560,6 +625,76 @@ impl MapState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mobile_fullmap_uses_desktop_stops_and_pans_in_pixels() {
+        let size = Vec2::new(390.0, 844.0);
+        let scene = Some(MapScene::Canvas { revision: 1 });
+        let player = MapPoint::new([1_000_000_000, -70], Vec2::splat(0.5));
+        let ctx = Context {
+            scene,
+            allowed: false, // The inert Canvas does not have keyboard focus.
+            seconds: 0.0,
+            content: layout(size, scene),
+            player,
+        }
+        .with_mobile_footer(size);
+        let mut map = MapState::default();
+        map.advance_mobile(
+            ctx,
+            MobileMapInput {
+                open: Some(true),
+                ..default()
+            },
+        );
+        let projection = map.projection(ctx).unwrap();
+        assert_eq!(projection.pitch, 16.0);
+        assert_eq!(projection.center_point(), player);
+        assert_eq!(projection.content.min.y, -size.y * 0.5 + 64.0);
+        map.advance_mobile(
+            ctx,
+            MobileMapInput {
+                zoom: -2,
+                pan: Vec2::new(10.0, -6.0),
+                ..default()
+            },
+        );
+        let projection = map.projection(ctx).unwrap();
+        assert_eq!(projection.pitch, 4.0);
+        assert_eq!(
+            projection.center_point(),
+            player.shifted(Vec2::new(2.5, -1.5))
+        );
+        assert_eq!(map.framing, Framing::Inspect);
+        assert_eq!(map.mobile_zoom_availability(ctx), (false, true));
+        map.advance_mobile(
+            ctx,
+            MobileMapInput {
+                zoom: 4,
+                ..default()
+            },
+        );
+        assert_eq!(map.projection(ctx).unwrap().pitch, 80.0);
+        assert_eq!(map.mobile_zoom_availability(ctx), (true, false));
+        map.advance_mobile(
+            ctx,
+            MobileMapInput {
+                open: Some(false),
+                ..default()
+            },
+        );
+        assert!(map.just_closed && map.projection(ctx).is_none());
+        map.advance_mobile(
+            ctx,
+            MobileMapInput {
+                open: Some(true),
+                ..default()
+            },
+        );
+        let reopened = map.projection(ctx).unwrap();
+        assert_eq!(reopened.pitch, 80.0);
+        assert_eq!(reopened.center_point(), player);
+    }
+
     fn context() -> Context {
         let scene = Some(MapScene::Level {
             revision: 1,

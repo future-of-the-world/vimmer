@@ -703,8 +703,15 @@ pub fn paint(
     let start = bevy::platform::time::Instant::now();
     let size = Vec2::new(window.width(), window.height());
     let footer = map_view::footer_layout(size);
-    let ctx = context(Some(&game), Some(&levels), &motion, size, true, 0.0);
+    let mut ctx = context(Some(&game), Some(&levels), &motion, size, true, 0.0);
+    if prefs.mobile_viewer {
+        ctx = ctx.with_mobile_footer(size);
+    }
     let projection = map.projection(ctx);
+    #[cfg(target_arch = "wasm32")]
+    if prefs.mobile_viewer {
+        crate::web_view::publish_map(map.active, map.mobile_zoom_availability(ctx));
+    }
     if paper.0 != projection {
         #[cfg(not(feature = "sampler-live"))]
         if projection.is_none() || game.mode != Mode::Canvas {
@@ -731,7 +738,7 @@ pub fn paint(
     let compact = canvas && grid_trial::requested(&prefs);
     #[cfg(not(feature = "canvas-grid-trial"))]
     let compact = canvas;
-    let show_guides = !prefs.controls_hidden;
+    let show_guides = !prefs.controls_hidden || prefs.mobile_viewer;
     let stride = projection.map(|p| map_view::ruler_stride(p, ctx.scene));
     let label_stride = stride.filter(|_| show_guides);
     let ruler = projection.zip(label_stride).map(|(p, stride)| {
@@ -922,7 +929,7 @@ pub fn paint(
                 continue;
             }
             FullNode::Text(i) => {
-                if !show_guides {
+                if !show_guides || (prefs.mobile_viewer && matches!(i, 3 | 4)) {
                     transform.scale = Vec3::ZERO;
                     continue;
                 }

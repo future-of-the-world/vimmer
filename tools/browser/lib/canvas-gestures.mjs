@@ -48,6 +48,30 @@ export async function checkCanvasGestures(viewer) {
     for (const _ of zoomOutFactors) await zoomIn.tap();
     assert(await zoomIn.isDisabled(), 'the plus button takes six steps back to 1×');
     assert.deepEqual(await image(), pannedView, 'zooming back in restores the prior framing');
+
+    // Fullmap reserves a top ruler and footer, so sample inside its paper.
+    const mapImage = () => viewer.screenshot({ scale: 'css', clip: { x: 50, y: 105, width: 680, height: 200 } });
+    const canvasPaper = await mapImage();
+    await viewer.getByRole('button', { name: 'Fullmap', exact: true }).tap();
+    const back = viewer.getByRole('button', { name: 'Back to Canvas', exact: true });
+    await back.waitFor();
+    assert(await zoomIn.isEnabled() && await zoomOut.isEnabled(), 'Fullmap opens at its own middle stop');
+    const fullmapView = await mapImage();
+    assert.notDeepEqual(fullmapView, canvasPaper, 'Fullmap renders the paper and rulers');
+    await zoomOut.tap();
+    await zoomOut.tap();
+    await viewer.locator('#zoom-out:disabled').waitFor();
+    const wideMap = await mapImage();
+    assert.notDeepEqual(wideMap, fullmapView, 'Fullmap zoom changes the map projection');
+    await touch('touchStart', [340, 140]);
+    await touch('touchMove', [393, 172]);
+    await touch('touchEnd');
+    assert.notDeepEqual(await mapImage(), wideMap, 'one finger pans Fullmap');
+    for (let step = 0; step < 4; step++) await zoomIn.tap();
+    await viewer.locator('#zoom-in:disabled').waitFor();
+    await back.tap();
+    await viewer.getByRole('button', { name: 'Fullmap', exact: true }).waitFor();
+    assert.deepEqual(await image(), pannedView, 'closing Fullmap restores the saved Canvas framing');
     await assertHealthy();
     assert.equal(await viewer.evaluate(() => visualViewport.scale), initialPageScale, 'the page itself never zooms');
   } finally {

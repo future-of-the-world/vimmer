@@ -4,6 +4,8 @@ use crate::{
     world::{Cell, relative},
 };
 use bevy::prelude::*;
+#[cfg(target_arch = "wasm32")]
+use {crate::map_view::MobileMapInput, js_sys::Function, wasm_bindgen::JsValue};
 
 const MIN_ZOOM: f32 = 1.0 / 30.0;
 
@@ -38,8 +40,17 @@ impl View {
 }
 
 #[cfg(target_arch = "wasm32")]
+#[derive(Default)]
+struct MapBridge {
+    pending: MobileMapInput,
+    last: Option<(bool, bool, bool)>,
+    observer: Option<Function>,
+}
+
+#[cfg(target_arch = "wasm32")]
 thread_local! {
     static VIEW: std::cell::RefCell<Option<View>> = const { std::cell::RefCell::new(None) };
+    static MAP: std::cell::RefCell<MapBridge> = std::cell::RefCell::new(MapBridge::default());
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -55,6 +66,59 @@ pub fn set_mobile_canvas_view(x: f32, y: f32, zoom: f32) {
         VIEW.with_borrow_mut(|view| view.as_mut().is_some_and(|view| view.set(offset, zoom)));
     if changed {
         crate::web_pacing::wake();
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn observe_mobile_fullmap(observer: Function) {
+    MAP.with_borrow_mut(|map| {
+        map.observer = Some(observer);
+        map.last = None;
+    });
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn update_mobile_fullmap(open: Option<bool>, x: f32, y: f32, zoom: i8) {
+    let pan = Vec2::new(x, -y); // DOM coordinates grow down.
+    if !pan.is_finite() || !VIEW.with_borrow(Option::is_some) {
+        return;
+    }
+    MAP.with_borrow_mut(|map| {
+        let input = &mut map.pending;
+        if open.is_some() {
+            *input = MobileMapInput { open, ..default() };
+        }
+        let limit = Vec2::splat(1_000_000.0);
+        input.pan = (input.pan + pan).clamp(-limit, limit);
+        input.zoom = input.zoom.saturating_add(zoom).clamp(-4, 4);
+    });
+    crate::web_pacing::wake();
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn take_map_input() -> MobileMapInput {
+    MAP.with_borrow_mut(|map| std::mem::take(&mut map.pending))
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn publish_map(open: bool, (can_zoom_out, can_zoom_in): (bool, bool)) {
+    let state = Some((open, can_zoom_out, can_zoom_in));
+    let observer = MAP.with_borrow_mut(|map| {
+        if map.last == state {
+            return None;
+        }
+        map.last = state;
+        map.observer.clone()
+    });
+    if let Some(observer) = observer {
+        let _ = observer.call3(
+            &JsValue::UNDEFINED,
+            &JsValue::from(open),
+            &JsValue::from(can_zoom_out),
+            &JsValue::from(can_zoom_in),
+        );
     }
 }
 

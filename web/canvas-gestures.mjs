@@ -2,17 +2,21 @@ const zoomOutFactors = [1, 2, 3, 5, 10, 20, 30];
 const panLimit = 1_000_000;
 const clampPan = value => Math.max(-panLimit, Math.min(panLimit, value));
 
-export function bindCanvasGestures(surface, zoomOut, zoomIn, setView) {
+export function bindCanvasGestures(surface, zoomOut, zoomIn, setView, moveMap) {
   if (typeof setView !== "function") return false;
-  let drag = null;
+  let drag = null, map = null;
   let level = 0, x = 0, y = 0;
   const last = zoomOutFactors.length - 1;
   const apply = () => setView(x, y, 1 / zoomOutFactors[level]);
   const syncButtons = () => {
-    zoomIn.disabled = level === 0;
-    zoomOut.disabled = level === last;
+    zoomIn.disabled = map ? !map.canZoomIn : level === 0;
+    zoomOut.disabled = map ? !map.canZoomOut : level === last;
   };
   const zoomBy = step => {
+    if (map) {
+      moveMap(0, 0, -step);
+      return;
+    }
     const next = Math.min(last, Math.max(0, level + step));
     if (next === level) return;
     level = next;
@@ -45,9 +49,19 @@ export function bindCanvasGestures(surface, zoomOut, zoomIn, setView) {
     if (dx === 0 && dy === 0) return;
     drag.x = event.clientX;
     drag.y = event.clientY;
+    if (map) {
+      moveMap(dx, dy, 0);
+      return;
+    }
     x = clampPan(x + dx * zoomOutFactors[level]);
     y = clampPan(y + dy * zoomOutFactors[level]);
     apply();
   });
-  return true;
+  return {
+    setFullmap(open, canZoomOut, canZoomIn) {
+      if (Boolean(map) !== open) drag = null;
+      map = open && moveMap ? { canZoomOut, canZoomIn } : null;
+      syncButtons();
+    },
+  };
 }

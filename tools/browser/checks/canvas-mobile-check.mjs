@@ -10,7 +10,7 @@ try {
   const viewer = await context.newPage();
   await viewer.goto(new URL('/canvas?from=vimmers', base).href);
   await checkCanvasGestures(viewer);
-  console.log(`PASS: mobile Canvas drag and zoom buttons through 30× zoom-out at ${base.origin}, with pinch ignored and no runtime error or page zoom.`);
+  console.log(`PASS: mobile Canvas and Fullmap drag and zoom at ${base.origin}, with pinch ignored and no runtime error or page zoom.`);
   if (process.env.VIMMER_GALLERY_URL) {
     const gallery = await context.newPage();
     await gallery.goto(process.env.VIMMER_GALLERY_URL);
@@ -21,7 +21,7 @@ try {
     ]);
     assert.equal(new URL(drawing.url()).origin, base.origin);
     await checkMobilePlaybackSpeed(drawing);
-    console.log(`PASS: mobile drawing playback advances from 1× to 10× at ${base.origin}.`);
+    console.log(`PASS: mobile drawing playback advances from 1× to 10× in Fullmap at ${base.origin}.`);
   }
 } finally {
   await browser.close();

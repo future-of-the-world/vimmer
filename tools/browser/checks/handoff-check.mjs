@@ -89,6 +89,7 @@ try {
   assert(await canvas.locator('#error').isHidden());
   assert(await canvas.locator('#canvas-zoom').isHidden(), 'desktop Canvas has no mobile zoom controls');
   assert(await canvas.locator('#canvas-speed').isHidden(), 'desktop Canvas has no mobile speed button');
+  assert(await canvas.locator('#canvas-map').isHidden(), 'desktop Canvas has no mobile Fullmap button');
   assert.equal(await canvas.evaluate(() => window.opener), null);
   const receivedBytes = page => page.evaluate(() => {
     if (window.receivedDrawing?.kind === 'vma') return Array.from(new Uint8Array(window.receivedDrawing.data));

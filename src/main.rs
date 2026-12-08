@@ -931,12 +931,20 @@ fn drive(
     #[cfg(not(target_arch = "wasm32"))]
     let normal = map.advance(map_keys, context, prefs.minimap_size);
     #[cfg(target_arch = "wasm32")]
-    let normal = map.advance_with_inspect(
-        map_keys,
-        context,
-        prefs.minimap_size,
-        web_input::take_inspect_intent(),
-    );
+    let normal = if prefs.mobile_viewer {
+        let input = web_view::take_map_input();
+        if input_allowed {
+            map.advance_mobile(context.with_mobile_footer(size), input);
+        }
+        prefs.minimap_size
+    } else {
+        map.advance_with_inspect(
+            map_keys,
+            context,
+            prefs.minimap_size,
+            web_input::take_inspect_intent(),
+        )
+    };
     prefs.minimap_size = normal;
     if map.active || was_active {
         pointer.captured = None;
@@ -1297,7 +1305,13 @@ fn paint(
     let fullmap = map.as_ref().is_some_and(|m| m.active);
     let utility = scene::UtilityLayout::for_game(size, game.as_deref());
     let pose = motion.pose(prefs.motion.reduced());
-    let (center, scale) = canvas_framing(&pose);
+    // The fullmap paper is already projected in screen coordinates relative
+    // to the followed pose. Leave the mobile Canvas camera parked underneath.
+    let (center, scale) = if fullmap {
+        (pose.camera, 1.0)
+    } else {
+        canvas_framing(&pose)
+    };
     let (transform, projection) = &mut *camera;
     transform.translation.x = center.x;
     transform.translation.y = center.y;
