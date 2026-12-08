@@ -103,7 +103,7 @@ impl Stage {
         }
     }
 
-    pub fn paint_actor(&self, frame: &mut [u8], center: [f32; 2], direction: Point, opacity: f32) {
+    pub fn paint_actor(&self, frame: &mut [u8], center: [f32; 2], direction: Point) {
         let dx = direction[0].signum();
         let dy = -direction[1].signum();
         let actor = &self.actors[((dy + 1) * 3 + dx + 1) as usize];
@@ -130,10 +130,10 @@ impl Stage {
                 let index = &mut frame[(y * w + x) as usize];
                 let bg = self.palette[usize::from(*index)];
                 let fg = [color.red(), color.green(), color.blue()];
-                let alpha = f32::from(color.alpha()) / 255.0 * opacity;
-                // Tiny-skia RGB is premultiplied, so scale it only by the fade.
+                let alpha = f32::from(color.alpha()) / 255.0;
+                // Tiny-skia RGB is already premultiplied by alpha.
                 let rgb = std::array::from_fn(|i| {
-                    (f32::from(fg[i]) * opacity + f32::from(bg[i]) * (1.0 - alpha)).round() as u8
+                    (f32::from(fg[i]) + f32::from(bg[i]) * (1.0 - alpha)).round() as u8
                 });
                 *index = self.closest(rgb);
             }

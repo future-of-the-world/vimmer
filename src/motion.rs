@@ -24,7 +24,7 @@ pub fn travel_seconds(delta: Cell) -> f32 {
     travel_duration(delta[0].unsigned_abs().max(delta[1].unsigned_abs()) as f32)
 }
 
-fn travel_seconds_fractional(halves: Cell) -> f32 {
+pub(crate) fn travel_seconds_fractional(halves: Cell) -> f32 {
     travel_duration(halves[0].unsigned_abs().max(halves[1].unsigned_abs()) as f32 * 0.5)
 }
 
@@ -377,7 +377,7 @@ pub struct Pose {
     pub eye_height: f32,
 }
 
-fn smoothstep(u: f32) -> f32 {
+pub(crate) fn smoothstep(u: f32) -> f32 {
     let u = u.clamp(0.0, 1.0);
     u * u * (3.0 - 2.0 * u)
 }

@@ -21,21 +21,21 @@ fn encode(
     height: u16,
     seconds: u16,
     frame_delay: u16, // GIF delays are in hundredths of a second.
+    reveal_frames: u16,
     palette: &[u8],
     mut paint: impl FnMut(&mut [u8], f64),
 ) -> Result<Vec<u8>, EncodingError> {
     let mut gif = Encoder::new(Vec::new(), width, height, palette)?;
     gif.set_repeat(Repeat::Infinite)?;
     let mut pixels = vec![0; usize::from(width) * usize::from(height)];
-    // Spend 80% of the loop revealing ink, then hold the completed picture.
-    let reveal_frames = seconds * 80 / frame_delay;
+    let hold = seconds * 100 - reveal_frames * frame_delay;
     for frame in 0..=reveal_frames {
         paint(&mut pixels, f64::from(frame) / f64::from(reveal_frames));
         gif.write_frame(&Frame {
             width,
             height,
             delay: if frame == reveal_frames {
-                seconds * 20
+                hold
             } else {
                 frame_delay
             },
@@ -67,11 +67,13 @@ fn from_snapshot(width: u16, height: u16, rgba: &[u8]) -> Result<Vec<u8>, String
         .collect();
     // The live canvas has geometry but no playback order. Wipe along the
     // longer axis so even a very tall or wide drawing reveals smoothly.
+    let frame_delay = 10;
     encode(
         width,
         height,
         DEFAULT_SECONDS,
-        10,
+        frame_delay,
+        DEFAULT_SECONDS * 80 / frame_delay,
         &palette,
         |frame, progress| {
             let edge = (progress * w.max(h) as f64).round() as usize;

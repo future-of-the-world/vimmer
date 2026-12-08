@@ -1,13 +1,17 @@
 mod stage;
 
 use super::encode;
-use crate::{art::INK_RADIUS, motion::CELL};
+use crate::{
+    art::INK_RADIUS,
+    motion::{CELL, smoothstep, travel_seconds_fractional},
+};
 use resvg::tiny_skia::{FillRule, LineCap, Paint, PathBuilder, Pixmap, Stroke, Transform};
 use stage::Stage;
 use std::{error::Error, path::Path};
 use vimmer_script::{Diagnostic, Point, Step};
 
 const MAX_MOVES: usize = 100_000;
+const FRAME_DELAY: u16 = 5;
 // The script walker uses half-cell coordinates; live ink uses world units.
 const RADIUS: f64 = (2.0 * INK_RADIUS / CELL) as f64;
 
@@ -39,10 +43,8 @@ pub(crate) fn from_vms(
         if step.ink & 5 != 0 {
             include(step.to);
         }
-        let [x, y] = std::array::from_fn(|i| (step.to[i] - step.from[i]) as f64);
-        // Match preview pacing: longer moves get more time, but not enough
-        // to drown out small details in the rest of the drawing.
-        total += 1.0 + (x.hypot(y) / 8.0).min(3.0);
+        let delta = std::array::from_fn(|i| step.to[i] - step.from[i]);
+        total += f64::from(travel_seconds_fractional(delta));
         steps.push((step, total));
     })
     .map_err(|error| error.render(&name, source))?;
@@ -105,14 +107,20 @@ pub(crate) fn from_vms(
     let mut preview = settled.clone();
     let mut i = 0;
     let mut start = 0.0;
+    // Keep live cadence unless the script needs to speed up to fit the loop.
+    // A short script holds the finished drawing instead of stretching the moves.
+    let frame_seconds = f64::from(FRAME_DELAY) / 100.0;
+    let reveal_frames = ((total / frame_seconds).ceil() as u16).min(seconds * 80 / FRAME_DELAY);
+    let playback_span = total.max(f64::from(reveal_frames) * frame_seconds);
     Ok(encode(
         width,
         height,
         seconds,
-        5,
+        FRAME_DELAY,
+        reveal_frames,
         stage.palette(),
         |frame, progress| {
-            let time = total * progress;
+            let time = playback_span * progress;
             while let Some(&(step, end)) = steps.get(i) {
                 if end > time {
                     break;
@@ -122,7 +130,7 @@ pub(crate) fn from_vms(
                 start = end;
             }
             if let Some(&(step, end)) = steps.get(i) {
-                let portion = ((time - start) / (end - start)) as f32;
+                let portion = smoothstep(((time - start) / (end - start)) as f32);
                 if step.ink != 0 {
                     preview.data_mut().copy_from_slice(settled.data());
                     draw(&mut preview, step, portion);
@@ -131,9 +139,7 @@ pub(crate) fn from_vms(
                     stage.paint(frame, &settled);
                 }
                 let direction = std::array::from_fn(|i| step.to[i] - step.from[i]);
-                let remaining = (1.0 - progress) * 0.8 * f64::from(seconds);
-                let opacity = (remaining / 0.15).min(1.0) as f32;
-                stage.paint_actor(frame, tip_at(step, portion), direction, opacity);
+                stage.paint_actor(frame, tip_at(step, portion), direction);
             } else {
                 // Unlike paint strokes, the avatar is never baked into the ink.
                 stage.paint(frame, &settled);

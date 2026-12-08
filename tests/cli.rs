@@ -174,7 +174,7 @@ fn convert_vms_to_gif_reveals_moves_in_order_and_holds() {
     let help = String::from_utf8(success(run(&["convert", "--help"], b""))).unwrap();
     assert!(help.contains("art.vms art.gif") && help.contains("default: 5"));
 
-    let convert = |extra: &[&str], input| {
+    let convert = |extra: &[&str], input: &[u8]| {
         success(run(&[&["convert", "-", dst][..], extra].concat(), input));
         std::fs::read(&output).unwrap()
     };
@@ -205,7 +205,7 @@ fn convert_vms_to_gif_reveals_moves_in_order_and_holds() {
         index([0xe5, 0xe8, 0xdc]),
     );
     let mut duration = 0;
-    for i in 0..=80 {
+    for i in 0..=9 {
         let frame = reader.read_next_frame().unwrap().unwrap();
         let pixel = |x: usize, y: usize| frame.buffer[y * 512 + x];
         duration += frame.delay;
@@ -215,7 +215,7 @@ fn convert_vms_to_gif_reveals_moves_in_order_and_holds() {
                 assert!((230..280).any(|y| (50..105).any(|x| pixel(x, y) == eye)));
                 assert!([paper, grid].contains(&pixel(230, 250)));
             }
-            40 => {
+            4 => {
                 assert!(is_ink(pixel(230, 250)));
                 assert!(
                     [paper, grid].contains(&pixel(433, 79)),
@@ -223,15 +223,65 @@ fn convert_vms_to_gif_reveals_moves_in_order_and_holds() {
                 );
                 assert!((230..280).any(|y| (190..420).any(|x| pixel(x, y) == eye)));
             }
-            80 => {
+            9 => {
                 assert!(is_ink(pixel(433, 79)));
                 assert!(!frame.buffer.contains(&eye), "the hold is free of Vimmy");
-                assert_eq!(frame.delay, 100);
+                assert_eq!(frame.delay, 455);
             }
-            _ => assert_eq!(frame.delay, 5),
+            _ => {}
+        }
+        if i < 9 {
+            assert_eq!(frame.delay, 5);
         }
     }
     assert_eq!(duration, 500);
+    assert!(reader.read_next_frame().unwrap().is_none());
+
+    // The tour diamond is four diagonal moves at 140 ms apiece, not a
+    // four-second reveal. Sample Vimmy once on each edge, in script order.
+    let diamond = b"a(kl)a(jl)a(hj)a(hk)";
+    let mut reader = gif::Decoder::new(Cursor::new(convert(&[], diamond))).unwrap();
+    assert_eq!((reader.width(), reader.height()), (512, 512));
+    let midpoints = [(153, 153), (359, 153), (359, 359), (153, 359)];
+    let samples = [
+        (1, (110, 196)),
+        (4, (337, 131)),
+        (7, (359, 359)),
+        (10, (131, 337)),
+    ];
+    for i in 0..=12 {
+        let frame = reader.read_next_frame().unwrap().unwrap();
+        let pixel = |x: usize, y: usize| frame.buffer[y * 512 + x];
+        if let Some((edge, &(_, (x, y)))) = samples.iter().enumerate().find(|(_, s)| s.0 == i) {
+            assert!((y - 16..y + 16).any(|y| (x - 16..x + 16).any(|x| pixel(x, y) == eye)));
+            for &(x, y) in &midpoints[..edge] {
+                assert!(is_ink(pixel(x, y)));
+            }
+            for &(x, y) in &midpoints[edge + 1..] {
+                assert!([paper, grid].contains(&pixel(x, y)));
+            }
+        }
+        if i == 12 {
+            assert_eq!(frame.delay, 440);
+            assert!(!frame.buffer.contains(&eye));
+            for (x, y) in midpoints {
+                assert!(is_ink(pixel(x, y)));
+            }
+        } else {
+            assert_eq!(frame.delay, 5);
+        }
+    }
+    assert!(reader.read_next_frame().unwrap().is_none());
+
+    // A longer script speeds up to leave the same minimum final hold.
+    let bytes = convert(&["--duration", "1"], &diamond.repeat(3));
+    let mut reader = gif::Decoder::new(Cursor::new(&bytes)).unwrap();
+    for _ in 0..16 {
+        assert_eq!(reader.read_next_frame().unwrap().unwrap().delay, 5);
+    }
+    let hold = reader.read_next_frame().unwrap().unwrap();
+    assert_eq!(hold.delay, 20);
+    assert!(!hold.buffer.contains(&eye));
     assert!(reader.read_next_frame().unwrap().is_none());
 
     let bytes = convert(&["--duration", "2"], b"'l");
@@ -239,9 +289,9 @@ fn convert_vms_to_gif_reveals_moves_in_order_and_holds() {
     let mut duration = 0;
     while let Some(frame) = reader.read_next_frame().unwrap() {
         duration += frame.delay;
-        if duration == 85 {
-            // Halfway through inkless travel, only the moving avatar occupies the gap.
-            assert!((95..138).any(|y| (230..283).any(|x| frame.buffer[y * 512 + x] == eye)));
+        if duration == 10 {
+            // During inkless travel, only the moving avatar occupies the gap.
+            assert!((95..138).any(|y| (180..220).any(|x| frame.buffer[y * 512 + x] == eye)));
         }
         if duration == 200 {
             // A reverse move marks the endpoints without drawing the line.
