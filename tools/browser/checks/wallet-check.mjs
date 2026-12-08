@@ -188,51 +188,21 @@ try {
     assert.equal(await focused.getAttribute('aria-label') ?? await focused.innerText(), expected);
   }
   const formats = exportCard.locator('#drawing-formats');
-  assert.deepEqual(await formats.locator('a, button').allTextContents(), ['SVG', 'PNG', 'GIF']);
+  assert.deepEqual(await formats.locator('a, button').allTextContents(), ['SVG', 'PNG']);
   async function expectHighlight(label) {
     const highlighted = await exportCard.locator('a:visible, button:visible').evaluateAll(controls => controls
       .filter(control => getComputedStyle(control).backgroundColor !== 'rgba(0, 0, 0, 0)')
       .map(control => control.textContent));
     assert.deepEqual(highlighted, [label], 'only the focused control is highlighted');
   }
-  async function exportRaster(type) {
+  async function exportPng() {
     const [download] = await Promise.all([canvasPage.waitForEvent('download'), canvasPage.keyboard.press('Enter')]);
-    assert.equal(download.suggestedFilename(), `drawing.${type}`);
+    assert.equal(download.suggestedFilename(), 'drawing.png');
     const bytes = await readFile(await download.path());
-    if (type === 'gif') {
-      assert.equal(bytes.toString('ascii', 0, 6), 'GIF89a');
-      assert.equal(Math.max(bytes.readUInt16LE(6), bytes.readUInt16LE(8)), 512);
-      // Walk GIF blocks (not compressed image data) to check the loop and frame delays.
-      const paletteBytes = packed => packed & 0x80 ? 3 * (2 << (packed & 7)) : 0;
-      let i = 13 + paletteBytes(bytes[10]);
-      const delays = [];
-      let frames = 0;
-      let loops = false;
-      while (bytes[i] !== 0x3b && i < bytes.length) {
-        if (bytes[i++] === 0x21) {
-          const extension = bytes[i++];
-          if (extension === 0xf9) delays.push(bytes.readUInt16LE(i + 2));
-          if (extension === 0xff && bytes.toString('ascii', i + 1, i + 12) === 'NETSCAPE2.0') {
-            loops = bytes.readUInt16LE(i + 14) === 0;
-          }
-        } else {
-          assert.equal(bytes[i - 1], 0x2c);
-          i += 10 + paletteBytes(bytes[i + 8]); // Descriptor, local palette, and LZW code size.
-          frames++;
-        }
-        while (i < bytes.length && bytes[i]) i += bytes[i] + 1;
-        i++;
-      }
-      assert.equal(bytes[i], 0x3b);
-      assert(loops, 'GIF loops indefinitely');
-      assert.equal(frames, 41);
-      assert.deepEqual(delays, [...Array(40).fill(10), 100]);
-      return;
-    }
     assert.equal(bytes.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
-    const raster = await canvasPage.evaluate(async ({ type, base64 }) => {
+    const raster = await canvasPage.evaluate(async base64 => {
       const image = new Image();
-      image.src = `data:image/${type};base64,${base64}`;
+      image.src = `data:image/png;base64,${base64}`;
       await image.decode();
       const canvas = document.createElement('canvas');
       const width = canvas.width = image.naturalWidth;
@@ -242,18 +212,17 @@ try {
       const corner = [...ctx.getImageData(0, 0, 1, 1).data];
       const row = ctx.getImageData(0, height / 2, width, 1).data;
       return { width, height, corner, hasInk: row.some((value, i) => i % 4 === 3 && value >= 250 && row[i - 1] < 128) };
-    }, { type, base64: bytes.toString('base64') });
+    }, bytes.toString('base64'));
     assert.equal(Math.max(raster.width, raster.height), 2048);
     assert.deepEqual(raster.corner, [0, 0, 0, 0]);
-    assert(raster.hasInk, `${type} preserves the drawing`);
+    assert(raster.hasInk, 'PNG preserves the drawing');
   }
   await expectHighlight('SVG');
   const png = exportCard.getByRole('button', { name: 'PNG' });
-  const gif = exportCard.getByRole('button', { name: 'GIF' });
   await png.hover();
   await expectHighlight('PNG');
   for (const [pointerType, buttons] of [['touch', 0], ['pen', 0], ['mouse', 1]]) {
-    await gif.dispatchEvent('pointermove', { pointerType, buttons, clientX: 3, clientY: 3 });
+    await downloadDrawing.dispatchEvent('pointermove', { pointerType, buttons, clientX: 3, clientY: 3 });
     await expectHighlight('PNG');
   }
   await moveCanvas('h', 'SVG');
@@ -263,16 +232,11 @@ try {
   await moveCanvas('j', 'SVG');
   await moveCanvas('l', 'PNG');
   await expectHighlight('PNG');
-  await exportRaster('png');
-  await moveCanvas('l', 'GIF');
-  await expectHighlight('GIF');
-  await exportRaster('gif');
+  await exportPng();
   await moveCanvas('k', 'Back');
-  await moveCanvas('j', 'GIF');
-  await moveCanvas('h', 'PNG');
+  await moveCanvas('j', 'PNG');
   await moveCanvas('h', 'SVG');
   await moveCanvas('l', 'PNG');
-  await moveCanvas('l', 'GIF');
   await moveCanvas('l', 'Open in Vimmers (new tab)');
   const draftAction = exportCard.getByRole('button', { name: 'Open in Vimmers (new tab)', exact: true });
   assert.equal(await draftAction.textContent(), 'Open in Vimmers→');

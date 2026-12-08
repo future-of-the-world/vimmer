@@ -1,6 +1,7 @@
 #[cfg(not(target_arch = "wasm32"))]
 use std::{error::Error, io::Write};
-pub(crate) use vimmer_script::compile_vms as compile;
+#[cfg(test)]
+use vimmer_script::compile_vms as compile;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use vimmer_script::compile_with_budget;
 #[cfg(test)]

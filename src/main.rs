@@ -15,7 +15,6 @@ mod doom;
 #[cfg(test)]
 mod fullmap_tests;
 mod game;
-mod gif_export;
 mod hud;
 mod ink;
 mod input;

@@ -164,163 +164,35 @@ fn pipe_geometry_and_formats() {
     }
 }
 #[test]
-fn convert_vms_to_gif_reveals_moves_in_order_and_holds() {
-    let dir = std::env::temp_dir().join(format!("vimmer-gif-test-{}", std::process::id()));
-    std::fs::create_dir(&dir).unwrap();
-    let source = dir.join("art.vms");
-    let output = dir.join("art.gif");
-    let dst = output.to_str().unwrap();
-    std::fs::write(&source, "llk\n").unwrap();
-    let help = String::from_utf8(success(run(&["convert", "--help"], b""))).unwrap();
-    assert!(help.contains("art.vms art.gif") && help.contains("default: 5"));
+fn convert_rejects_gif_input_and_output() {
+    let help = success(run(&["convert", "--help"], b""));
+    let help = String::from_utf8_lossy(&help).to_lowercase();
+    assert!(!help.contains("gif") && !help.contains("--duration"));
 
-    let convert = |extra: &[&str], input: &[u8]| {
-        success(run(&[&["convert", "-", dst][..], extra].concat(), input));
-        std::fs::read(&output).unwrap()
-    };
-    let args = ["convert", source.to_str().unwrap(), dst];
-    assert!(success(run(&args, b"")).is_empty());
-    let bytes = std::fs::read(&output).unwrap();
-    assert_eq!(bytes, convert(&[], b"llk\n"));
-    assert!(bytes.starts_with(b"GIF89a"));
-    let mut reader = gif::Decoder::new(Cursor::new(bytes)).unwrap();
-    assert_eq!((reader.width(), reader.height()), (512, 335));
-    assert_eq!(reader.repeat(), gif::Repeat::Infinite);
-    let palette = reader.global_palette().unwrap().to_vec();
-    let index = |rgb: [u8; 3]| {
-        palette
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .position(|&color| color == rgb)
-            .unwrap() as u8
-    };
-    let is_ink = |pixel| {
-        let i = usize::from(pixel) * 3;
-        palette[i..i + 3] == [0x30, 0x35, 0x32]
-    };
-    let (paper, grid, eye) = (
-        index([0xd4, 0xd6, 0xd1]),
-        index([0xc8, 0xca, 0xc5]),
-        index([0xe5, 0xe8, 0xdc]),
-    );
-    let mut duration = 0;
-    for i in 0..=9 {
-        let frame = reader.read_next_frame().unwrap().unwrap();
-        let pixel = |x: usize, y: usize| frame.buffer[y * 512 + x];
-        duration += frame.delay;
-        match i {
-            0 => {
-                assert!(frame.buffer.contains(&paper) && frame.buffer.contains(&grid));
-                assert!((230..280).any(|y| (50..105).any(|x| pixel(x, y) == eye)));
-                assert!([paper, grid].contains(&pixel(230, 250)));
-            }
-            4 => {
-                assert!(is_ink(pixel(230, 250)));
-                assert!(
-                    [paper, grid].contains(&pixel(433, 79)),
-                    "the final upstroke hasn't played yet"
-                );
-                assert!((230..280).any(|y| (190..420).any(|x| pixel(x, y) == eye)));
-            }
-            9 => {
-                assert!(is_ink(pixel(433, 79)));
-                assert!(!frame.buffer.contains(&eye), "the hold is free of Vimmy");
-                assert_eq!(frame.delay, 455);
-            }
-            _ => {}
-        }
-        if i < 9 {
-            assert_eq!(frame.delay, 5);
-        }
-    }
-    assert_eq!(duration, 500);
-    assert!(reader.read_next_frame().unwrap().is_none());
-
-    // The tour diamond is four diagonal moves at 140 ms apiece, not a
-    // four-second reveal. Sample Vimmy once on each edge, in script order.
-    let diamond = b"a(kl)a(jl)a(hj)a(hk)";
-    let mut reader = gif::Decoder::new(Cursor::new(convert(&[], diamond))).unwrap();
-    assert_eq!((reader.width(), reader.height()), (512, 512));
-    let midpoints = [(153, 153), (359, 153), (359, 359), (153, 359)];
-    let samples = [
-        (1, (110, 196)),
-        (4, (337, 131)),
-        (7, (359, 359)),
-        (10, (131, 337)),
-    ];
-    for i in 0..=12 {
-        let frame = reader.read_next_frame().unwrap().unwrap();
-        let pixel = |x: usize, y: usize| frame.buffer[y * 512 + x];
-        if let Some((edge, &(_, (x, y)))) = samples.iter().enumerate().find(|(_, s)| s.0 == i) {
-            assert!((y - 16..y + 16).any(|y| (x - 16..x + 16).any(|x| pixel(x, y) == eye)));
-            for &(x, y) in &midpoints[..edge] {
-                assert!(is_ink(pixel(x, y)));
-            }
-            for &(x, y) in &midpoints[edge + 1..] {
-                assert!([paper, grid].contains(&pixel(x, y)));
-            }
-        }
-        if i == 12 {
-            assert_eq!(frame.delay, 440);
-            assert!(!frame.buffer.contains(&eye));
-            for (x, y) in midpoints {
-                assert!(is_ink(pixel(x, y)));
-            }
-        } else {
-            assert_eq!(frame.delay, 5);
-        }
-    }
-    assert!(reader.read_next_frame().unwrap().is_none());
-
-    // A longer script speeds up to leave the same minimum final hold.
-    let bytes = convert(&["--duration", "1"], &diamond.repeat(3));
-    let mut reader = gif::Decoder::new(Cursor::new(&bytes)).unwrap();
-    for _ in 0..16 {
-        assert_eq!(reader.read_next_frame().unwrap().unwrap().delay, 5);
-    }
-    let hold = reader.read_next_frame().unwrap().unwrap();
-    assert_eq!(hold.delay, 20);
-    assert!(!hold.buffer.contains(&eye));
-    assert!(reader.read_next_frame().unwrap().is_none());
-
-    let bytes = convert(&["--duration", "2"], b"'l");
-    let mut reader = gif::Decoder::new(Cursor::new(&bytes)).unwrap();
-    let mut duration = 0;
-    while let Some(frame) = reader.read_next_frame().unwrap() {
-        duration += frame.delay;
-        if duration == 10 {
-            // During inkless travel, only the moving avatar occupies the gap.
-            assert!((95..138).any(|y| (180..220).any(|x| frame.buffer[y * 512 + x] == eye)));
-        }
-        if duration == 200 {
-            // A reverse move marks the endpoints without drawing the line.
-            let row = usize::from(frame.height / 2) * 512;
-            assert!(is_ink(frame.buffer[row + 100]));
-            assert!([paper, grid].contains(&frame.buffer[row + 256]));
-            assert!(is_ink(frame.buffer[row + 412]));
-            assert!(!frame.buffer.contains(&eye));
-        }
-    }
-    assert_eq!(duration, 200);
-
-    for (extra, input, expected) in [
-        (&["--duration", "0"][..], &b"llk"[..], "whole seconds"),
-        (&["--fit", "2x2"][..], &b"llk"[..], "only apply to image"),
-        (&[][..], &b""[..], "no ink"),
-        (&[][..], &b"?"[..], "<stdin>"),
+    // A complete 1×1 GIF. Detection uses the content, not a filename.
+    let gif = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x44\x01\x00\x3b";
+    for (args, input, expected) in [
+        (
+            &["convert"][..],
+            &gif[..],
+            "expected SVG, JPEG, still PNG, BMP, or Netpbm",
+        ),
+        (
+            &["convert", "-", "drawing.GIF"][..],
+            &b"P1\n1 1\n1\n"[..],
+            "expected Vimmerscript output",
+        ),
+        (
+            &["convert", "--duration", "5"][..],
+            &b""[..],
+            "unknown option: --duration",
+        ),
     ] {
-        let out = run(&[&["convert", "-", dst][..], extra].concat(), input);
-        assert!(!out.status.success());
-        assert!(out.stdout.is_empty());
-        assert!(String::from_utf8_lossy(&out.stderr).contains(expected));
-        assert_eq!(
-            std::fs::read(&output).unwrap(),
-            bytes,
-            "leave prior output intact"
-        );
+        let out = run(args, input);
+        assert!(!out.status.success() && out.stdout.is_empty(), "{args:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains(expected), "{stderr}");
     }
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

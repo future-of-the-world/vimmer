@@ -54,8 +54,7 @@
     <footer>
       <div id="drawing-formats" hidden>
         <a download="drawing.svg">SVG</a>
-        <button type="button" data-image-type="image/png">PNG</button>
-        <button type="button" data-image-type="image/gif">GIF</button>
+        <button id="download-png" type="button">PNG</button>
       </div>
       <button id="open-vimmers-draft" type="button" aria-label="Open in Vimmers (new tab)" hidden>Open in Vimmers<span class="selection-arrow" aria-hidden="true">→</span></button>
     </footer>
@@ -204,9 +203,9 @@
       document.addEventListener("visibilitychange", clear);
     }
 
-    async function rasterizeDrawing(svg, type, encodeGif) {
+    async function rasterizeDrawing(svg) {
       const [, viewWidth, viewHeight] = /^<svg [^>]+viewBox="\S+ \S+ (\S+) (\S+)"/.exec(svg) ?? [];
-      const scale = (type === "image/gif" ? 512 : 2048) / Math.max(viewWidth, viewHeight);
+      const scale = 2048 / Math.max(viewWidth, viewHeight);
       const width = Math.max(1, Math.round(viewWidth * scale));
       const height = Math.max(1, Math.round(viewHeight * scale));
       if (!Number.isFinite(width) || !Number.isFinite(height)) throw new Error("Invalid drawing bounds");
@@ -221,26 +220,21 @@
         const raster = document.createElement("canvas");
         raster.width = width;
         raster.height = height;
-        const context = raster.getContext("2d");
-        context.drawImage(image, 0, 0);
-        if (type === "image/gif") {
-          const { data } = context.getImageData(0, 0, width, height);
-          return new Blob([encodeGif(width, height, new Uint8Array(data.buffer))], { type });
-        }
-        const blob = await new Promise(resolve => raster.toBlob(resolve, type));
-        if (blob?.type !== type) throw new Error("Image encoding failed");
+        raster.getContext("2d").drawImage(image, 0, 0);
+        const blob = await new Promise(resolve => raster.toBlob(resolve, "image/png"));
+        if (!blob) throw new Error("Image encoding failed");
         return blob;
       } finally {
         URL.revokeObjectURL(url);
       }
     }
 
-    function installDrawingExport(setRequested, takeExport, keyboardScope, encodeGif) {
+    function installDrawingExport(setRequested, takeExport, keyboardScope) {
       const status = drawingExport.querySelector("[role=status]");
       const preview = drawingExport.querySelector("#drawing-preview");
       const formats = drawingExport.querySelector("#drawing-formats");
       const download = formats.querySelector("[download]");
-      const rasterButtons = [...formats.querySelectorAll("[data-image-type]")];
+      const png = formats.querySelector("#download-png");
       const draftLink = drawingExport.querySelector("#open-vimmers-draft");
       const back = drawingExport.querySelector("header button");
       let frame = 0;
@@ -293,25 +287,23 @@
       bindPointerFocus(drawingExport, "header button, footer :is(button, a[href])");
       // Some browsers don't focus buttons on click, including when there was no hover.
       drawingExport.addEventListener("click", event => event.target.closest("button, a")?.focus());
-      for (const button of rasterButtons) {
-        button.addEventListener("click", async () => {
-          const snapshotUrl = objectUrl;
-          const isCurrent = () => drawingExport.open && objectUrl === snapshotUrl;
-          try {
-            const blob = await rasterizeDrawing(svg, button.dataset.imageType, encodeGif);
-            if (!isCurrent()) return;
-            const link = document.createElement("a");
-            const url = URL.createObjectURL(blob);
-            link.href = url;
-            link.download = `drawing.${blob.type.split("/")[1]}`;
-            link.click();
-            // The browser may not start reading the download until after click returns.
-            setTimeout(() => URL.revokeObjectURL(url), 30_000);
-          } catch {
-            if (isCurrent()) status.textContent = `Could not export ${button.textContent}. Try SVG instead.`;
-          }
-        });
-      }
+      png.addEventListener("click", async () => {
+        const snapshotUrl = objectUrl;
+        const isCurrent = () => drawingExport.open && objectUrl === snapshotUrl;
+        try {
+          const blob = await rasterizeDrawing(svg);
+          if (!isCurrent()) return;
+          const link = document.createElement("a");
+          const url = URL.createObjectURL(blob);
+          link.href = url;
+          link.download = "drawing.png";
+          link.click();
+          // The browser may not start reading the download until after click returns.
+          setTimeout(() => URL.revokeObjectURL(url), 30_000);
+        } catch {
+          if (isCurrent()) status.textContent = "Could not export PNG. Try SVG instead.";
+        }
+      });
       drawingExport.addEventListener("keydown", event => {
         if (event.defaultPrevented || event.isComposing || event.shiftKey ||
             event.metaKey || event.ctrlKey || event.altKey) return;
@@ -324,7 +316,7 @@
           if (event.key === "j") footerFocus.focus();
           return;
         }
-        const actions = [download, ...rasterButtons, ...(!draftLink.hidden ? [draftLink] : [])];
+        const actions = [download, png, ...(!draftLink.hidden ? [draftLink] : [])];
         const index = actions.indexOf(active);
         if (index < 0) return;
         if (event.key === "k") {
@@ -484,11 +476,11 @@
       // Instantiate asynchronously: browsers limit synchronous Wasm module size.
       const { default: init, start, set_startup_audio_ready, gallery_script, admit_fullmap_menu, clear_web_input, queue_paste,
         begin_image_paste, finish_image_paste, canvas_key_scope, set_playback_visibility, canvas_has_frame,
-        set_canvas_export_requested, take_canvas_export, encode_canvas_gif } = await import(canvas.dataset.module);
+        set_canvas_export_requested, take_canvas_export } = await import(canvas.dataset.module);
       await init();
       readCanvasKeyScope = canvas_key_scope;
       installInputDefaults(admit_fullmap_menu, clear_web_input, queue_paste, begin_image_paste, finish_image_paste, canvas_key_scope);
-      installDrawingExport(set_canvas_export_requested, take_canvas_export, canvas_key_scope, encode_canvas_gif);
+      installDrawingExport(set_canvas_export_requested, take_canvas_export, canvas_key_scope);
       installPlaybackVisibility(set_playback_visibility);
       const script = drawing?.kind === "vma" ? gallery_script(new Uint8Array(drawing.data)) : drawing?.data;
       releaseRendererOnDiscard(canvas);
