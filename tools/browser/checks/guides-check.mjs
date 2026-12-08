@@ -350,26 +350,10 @@ for (const name of names) {
     await page.setViewportSize({ width: 960, height: 640 });
 
     await first.scrollIntoViewIfNeeded();
-    const demo = first.locator('vimmer-preview');
-    const preview = demo.locator('canvas');
-    const badge = demo.getByRole('note', { name: 'Drawing size: 3 by 2 Vimmer cells' });
-    await badge.waitFor();
-    assert.equal(await badge.textContent(), '3 × 2');
-    await page.waitForFunction(label => getComputedStyle(label).position === 'absolute',
-      await badge.elementHandle());
-    const { gaps, background, stageBackground, radius } = await badge.evaluate(label => {
-      const host = label.getRootNode().host;
-      const box = label.getBoundingClientRect(), preview = host.getBoundingClientRect();
-      const style = getComputedStyle(label);
-      return { gaps: [preview.right - box.right, preview.bottom - box.bottom],
-        background: style.backgroundColor, stageBackground: getComputedStyle(host.closest('.guide-stage')).backgroundColor,
-        radius: parseFloat(style.borderTopLeftRadius) };
-    });
-    assert(gaps.every(gap => gap > 0 && gap < 16), 'the lesson size sits inside the bottom-right corner');
-    assert.equal(background, stageBackground, 'the size label covers the grid dots in the stage color');
-    assert(radius > 3 && radius < 4, 'the size label has slightly rounded corners, not a pill');
+    const preview = first.locator('vimmer-preview canvas');
     const hasInk = canvas => canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data.some(Boolean);
     await page.waitForFunction(hasInk, await preview.elementHandle(), { timeout: 30000 });
+    assert.equal(await page.locator('vimmer-preview .drawing-size').count(), 0, 'lesson previews show no dimensions');
     const initial = await preview.evaluate(canvas => canvas.toDataURL());
     await page.waitForFunction(([canvas, before]) => canvas.toDataURL() !== before,
       [await preview.elementHandle(), initial]);

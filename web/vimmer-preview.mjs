@@ -1,5 +1,4 @@
 import { createVmsPreview, createVmaPreview } from './vimmer-preview-core.mjs';
-import { drawingSizeLabel } from './drawing-dialog.mjs';
 
 async function loadPicture(element, canvas) {
   const src = element.getAttribute('src');
@@ -35,11 +34,8 @@ class VimmerPreview extends HTMLElement {
     this.#canvas = document.createElement('canvas');
     this.#canvas.setAttribute('aria-hidden', 'true');
     const style = document.createElement('style');
-    style.textContent = ':host{display:block;position:relative} canvas{display:block;width:100%;height:auto}';
-    const badges = document.createElement('link');
-    badges.rel = 'stylesheet';
-    badges.href = new URL('./drawing-dialog.css', import.meta.url).href;
-    this.attachShadow({ mode: 'open' }).append(style, badges, this.#canvas);
+    style.textContent = ':host{display:block} canvas{display:block;width:100%;height:auto}';
+    this.attachShadow({ mode: 'open' }).append(style, this.#canvas);
   }
 
   connectedCallback() {
@@ -67,8 +63,6 @@ class VimmerPreview extends HTMLElement {
     if (visible && !this.#loading) {
       this.#loading = loadPicture(this, this.#canvas).then(picture => {
         this.#picture = picture;
-        const { inkSize } = picture;
-        if (inkSize) this.shadowRoot.append(drawingSizeLabel(inkSize));
         this.#render();
       }).catch(error => console.warn('Could not load Vimmer preview:', error));
     }

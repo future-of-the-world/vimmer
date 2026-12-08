@@ -51,12 +51,11 @@ pre { overflow-x: auto; padding: 1rem; background: #e1e3dd; }
   .guide { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
 }
 .guide-stage {
-  --drawing-size-background: #e1e3dd;
   border: 1px solid #bac0b6;
   border-radius: .45rem;
   overflow: hidden;
   aspect-ratio: 16 / 9;
-  background: radial-gradient(circle at 1px 1px, #a5ad9e70 .8px, transparent 1px) 0 0 / 1rem 1rem, var(--drawing-size-background);
+  background: radial-gradient(circle at 1px 1px, #a5ad9e70 .8px, transparent 1px) 0 0 / 1rem 1rem, #e1e3dd;
 }
 .guide-stage canvas, .guide-stage vimmer-preview { display: block; width: 100%; height: auto; }
 .guide-stage [hidden] { display: none; }
