@@ -6,12 +6,13 @@ import { checkMobilePlaybackSpeed } from '../lib/canvas-playback.mjs';
 const base = new URL(process.env.VIMMER_URL || 'http://127.0.0.1:8000');
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 try {
-  const viewer = await browser.newPage(devices['iPhone 13']);
+  const context = await browser.newContext(devices['iPhone 13']);
+  const viewer = await context.newPage();
   await viewer.goto(new URL('/canvas?from=vimmers', base).href);
   await checkCanvasGestures(viewer);
   console.log(`PASS: mobile Canvas drag and zoom buttons through 30× zoom-out at ${base.origin}, with pinch ignored and no runtime error or page zoom.`);
   if (process.env.VIMMER_GALLERY_URL) {
-    const gallery = await viewer.context().newPage();
+    const gallery = await context.newPage();
     await gallery.goto(process.env.VIMMER_GALLERY_URL);
     await gallery.getByRole('button', { name: 'All', exact: true }).tap();
     await gallery.getByRole('listitem', { name: 'vimmy', exact: true }).tap();
