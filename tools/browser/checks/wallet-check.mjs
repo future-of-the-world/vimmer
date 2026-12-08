@@ -70,6 +70,17 @@ async function expectSingleDrawingColumn(page) {
   'each drawing fills its own compact row');
 }
 
+async function expectFullWidthDetailActions(card) {
+  const stage = await card.locator('.vimmers-stage').boundingBox();
+  const draw = await card.getByRole('button', { name: 'Draw', exact: true }).boundingBox();
+  const offer = await card.getByRole('button', { name: 'Offer', exact: true }).boundingBox();
+  assert(draw.y >= stage.y + stage.height && draw.y === offer.y, 'actions sit below the preview');
+  assert(Math.abs(draw.width - offer.width) < 1 && offer.x > draw.x + draw.width,
+    'actions have equal widths with a gap');
+  assert(Math.abs(draw.x - stage.x) < 1 && Math.abs(offer.x + offer.width - stage.x - stage.width) < 1,
+    'actions fill the preview width with matching side padding');
+}
+
 try {
   const desktopContext = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const desktop = await desktopContext.newPage();
@@ -164,10 +175,7 @@ try {
   assert.equal(await draw.locator('.selection-arrow').textContent(), '→');
   const offer = detail.getByRole('button', { name: 'Offer' });
   assert(await offer.isDisabled());
-  const drawBox = await draw.boundingBox(), offerBox = await offer.boundingBox();
-  assert(drawBox.y >= stageBox.y + stageBox.height && drawBox.y === offerBox.y, 'actions sit below the preview');
-  assert(Math.abs((drawBox.x + offerBox.x + offerBox.width) / 2 - (stageBox.x + stageBox.width / 2)) < 1,
-    'actions are centered on desktop');
+  await expectFullWidthDetailActions(detail);
   await draw.hover();
   assert(await draw.evaluate(button => button === document.activeElement));
   await offer.hover();
@@ -621,14 +629,7 @@ try {
     await expectSingleDrawingColumn(phone);
     await phone.locator('#drawings li:visible').first().tap();
     const card = phone.locator('#drawing-detail');
-    const stage = await card.locator('.vimmers-stage').boundingBox();
-    const draw = await card.getByRole('button', { name: 'Draw', exact: true }).boundingBox();
-    const offer = await card.getByRole('button', { name: 'Offer', exact: true }).boundingBox();
-    assert(draw.y >= stage.y + stage.height && draw.y === offer.y, 'phone actions sit below the preview');
-    assert(Math.abs(draw.width - offer.width) < 1 && offer.x > draw.x + draw.width,
-      'phone actions have equal widths with a gap');
-    assert(Math.abs(draw.x - stage.x) < 1 && Math.abs(offer.x + offer.width - stage.x - stage.width) < 1,
-      'phone actions fill the preview width with matching side padding');
+    await expectFullWidthDetailActions(card);
     await phone.touchscreen.tap(2, 2);
     await card.waitFor({ state: 'hidden' });
     await phoneMy.click();

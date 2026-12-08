@@ -64,7 +64,6 @@
 .vimmers-info { padding: .55rem .6rem; }
 .vimmers-info h3 { margin: 0; font-size: .95rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (min-width: 48rem) {
-  html:not([data-phone]) .detail-actions { grid-auto-columns: 5rem; justify-content: center; }
   html:not([data-phone]) .vimmers-page { max-width: none; }
   html:not([data-phone]) #vimmers-title { font-size: clamp(2.35rem, 5vw, 3.3rem); }
   html:not([data-phone]) [data-wallet-connected] #vimmers-name { display: inline; }
