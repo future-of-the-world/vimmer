@@ -658,7 +658,34 @@ try {
   assert.deepEqual(await phoneFilters.getByRole('button').allTextContents(), ['My', 'All']);
   assert.equal(await phoneMy.getAttribute('aria-pressed'), 'true');
   async function expectPhoneDrawingRows() {
-    await phoneAll.click();
+    const cdp = await phone.context().newCDPSession(phone);
+    try {
+      const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', {
+        type, touchPoints: x === undefined ? [] : [{ x, y }],
+      });
+      async function swipe(x, y, dx, dy) {
+        await touch('touchStart', x, y);
+        for (const fraction of [.25, .5, 1]) await touch('touchMove', x + dx * fraction, y + dy * fraction);
+        await touch('touchEnd');
+      }
+      const shelf = await phone.locator('.shelf-content').boundingBox();
+      await swipe(shelf.x + 230, shelf.y + 75, -120, 0);
+      assert.equal(await phoneAll.getAttribute('aria-pressed'), 'true', 'swipe left on My opens All');
+      const drawing = await phone.locator('#drawings li:visible').first().boundingBox();
+      const x = drawing.x + 130, y = drawing.y + 125;
+      if (phone.viewportSize().height < 500) {
+        await swipe(x, y, 15, -100);
+        await phone.waitForFunction(() => window.scrollY > 0);
+        assert.equal(await phoneAll.getAttribute('aria-pressed'), 'true', 'vertical scrolling leaves All selected');
+        await phone.evaluate(() => window.scrollTo(0, 0));
+      }
+      await swipe(x, y, 120, 0);
+      assert.equal(await phoneMy.getAttribute('aria-pressed'), 'true', 'swipe right on All opens My');
+      assert(await phone.locator('#drawing-detail').isHidden(), 'swiping a drawing does not open it');
+    } finally {
+      await cdp.detach();
+    }
+    await phoneAll.tap();
     await expectSingleDrawingColumn(phone);
     await phone.locator('#drawings li:visible').first().tap();
     const card = phone.locator('#drawing-detail');
@@ -690,7 +717,7 @@ try {
   await phone.route(home, route => route.fulfill({ contentType: 'text/html', body: '<title>Home</title>' }));
   await phone.keyboard.press('Escape');
   await phone.waitForURL(home);
-  console.log('Phone redirects, wallet layouts and restoration, keyboard shortcuts, wallet errors, and Vimmers ownership verified');
+  console.log('Phone redirects and gallery swipes, wallet layouts and restoration, keyboard shortcuts, wallet errors, and Vimmers ownership verified');
 } finally {
   await browser.close();
 }

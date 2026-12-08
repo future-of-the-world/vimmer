@@ -239,6 +239,35 @@ function navigateDrawings(key, active) {
 const modalOpen = () => [...document.querySelectorAll('dialog[open], [aria-modal="true"]')]
   .some(dialog => dialog.getClientRects().length > 0);
 
+// Keep native vertical scrolling and pinch zoom; only a deliberate sideways
+// gesture in the shelf should switch filters or suppress a card's tap.
+const shelf = ui.drawings.closest('.vimmers-shelf');
+let swipeStart;
+document.addEventListener('touchstart', event => {
+  swipeStart = event.touches.length === 1 && shelf.contains(event.target) && !modalOpen()
+    ? event.touches[0] : null;
+}, { capture: true, passive: true });
+shelf.addEventListener('touchmove', event => {
+  if (!swipeStart) return;
+  const { clientX, clientY } = event.touches[0];
+  const dy = Math.abs(clientY - swipeStart.clientY);
+  if (dy > 12 && dy >= Math.abs(clientX - swipeStart.clientX)) swipeStart = null;
+}, { passive: true });
+shelf.addEventListener('touchcancel', () => { swipeStart = null; });
+shelf.addEventListener('touchend', event => {
+  const start = swipeStart;
+  swipeStart = null;
+  if (!start || event.touches.length || modalOpen()) return;
+  const end = event.changedTouches[0];
+  if (end?.identifier !== start.identifier) return;
+  const dx = end.clientX - start.clientX;
+  const dy = end.clientY - start.clientY;
+  if (Math.abs(dx) < 48 || Math.abs(dx) < 1.5 * Math.abs(dy)) return;
+  event.preventDefault();
+  if (dx < 0 && onlyMine) all.click();
+  else if (dx > 0 && !onlyMine && !mine.disabled) mine.click();
+}, { passive: false });
+
 // Check before the wallet's Escape handler can dismiss its modal.
 window.addEventListener('keydown', event => {
   if (event.key !== 'Escape' || event.defaultPrevented || event.repeat || event.isComposing ||

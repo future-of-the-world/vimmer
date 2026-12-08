@@ -17,7 +17,11 @@
 #wallet-note, #shelf-status { font-size: var(--text-small); color: #50594d; overflow-wrap: anywhere; }
 #wallet-note { margin: .55rem 0 0; }
 #wallet-note:empty, #shelf-status:empty { margin: 0; }
-.vimmers-shelf { margin-top: .8rem; }
+.vimmers-shelf { margin-top: .8rem; touch-action: pan-y pinch-zoom; }
+@media (any-pointer: coarse) {
+  /* Leave room to swipe even when My has no drawings. */
+  .vimmers-shelf { min-height: 50vh; }
+}
 .vimmers-filters {
   display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); align-items: center;
   border-bottom: 1px solid #abb0a6;
