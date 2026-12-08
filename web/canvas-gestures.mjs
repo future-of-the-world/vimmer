@@ -1,4 +1,4 @@
-const zoomOutFactors = [1, 2, 3, 5, 10];
+const zoomOutFactors = [1, 2, 3, 5, 10, 20, 30];
 const panLimit = 1_000_000;
 const clampPan = value => Math.max(-panLimit, Math.min(panLimit, value));
 

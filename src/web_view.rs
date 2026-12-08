@@ -5,6 +5,8 @@ use crate::{
 };
 use bevy::prelude::*;
 
+const MIN_ZOOM: f32 = 1.0 / 30.0;
+
 #[derive(Default)]
 struct View {
     anchor: Option<(Cell, Vec2)>,
@@ -14,7 +16,7 @@ struct View {
 
 impl View {
     fn set(&mut self, offset: Vec2, zoom: f32) -> bool {
-        if !offset.is_finite() || !(0.1..=1.0).contains(&zoom) {
+        if !offset.is_finite() || !(MIN_ZOOM..=1.0).contains(&zoom) {
             return false;
         }
         self.offset = offset;
@@ -90,11 +92,15 @@ mod tests {
     }
 
     #[test]
-    fn mobile_camera_rejects_magnification_and_scales_below_one_tenth() {
+    fn mobile_camera_supports_thirtyfold_zoom_out_but_no_magnification() {
         let mut view = View::default();
-        for zoom in [0.0, 0.05, 2.0, f32::NAN] {
+        let pose = Motion::default().pose(false);
+        for zoom in [0.0, 1.0 / 31.0, 2.0, f32::NAN] {
             assert!(!view.set(Vec2::ZERO, zoom));
         }
-        assert!(view.set(Vec2::ZERO, 1.0));
+        for factor in [1.0, 10.0, 20.0, 30.0] {
+            assert!(view.set(Vec2::ZERO, 1.0 / factor));
+            assert!((view.framing(&pose).1 - factor).abs() < 0.0001);
+        }
     }
 }

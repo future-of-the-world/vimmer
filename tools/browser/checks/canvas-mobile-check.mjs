@@ -7,7 +7,7 @@ try {
   const viewer = await browser.newPage(devices['iPhone 13']);
   await viewer.goto(new URL('/canvas?from=vimmers', base).href);
   await checkCanvasGestures(viewer);
-  console.log(`PASS: mobile Canvas drag and zoom buttons through 10× zoom-out at ${base.origin}, with pinch ignored and no runtime error or page zoom.`);
+  console.log(`PASS: mobile Canvas drag and zoom buttons through 30× zoom-out at ${base.origin}, with pinch ignored and no runtime error or page zoom.`);
 } finally {
   await browser.close();
 }

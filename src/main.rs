@@ -1758,7 +1758,7 @@ mod tests {
     #[test]
     fn mobile_grid_reuses_its_mesh_without_exposing_edges_as_the_camera_pans() {
         let size = Vec2::new(390.0, 844.0);
-        for scale in [1.0, 5.0, 10.0] {
+        for scale in [1.0, 5.0, 10.0, 20.0, 30.0] {
             let (initial, _) = grid_frame(Vec2::ZERO, size, scale, true);
             for center in [
                 Vec2::new(39.9, -40.0),

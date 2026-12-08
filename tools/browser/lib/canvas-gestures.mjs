@@ -36,16 +36,17 @@ export async function checkCanvasGestures(viewer) {
     assert.deepEqual(await image(), pannedView, 'two fingers neither pan nor zoom the drawing');
     assert(await zoomIn.isDisabled(), '1× is the maximum magnification');
     let previousView = pannedView;
-    for (const factor of [2, 3, 5, 10]) {
+    const zoomOutFactors = [2, 3, 5, 10, 20, 30];
+    for (const factor of zoomOutFactors) {
       assert(await zoomOut.isEnabled(), `${factor}× zoom-out must be reachable`);
       await zoomOut.tap();
       const rendered = await image();
       assert.notDeepEqual(rendered, previousView, `the camera renders a new view at ${factor}×`);
       previousView = rendered;
     }
-    assert(await zoomOut.isDisabled(), '10× is the widest view');
-    for (let step = 0; step < 4; step++) await zoomIn.tap();
-    assert(await zoomIn.isDisabled(), 'the plus button takes four steps back to 1×');
+    assert(await zoomOut.isDisabled(), '30× is the widest view');
+    for (const _ of zoomOutFactors) await zoomIn.tap();
+    assert(await zoomIn.isDisabled(), 'the plus button takes six steps back to 1×');
     assert.deepEqual(await image(), pannedView, 'zooming back in restores the prior framing');
     await assertHealthy();
     assert.equal(await viewer.evaluate(() => visualViewport.scale), initialPageScale, 'the page itself never zooms');
