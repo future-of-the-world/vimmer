@@ -131,7 +131,6 @@ function card(item) {
   li.setAttribute('aria-haspopup', 'dialog');
   const info = node('div', '', 'vimmers-info');
   info.append(node('h3', item.handle));
-  if (item.mockMint) info.append(node('span', 'Mock minted', 'label'));
   li.append(preview(item), info);
   li.addEventListener('click', () => {
     if (detail.open) return;
@@ -154,16 +153,15 @@ function update() {
   mine.setAttribute('aria-pressed', String(onlyMine));
   mine.disabled = mode === 'live' && !reader;
   const walletKey = account?.key;
-  let visible = 0, mockCount = 0;
+  let visible = 0, hasLocalDrawings = false;
   for (const { element, item } of cards) {
     element.hidden = onlyMine && !item.mockMint && (!reader || !walletKey || item.ownerKey !== walletKey);
-    if (item.mockMint) mockCount++;
+    if (item.mockMint) hasLocalDrawings = true;
     else if (!element.hidden) visible++;
   }
   if (!reader) {
-    if (mode !== 'live') status.textContent = onlyMine
-      ? mockCount ? 'Mock mints saved on this device.' : 'Studio samples aren’t owned by wallets.'
-      : '';
+    if (mode !== 'live') status.textContent = onlyMine && !hasLocalDrawings
+      ? 'Studio samples aren’t owned by wallets.' : '';
     return;
   }
   ui.more.hidden = done || (onlyMine && !walletKey);
@@ -172,8 +170,7 @@ function update() {
   ui.refresh.disabled = busy;
   const count = `${visible} ${visible === 1 ? 'drawing' : 'drawings'}`;
   const skipped = pending ? ` ${pending} pending ${pending === 1 ? 'claim' : 'claims'} skipped.` : '';
-  if (onlyMine && !walletKey) status.textContent = mockCount
-    ? 'Mock mints saved on this device. Connect to see your wallet’s drawings.' : 'Connect to see yours.';
+  if (onlyMine && !walletKey) status.textContent = 'Connect to see your wallet’s drawings.';
   else if (busy) status.textContent = 'Reading TON… Each page can take a few seconds.';
   else if (scanError) status.textContent = `Could not read Vimmers. ${scanError} Retry this page or refresh.`;
   else if (!done) status.textContent = `${count} ${onlyMine ? 'owned on pages scanned' : 'loaded'}. Scan the next page to continue.${skipped}`;
@@ -501,7 +498,7 @@ async function openDraft() {
       update();
       draft.close();
     } catch {
-      note.textContent = 'Could not save this mock mint on this device. Try again.';
+      note.textContent = 'Could not save this drawing on this device. Try again.';
       mint.disabled = input.disabled = false;
     }
   });

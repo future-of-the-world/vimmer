@@ -447,7 +447,7 @@ try {
   await desktop.reload();
   const mine = desktop.getByRole('button', { name: 'My', exact: true });
   await desktop.locator('#wallet-button:enabled').waitFor();
-  assert.equal(await desktop.locator('#shelf-status').textContent(), 'Connect to see yours.');
+  assert.equal(await desktop.locator('#shelf-status').textContent(), 'Connect to see your wallet’s drawings.');
   assert.equal(await desktop.evaluate(() => window.walletInitialized), undefined, 'no wallet startup without saved state');
   await desktop.keyboard.press('Delete');
   assert.equal(await desktop.evaluate(() => window.walletOpened), undefined);

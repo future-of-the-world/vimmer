@@ -221,7 +221,7 @@ try {
     };
   });
   await mint.click();
-  await draft.getByText('Could not save this mock mint on this device. Try again.').waitFor();
+  await draft.getByText('Could not save this drawing on this device. Try again.').waitFor();
   assert(await draft.isVisible(), 'a failed mint leaves the draft open');
   assert.equal(await name.inputValue(), `  ${handle}  `);
   await mint.click();
@@ -229,8 +229,9 @@ try {
   await target.getByRole('listitem', { name: handle, exact: true }).waitFor();
   await target.reload();
   const item = target.getByRole('listitem', { name: handle, exact: true });
-  await item.getByText('Mock minted').waitFor();
   await item.getByRole('img', { name: `Preview of ${handle}` }).waitFor();
+  assert.equal(await item.locator('.vimmers-info').innerText(), handle, 'saved cards have no extra label');
+  assert.equal(await target.locator('#shelf-status').textContent(), '', 'the shelf has no local-save note');
   await item.locator('.vimmers-stage span').waitFor({ state: 'detached' });
   const my = target.getByRole('button', { name: 'My', exact: true });
   const all = target.getByRole('button', { name: 'All', exact: true });
