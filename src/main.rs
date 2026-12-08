@@ -27,6 +27,8 @@ mod minimap;
 #[cfg(test)]
 mod minimap_visibility_tests;
 mod mission;
+#[cfg(target_arch = "wasm32")]
+mod mobile_grid;
 #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
 mod modifier_input;
 mod motion;
@@ -157,12 +159,18 @@ impl KeycapMaterials {
 }
 
 #[derive(Component)]
-struct GridPlane;
+enum GridPlane {
+    Mesh,
+    #[cfg(target_arch = "wasm32")]
+    Quad,
+}
 
 #[derive(Resource)]
 struct Grid {
     mesh: Handle<Mesh>,
     bounds: Option<[i32; 4]>,
+    #[cfg(target_arch = "wasm32")]
+    mobile: Option<Handle<mobile_grid::GridMaterial>>,
 }
 
 fn grid_frame(center: Vec2, size: Vec2, scale: f32, recycle: bool) -> ([i32; 4], Vec2) {
@@ -178,14 +186,14 @@ fn grid_frame(center: Vec2, size: Vec2, scale: f32, recycle: bool) -> ([i32; 4],
     } else {
         (center, half, Vec2::ZERO)
     };
-    let min = center - half;
-    let max = center + half;
+    let min = (center - half - art::GRID_OFFSET) / CELL;
+    let max = (center + half - art::GRID_OFFSET) / CELL;
     (
         [
-            ((min.x - 40.0) / CELL).floor() as i32,
-            ((max.x - 40.0) / CELL).ceil() as i32,
-            ((min.y + 10.0) / CELL).floor() as i32,
-            ((max.y + 10.0) / CELL).ceil() as i32,
+            min.x.floor() as i32,
+            max.x.ceil() as i32,
+            min.y.floor() as i32,
+            max.y.ceil() as i32,
         ],
         anchor,
     )
@@ -503,6 +511,8 @@ fn run(
         .add_plugins(hud::plugin)
         .add_systems(PostUpdate, hud::smoke::measure.after(hud::apply_visibility));
     input::install_typed_directions(&mut app);
+    #[cfg(target_arch = "wasm32")]
+    app.add_plugins(mobile_grid::plugin);
     #[cfg(feature = "doom")]
     app.add_plugins(doom::plugin);
     #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
@@ -556,6 +566,10 @@ pub fn perf_set_anchor_overlap(enabled: bool) {
 fn setup(
     mut commands: Commands,
     (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<ColorMaterial>>),
+    #[cfg(target_arch = "wasm32")] (prefs, mut mobile_grid): (
+        Res<Preferences>,
+        ResMut<Assets<mobile_grid::GridMaterial>>,
+    ),
     mut sources: ResMut<Assets<AudioSource>>,
     mut fonts: ResMut<Assets<Font>>,
     mut images: Option<ResMut<Assets<Image>>>,
@@ -675,15 +689,23 @@ fn setup(
     let grid_layer = scene::world_layer(&mut commands);
     let grid_mesh = meshes.add(art::grid_mesh([0, 1, 0, 1]));
     commands.spawn((
-        GridPlane,
+        GridPlane::Mesh,
         ChildOf(grid_layer),
         Mesh2d(grid_mesh.clone()),
-        MeshMaterial2d(materials.add(Color::srgba_u8(0xC4, 0xC7, 0xC1, 166))),
+        MeshMaterial2d(materials.add(art::GRID_COLOR)),
         Transform::default(),
     ));
+    #[cfg(target_arch = "wasm32")]
+    let mobile = if prefs.mobile_viewer {
+        mobile_grid::spawn(&mut commands, &mut meshes, &mut mobile_grid, grid_layer)
+    } else {
+        None
+    };
     commands.insert_resource(Grid {
         mesh: grid_mesh,
         bounds: None,
+        #[cfg(target_arch = "wasm32")]
+        mobile,
     });
     let key_mesh = meshes.add(art::key_mesh());
     let arrow_mesh = meshes.add(art::arrow_mesh());
@@ -1284,10 +1306,11 @@ fn paint(
     pointer: Res<Pointer>,
     window: Single<&Window, With<PrimaryWindow>>,
     mut camera: Single<(&mut Transform, &mut Projection), (With<Camera2d>, Without<SceneNode>)>,
-    mut grid_plane: Single<
-        &mut Transform,
-        (With<GridPlane>, Without<Camera2d>, Without<SceneNode>),
+    mut grid_planes: Query<
+        (&GridPlane, &mut Transform, &mut Visibility),
+        (Without<Camera2d>, Without<SceneNode>),
     >,
+    #[cfg(target_arch = "wasm32")] mut mobile_grid: ResMut<Assets<mobile_grid::GridMaterial>>,
     mut nodes: Query<(
         &SceneNode,
         &mut Transform,
@@ -1321,11 +1344,49 @@ fn paint(
         ortho.scale = scale;
     }
     let (bounds, anchor) = grid_frame(center, size, scale, prefs.mobile_viewer);
-    if !fullmap && grid_plane.translation.truncate() != anchor {
-        grid_plane.translation = anchor.extend(0.0);
+    #[cfg(target_arch = "wasm32")]
+    let quad = grid.mobile.as_ref().filter(|_| scale >= 20.0);
+    #[cfg(target_arch = "wasm32")]
+    let use_mesh = quad.is_none();
+    #[cfg(not(target_arch = "wasm32"))]
+    let use_mesh = true;
+    // Leave both Canvas planes parked under Fullmap. Its world-layer visibility
+    // is inherited rather than tied to either Canvas renderer.
+    if !fullmap {
+        for (plane, mut transform, mut visibility) in &mut grid_planes {
+            match plane {
+                GridPlane::Mesh => {
+                    visibility.set_if_neq(if use_mesh {
+                        Visibility::Inherited
+                    } else {
+                        Visibility::Hidden
+                    });
+                    if use_mesh && transform.translation.truncate() != anchor {
+                        transform.translation = anchor.extend(0.0);
+                    }
+                }
+                #[cfg(target_arch = "wasm32")]
+                GridPlane::Quad => {
+                    visibility.set_if_neq(if quad.is_some() {
+                        Visibility::Inherited
+                    } else {
+                        Visibility::Hidden
+                    });
+                    if let Some(material) = quad {
+                        mobile_grid::fit(
+                            &mut transform,
+                            &mut mobile_grid,
+                            material,
+                            anchor,
+                            size * scale,
+                        );
+                    }
+                }
+            }
+        }
     }
     // Mobile pans translate the existing mesh; only a new view size changes its bounds.
-    if !fullmap && grid.bounds != Some(bounds) {
+    if !fullmap && use_mesh && grid.bounds != Some(bounds) {
         *meshes
             .get_mut(&grid.mesh)
             .expect("grid mesh remains allocated") =

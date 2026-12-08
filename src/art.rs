@@ -24,6 +24,8 @@ mod primitives;
 const SVG: &str = include_str!("../assets/vimmy.svg");
 pub const INK_RADIUS: f32 = 30.0;
 pub const BODY_INK: Color = Color::srgb_u8(0x30, 0x35, 0x32);
+pub const GRID_COLOR: Color = Color::srgba_u8(0xC4, 0xC7, 0xC1, 166);
+pub const GRID_OFFSET: Vec2 = Vec2::new(40.0, -10.0);
 
 struct Shape {
     mesh: Mesh,
@@ -292,8 +294,8 @@ pub fn arrow_mesh() -> Mesh {
 /// One bounded mesh behind the character and HUD, rather than overlay gizmos.
 pub fn grid_mesh(bounds: [i32; 4]) -> Mesh {
     let [left, right, bottom, top] = bounds;
-    let x = |n: i32| n as f32 * crate::motion::CELL + 40.0;
-    let y = |n: i32| n as f32 * crate::motion::CELL - 10.0;
+    let x = |n: i32| n as f32 * crate::motion::CELL + GRID_OFFSET.x;
+    let y = |n: i32| n as f32 * crate::motion::CELL + GRID_OFFSET.y;
     let mut builder = Path::builder();
     for i in left..=right {
         builder.add_rectangle(

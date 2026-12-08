@@ -45,11 +45,9 @@ export async function checkCanvasGestures(viewer) {
       previousView = rendered;
     }
     assert(await zoomOut.isDisabled(), '30× is the widest view');
-    for (const _ of zoomOutFactors) await zoomIn.tap();
-    assert(await zoomIn.isDisabled(), 'the plus button takes six steps back to 1×');
-    assert.deepEqual(await image(), pannedView, 'zooming back in restores the prior framing');
+    const wideCanvas = previousView;
 
-    // Fullmap reserves a top ruler and footer, so sample inside its paper.
+    // Open Fullmap from the widest Canvas stop, not the legacy 1× grid.
     const mapImage = () => viewer.screenshot({ scale: 'css', clip: { x: 50, y: 105, width: 680, height: 200 } });
     const canvasPaper = await mapImage();
     await viewer.getByRole('button', { name: 'Fullmap', exact: true }).tap();
@@ -71,7 +69,11 @@ export async function checkCanvasGestures(viewer) {
     await viewer.locator('#zoom-in:disabled').waitFor();
     await back.tap();
     await viewer.getByRole('button', { name: 'Fullmap', exact: true }).waitFor();
-    assert.deepEqual(await image(), pannedView, 'closing Fullmap restores the saved Canvas framing');
+    assert(await zoomOut.isDisabled(), 'closing Fullmap restores the 30× Canvas zoom stop');
+    assert.deepEqual(await image(), wideCanvas, 'closing Fullmap restores the saved wide Canvas framing');
+    for (const _ of zoomOutFactors) await zoomIn.tap();
+    assert(await zoomIn.isDisabled(), 'the plus button takes six steps back to 1×');
+    assert.deepEqual(await image(), pannedView, 'zooming back in restores the prior framing');
     await assertHealthy();
     assert.equal(await viewer.evaluate(() => visualViewport.scale), initialPageScale, 'the page itself never zooms');
   } finally {
