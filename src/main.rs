@@ -1061,17 +1061,22 @@ fn drive(
     let previous_rate = text_buffer.playback_rate();
     let timed_canvas = game.as_ref().is_some_and(|game| game.mode == Mode::Canvas)
         && prefs.motion != MotionMode::None;
+    #[cfg(target_arch = "wasm32")]
+    let mobile_steps = if prefs.mobile_viewer {
+        web_playback::take_mobile_speedups()
+    } else {
+        0
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    let mobile_steps = 0;
     if !timed_canvas {
         text_buffer.reset_playback_rate();
-    } else if input_allowed
-        && !interrupt
-        && focused
-        && keyboard
-        && !capture.smoke
-        && text_buffer.playing(&motion)
-        && keys.any_just_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])
-    {
-        text_buffer.speed_up();
+    } else if input_allowed && !interrupt && !capture.smoke && text_buffer.playing(&motion) {
+        let shift =
+            focused && keyboard && keys.any_just_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+        for _ in 0..mobile_steps + u8::from(shift) {
+            text_buffer.speed_up();
+        }
     }
     #[cfg(target_arch = "wasm32")]
     if web_playback::prepare(

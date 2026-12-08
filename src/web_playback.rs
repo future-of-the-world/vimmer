@@ -140,15 +140,27 @@ pub(crate) struct PlaybackFrame {
 #[cfg(all(target_arch = "wasm32", feature = "doom"))]
 pub(crate) use browser::pause;
 #[cfg(target_arch = "wasm32")]
-pub(crate) use browser::{arm, elapsed_delta, finish_frame, frame_delta, prepare, tick};
+pub(crate) use browser::{
+    arm, elapsed_delta, finish_frame, frame_delta, prepare, take_mobile_speedups, tick,
+};
 
 #[cfg(target_arch = "wasm32")]
 mod browser {
     use super::*;
-    use crate::Preferences;
+    use crate::{Mode, Preferences, buffer::PLAYBACK_RATES};
     use bevy::platform::time::Instant;
+    use js_sys::Function;
     use std::cell::{Cell, RefCell};
-    use wasm_bindgen::prelude::wasm_bindgen;
+    use wasm_bindgen::{JsValue, prelude::wasm_bindgen};
+
+    const MAX_RATE: u8 = PLAYBACK_RATES[PLAYBACK_RATES.len() - 1];
+
+    #[derive(Default)]
+    struct MobileSpeed {
+        observer: Option<Function>,
+        rate: u8, // Zero means no active playback.
+        requests: u8,
+    }
 
     thread_local! {
         static CLOCK: RefCell<PlaybackClock> = RefCell::new(PlaybackClock::default());
@@ -156,6 +168,7 @@ mod browser {
         // but an already playing audio voice still ages while we sleep.
         static FRAME: Cell<(Option<Instant>, f32, bool)> = const { Cell::new((None, 0.0, false)) };
         static SEEK: Cell<Option<PlaybackFrame>> = const { Cell::new(None) };
+        static MOBILE_SPEED: RefCell<MobileSpeed> = RefCell::new(MobileSpeed::default());
     }
 
     pub(crate) fn tick(
@@ -191,6 +204,52 @@ mod browser {
         CLOCK.with_borrow_mut(|clock| clock.visibility(visible));
     }
 
+    #[wasm_bindgen]
+    pub fn observe_mobile_playback_speed(observer: Function) {
+        MOBILE_SPEED.with_borrow_mut(|speed| speed.observer = Some(observer));
+    }
+
+    #[wasm_bindgen]
+    pub fn speed_up_mobile_playback() {
+        let queued = MOBILE_SPEED.with_borrow_mut(|speed| {
+            if !(1..MAX_RATE).contains(&speed.rate) {
+                return false;
+            }
+            speed.requests = speed
+                .requests
+                .saturating_add(1)
+                .min(PLAYBACK_RATES.len() as u8 - 1);
+            true
+        });
+        if queued {
+            crate::web_pacing::wake();
+        }
+    }
+
+    pub(crate) fn take_mobile_speedups() -> u8 {
+        MOBILE_SPEED.with_borrow_mut(|speed| std::mem::take(&mut speed.requests))
+    }
+
+    fn publish_mobile_speed(rate: u8) {
+        let observer = MOBILE_SPEED.with_borrow_mut(|speed| {
+            if speed.rate == rate {
+                return None;
+            }
+            speed.rate = rate;
+            if rate == 0 {
+                speed.requests = 0;
+            }
+            speed.observer.clone()
+        });
+        if let Some(observer) = observer {
+            let _ = observer.call2(
+                &JsValue::UNDEFINED,
+                &JsValue::from(rate),
+                &JsValue::from((1..MAX_RATE).contains(&rate)),
+            );
+        }
+    }
+
     #[cfg(feature = "doom")]
     pub(crate) fn pause() {
         CLOCK.with_borrow_mut(|clock| clock.arm(false));
@@ -202,14 +261,22 @@ mod browser {
         buffer: Res<TextBuffer>,
         motion: Res<Motion>,
     ) {
-        CLOCK.with_borrow_mut(|clock| {
+        let active = CLOCK.with_borrow_mut(|clock| {
             let active = prefs.motion != MotionMode::None
                 && !game.transitioning()
                 && clock.eligible(&buffer, &motion);
             // An explicit game action can preempt a prepared seek.
             let preempted = SEEK.take().is_some();
             clock.arm(active && !preempted);
+            active
         });
+        if prefs.mobile_viewer {
+            publish_mobile_speed(if active && game.mode == Mode::Canvas {
+                buffer.playback_rate()
+            } else {
+                0
+            });
+        }
     }
 
     pub(crate) fn prepare(

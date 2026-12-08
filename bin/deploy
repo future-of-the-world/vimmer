@@ -58,8 +58,12 @@ def validate_canvas_viewer(output, assets):
             and module and f'data-module="{module}"' in canvas and wasm):
         raise ValueError("Canvas gesture release has inconsistent HTML and asset manifest")
     glue = (output / module[1:]).read_text()
-    if not re.search(r"^export function set_mobile_canvas_view\(", glue, re.MULTILINE):
-        raise ValueError("Canvas gesture release is missing the set_mobile_canvas_view export in vimmer.js")
+    required_exports = ["set_mobile_canvas_view"]
+    if 'id="canvas-speed"' in canvas:
+        required_exports += ["observe_mobile_playback_speed", "speed_up_mobile_playback"]
+    for name in required_exports:
+        if not re.search(rf"^export function {name}\(", glue, re.MULTILINE):
+            raise ValueError(f"Canvas release is missing the {name} export in vimmer.js")
     if f"'{wasm}'" not in glue and f'"{wasm}"' not in glue:
         raise ValueError("Canvas gesture release has mismatched vimmer.js and WebAssembly")
 

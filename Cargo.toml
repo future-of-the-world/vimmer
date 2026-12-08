@@ -17,7 +17,7 @@ path = "src/main.rs"
 [features]
 default = ["ink-primitives", "map-layers", "doom"]
 # Self-contained canvas plug-in (engine and IWAD are absent when disabled).
-doom = ["dep:neurodoom", "dep:miniz_oxide", "dep:midly", "dep:js-sys", "dep:web-sys", "dep:wasm-bindgen-futures"]
+doom = ["dep:neurodoom", "dep:miniz_oxide", "dep:midly", "dep:web-sys", "dep:wasm-bindgen-futures"]
 # Bounded stage/payload observations for diagnostic builds; no gameplay/UI changes.
 perf = []
 # Frozen public sampler replay, never used to render the game.
@@ -68,7 +68,7 @@ bevy = { version = "=0.19.1", default-features = false, features = ["multi_threa
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 bevy = { version = "=0.19.1", default-features = false, features = ["webgl2"] }
 wasm-bindgen = "=0.2.130"
-js-sys = { version = "0.3", optional = true }
+js-sys = "0.3"
 wasm-bindgen-futures = { version = "0.4", optional = true }
 web-sys = { version = "0.3", optional = true, features = ["AbortController", "AbortSignal", "Document", "Element", "Node", "RequestInit", "Response", "Window"] }
 

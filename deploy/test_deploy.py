@@ -157,6 +157,16 @@ class DeployTest(unittest.TestCase):
         self.assertIn("missing the set_mobile_canvas_view export", result.stderr)
         self.assertFalse(self.upload.exists())
 
+    def test_canvas_speed_button_rejects_glue_without_playback_exports(self):
+        wasm = self.mobile_canvas_release()
+        canvas = self.build / "canvas/index.html"
+        canvas.write_text(canvas.read_text() + '<button id="canvas-speed"></button>')
+        glue = "export function set_mobile_canvas_view() {}\n"
+        self.write(CANVAS_URL[1:], glue + f"new URL('{wasm}', import.meta.url);")
+        result = self.deploy("--dry-run", site="vimmer")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("missing the observe_mobile_playback_speed export", result.stderr)
+
     def test_canvas_gestures_stage_only_with_matching_wasm(self):
         wasm = self.mobile_canvas_release()
         glue = "export function set_mobile_canvas_view(x, y, zoom) {}\n"

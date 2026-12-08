@@ -1,0 +1,11 @@
+import assert from 'node:assert/strict';
+
+export async function checkMobilePlaybackSpeed(viewer) {
+  const button = rate => viewer.getByRole('button', { name: `Playback speed: ${rate}×`, exact: true });
+  for (const rate of [1, 2, 3, 5]) {
+    await button(rate).tap();
+  }
+  await button(10).waitFor();
+  assert(await button(10).isDisabled(), 'the last speed cannot be increased or wrapped');
+  await viewer.locator('#canvas-speed').waitFor({ state: 'hidden', timeout: 90000 });
+}

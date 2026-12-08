@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { chromium, devices } from 'playwright';
 import { checkCanvasGestures } from '../lib/canvas-gestures.mjs';
+import { checkMobilePlaybackSpeed } from '../lib/canvas-playback.mjs';
 
 const base = new URL(process.env.VIMMER_URL || 'http://127.0.0.1:8000');
 const desktop = 'https://vimmer.dev';
@@ -87,6 +88,7 @@ try {
   await canvas.locator('#canvas-loading').waitFor({ state: 'detached', timeout: 60000 });
   assert(await canvas.locator('#error').isHidden());
   assert(await canvas.locator('#canvas-zoom').isHidden(), 'desktop Canvas has no mobile zoom controls');
+  assert(await canvas.locator('#canvas-speed').isHidden(), 'desktop Canvas has no mobile speed button');
   assert.equal(await canvas.evaluate(() => window.opener), null);
   const receivedBytes = page => page.evaluate(() => {
     if (window.receivedDrawing?.kind === 'vma') return Array.from(new Uint8Array(window.receivedDrawing.data));
@@ -150,14 +152,24 @@ try {
   await samples.close();
 
   const mobile = await openContext(devices['iPhone 13']);
-  const mobileGallery = await mobile.newPage();
-  await mobileGallery.goto(gallery);
-  await mobileGallery.getByRole('button', { name: 'All', exact: true }).tap();
-  await mobileGallery.getByRole('listitem', { name: 'a small diamond', exact: true }).tap();
-  const [viewer] = await Promise.all([
-    mobileGallery.waitForEvent('popup'), mobileGallery.getByRole('button', { name: 'Draw', exact: true }).tap(),
-  ]);
-  assert.equal(viewer.url(), desktop + '/canvas?from=vimmers');
+  async function openMobileSample(name) {
+    const mobileGallery = await mobile.newPage();
+    await mobileGallery.goto(gallery);
+    await mobileGallery.getByRole('button', { name: 'All', exact: true }).tap();
+    await mobileGallery.getByRole('listitem', { name, exact: true }).tap();
+    const [viewer] = await Promise.all([
+      mobileGallery.waitForEvent('popup'), mobileGallery.getByRole('button', { name: 'Draw', exact: true }).tap(),
+    ]);
+    assert.equal(viewer.url(), desktop + '/canvas?from=vimmers');
+    return viewer;
+  }
+  const speedViewer = await openMobileSample('vimmy');
+  await checkMobilePlaybackSpeed(speedViewer);
+  const speedError = speedViewer.locator('#error');
+  assert(await speedError.isHidden(), await speedError.textContent());
+  await speedViewer.close();
+
+  const viewer = await openMobileSample('a small diamond');
   await viewer.locator('#canvas-loading').waitFor({ state: 'detached', timeout: 60000 });
   const mobileError = viewer.locator('#error');
   assert(await mobileError.isHidden(), await mobileError.textContent());

@@ -11,7 +11,7 @@ use bevy::clipboard::ClipboardRead;
 use bevy::{clipboard::Clipboard, prelude::*, window::PrimaryWindow};
 use std::collections::VecDeque;
 
-const PLAYBACK_RATES: [u8; 5] = [1, 2, 3, 5, 10];
+pub(crate) const PLAYBACK_RATES: [u8; 5] = [1, 2, 3, 5, 10];
 
 pub(crate) enum ClipboardCommands {
     Script(Vec<Command>),
