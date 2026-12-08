@@ -50,7 +50,7 @@ async function fixture(page, target = page) {
 async function expectFilterWidths(filters, count) {
   const { width, widths } = await filters.evaluate(row => ({
     width: row.getBoundingClientRect().width,
-    widths: [...row.querySelectorAll('button')].map(button => button.getBoundingClientRect().width),
+    widths: [...row.querySelectorAll('button:not([hidden])')].map(button => button.getBoundingClientRect().width),
   }));
   assert.equal(widths.length, count);
   assert(widths.every(buttonWidth => Math.abs(buttonWidth - width / count) < 1),
@@ -122,6 +122,26 @@ try {
     const focused = desktop.locator(':focus');
     assert.equal(await focused.getAttribute('aria-label') ?? await focused.innerText(), expected, key + ' moves keyboard focus');
   }
+  const find = desktop.getByRole('button', { name: 'Find', exact: true });
+  const query = desktop.getByRole('textbox', { name: 'Find by name' });
+  await desktop.keyboard.press('j');
+  assert.equal(await find.getAttribute('aria-pressed'), 'true');
+  await desktop.keyboard.press('l');
+  await query.fill('ViM');
+  await move('Enter', 'vimmy');
+  assert(await desktop.locator('#drawing-detail').isHidden(), 'Enter selects without opening');
+  await desktop.keyboard.press('Enter');
+  await desktop.locator('#drawing-detail[open]').waitFor();
+  await desktop.keyboard.press('Escape');
+  await desktop.keyboard.press('/');
+  await query.fill('no matching name');
+  await desktop.keyboard.press('Enter');
+  assert(await query.evaluate(input => input === document.activeElement));
+  await query.fill('two');
+  const match = desktop.getByRole('listitem', { name: 'two rooms', exact: true });
+  await match.hover();
+  assert(await match.evaluate(card => card === document.activeElement), 'moving from the field focuses the result');
+  await desktop.keyboard.press('Escape');
   await move('l', 'vimmy');
   await move('l', 'a small diamond');
   await move('l', 'two rooms');
@@ -458,7 +478,7 @@ try {
   assert(header.x > 0 && header.x <= 48 && 1728 - header.x - header.width <= 48,
     'wide desktop uses the window width with side padding');
   assert(rail.x + rail.width <= desktopGrid.x, 'desktop filters sit left of the grid');
-  assert.deepEqual(await desktop.locator('.vimmers-filters button').allTextContents(), ['My', 'All']);
+  assert.deepEqual(await desktop.locator('.vimmers-filters button').allTextContents(), ['My', 'All', 'Find']);
   assert.equal(await desktop.locator('#all-items').getAttribute('aria-pressed'), 'true');
   const firstSample = await samples.first().boundingBox();
   const lastSample = await samples.last().boundingBox();

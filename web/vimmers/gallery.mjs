@@ -10,6 +10,11 @@ const walletButton = ui['wallet-button'];
 const walletNote = ui['wallet-note'];
 const all = ui['all-items'];
 const mine = ui['my-items'];
+const find = document.getElementById('find-items');
+const prompt = document.getElementById('find-prompt');
+const query = document.getElementById('find-name');
+const wide = matchMedia('(min-width: 48rem)');
+let finding = false, returnFocus;
 const status = ui['shelf-status'];
 const { mode, tonModule: moduleUrl } = document.body.dataset;
 const mock = mode === 'mock';
@@ -124,7 +129,8 @@ draw.addEventListener('click', async () => {
   }
 });
 
-bindPointerFocus(ui.drawings, 'li[aria-haspopup="dialog"]');
+// A deliberate mouse move onto a result hands off focus even while Find is editing.
+bindPointerFocus(ui.drawings, 'li[aria-haspopup="dialog"]', () => !modalOpen(), query);
 
 function card(item) {
   const li = node('li');
@@ -151,10 +157,29 @@ function card(item) {
 }
 
 function update() {
-  all.setAttribute('aria-pressed', String(!onlyMine));
-  mine.setAttribute('aria-pressed', String(onlyMine));
+  all.setAttribute('aria-pressed', String(!finding && !onlyMine));
+  mine.setAttribute('aria-pressed', String(!finding && onlyMine));
+  find.setAttribute('aria-pressed', String(finding));
+  prompt.hidden = !finding;
   mine.disabled = mode === 'live' && !reader;
-  renderShelf(onlyMine, ui);
+  if (!finding) return renderShelf(onlyMine, ui);
+
+  const prefix = query.value.toLowerCase();
+  let first, exact;
+  for (const { element, item } of cards) {
+    const name = item.handle.toLowerCase();
+    element.hidden = !prefix || !name.startsWith(prefix);
+    if (!element.hidden) first ??= element;
+    if (name === prefix) exact ??= element;
+  }
+  if (exact && ui.drawings.firstElementChild !== exact) ui.drawings.prepend(exact);
+  status.textContent = prefix && !first ? `No names start with ${query.value}${reader && !done ? ' on pages scanned' : ''}` : '';
+  if (reader) {
+    ui.more.hidden = done;
+    ui.more.disabled = ui.refresh.disabled = busy;
+    ui.more.textContent = busy ? 'Scanning…' : scanError ? 'Retry page' : 'Scan next page ↓';
+    if (scanError) status.textContent = `Could not read Vimmers. ${scanError}`;
+  }
 }
 
 function renderShelf(onlyMine, { drawings, 'shelf-status': status, more, refresh }) {
@@ -215,13 +240,41 @@ async function scan(refresh = false) {
 
 all.addEventListener('click', () => selectFilter(false));
 mine.addEventListener('click', () => selectFilter(true));
+function enterFind(from, edit) {
+  if (!finding) {
+    returnFocus = from === find || from === document.body ? (onlyMine ? mine : all) : from;
+    swipe = null;
+    clearSlide();
+    finding = true;
+    update();
+  }
+  if (edit) query.focus();
+}
+function syncFindWidth() {
+  find.hidden = !wide.matches || document.documentElement.hasAttribute('data-phone');
+  if (find.hidden && finding) selectFilter(onlyMine);
+}
+syncFindWidth();
+wide.addEventListener('change', syncFindWidth);
+find.addEventListener('focus', event => enterFind(event.relatedTarget ?? find, false));
+find.addEventListener('click', () => enterFind(find, true));
+for (const button of [mine, all]) button.addEventListener('focus', () => {
+  if (!find.hidden) selectFilter(button === mine);
+});
+query.addEventListener('input', update);
+query.addEventListener('keydown', event => {
+  if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+      !['Enter', 'ArrowDown'].includes(event.key)) return;
+  event.preventDefault();
+  if (!event.repeat) ui.drawings.querySelector('li:not([hidden])')?.focus();
+});
 ui.more.addEventListener('click', () => { void scan(); });
 ui.refresh.addEventListener('click', () => { void scan(true); });
 
 function navigateDrawings(key, active) {
   const visible = [...ui.drawings.children].filter(card => !card.hidden);
   const index = visible.indexOf(active);
-  const filter = onlyMine ? mine : all;
+  const filter = finding ? query : onlyMine ? mine : all;
   if (index < 0) {
     if (key !== 'l' || (active !== document.body && active !== mine && active !== all)) return false;
     (visible[0] ?? filter).focus();
@@ -266,6 +319,12 @@ function clearSlide() {
 function selectFilter(next) {
   swipe = null;
   clearSlide();
+  if (finding) {
+    finding = false;
+    query.value = '';
+    // Restore shelf order after promoting an exact name in the results.
+    for (const { element } of cards) ui.drawings.append(element);
+  }
   onlyMine = next;
   update();
 }
@@ -316,7 +375,7 @@ function settleSlide(commit) {
 document.addEventListener('touchstart', event => {
   if (slide?.animations && slide.destination !== onlyMine) selectFilter(slide.destination);
   else clearSlide();
-  swipe = event.touches.length === 1 && shelf.contains(event.target) && !modalOpen()
+  swipe = !finding && event.touches.length === 1 && shelf.contains(event.target) && !modalOpen()
     ? { start: event.touches[0], horizontal: false } : null;
 }, { capture: true, passive: true });
 shelf.addEventListener('touchmove', event => {
@@ -363,6 +422,12 @@ window.addEventListener('keydown', event => {
   if (event.key !== 'Escape' || event.defaultPrevented || event.repeat || event.isComposing ||
       event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || modalOpen()) return;
   const active = document.activeElement;
+  if (finding && (active === query || !active?.closest('input, textarea, select'))) {
+    event.preventDefault();
+    selectFilter(onlyMine);
+    (returnFocus?.isConnected && !returnFocus.hidden && returnFocus !== find ? returnFocus : onlyMine ? mine : all).focus();
+    return;
+  }
   if (active?.isContentEditable || active?.closest('input, textarea, select')) return;
   event.preventDefault();
   location.assign(document.querySelector('#vimmers-name a').href);
@@ -375,8 +440,22 @@ document.addEventListener('keydown', event => {
   const active = document.activeElement;
   if (active?.isContentEditable || active?.closest('input, textarea, select')) return;
 
-  if (!['h', 'j', 'k', 'l', 'Enter', 'Backspace', 'Delete'].includes(event.key)) return;
   if (modalOpen()) return;
+  if (!find.hidden) {
+    if (event.key === '/' || (active === find && ['l','Enter'].includes(event.key))) {
+      event.preventDefault();
+      enterFind(active, true);
+      return;
+    }
+    if ((event.key === 'j' && (active === all || (active === document.body && !onlyMine))) ||
+        (event.key === 'k' && active === find)) {
+      event.preventDefault();
+      (event.key === 'j' ? find : all).focus();
+      return;
+    }
+  }
+  if (!['h', 'j', 'k', 'l', 'Enter', 'Backspace', 'Delete'].includes(event.key)) return;
+  if (active === find) return;
 
   if ('hjkl'.includes(event.key) && navigateDrawings(event.key, active)) {
     event.preventDefault();
