@@ -12,6 +12,7 @@ function sample(points) {
 }
 
 export function bindCanvasGestures(surface, setView) {
+  if (typeof setView !== "function") return false;
   const points = new Map();
   let zoom = 1, x = 0, y = 0;
   surface.addEventListener("pointerdown", event => {
@@ -41,4 +42,5 @@ export function bindCanvasGestures(surface, setView) {
     zoom = nextZoom;
     setView(x, y, zoom);
   });
+  return true;
 }

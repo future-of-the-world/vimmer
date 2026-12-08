@@ -77,9 +77,8 @@
       // Winit listens on the canvas. Keep it out of hit testing and focus, even with a hardware keyboard.
       canvas.inert = true;
       canvas.removeAttribute("tabindex");
-      canvas.parentElement.setAttribute("data-viewer", "");
       canvas.parentElement.setAttribute("role", "img");
-      canvas.parentElement.setAttribute("aria-label", "Vimmer drawing playback. Drag to pan, pinch to zoom.");
+      canvas.parentElement.setAttribute("aria-label", "Vimmer drawing playback");
     }
     const from = params.get("from");
     const fromGallery = from === "vimmers";
@@ -497,7 +496,11 @@
       if (readOnly) {
         // Play silently without waiting for a browser audio-unlock gesture.
         startCanvas();
-        bindCanvasGestures(canvas.parentElement, set_mobile_canvas_view);
+        const viewer = canvas.parentElement;
+        if (bindCanvasGestures(viewer, set_mobile_canvas_view)) {
+          viewer.setAttribute("data-viewer", "");
+          viewer.setAttribute("aria-label", "Vimmer drawing playback. Drag to pan, pinch to zoom.");
+        }
       } else {
         const audio = startWithSoundRecovery(startCanvas);
         if (script) waitForPlaybackSound(audio, set_startup_audio_ready);

@@ -14,6 +14,11 @@ function fixture() {
   return { emit, captures, updates };
 }
 
+test('a stale module without a camera setter leaves the viewer passive', () => {
+  const surface = { addEventListener: () => assert.fail('must not capture gestures') };
+  assert.equal(bindCanvasGestures(surface, undefined), false);
+});
+
 test('a tap and mouse input do not move the view, and cancellation ends a drag', () => {
   const { emit, captures, updates } = fixture();
   emit('pointerdown', 1, 120, 80, 'mouse');

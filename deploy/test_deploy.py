@@ -137,6 +137,37 @@ class DeployTest(unittest.TestCase):
         self.assertTrue(args[1].startswith("wrangler@"))
         self.assertEqual(args[2:], ["pages", "deploy", ".", "--project-name=vimmer-wallet", "--branch=wallet-test"])
 
+    def mobile_canvas_release(self):
+        manifest = self.build / "asset-manifest.json"
+        assets = json.loads(manifest.read_text())
+        gestures = f"/_immutable/{'4' * 32}/canvas-gestures.mjs"
+        wasm = f"/_immutable/{'5' * 32}/vimmer_bg.wasm"
+        assets.update({"canvas-gestures.mjs": gestures, "vimmer_bg.wasm": wasm})
+        manifest.write_text(json.dumps(assets))
+        self.write(gestures[1:], "gesture handler")
+        self.write(wasm[1:], "canvas WebAssembly")
+        self.write("canvas/index.html",
+                   f'<canvas data-module="{CANVAS_URL}"></canvas><script>import "{gestures}";</script>')
+        return wasm
+
+    def test_canvas_gestures_reject_stale_glue_before_upload(self):
+        self.mobile_canvas_release()
+        result = self.deploy("--project", "vimmer-test", "--branch", "develop", site="vimmer")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("missing the set_mobile_canvas_view export", result.stderr)
+        self.assertFalse(self.upload.exists())
+
+    def test_canvas_gestures_stage_only_with_matching_wasm(self):
+        wasm = self.mobile_canvas_release()
+        glue = "export function set_mobile_canvas_view(x, y, zoom) {}\n"
+        self.write(CANVAS_URL[1:], glue + f"new URL('/wrong{wasm}', import.meta.url);")
+        mismatch = self.deploy("--dry-run", site="vimmer")
+        self.assertIn("mismatched vimmer.js and WebAssembly", mismatch.stderr)
+        self.write(CANVAS_URL[1:], glue + f"new URL('{wasm}', import.meta.url);")
+        match = self.deploy("--dry-run", "--stage-dir", self.stage, site="vimmer")
+        self.assertEqual(match.returncode, 0, match.stderr)
+        self.assertTrue((self.stage / wasm[1:]).is_file())
+
     def test_rejects_invalid_asset_urls_without_uploading(self):
         self.write("asset-manifest.json", json.dumps({ICON: "/_immutable/../private.png"}))
         result = self.deploy("--project", "vimmer-wallet", "--branch", "wallet-test", "--stage-dir", self.stage)

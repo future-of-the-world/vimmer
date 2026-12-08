@@ -46,6 +46,24 @@ def https_origin(value):
     raise argparse.ArgumentTypeError("expected an HTTPS site origin, e.g. https://vimmer.dev")
 
 
+def validate_canvas_viewer(output, assets):
+    # Check the copied release, not the shared Cargo output that another build can replace.
+    canvas = (output / "canvas/index.html").read_text()
+    gestures = assets.get("canvas-gestures.mjs")
+    if not gestures and "bindCanvasGestures" not in canvas:
+        return  # Older builds did not have a gesture module.
+    module = assets.get("vimmer.js")
+    wasm = assets.get("vimmer_bg.wasm")
+    if not (gestures and f'"{gestures}"' in canvas
+            and module and f'data-module="{module}"' in canvas and wasm):
+        raise ValueError("Canvas gesture release has inconsistent HTML and asset manifest")
+    glue = (output / module[1:]).read_text()
+    if not re.search(r"^export function set_mobile_canvas_view\(", glue, re.MULTILINE):
+        raise ValueError("Canvas gesture release is missing the set_mobile_canvas_view export in vimmer.js")
+    if f"'{wasm}'" not in glue and f'"{wasm}"' not in glue:
+        raise ValueError("Canvas gesture release has mismatched vimmer.js and WebAssembly")
+
+
 def stage(build, output, site, origin):
     assets = json.loads((build / "asset-manifest.json").read_text())
     if not isinstance(assets, dict) or WALLET_ICON not in assets:
@@ -86,6 +104,8 @@ def stage(build, output, site, origin):
         dest = output / dest_name
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(build / source_name, dest)
+    if not wallet_site:
+        validate_canvas_viewer(output, selected)
     if wallet_site:
         (output / WALLET_MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n")
     (output / "asset-manifest.json").write_text(json.dumps(selected, indent=2) + "\n")

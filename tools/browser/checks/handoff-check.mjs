@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { chromium, devices } from 'playwright';
+import { checkCanvasGestures } from '../lib/canvas-gestures.mjs';
 
 const base = new URL(process.env.VIMMER_URL || 'http://127.0.0.1:8000');
 const desktop = 'https://vimmer.dev';
@@ -173,25 +174,7 @@ try {
       document.elementFromPoint(width / 2, height / 2) !== canvas;
   }));
   await viewer.touchscreen.tap(420, 190);
-  const cdp = await mobile.newCDPSession(viewer);
-  const touch = (type, ...points) => cdp.send('Input.dispatchTouchEvent', {
-    type, touchPoints: points.map(([x, y], id) => ({ id, x, y })),
-  });
-  // Sample the grid away from Vimmy so an idle blink cannot look like camera movement.
-  const image = () => viewer.screenshot({ scale: 'css', clip: { x: 10, y: 10, width: 250, height: 95 } });
-  const initialPageScale = await viewer.evaluate(() => visualViewport.scale);
-  const initialView = await image();
-  await touch('touchStart', [340, 140]);
-  await touch('touchMove', [390, 180]);
-  await touch('touchEnd');
-  const pannedView = await image();
-  assert.notDeepEqual(pannedView, initialView, 'a one-finger drag pans the drawing');
-  await touch('touchStart', [340, 140], [440, 140]);
-  await touch('touchMove', [285, 140], [495, 140]);
-  await touch('touchEnd');
-  assert.notDeepEqual(await image(), pannedView, 'a two-finger pinch zooms the drawing');
-  assert.equal(await viewer.evaluate(() => visualViewport.scale), initialPageScale, 'the page itself never zooms');
-  await cdp.detach();
+  await checkCanvasGestures(viewer);
   for (const key of ['Tab', 'j', 't', 'Escape']) await viewer.keyboard.press(key);
   assert.equal(viewer.url(), desktop + '/canvas?from=vimmers');
   assert(await viewer.locator('#drawing-export').isHidden());
