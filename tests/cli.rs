@@ -391,6 +391,25 @@ fn decompile_round_trip_through_pipes() {
     assert_eq!(success(run(&["vms", "compile"], &redraw)), b"VMA\x01\0\0\0");
 }
 #[test]
+fn decompile_chains_a_square_without_pen_up_travel() {
+    let pic = success(run(&["vms", "compile"], b"kljh"));
+    let redraw = success(run(&["vma", "decompile"], &pic));
+    assert_eq!(redraw, b"lkhj\n");
+    assert_eq!(success(run(&["vms", "compile"], &redraw)), pic);
+}
+
+#[test]
+fn decompile_keeps_canonical_order_when_chaining_costs_more() {
+    // Following the first horizontal with the connected vertical saves an
+    // immediate trip, but costs more travel to finish the remaining strokes.
+    let baseline = b"l'ghgk'gljgaak'glgl\n";
+    let pic = success(run(&["vms", "compile"], baseline));
+    let redraw = success(run(&["vma", "decompile"], &pic));
+    assert_eq!(redraw, baseline);
+    assert_eq!(success(run(&["vms", "compile"], &redraw)), pic);
+}
+
+#[test]
 fn plain_actions_compile_under_vms_without_a_cycle() {
     let plain = success(run(&["vms", "compile"], b"kljh"));
     let batched = success(run(&["vms", "compile"], b"gkljhg"));
