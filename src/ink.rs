@@ -16,6 +16,9 @@ pub(crate) mod canvas;
 #[cfg(any(test, target_arch = "wasm32"))]
 #[path = "ink_export.rs"]
 pub(crate) mod export;
+#[cfg(any(test, target_arch = "wasm32"))]
+#[path = "ink_live.rs"]
+mod live;
 #[path = "ink_pan.rs"]
 mod pan;
 #[cfg(any(
@@ -40,6 +43,8 @@ pub struct Paths {
     // Fraction bits deduplicate repeated stamps without snapping animated tails.
     dots: HashMap<Cell, HashSet<[u32; 2]>>,
     revision: u64,
+    #[cfg(any(test, target_arch = "wasm32"))]
+    tile_changes: live::Changes,
     // Scene entry seeds a circular body at world zero. Explicit clearing removes
     // that historical seed; the renderer supplies a transient body under Vimmy.
     hide_spawn: bool,
@@ -95,10 +100,19 @@ impl Paths {
     }
 
     pub fn clear(&mut self) {
+        let revision = self.revision.wrapping_add(1);
         *self = Self {
-            revision: self.revision.wrapping_add(1),
+            revision,
+            #[cfg(any(test, target_arch = "wasm32"))]
+            tile_changes: live::Changes::cleared(revision),
             ..Self::without_spawn()
         };
+    }
+
+    fn changed(&mut self, _anchor: Cell, _end: Option<Cell>) {
+        self.revision = self.revision.wrapping_add(1);
+        #[cfg(any(test, target_arch = "wasm32"))]
+        self.tile_changes.record(self.revision, _anchor, _end);
     }
 
     pub fn dot(&mut self, origin: Cell, fraction: Vec2) {
@@ -111,7 +125,7 @@ impl Paths {
             return; // The retained spawn seed already supplies this exact dot.
         }
         if self.dots.entry(cell).or_default().insert(local) {
-            self.revision = self.revision.wrapping_add(1);
+            self.changed(cell, None);
         }
     }
 
@@ -156,7 +170,7 @@ impl Paths {
             let edge = if a < b { (a, b) } else { (b, a) };
             if self.edges.insert(edge) {
                 self.tips.remove(&edge);
-                self.revision = self.revision.wrapping_add(1);
+                self.changed(edge.0, Some(edge.1));
             }
             a = b;
         }
@@ -187,7 +201,7 @@ impl Paths {
                 self.edges.insert(edge);
                 self.tips.remove(&edge);
             }
-            self.revision = self.revision.wrapping_add(1);
+            self.changed(edge.0, Some(edge.1));
         }
     }
 
@@ -292,6 +306,8 @@ pub struct Canvas {
     entities: [Entity; 2],
     cached: Option<(u64, u64, Cell, [i32; 4])>,
     overview: pan::Overview,
+    #[cfg(target_arch = "wasm32")]
+    live: live::ActiveTiles,
     tip: Option<(Vec2, Vec2)>,
 }
 
@@ -326,12 +342,16 @@ pub fn spawn(
         entities,
         cached: None,
         overview: pan::Overview::default(),
+        #[cfg(target_arch = "wasm32")]
+        live: live::ActiveTiles::new(layer, material),
         tip: None,
     });
 }
 
 #[allow(clippy::too_many_arguments)]
 pub fn paint(
+    #[cfg(target_arch = "wasm32")] mut commands: Commands,
+    #[cfg(target_arch = "wasm32")] mut tiles: Query<&mut Transform, With<live::TileInk>>,
     motion: Res<Motion>,
     game: Res<Game>,
     prefs: Res<Preferences>,
@@ -358,49 +378,39 @@ pub fn paint(
         min.y.floor() as i32,
         max.y.ceil() as i32,
     ];
-    let use_overview = prefs.mobile_viewer
-        && scale >= 20.0
-        && !motion.moving()
-        && !buffer.is_some_and(|buffer| buffer.owns_movement(&motion));
-    let overview = if use_overview {
-        canvas
-            .overview
-            .bounds(&motion.ink, game.revision, pose.origin)
-    } else {
-        None
-    };
-    let sample_bounds = overview.unwrap_or(bounds);
-    let key = (
-        game.revision,
-        motion.ink.revision,
-        pose.origin,
-        sample_bounds,
-    );
-    if canvas.cached != Some(key) {
-        // If the last viewport already included every anchor, keep its mesh
-        // when playback settles rather than uploading the same drawing again.
-        let already_complete = overview.is_some()
-            && canvas.cached.is_some_and(|(scene, ink, origin, old)| {
-                (scene, ink, origin) == (key.0, key.1, key.2) && pan::contains(old, sample_bounds)
-            });
-        if !already_complete {
-            let segments = crate::profile::timed(crate::profile::Stage::WorldInkSample, || {
-                motion.ink.visible(pose.origin, sample_bounds)
-            });
-            *strokes.get_mut(canvas.entities[0]).expect("settled stroke") = if segments.is_empty() {
-                Visibility::Hidden
-            } else {
-                *meshes.get_mut(&canvas.settled).expect("settled ink mesh") =
-                    crate::profile::timed(crate::profile::Stage::WorldInkMesh, || {
-                        crate::profile::built(
-                            crate::profile::Stage::WorldInkMesh,
-                            art::ink_mesh(&segments),
-                        )
-                    });
-                Visibility::Inherited
-            };
+    let wide_mobile = prefs.mobile_viewer && scale >= 20.0;
+    let playing = buffer.is_some_and(|buffer| buffer.owns_movement(&motion));
+    #[cfg(target_arch = "wasm32")]
+    let tiled = wide_mobile
+        && playing
+        && canvas.live.update(
+            &mut commands,
+            &mut meshes,
+            &mut tiles,
+            &motion.ink,
+            game.revision,
+            pose.origin,
+            bounds,
+        );
+    #[cfg(not(target_arch = "wasm32"))]
+    let tiled = false;
+    if tiled {
+        if canvas.cached.take().is_some() {
+            *strokes.get_mut(canvas.entities[0]).expect("settled stroke") = Visibility::Hidden;
         }
-        canvas.cached = Some(key);
+    } else {
+        #[cfg(target_arch = "wasm32")]
+        canvas.live.clear(&mut commands);
+        paint_settled(
+            &motion,
+            pose.origin,
+            game.revision,
+            bounds,
+            wide_mobile && !playing,
+            &mut canvas,
+            &mut meshes,
+            &mut strokes,
+        );
     }
     let tip = motion
         .trace_tip(pose.origin)
@@ -419,6 +429,52 @@ pub fn paint(
             Visibility::Hidden
         };
         canvas.tip = tip;
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_settled(
+    motion: &Motion,
+    origin: Cell,
+    attempt: u64,
+    bounds: [i32; 4],
+    allow_overview: bool,
+    canvas: &mut Canvas,
+    meshes: &mut Assets<Mesh>,
+    strokes: &mut Query<&mut Visibility, With<Stroke>>,
+) {
+    let overview = if allow_overview && !motion.moving() {
+        canvas.overview.bounds(&motion.ink, attempt, origin)
+    } else {
+        None
+    };
+    let sample_bounds = overview.unwrap_or(bounds);
+    let key = (attempt, motion.ink.revision, origin, sample_bounds);
+    if canvas.cached != Some(key) {
+        // If the last viewport already included every anchor, keep its mesh
+        // when playback settles rather than uploading the same drawing again.
+        let already_complete = overview.is_some()
+            && canvas.cached.is_some_and(|(scene, ink, origin, old)| {
+                (scene, ink, origin) == (key.0, key.1, key.2) && pan::contains(old, sample_bounds)
+            });
+        if !already_complete {
+            let segments = crate::profile::timed(crate::profile::Stage::WorldInkSample, || {
+                motion.ink.visible(origin, sample_bounds)
+            });
+            *strokes.get_mut(canvas.entities[0]).expect("settled stroke") = if segments.is_empty() {
+                Visibility::Hidden
+            } else {
+                *meshes.get_mut(&canvas.settled).expect("settled ink mesh") =
+                    crate::profile::timed(crate::profile::Stage::WorldInkMesh, || {
+                        crate::profile::built(
+                            crate::profile::Stage::WorldInkMesh,
+                            art::ink_mesh(&segments),
+                        )
+                    });
+                Visibility::Inherited
+            };
+        }
+        canvas.cached = Some(key);
     }
 }
 
