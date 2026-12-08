@@ -246,6 +246,12 @@ try {
     assert.deepEqual(await artGeometry(detail.getByRole('img', { name: label })), expected,
       `${handle} has the same ink and bounds in the detail view`);
     await checkDrawingSize(detail, width, height);
+    const offer = detail.locator('#offer');
+    assert(await offer.isHidden() && await offer.isDisabled(), 'locally minted drawings cannot receive offers');
+    const stage = await detail.locator('.vimmers-stage').boundingBox();
+    const draw = await detail.getByRole('button', { name: 'Draw', exact: true }).boundingBox();
+    assert(Math.abs(draw.x - stage.x) < 1 && Math.abs(draw.width - stage.width) < 1,
+      'Draw fills the preview width for a locally minted drawing');
     await page.keyboard.press('Escape');
     await detail.waitFor({ state: 'hidden' });
   }

@@ -536,13 +536,24 @@ try {
   await returningDrawings.first().waitFor();
   assert.deepEqual(await returningDrawings.allTextContents(), ['Wallet item']);
   await returningTab.close();
-  await desktop.keyboard.press('j');
+  const ownItem = desktop.getByRole('listitem', { name: 'Wallet item', exact: true });
+  async function checkOwnItemActions() {
+    await ownItem.click();
+    const ownOffer = detail.locator('#offer');
+    assert(await ownOffer.isHidden() && await ownOffer.isDisabled(), 'cannot offer on own item');
+    const stage = await detail.locator('.vimmers-stage').boundingBox();
+    const drawBox = await draw.boundingBox();
+    assert(Math.abs(drawBox.x - stage.x) < 1 && Math.abs(drawBox.width - stage.width) < 1,
+      'Draw fills the preview width when there is no Offer');
+    await desktop.keyboard.press('Escape');
+    await detail.waitFor({ state: 'hidden' });
+  }
+  await checkOwnItemActions(); // My
+  await all.click();
   assert.deepEqual(await desktop.locator('#drawings li:visible h3').allTextContents(), ['Wallet item', 'Another item']);
-  await desktop.locator('#drawings li').first().click();
-  assert(await offer.isDisabled(), 'cannot offer on own item');
-  await desktop.keyboard.press('Escape');
-  await detail.waitFor({ state: 'hidden' });
+  await checkOwnItemActions(); // All
   await desktop.locator('#drawings li').nth(1).click();
+  await expectFullWidthDetailActions(detail);
   await offer.hover();
   await desktop.keyboard.press('Enter');
   assert(await offer.isEnabled() && await detail.isVisible(), 'offer placeholder does not leave the drawing');

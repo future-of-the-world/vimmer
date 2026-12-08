@@ -84,7 +84,9 @@ function selectAction(button) {
   for (const action of actions) action.classList.toggle('is-selected', action === button);
 }
 function updateOffer() {
-  offer.disabled = !(detailItem?.id && account?.key && detailItem.ownerKey && detailItem.ownerKey !== account.key);
+  const ownItem = !!(detailItem?.mockMint || (account?.key && detailItem?.ownerKey === account.key));
+  offer.hidden = ownItem;
+  offer.disabled = !(detailItem?.id && account?.key && detailItem.ownerKey) || ownItem;
   if (offer.disabled && selectedAction === offer) selectAction(draw);
 }
 bindPointerFocus(actionRow, 'button');
