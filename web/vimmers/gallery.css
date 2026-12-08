@@ -47,8 +47,9 @@
 .detail-actions .is-selected { background: #353b34; color: #f2f3ee; border-color: #353b34; }
 #draw-note:empty { display: none; }
 #detail-name { margin: 0; overflow-wrap: anywhere; }
+#draft-mint:not([hidden]) { display: grid; gap: .5em; }
 #draft-name-input {
-  flex: 1; width: 0; min-width: 4em; padding: .35em .6em; font: inherit; color: inherit;
+  min-width: 0; padding: .35em .6em; font: inherit; color: inherit;
   background: #edf0e8; border: .0625em solid #757f71; border-radius: .3125em;
 }
 #draft-name-input:read-only:focus { outline: 2px solid #424940; outline-offset: 3px; }

@@ -124,7 +124,7 @@ try {
   await vimmyDraft.keyboard.type('Minted Vimmy');
   assert.equal(await vimmyName.inputValue(), 'Minted Vimmy');
   assert(await vimmyDraft.locator('#draft-note').isHidden());
-  await vimmyDraft.getByRole('button', { name: 'Mint', exact: true }).click();
+  await vimmyDraft.getByRole('button', { name: 'Continue', exact: true }).click();
   await vimmyDraft.getByRole('dialog', { name: 'Drawing draft' }).waitFor({ state: 'hidden' });
   await vimmyDraft.getByRole('listitem', { name: 'Minted Vimmy', exact: true }).click();
   const [mintedCanvas] = await Promise.all([
@@ -152,7 +152,7 @@ try {
     const dialog = page.getByRole('dialog', { name: 'Drawing draft' });
     const name = dialog.getByRole('textbox', { name: 'Name' });
     await name.waitFor();
-    return { page, dialog, name, mint: dialog.getByRole('button', { name: 'Mint', exact: true }) };
+    return { page, dialog, name, mint: dialog.getByRole('button', { name: 'Continue', exact: true }) };
   }
   async function artGeometry(svg) {
     await svg.locator('path').first().waitFor({ state: 'attached' });
@@ -195,7 +195,8 @@ try {
     assert.deepEqual(await artGeometry(detail.getByRole('img', { name: label })), expected,
       `${handle} has the same ink and bounds in the detail view`);
     await checkDrawingSize(detail, width, height);
-    await detail.getByRole('button', { name: 'Back', exact: true }).click();
+    await page.keyboard.press('Escape');
+    await detail.waitFor({ state: 'hidden' });
   }
   const { page: target, dialog: draft, name, mint } = await openFixtureDraft('Send large drawing');
   const draftArtwork = dialog => dialog.getByRole('img', { name: 'Preview of drawing draft' });
@@ -212,6 +213,8 @@ try {
   assert(await mint.isDisabled());
   const handle = 'Large drawing with a very long name to test the shelf';
   await name.click();
+  await name.fill('   ');
+  assert(await mint.isDisabled(), 'whitespace alone cannot advance the draft');
   await name.fill(`  ${handle}  `);
   await target.evaluate(() => {
     const add = IDBObjectStore.prototype.add;

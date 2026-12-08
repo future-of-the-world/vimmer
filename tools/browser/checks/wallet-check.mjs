@@ -309,7 +309,7 @@ try {
   await draftPage.setViewportSize(canvasPage.viewportSize());
   const draft = draftPage.getByRole('dialog', { name: 'Drawing draft' });
   const nameEntry = draft.getByRole('textbox', { name: 'Name' });
-  const mintDraft = draft.getByRole('button', { name: 'Mint', exact: true });
+  const continueDraft = draft.getByRole('button', { name: 'Continue', exact: true });
   const focusIs = control => control.evaluate(element => document.activeElement === element);
   await nameEntry.waitFor();
   assert.equal(await draft.getByRole('button', { name: 'Enter name', exact: true }).count(), 0);
@@ -318,14 +318,27 @@ try {
   assert.equal(await draft.getByRole('heading').count(), 0);
   assert.equal(await draft.getByRole('button', { name: 'Back', exact: true }).count(), 0);
   assert.equal(await draft.getByRole('note', { name: /^Drawing size:/ }).textContent(), canvasSizeText);
-  assert.deepEqual(await controlStyle(mintDraft), compactControl);
+  assert.deepEqual(await controlStyle(continueDraft), compactControl);
   assert.equal(await nameEntry.evaluate(input => getComputedStyle(input).fontSize), canvasDialogStyle.fontSize);
+  async function checkDraftStack() {
+    const preview = await draft.locator('.drawing-dialog-preview').boundingBox();
+    const name = await nameEntry.boundingBox();
+    const button = await continueDraft.boundingBox();
+    for (const control of [name, button]) {
+      assert.equal(control.x, preview.x, 'draft controls align with the preview');
+      assert.equal(control.width, preview.width, 'draft controls span the preview width');
+    }
+    assert(name.y > preview.y + preview.height, 'the name is below the preview');
+    assert(button.y > name.y + name.height, 'Continue is below the name');
+  }
+  await checkDraftStack();
   const draftViewport = draftPage.viewportSize();
   await draftPage.setViewportSize({ width: 390, height: 600 });
   const compact = await dialogStyle(draft);
   assert(parseFloat(compact.width) <= 358, 'the compact card leaves room at both sides');
   assert.equal(compact.fontSize, '16px');
   assert(await draft.evaluate(element => element.scrollWidth <= element.clientWidth), 'compact draft fits without horizontal scrolling');
+  await checkDraftStack();
   await draftPage.setViewportSize(draftViewport);
   assert.equal(await draft.getByRole('button', { name: 'Edit', exact: true }).count(), 0);
   const nameSelected = async () => await focusIs(nameEntry) && !await nameEntry.isEditable();
@@ -351,7 +364,7 @@ try {
   await draftPage.keyboard.up('Enter');
   assert(await editingName(), 'holding Enter does not toggle editing again');
   await draftPage.keyboard.type('my hjkl diamond');
-  await mintDraft.hover();
+  await continueDraft.hover();
   assert(await editingName(), 'pointer hover does not steal focus while typing');
   await draftPage.keyboard.press('Escape');
   assert(await nameSelected());
@@ -369,12 +382,16 @@ try {
   assert(await draft.locator('#draft-note').isHidden(), 'there is no idle draft note');
   await draftPreview.click();
   assert(await nameSelected(), 'clicking the preview finishes editing');
-  await mintDraft.hover();
-  assert(await focusIs(mintDraft));
+  await continueDraft.hover();
+  assert(await focusIs(continueDraft));
+  await draftPage.keyboard.press('k');
+  assert(await nameSelected(), 'k moves up from Continue to the name');
+  await draftPage.keyboard.press('j');
+  assert(await focusIs(continueDraft), 'j moves down from the name to Continue');
   await draftPage.keyboard.press('h');
-  assert(await nameSelected(), 'keyboard navigation continues from the mouse highlight');
+  assert(await nameSelected(), 'h still moves to the name');
   await draftPage.keyboard.press('l');
-  assert(await focusIs(mintDraft));
+  assert(await focusIs(continueDraft), 'l still moves to Continue');
   assert(await draftPage.evaluate(() => !window.opener && !location.hash && !window.walletOpened));
   assert.equal(canvasPage.url(), drawingUrl, 'Opening a draft does not navigate away from Canvas');
   await draftPage.keyboard.press('Escape');

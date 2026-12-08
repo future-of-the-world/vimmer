@@ -414,7 +414,7 @@ async function openDraft() {
   const note = document.getElementById('draft-note');
   const form = document.getElementById('draft-mint');
   const input = form.elements.namedItem('drawing-name');
-  const mint = form.querySelector('button[type=submit]');
+  const continueButton = form.querySelector('button[type=submit]');
   const bytes = new Uint8Array(drawing.data);
   bindBackdropDismiss(draft, () => draft.close());
   draft.showModal();
@@ -476,21 +476,23 @@ async function openDraft() {
       if (!event.repeat) editName(event.key === 'i');
       return;
     }
-    if (event.key !== 'h' && event.key !== 'l') return;
+    const previous = event.key === 'k' || event.key === 'h';
+    const next = event.key === 'j' || event.key === 'l';
+    if (!previous && !next) return;
     event.preventDefault();
     if (event.repeat) return;
-    const actions = [input, mint].filter(control => !control.disabled);
+    const actions = [input, continueButton].filter(control => !control.disabled);
     const index = actions.indexOf(active);
-    if (index >= 0) actions[index + (event.key === 'h' ? -1 : 1)]?.focus();
+    if (index >= 0) actions[index + (previous ? -1 : 1)]?.focus();
   });
 
-  input.addEventListener('input', () => { mint.disabled = !input.value.trim(); });
+  input.addEventListener('input', () => { continueButton.disabled = !input.value.trim(); });
   form.addEventListener('submit', async event => {
     event.preventDefault();
     const handle = input.value.trim();
-    if (mint.disabled || !handle) return;
+    if (continueButton.disabled || !handle) return;
     const record = { handle, bytes };
-    mint.disabled = input.disabled = true;
+    continueButton.disabled = input.disabled = true;
     try {
       await mockMintsLoaded;
       await saveMockMint(record);
@@ -499,7 +501,7 @@ async function openDraft() {
       draft.close();
     } catch {
       note.textContent = 'Could not save this drawing on this device. Try again.';
-      mint.disabled = input.disabled = false;
+      continueButton.disabled = input.disabled = false;
     }
   });
 }
