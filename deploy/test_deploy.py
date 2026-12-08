@@ -16,12 +16,16 @@ POINTER = "pointer-focus.mjs"
 HANDOFF = "drawing-handoff.mjs"
 DIALOG = "drawing-dialog.css"
 DIALOG_JS = "drawing-dialog.mjs"
+TYPOGRAPHY = "typography.css"
+REGULAR = "assets/fonts/FiraMono-Regular.ttf"
 TON_URL = f"/_immutable/{'b' * 32}/{TON}"
 CANVAS_URL = f"/_immutable/{'c' * 32}/{CANVAS}"
 POINTER_URL = f"/_immutable/{'d' * 32}/{POINTER}"
 HANDOFF_URL = f"/_immutable/{'e' * 32}/{HANDOFF}"
 DIALOG_URL = f"/_immutable/{'f' * 32}/{DIALOG}"
 DIALOG_JS_URL = f"/_immutable/{'1' * 32}/{DIALOG_JS}"
+TYPOGRAPHY_URL = f"/_immutable/{'2' * 32}/{TYPOGRAPHY}"
+REGULAR_URL = f"/_immutable/{'3' * 32}/{REGULAR}"
 ORIGIN = "https://staging.example.com"
 
 
@@ -40,7 +44,10 @@ class DeployTest(unittest.TestCase):
         self.write("asset-manifest.json", json.dumps({
             ICON: ICON_URL, TON: TON_URL, CANVAS: CANVAS_URL, POINTER: POINTER_URL,
             HANDOFF: HANDOFF_URL, DIALOG: DIALOG_URL, DIALOG_JS: DIALOG_JS_URL,
+            TYPOGRAPHY: TYPOGRAPHY_URL, REGULAR: REGULAR_URL,
         }))
+        self.write(TYPOGRAPHY_URL[1:], f'@font-face {{ src: url("{REGULAR_URL}") }}')
+        self.write(REGULAR_URL[1:], "bundled font")
         self.write(POINTER_URL[1:], "shared pointer focus")
         self.write(HANDOFF_URL[1:], "shared drawing handoff")
         self.write(DIALOG_URL[1:], "shared drawing dialog style")
@@ -91,6 +98,7 @@ class DeployTest(unittest.TestCase):
         self.assertEqual(json.loads((self.stage / "asset-manifest.json").read_text()), {
             ICON: ICON_URL, CANVAS: CANVAS_URL, POINTER: POINTER_URL,
             HANDOFF: HANDOFF_URL, DIALOG: DIALOG_URL, DIALOG_JS: DIALOG_JS_URL,
+            TYPOGRAPHY: TYPOGRAPHY_URL, REGULAR: REGULAR_URL,
         })
         self.assertTrue((self.stage / POINTER_URL[1:]).is_file())
 
@@ -110,12 +118,15 @@ class DeployTest(unittest.TestCase):
         self.assertEqual(json.loads((self.stage / "asset-manifest.json").read_text()), {
             ICON: ICON_URL, TON: TON_URL, POINTER: POINTER_URL, HANDOFF: HANDOFF_URL,
             DIALOG: DIALOG_URL, DIALOG_JS: DIALOG_JS_URL,
+            TYPOGRAPHY: TYPOGRAPHY_URL, REGULAR: REGULAR_URL,
         })
         self.assertTrue((self.stage / POINTER_URL[1:]).is_file())
         self.assertTrue((self.stage / HANDOFF_URL[1:]).is_file())
         self.assertTrue((self.stage / DIALOG_URL[1:]).is_file())
         self.assertTrue((self.stage / DIALOG_JS_URL[1:]).is_file())
-        self.assertEqual(len([f for f in self.stage.rglob("*") if f.is_file()]), 11)
+        self.assertTrue((self.stage / TYPOGRAPHY_URL[1:]).is_file())
+        self.assertTrue((self.stage / REGULAR_URL[1:]).is_file())
+        self.assertEqual(len([f for f in self.stage.rglob("*") if f.is_file()]), 13)
         self.assertIn("Access-Control-Allow-Origin: *", (self.stage / "_headers").read_text())
 
     def test_upload_calls_wrangler_in_the_staged_release(self):

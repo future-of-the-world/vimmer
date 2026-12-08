@@ -119,6 +119,7 @@ pub fn prepare(root: &Path, doom: bool, ton_mode: Option<&str>) -> io::Result<Ar
         "assets/vimmy.vms",
         "assets/vimmy-wallet.png",
         "assets/fonts/FiraMono-Medium.ttf",
+        "assets/fonts/FiraMono-Regular.ttf",
         "assets/fonts/FiraMono-OFL.txt",
     ] {
         site.asset(name, &fs::read(name)?)?;
@@ -148,12 +149,19 @@ pub fn prepare(root: &Path, doom: bool, ton_mode: Option<&str>) -> io::Result<Ar
     }
     for (name, links) in [
         (
-            "site.css",
-            &[(
-                "/assets/fonts/FiraMono-Medium.ttf",
-                "assets/fonts/FiraMono-Medium.ttf",
-            )][..],
+            "typography.css",
+            &[
+                (
+                    "/assets/fonts/FiraMono-Regular.ttf",
+                    "assets/fonts/FiraMono-Regular.ttf",
+                ),
+                (
+                    "/assets/fonts/FiraMono-Medium.ttf",
+                    "assets/fonts/FiraMono-Medium.ttf",
+                ),
+            ][..],
         ),
+        ("site.css", &[][..]),
         ("pointer-focus.mjs", &[][..]),
         ("drawing-handoff.mjs", &[][..]),
         ("drawing-dialog.css", &[][..]),
@@ -221,6 +229,7 @@ pub fn prepare(root: &Path, doom: bool, ton_mode: Option<&str>) -> io::Result<Ar
     )?;
     let icon = ("/assets/vimmy.svg", "assets/vimmy.svg");
     let css = ("/site.css", "site.css");
+    let typography = ("/typography.css", "typography.css");
     let escape = ("/return-home.mjs", "return-home.mjs");
     // Run the phone redirect before desktop scripts without adding a blocking request.
     let phone_entry = fs::read_to_string("web/phone-entry.js")?;
@@ -229,18 +238,26 @@ pub fn prepare(root: &Path, doom: bool, ton_mode: Option<&str>) -> io::Result<Ar
             "index.html",
             &[
                 ("/assets/vimmy-wallet.png", "assets/vimmy-wallet.png"),
+                typography,
                 css,
                 ("/home-nav.mjs", "home-nav.mjs"),
             ][..],
         ),
         (
             "tour/index.html",
-            &[icon, css, escape, ("/tour/lesson.mjs", "tour/lesson.mjs")][..],
+            &[
+                icon,
+                typography,
+                css,
+                escape,
+                ("/tour/lesson.mjs", "tour/lesson.mjs"),
+            ][..],
         ),
         (
             "canvas/index.html",
             &[
                 icon,
+                typography,
                 ("./vimmer.js", "vimmer.js"),
                 ("/pointer-focus.mjs", "pointer-focus.mjs"),
                 ("/drawing-handoff.mjs", "drawing-handoff.mjs"),
@@ -252,13 +269,14 @@ pub fn prepare(root: &Path, doom: bool, ton_mode: Option<&str>) -> io::Result<Ar
             "vimmers/index.html",
             &[
                 icon,
+                typography,
                 css,
                 ("/drawing-dialog.css", "drawing-dialog.css"),
                 ("/vimmers/gallery.css", "vimmers/gallery.css"),
                 ("/vimmers/gallery.mjs", "vimmers/gallery.mjs"),
             ][..],
         ),
-        ("404.html", &[][..]),
+        ("404.html", &[typography][..]),
     ] {
         let mut text = site.linked(Path::new("web").join(name), links)?;
         if text.contains("/* PHONE_ENTRY */") {

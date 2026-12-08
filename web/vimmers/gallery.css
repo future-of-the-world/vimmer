@@ -1,7 +1,7 @@
 .vimmers-page { max-width: 76rem; padding-inline: clamp(1rem, 4vw, 2.5rem); }
 .vimmers-page main { margin-top: clamp(1.25rem, 4vw, 2.5rem); }
 .vimmers-header { display: flex; align-items: center; justify-content: space-between; gap: .6rem; }
-#vimmers-title { margin: 0; font: 500 clamp(1.2rem, 5.6vw, 1.65rem)/1.12 "Fira Mono", ui-monospace, monospace; }
+#vimmers-title { margin: 0; font-size: clamp(1.2rem, 5.6vw, 1.65rem); line-height: 1.12; }
 .vimmers-wallet { display: flex; align-items: center; gap: .75rem; }
 #vimmers-name a { text-decoration: none; }
 #desktop-address, [data-wallet-connected] #vimmers-name { display: none; }

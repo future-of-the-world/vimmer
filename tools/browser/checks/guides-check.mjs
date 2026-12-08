@@ -235,10 +235,16 @@ for (const name of names) {
     assert.match(wordmark.fontFamily, /^["']?Fira Mono\b/);
     assert.equal(wordmark.fontWeight, '500');
     assert(['normal', '0px'].includes(wordmark.letterSpacing));
-    assert(await page.evaluate(async () => {
-      const fonts = await document.fonts.load('500 32px "Fira Mono"');
-      return fonts.some(font => font.status === 'loaded');
-    }), 'The bundled Fira Mono Medium face did not load');
+    assert.deepEqual(await page.locator('.page-intro > h1 + p').evaluate(element => {
+      const { fontFamily, fontWeight } = getComputedStyle(element);
+      return [fontFamily.replace(/["']/g, ''), fontWeight];
+    }), ['Fira Mono', '400']);
+    for (const weight of ['400', '500']) {
+      assert(await page.evaluate(async weight => {
+        const fonts = await document.fonts.load(`${weight} 32px "Fira Mono"`);
+        return fonts.some(font => font.weight === weight && font.status === 'loaded');
+      }, weight), `The bundled Fira Mono ${weight} face did not load`);
+    }
     assert.deepEqual(await page.locator('nav a').evaluateAll(links => links.map(link => link.getAttribute('href'))), ['/canvas', '/tour', 'https://vimmers.dev/']);
     assert.equal(await page.getByText('A live canvas', { exact: false }).count(), 0);
     assert(await page.getByText('A drawing can start', { exact: false }).isVisible());
@@ -292,6 +298,9 @@ for (const name of names) {
     await page.locator('.guide-try').first().waitFor();
     assert.deepEqual(await introStyles('.guide-try'), homeIntro);
     const cards = page.locator('.guide');
+    const lessonFonts = await cards.first().locator('.guide-script, .guide-play').evaluateAll(elements =>
+      elements.map(element => getComputedStyle(element).fontFamily.replace(/["']/g, '')));
+    assert.deepEqual(lessonFonts, ['Fira Mono', 'Fira Mono']);
     const expectGuideAction = async (index, name) => {
       const actions = cards.nth(index).locator('.guide-actions');
       const highlight = actions.locator('.is-selected');
@@ -613,6 +622,8 @@ for (const name of names) {
     // Activate a guide with an apostrophe and confirm play happened without a paste.
     const guide = cards.nth(7);
     const expected = links[7].script;
+    // Start from the lesson's scroll position, not wherever focusing its heading happens to leave it.
+    await guide.evaluate(card => card.scrollIntoView({ block: 'start', behavior: 'instant' }));
     await guide.locator('h2').focus();
     await page.keyboard.press('l');
     await page.keyboard.press('j');

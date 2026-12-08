@@ -69,6 +69,32 @@ fn embedded_server_negotiates_only_shipped_assets() {
     let immutable = "cache-control: public, max-age=31536000, immutable";
     let home = String::from_utf8_lossy(&html);
     assert!(home.contains(&manifest["home-nav.mjs"]));
+    let typography = &manifest["typography.css"];
+    for path in ["/", "/canvas", "/tour", "/vimmers", "/404.html"] {
+        let (_, html) = request(addr, "GET", path, "");
+        assert!(
+            String::from_utf8_lossy(&html).contains(typography),
+            "{path}"
+        );
+    }
+    let (_, css) = request(addr, "GET", typography, "");
+    let css = String::from_utf8(css).unwrap();
+    for font in [
+        (
+            "assets/fonts/FiraMono-Regular.ttf",
+            include_bytes!("../assets/fonts/FiraMono-Regular.ttf").as_slice(),
+        ),
+        (
+            "assets/fonts/FiraMono-Medium.ttf",
+            include_bytes!("../assets/fonts/FiraMono-Medium.ttf").as_slice(),
+        ),
+    ] {
+        let url = &manifest[font.0];
+        assert!(css.contains(url));
+        let (head, bytes) = request(addr, "GET", url, "");
+        assert!(head.contains("content-type: font/ttf"));
+        assert_eq!(bytes, font.1);
+    }
     let phone = include_str!("../web/phone-entry.js").trim_end();
     let redirect = format!("<script data-phone-redirect>{phone}</script>");
     assert!(home.contains(&redirect));

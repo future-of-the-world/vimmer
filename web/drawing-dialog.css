@@ -5,7 +5,8 @@
   box-sizing: border-box; width: min(32em, calc(100% - 2em)); max-height: calc(100% - 2em);
   padding: 1em; overflow: auto;
   border: .0625em solid #a8b0a3; border-radius: .4em; color: #424940; background: #e6e8e1;
-  font: var(--dialog-unit)/normal ui-monospace, monospace;
+  font-size: var(--dialog-unit);
+  line-height: normal;
 }
 @media (min-width: 42.5rem) and (min-height: 36rem) {
   .drawing-dialog {
@@ -28,7 +29,8 @@
   position: absolute; inset-inline-end: .5rem; inset-block-end: .35rem; pointer-events: none;
   padding: .125rem .3rem; border-radius: .2rem; white-space: nowrap;
   color: #424940; background: var(--drawing-size-background, #edf0e8);
-  font: .75rem/1.25 ui-monospace, monospace;
+  font-size: .75rem;
+  line-height: 1.25;
 }
 .drawing-dialog .selection-arrow { margin-inline-start: .6ch; }
 .drawing-dialog [hidden], .drawing-dialog [role=status]:empty { display: none; }

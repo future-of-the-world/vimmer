@@ -1,12 +1,6 @@
-@font-face {
-  font-family: "Fira Mono";
-  src: url("/assets/fonts/FiraMono-Medium.ttf") format("truetype");
-  font-weight: 500;
-  font-display: swap;
-}
 :root {
   color-scheme: light;
-  font: 100%/1.6 ui-monospace, monospace;
+  line-height: 1.6;
   color: #353b34;
   background: #d4d6d1;
   --text-label: .76rem;
@@ -19,11 +13,6 @@ a:focus-visible { outline: 2px solid currentColor; outline-offset: 4px; }
 main { margin-top: 2.5rem; }
 h1, h2 { line-height: 1.12; }
 .page-intro > h1 { font-size: clamp(1.8rem, 6vw, 3.8rem); margin: .3em 0; }
-.page-intro > h1, .guide h2 {
-  font-family: "Fira Mono", ui-monospace, monospace;
-  font-weight: 500;
-  letter-spacing: normal;
-}
 h2 { font-size: 1.35rem; }
 p { max-width: 64ch; }
 .page-intro > p { margin: 0; }
@@ -65,7 +54,6 @@ pre { overflow-x: auto; padding: 1rem; background: #e1e3dd; }
   display: block;
   content: "Lesson " counter(guide, decimal-leading-zero);
   color: #565e54;
-  font-family: ui-monospace, monospace;
   font-size: var(--text-label);
   font-weight: normal;
   letter-spacing: .09em;
