@@ -179,6 +179,10 @@ for (const name of names) {
     const waitForDismissal = () => page.waitForFunction(() =>
       !document.querySelector('#drawing-export').open && document.activeElement?.id === 'vimmer');
     await waitForEmptyCard();
+    assert(await page.evaluate(() => {
+      const dialog = document.querySelector('#drawing-export');
+      return document.activeElement === dialog && getComputedStyle(dialog).outlineStyle === 'none';
+    }), 'the empty export card keeps focus without an outline');
     await tap('Escape');
     await waitForDismissal();
     await tap('t');
