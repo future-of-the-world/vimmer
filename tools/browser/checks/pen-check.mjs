@@ -172,20 +172,20 @@ for (const name of names) {
     assert.equal(keys.filter(event => event.type === 'keyup' && event.trusted).length, 2);
     await hold('Backspace');
     await tap('t');
-    const exportCard = page.locator('#drawing-export');
-    assert(await exportCard.isVisible());
-    await exportCard.getByText('There is no ink to export yet.').waitFor();
-    assert(await exportCard.locator('[download]').isHidden());
-    assert(await exportCard.locator('#open-vimmers-draft').isHidden());
-    const back = exportCard.getByRole('button', { name: 'Back' });
-    assert(await back.evaluate(button => {
-      const style = getComputedStyle(button);
-      return document.activeElement === button &&
-        style.outlineStyle === 'solid' && style.outlineColor === style.color;
-    }), 'Back has a visible Vimmer-colored keyboard focus ring');
-    await tap('Enter');
-    assert(await exportCard.isHidden());
-    assert(await page.locator('#vimmer').evaluate(canvas => document.activeElement === canvas));
+    const waitForEmptyCard = () => page.waitForFunction(() => {
+      const dialog = document.querySelector('#drawing-export');
+      return dialog.open && dialog.innerText === 'There is no ink to export yet';
+    });
+    const waitForDismissal = () => page.waitForFunction(() =>
+      !document.querySelector('#drawing-export').open && document.activeElement?.id === 'vimmer');
+    await waitForEmptyCard();
+    await tap('Escape');
+    await waitForDismissal();
+    await tap('t');
+    await waitForEmptyCard();
+    if (page.mouse) await page.mouse.click(2, 2);
+    else await page.locator('body').click({ position: { x: 2, y: 2 } });
+    await waitForDismissal();
     assert.deepEqual(await page.evaluate(() => window.__vimmerProbe.runtimeErrors), []);
     report.cases.push({ admission, landmarks, base, armed, consumed, trustedQuoteEdges: keys });
     assert.deepEqual(report.errors, []);

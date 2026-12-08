@@ -174,7 +174,8 @@ try {
   assert(await exportCard.isHidden(), 'Modified export shortcut stays unclaimed');
   await canvasPage.keyboard.press('t');
   const downloadDrawing = exportCard.getByRole('link', { name: 'SVG', exact: true });
-  const exportBack = exportCard.getByRole('button', { name: 'Back', exact: true });
+  assert.equal(await exportCard.getByRole('heading').count(), 0);
+  assert.equal(await exportCard.getByRole('button', { name: 'Back', exact: true }).count(), 0);
   await downloadDrawing.waitFor();
   const preview = exportCard.getByRole('img', { name: 'Preview of the entire drawing' });
   await preview.waitFor();
@@ -227,14 +228,9 @@ try {
   }
   await moveCanvas('h', 'SVG');
   await expectHighlight('SVG');
-  await moveCanvas('k', 'Back');
-  await expectHighlight('Back');
-  await moveCanvas('j', 'SVG');
   await moveCanvas('l', 'PNG');
   await expectHighlight('PNG');
   await exportPng();
-  await moveCanvas('k', 'Back');
-  await moveCanvas('j', 'PNG');
   await moveCanvas('h', 'SVG');
   await moveCanvas('l', 'PNG');
   await moveCanvas('l', 'Open in Vimmers (new tab)');
@@ -257,8 +253,6 @@ try {
     const { width, height } = getComputedStyle(element);
     return { width, height };
   });
-  const canvasBackSize = await backSize(exportBack);
-  assert.deepEqual(canvasBackSize, { width: '80px', height: '34px' });
   const controlStyle = control => control.evaluate(element => {
     const { fontSize, paddingBlockStart, paddingInlineStart } = getComputedStyle(element);
     return { fontSize, paddingBlockStart, paddingInlineStart };
@@ -283,7 +277,7 @@ try {
   assert.equal(await draft.getByRole('button', { name: 'Enter name', exact: true }).count(), 0);
   assert.equal(await nameEntry.getAttribute('placeholder'), 'Name');
   assert.deepEqual(await dialogStyle(draft), canvasDialogStyle, 'the draft and Canvas export share the same card style');
-  assert.deepEqual(await backSize(draftBack), canvasBackSize);
+  assert.deepEqual(await backSize(draftBack), { width: '80px', height: '34px' });
   assert.deepEqual(await controlStyle(mintDraft), compactControl);
   assert.equal(await nameEntry.evaluate(input => getComputedStyle(input).fontSize), canvasDialogStyle.fontSize);
   const draftViewport = draftPage.viewportSize();
@@ -361,9 +355,13 @@ try {
   await downloadDrawing.waitFor();
   await preview.waitFor();
   assert.equal(await preview.locator('svg').evaluate(svg => svg.outerHTML), exportSvg, 'the Canvas drawing is unchanged by opening a draft');
-  await moveCanvas('k', 'Back');
-  assert(await exportBack.evaluate(button => button.matches(':focus-visible')));
-  await canvasPage.keyboard.press('Enter');
+  const bounds = await preview.boundingBox();
+  await canvasPage.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+  await canvasPage.mouse.down();
+  await canvasPage.mouse.move(2, 2);
+  await canvasPage.mouse.up();
+  assert(await exportCard.isVisible(), 'dragging from the preview to the backdrop keeps the card open');
+  await canvasPage.mouse.click(2, 2);
   await exportCard.waitFor({ state: 'hidden' });
   await waitForFullmap(true);
   await canvasPage.keyboard.press('Escape', { delay: 120 });

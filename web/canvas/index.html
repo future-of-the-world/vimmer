@@ -35,6 +35,9 @@
     #sound-hint span { padding: .6rem; background: #d4d6d1; text-align: center; }
     #error { position: fixed; inset: 24px; white-space: pre-wrap; overflow-wrap: anywhere; }
     #doom-status { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 48px); padding: 8px 12px; background: #d4d6d1; color: #424940; text-align: center; pointer-events: none; }
+    #drawing-preview { margin-block-start: 0; }
+    #drawing-export > p { margin-block-start: 0; }
+    #drawing-export > p:has(+ footer[hidden]) { margin-block-end: 0; }
     #drawing-formats { display: flex; gap: .5em; }
   </style>
 </head>
@@ -44,15 +47,11 @@
   <div id="canvas-loading"><p role="status">Loading Canvas…</p></div>
   <p id="error" role="alert" hidden></p>
   <output id="doom-status" role="status" hidden></output>
-  <dialog id="drawing-export" class="drawing-dialog" aria-labelledby="drawing-export-title">
-    <header>
-      <h2 id="drawing-export-title">Your Drawing</h2>
-      <form method="dialog"><button autofocus>Back</button></form>
-    </header>
+  <dialog id="drawing-export" class="drawing-dialog" aria-label="Your Drawing">
     <div id="drawing-preview" class="drawing-dialog-preview" role="img" aria-label="Preview of the entire drawing" hidden></div>
     <p role="status"></p>
-    <footer>
-      <div id="drawing-formats" hidden>
+    <footer hidden>
+      <div id="drawing-formats">
         <a download="drawing.svg">SVG</a>
         <button id="download-png" type="button">PNG</button>
       </div>
@@ -232,15 +231,14 @@
     function installDrawingExport(setRequested, takeExport, keyboardScope) {
       const status = drawingExport.querySelector("[role=status]");
       const preview = drawingExport.querySelector("#drawing-preview");
-      const formats = drawingExport.querySelector("#drawing-formats");
-      const download = formats.querySelector("[download]");
-      const png = formats.querySelector("#download-png");
-      const draftLink = drawingExport.querySelector("#open-vimmers-draft");
-      const back = drawingExport.querySelector("header button");
+      const footer = drawingExport.querySelector("footer");
+      const download = footer.querySelector("[download]");
+      const png = footer.querySelector("#download-png");
+      const draftLink = footer.querySelector("#open-vimmers-draft");
       let frame = 0;
       let svg, vma;
       let objectUrl;
-      let footerFocus = download;
+      let startedOnBackdrop = false;
       const showExport = () => {
         const drawing = takeExport();
         if (!drawing) {
@@ -250,12 +248,12 @@
         try {
           svg = drawing.take_svg();
           if (!svg) {
-            status.textContent = "There is no ink to export yet.";
+            status.textContent = "There is no ink to export yet";
             return;
           }
           objectUrl = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
           download.href = objectUrl;
-          formats.hidden = false;
+          footer.hidden = false;
           // Render the generated vector inline; a dimensionless SVG blob need not decode as an image.
           const vector = new DOMParser().parseFromString(svg, "image/svg+xml").documentElement;
           const canPreview = vector.localName === "svg" && vector.namespaceURI === "http://www.w3.org/2000/svg";
@@ -267,7 +265,7 @@
           draftLink.hidden = !vma.length;
           status.textContent = [canPreview ? "" : "Could not preview this drawing.", drawing.take_draft_note()]
             .filter(Boolean).join(" ");
-          if (document.activeElement === back) download.focus();
+          if (document.activeElement === drawingExport) download.focus();
         } finally {
           drawing.free();
         }
@@ -284,9 +282,43 @@
           if (vma === snapshot) draftLink.removeAttribute("aria-busy");
         }
       });
-      bindPointerFocus(drawingExport, "header button, footer :is(button, a[href])");
-      // Some browsers don't focus buttons on click, including when there was no hover.
-      drawingExport.addEventListener("click", event => event.target.closest("button, a")?.focus());
+      const dismissExport = () => {
+        cancelAnimationFrame(frame);
+        setRequested(false);
+        startedOnBackdrop = false;
+        preview.hidden = footer.hidden = draftLink.hidden = true;
+        svg = vma = undefined;
+        preview.replaceChildren();
+        download.removeAttribute("href");
+        draftLink.removeAttribute("aria-busy");
+        if (objectUrl) URL.revokeObjectURL(objectUrl);
+        objectUrl = undefined;
+        drawingExport.close();
+        canvas.focus();
+      };
+      drawingExport.addEventListener("cancel", event => {
+        // Reset before closing so reopening cannot race a queued close event.
+        event.preventDefault();
+        dismissExport();
+      });
+      bindPointerFocus(drawingExport, "footer :is(button, a[href])");
+      const isBackdrop = event => {
+        if (event.target !== drawingExport) return false;
+        const { left, top, right, bottom } = drawingExport.getBoundingClientRect();
+        return event.clientX < left || event.clientX >= right ||
+          event.clientY < top || event.clientY >= bottom;
+      };
+      // A drag from inside the card must not count as a backdrop click.
+      drawingExport.addEventListener("pointerdown", event => {
+        startedOnBackdrop = event.button === 0 && isBackdrop(event);
+      });
+      drawingExport.addEventListener("click", event => {
+        const dismiss = startedOnBackdrop && isBackdrop(event);
+        startedOnBackdrop = false;
+        if (dismiss) dismissExport();
+        // Some browsers don't focus buttons on click, including when there was no hover.
+        else event.target.closest("button, a")?.focus();
+      });
       png.addEventListener("click", async () => {
         const snapshotUrl = objectUrl;
         const isCurrent = () => drawingExport.open && objectUrl === snapshotUrl;
@@ -308,25 +340,12 @@
         if (event.defaultPrevented || event.isComposing || event.shiftKey ||
             event.metaKey || event.ctrlKey || event.altKey) return;
         if (event.key === "Enter" && event.repeat) event.preventDefault();
-        if (!["h", "j", "k", "l"].includes(event.key)) return;
+        if (event.key !== "h" && event.key !== "l") return;
         event.preventDefault();
-        if (event.repeat || formats.hidden) return;
-        const active = document.activeElement;
-        if (active === back) {
-          if (event.key === "j") footerFocus.focus();
-          return;
-        }
+        if (event.repeat || footer.hidden) return;
         const actions = [download, png, ...(!draftLink.hidden ? [draftLink] : [])];
-        const index = actions.indexOf(active);
-        if (index < 0) return;
-        if (event.key === "k") {
-          footerFocus = active;
-          back.focus();
-        } else if (event.key === "h") {
-          actions[index - 1]?.focus();
-        } else if (event.key === "l") {
-          actions[index + 1]?.focus();
-        }
+        const index = actions.indexOf(document.activeElement);
+        if (index >= 0) actions[index + (event.key === "h" ? -1 : 1)]?.focus();
       });
       canvas.addEventListener("keydown", event => {
         if (event.key !== "t" || event.repeat || event.isComposing || event.defaultPrevented ||
@@ -336,22 +355,9 @@
         event.preventDefault();
         event.stopPropagation();
         status.textContent = "Preparing drawing…";
-        footerFocus = download;
         drawingExport.showModal();
         setRequested(true);
         frame = requestAnimationFrame(showExport);
-      });
-      drawingExport.addEventListener("close", () => {
-        cancelAnimationFrame(frame);
-        setRequested(false);
-        preview.hidden = formats.hidden = draftLink.hidden = true;
-        svg = vma = undefined;
-        preview.replaceChildren();
-        download.removeAttribute("href");
-        draftLink.removeAttribute("aria-busy");
-        if (objectUrl) URL.revokeObjectURL(objectUrl);
-        objectUrl = undefined;
-        canvas.focus();
       });
     }
 
