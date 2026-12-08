@@ -580,8 +580,43 @@ try {
   const mobileButton = phone.locator('#wallet-button');
   const mobileBefore = await mobileButton.boundingBox();
   assert.equal(await mobileTitle.innerText(), 'Vimmers');
-  assert.deepEqual(await phone.locator('.vimmers-filters button').allTextContents(), ['My', 'All']);
-  assert.equal(await phone.locator('#my-items').getAttribute('aria-pressed'), 'true');
+  const phoneFilters = phone.getByRole('group', { name: 'Filter drawings' });
+  const phoneAll = phoneFilters.getByRole('button', { name: 'All', exact: true });
+  const phoneMy = phoneFilters.getByRole('button', { name: 'My', exact: true });
+  assert.deepEqual(await phoneFilters.getByRole('button').allTextContents(), ['My', 'All']);
+  assert.equal(await phoneMy.getAttribute('aria-pressed'), 'true');
+  async function expectPhoneFilterWidths(count) {
+    const { width, widths } = await phoneFilters.evaluate(row => ({
+      width: row.getBoundingClientRect().width,
+      widths: [...row.querySelectorAll('button')].map(button => button.getBoundingClientRect().width),
+    }));
+    assert.equal(widths.length, count);
+    assert(widths.every(buttonWidth => Math.abs(buttonWidth - width / count) < 1),
+      `${count} phone filters share the full row equally`);
+  }
+  async function expectPhoneDrawingRows() {
+    await phoneAll.click();
+    const cards = phone.locator('#drawings > li');
+    await cards.nth(2).waitFor();
+    const { grid, boxes } = await cards.evaluateAll(items => ({
+      grid: items[0].parentElement.getBoundingClientRect().toJSON(),
+      boxes: items.map(item => item.getBoundingClientRect().toJSON()),
+    }));
+    assert.equal(boxes.length, 3);
+    assert(boxes.every((box, i) => Math.abs(box.left - grid.left) < 1 &&
+      Math.abs(box.width - grid.width) < 1 && (i === 0 || box.top >= boxes[i - 1].bottom)),
+    'each phone drawing fills its own row');
+    await phoneMy.click();
+  }
+  await expectPhoneFilterWidths(2);
+  await phoneFilters.evaluate(row => {
+    const button = document.createElement('button');
+    button.textContent = 'Third filter';
+    row.append(button);
+  });
+  await expectPhoneFilterWidths(3);
+  await phoneFilters.getByRole('button', { name: 'Third filter' }).evaluate(button => button.remove());
+  await expectPhoneDrawingRows();
   await mobileButton.click();
   assert.equal(await mobileTitle.innerText(), address);
   assert.equal(await mobileButton.textContent(), 'Reset');
@@ -589,6 +624,8 @@ try {
   assert(!(await phone.locator('#desktop-address').isVisible()));
   await phone.setViewportSize({ width: 844, height: 390 });
   assert.equal(await mobileTitle.innerText(), address, 'landscape phones retain the mobile header');
+  await expectPhoneFilterWidths(2);
+  await expectPhoneDrawingRows();
   await mobileButton.click();
   assert.equal(await mobileTitle.innerText(), 'Vimmers');
   await phone.route(home, route => route.fulfill({ contentType: 'text/html', body: '<title>Home</title>' }));
