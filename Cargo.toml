@@ -63,6 +63,9 @@ image = { version = "0.25", default-features = false, features = ["bmp", "jpeg",
 tiny_http = "0.12"
 flate2 = "1"
 same-file = "1"
+parley = "0.9"
+swash = "0.2"
+unicode-segmentation = "1"
 bevy = { version = "=0.19.1", default-features = false, features = ["multi_threaded", "x11", "clipboard_image"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

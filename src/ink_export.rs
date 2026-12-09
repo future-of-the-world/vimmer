@@ -235,7 +235,7 @@ pub(crate) mod browser {
                     Ok(bytes) => drawing.vma = bytes,
                     Err(DraftError::OffGrid) => {
                         let message = if growing.is_some() {
-                            "Let Vimmy finish, then press T to export again."
+                            "Let Vimmy finish, then press E to export again."
                         } else {
                             "Some ink is off the half-cell grid and can’t be sent to Vimmers. You can still save it as SVG."
                         };

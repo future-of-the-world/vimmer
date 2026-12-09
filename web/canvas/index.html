@@ -67,10 +67,14 @@
     #drawing-export > p { margin-block-start: 0; }
     #drawing-export > p:has(+ footer[hidden]) { margin-block-end: 0; }
     #drawing-formats { display: flex; gap: .5em; }
+    #canvas-text form { display: grid; gap: .75em; }
+    #canvas-text p { margin: 0; }
+    #canvas-text [role=alert]:empty { display: none; }
+    #canvas-text textarea { box-sizing: border-box; width: 100%; resize: vertical; font: inherit; }
   </style>
 </head>
 <body>
-  <main><canvas id="vimmer" data-module="./vimmer.js" tabindex="0" aria-keyshortcuts="T" aria-label="Vimmer live canvas. Move Vimmy with H J K L. Type (kl) to move diagonally up and right. Press T to export the drawing."></canvas></main>
+  <main><canvas id="vimmer" data-module="./vimmer.js" tabindex="0" aria-keyshortcuts="E T" aria-label="Vimmer live canvas. Move Vimmy with H J K L. Type (kl) to move diagonally up and right. Press E to export the drawing or T to enter text."></canvas></main>
   <div id="canvas-zoom" role="group" aria-label="Canvas zoom" hidden>
     <button id="zoom-out" type="button" aria-label="Zoom out">−</button>
     <button id="zoom-in" type="button" aria-label="Zoom in">+</button>
@@ -92,8 +96,21 @@
       <button id="open-vimmers-draft" type="button" aria-label="Open in Vimmers (new tab)" hidden>Open in Vimmers<span class="selection-arrow" aria-hidden="true">→</span></button>
     </footer>
   </dialog>
+  <dialog id="canvas-text" class="drawing-dialog" aria-labelledby="canvas-text-label">
+    <form>
+      <label id="canvas-text-label" for="canvas-text-input">Text to draw</label>
+      <textarea id="canvas-text-input" rows="4" dir="auto" aria-describedby="canvas-text-help" autofocus></textarea>
+      <p id="canvas-text-help">Enter to draw · Shift+Enter for a new line</p>
+      <p role="alert"></p>
+      <footer>
+        <button type="button">Cancel</button>
+        <button type="submit">Draw text</button>
+      </footer>
+    </form>
+  </dialog>
   <script type="module">
     import { bindCanvasGestures } from "/canvas-gestures.mjs";
+    import { installTextDrawing } from "/canvas-text.mjs";
     import { bindPointerFocus } from "/pointer-focus.mjs";
     import { bindBackdropDismiss, drawingSizeLabel } from "/drawing-dialog.mjs";
     import { galleryPage, receiveDrawing, sendDrawing } from "/drawing-handoff.mjs";
@@ -104,6 +121,7 @@
     const speedButton = document.querySelector("#canvas-speed");
     const mapButton = document.querySelector("#canvas-map");
     const drawingExport = document.querySelector("#drawing-export");
+    const textDialog = document.querySelector("#canvas-text");
     const params = new URLSearchParams(location.search);
     const readOnly = document.documentElement.hasAttribute("data-phone") ||
       matchMedia("(pointer: coarse) and (hover: none)").matches;
@@ -127,7 +145,7 @@
         else location.replace(galleryPage.href);
       };
       window.addEventListener("keydown", event => {
-        if (drawingExport.open || event.key !== "Escape" || event.repeat || event.isComposing ||
+        if (drawingExport.open || textDialog.open || event.key !== "Escape" || event.repeat || event.isComposing ||
             event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return;
         // Let Canvas receive Escape while fullmap owns it.
         if (readCanvasKeyScope() & 2) return;
@@ -385,7 +403,7 @@
         if (index >= 0) actions[index + (event.key === "h" ? -1 : 1)]?.focus();
       });
       canvas.addEventListener("keydown", event => {
-        if (event.key !== "t" || event.repeat || event.isComposing || event.defaultPrevented ||
+        if (event.key !== "e" || event.repeat || event.isComposing || event.defaultPrevented ||
             event.shiftKey || event.metaKey || event.ctrlKey || event.altKey || drawingExport.open) return;
         // The clear-ink scope identifies active Canvas, including fullmap; Doom owns its own input.
         if ((keyboardScope() & 5) !== 4) return;
@@ -519,7 +537,7 @@
       // Instantiate asynchronously: browsers limit synchronous Wasm module size.
       const { default: init, start, set_startup_audio_ready, gallery_script, admit_fullmap_menu, clear_web_input, queue_paste,
         begin_image_paste, finish_image_paste, canvas_key_scope, set_playback_visibility, canvas_has_frame,
-        set_canvas_export_requested, take_canvas_export, set_mobile_canvas_view,
+        set_canvas_export_requested, take_canvas_export, queue_text_drawing, text_drawing_limits, set_mobile_canvas_view,
         observe_mobile_playback_speed, speed_up_mobile_playback,
         update_mobile_fullmap, observe_mobile_fullmap } = await import(canvas.dataset.module);
       await init();
@@ -527,6 +545,7 @@
       if (!readOnly) {
         installInputDefaults(admit_fullmap_menu, clear_web_input, queue_paste, begin_image_paste, finish_image_paste, canvas_key_scope);
         installDrawingExport(set_canvas_export_requested, take_canvas_export, canvas_key_scope);
+        installTextDrawing(canvas, textDialog, canvas_key_scope, text_drawing_limits(), queue_text_drawing);
       }
       installPlaybackVisibility(set_playback_visibility);
       const script = drawing?.kind === "vma" ? gallery_script(new Uint8Array(drawing.data)) : drawing?.data;

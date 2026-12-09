@@ -255,6 +255,76 @@ fn convert_rejects_csv_input() {
 }
 
 #[test]
+fn convert_text_fits_each_utf8_symbol_and_preserves_lines() {
+    fn bounds(script: &[u8]) -> [i64; 2] {
+        let source = std::str::from_utf8(script).unwrap();
+        let mut min = [i64::MAX; 2];
+        let mut max = [i64::MIN; 2];
+        vimmer_script::trace(source, 100_000, |step| {
+            if step.ink & 1 != 0 {
+                for i in 0..2 {
+                    min[i] = min[i].min(step.from[i]).min(step.to[i]);
+                    max[i] = max[i].max(step.from[i]).max(step.to[i]);
+                }
+            }
+        })
+        .unwrap();
+        assert!(min[0] < max[0]);
+        [max[0] - min[0], max[1] - min[1]]
+    }
+
+    let glyph = "e\u{301}".as_bytes();
+    let one = success(run(&["convert", "--text"], glyph));
+    assert_eq!(
+        one,
+        success(run(&["convert", "--fit", "24x24", "--text"], glyph))
+    );
+    let horizontal = success(run(&["convert", "--text"], "e\u{301}e\u{301}".as_bytes()));
+    let vertical = success(run(&["convert", "--text"], "e\u{301}\ne\u{301}".as_bytes()));
+    assert_eq!(
+        vertical,
+        success(run(
+            &["convert", "--text"],
+            "e\u{301}\r\ne\u{301}".as_bytes()
+        ))
+    );
+    let [w, h] = bounds(&one);
+    assert!(w <= 48 && h <= 48);
+    assert_eq!(bounds(&horizontal), [w + 54, h]);
+    assert_eq!(bounds(&vertical), [w, h + 56]);
+    let small = bounds(&success(run(
+        &["convert", "--text", "--fit", "10x12"],
+        glyph,
+    )));
+    assert!(small[0] <= 20 && small[1] <= 24 && small[0] < w);
+    let binary = success(run(&["vms", "compile"], &vertical));
+    assert!(binary.starts_with(b"VMA\x01"));
+}
+
+#[test]
+fn convert_text_reports_invalid_input_and_fit() {
+    for (args, input, diagnostic) in [
+        (&["--text"][..], &b"\xff"[..], "utf-8"),
+        (&["--text"], &b"  \n  "[..], "no drawable ink"),
+        (&["--text"], "\u{10ffff}".as_bytes(), "font"),
+        (&["--text", "--fit", "513x24"], &b"a"[..], "text --fit"),
+        (
+            &["--text", "--threshold", "20"],
+            &b"a"[..],
+            "applies to images",
+        ),
+    ] {
+        let output = run(&[&["convert"][..], args].concat(), input);
+        assert!(!output.status.success() && output.stdout.is_empty());
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .to_lowercase()
+                .contains(diagnostic)
+        );
+    }
+}
+
+#[test]
 fn convert_renders_svg_at_the_fit_grid_before_thresholding() {
     let svg = concat!(
         "\u{feff}<?xml version=\"1.0\"?>\n<!-- vector fixture -->\n",

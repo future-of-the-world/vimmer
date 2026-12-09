@@ -675,7 +675,7 @@ fn setup(
     spawn_text(
         &mut commands,
         SceneNode::ExportLabel,
-        "t / export",
+        "e / export   t / text",
         12.0,
         Anchor::CENTER_LEFT,
     );

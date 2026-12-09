@@ -128,6 +128,7 @@ fn data(op: Op, args: &[OsString]) -> Result<()> {
     let cmd = Command::Data(op);
     let mut paths = Vec::new();
     let mut opts = convert::Options::default();
+    let (mut text, mut fit, mut threshold) = (false, None, false);
     let mut budget = vimmer_script::DEFAULT_COMPILE_MOVES;
     let mut i = 0;
     while i < args.len() {
@@ -137,11 +138,15 @@ fn data(op: Op, args: &[OsString]) -> Result<()> {
                     .parse()
                     .map_err(|_| cmd.usage_error("--max-moves requires a nonnegative integer"))?;
             }
+            Some("--text") if op == Op::Convert => text = true,
             Some("--fit") if op == Op::Convert => {
-                opts.set_fit(value(cmd, args, &mut i, "--fit")?)
-                    .map_err(|error| cmd.usage_error(format_args!("invalid --fit: {error}")))?;
+                fit = Some(
+                    convert::parse_fit(value(cmd, args, &mut i, "--fit")?)
+                        .map_err(|error| cmd.usage_error(format_args!("invalid --fit: {error}")))?,
+                );
             }
             Some("--threshold") if op == Op::Convert => {
+                threshold = true;
                 opts.threshold = value(cmd, args, &mut i, "--threshold")?
                     .parse()
                     .map_err(|_| cmd.usage_error("--threshold requires an integer from 0 to 255"))?
@@ -179,9 +184,13 @@ fn data(op: Op, args: &[OsString]) -> Result<()> {
     {
         return Err(cmd.usage_error("expected Vimmerscript output, not a GIF file"));
     }
+    if text && threshold {
+        return Err(cmd.usage_error("--threshold applies to images, not --text"));
+    }
     let limit = match op {
         Op::Compile | Op::Format => command::MAX_TEXT_BYTES,
         Op::Dump | Op::Decompile => vma::MAX_BINARY,
+        Op::Convert if text => convert::text::MAX_TEXT_BYTES,
         Op::Convert => 64 << 20,
     };
     let reader: Box<dyn Read> = match src {
@@ -211,7 +220,14 @@ fn data(op: Op, args: &[OsString]) -> Result<()> {
         }
         Op::Dump => vma::dump_text(&input)?,
         Op::Decompile => vma::decompile(&input)?.into_bytes(),
-        Op::Convert => convert::render(&input, opts)?.into_bytes(),
+        Op::Convert if text => {
+            let default = convert::text::DEFAULT_FIT;
+            convert::text::render(&input, fit.unwrap_or((default, default)))?.into_bytes()
+        }
+        Op::Convert => {
+            opts.fit = fit.unwrap_or(opts.fit);
+            convert::render(&input, opts)?.into_bytes()
+        }
     };
     if op == Op::Compile && dst.is_none() && io::stdout().is_terminal() {
         return Err(

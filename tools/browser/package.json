@@ -8,6 +8,7 @@
     "check:guides": "node checks/guides-check.mjs",
     "check:handoff": "node checks/handoff-check.mjs",
     "check:canvas-mobile": "node checks/canvas-mobile-check.mjs",
+    "check:canvas-text": "node checks/canvas-text-check.mjs",
     "check:pen": "node checks/pen-check.mjs",
     "check:gallery-left": "node checks/gallery-left-check.mjs",
     "check:wallet": "node checks/wallet-check.mjs",

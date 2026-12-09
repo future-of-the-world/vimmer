@@ -167,6 +167,7 @@ pub fn prepare(root: &Path, doom: bool, ton_mode: Option<&str>) -> io::Result<Ar
         ("drawing-dialog.css", &[][..]),
         ("drawing-dialog.mjs", &[][..]),
         ("canvas-gestures.mjs", &[][..]),
+        ("canvas-text.mjs", &[][..]),
         (
             "home-nav.mjs",
             &[("./pointer-focus.mjs", "pointer-focus.mjs")][..],
@@ -285,6 +286,7 @@ pub fn prepare(root: &Path, doom: bool, ton_mode: Option<&str>) -> io::Result<Ar
                 typography,
                 ("./vimmer.js", "vimmer.js"),
                 ("/canvas-gestures.mjs", "canvas-gestures.mjs"),
+                ("/canvas-text.mjs", "canvas-text.mjs"),
                 ("/pointer-focus.mjs", "pointer-focus.mjs"),
                 ("/drawing-handoff.mjs", "drawing-handoff.mjs"),
                 ("/drawing-dialog.mjs", "drawing-dialog.mjs"),

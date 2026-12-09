@@ -92,6 +92,8 @@ impl MenuInput {
 pub(crate) enum Paste {
     Text(ClipboardCommands),
     Image(Vec<u8>),
+    #[cfg(target_arch = "wasm32")]
+    TextDrawing(String),
 }
 
 enum PendingPaste {
@@ -154,6 +156,8 @@ mod browser {
     use std::cell::{Cell, RefCell};
     use wasm_bindgen::prelude::wasm_bindgen;
 
+    const TEXT_READY: u8 = 64;
+
     thread_local! {
         // DOM callbacks and Bevy's web update share the browser main thread.
         static MENU: RefCell<MenuInput> = const { RefCell::new(MenuInput { painted: None, pending: None }) };
@@ -169,6 +173,7 @@ mod browser {
         return_to_hub: bool,
         return_to_site: bool,
         typed_directions: bool,
+        text_ready: bool,
     ) {
         // The active binding groups used by the browser's default-action policy.
         KEY_SCOPE.set(
@@ -177,7 +182,8 @@ mod browser {
                 | (u8::from(clear) << 2)
                 | (u8::from(return_to_hub) << 3)
                 | (u8::from(return_to_site) << 4)
-                | (u8::from(typed_directions) << 5),
+                | (u8::from(typed_directions) << 5)
+                | (u8::from(text_ready) * TEXT_READY),
         );
     }
 
@@ -218,6 +224,31 @@ mod browser {
             crate::web_pacing::wake();
         }
         admitted
+    }
+
+    #[wasm_bindgen]
+    pub fn text_drawing_limits() -> Box<[u32]> {
+        use crate::convert::text::*;
+        Box::new([
+            DEFAULT_FIT,
+            MAX_TEXT_BYTES as u32,
+            MAX_EDGE,
+            MAX_SAMPLES as u32,
+        ])
+    }
+
+    #[wasm_bindgen]
+    pub fn queue_text_drawing(w: u32, h: u32, alpha: Vec<u8>) -> Result<(), String> {
+        if KEY_SCOPE.get() & TEXT_READY == 0 {
+            return Err("Wait for Vimmy to finish before drawing text.".into());
+        }
+        let source =
+            crate::convert::text::render_mask(w, h, alpha).map_err(|error| error.to_string())?;
+        PASTE.with_borrow_mut(|slot| {
+            slot.pending = Some(PendingPaste::Ready(Paste::TextDrawing(source)));
+        });
+        crate::web_pacing::wake();
+        Ok(())
     }
 
     #[wasm_bindgen]

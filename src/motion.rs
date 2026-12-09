@@ -698,6 +698,13 @@ impl Motion {
         self.counter_pending = false;
     }
 
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn prepare_text_drawing(&mut self) {
+        // A live charge or one-shot pen lift must not change the first generated step.
+        self.reset_counter();
+        self.ink_pending = false;
+    }
+
     fn presentation_reduced(&self, baseline: MotionMode) -> bool {
         self.instant_presentation || baseline.reduced()
     }

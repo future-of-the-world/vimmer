@@ -1,0 +1,94 @@
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright';
+
+const base = process.env.VIMMER_URL || 'http://127.0.0.1:8000';
+const url = new URL('/canvas?from=vimmers', base).href;
+const browser = await chromium.launch({ channel: 'chrome', headless: true });
+try {
+  const page = await browser.newPage({ viewport: { width: 960, height: 640 } });
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto(url);
+  await page.locator('#canvas-loading').waitFor({ state: 'detached', timeout: 60000 });
+  const canvas = page.locator('#vimmer');
+  const text = page.getByRole('dialog', { name: 'Text to draw' });
+  const input = text.getByRole('textbox');
+  const drawingExport = page.getByRole('dialog', { name: 'Your Drawing' });
+  await page.evaluate(async () => {
+    const { canvas_key_scope } = await import(document.querySelector('#vimmer').dataset.module);
+    window.textDrawingReady = () => Boolean(canvas_key_scope() & 64);
+  });
+  const ready = value => page.waitForFunction(value => window.textDrawingReady() === value, value);
+
+  await canvas.focus();
+  await ready(true);
+  await page.keyboard.press('Shift+t');
+  assert(await text.isHidden());
+  await page.keyboard.press('t');
+  await text.waitFor();
+  assert(await input.evaluate(el => el === document.activeElement));
+  await page.keyboard.type('text');
+  await page.keyboard.press('Shift+Enter');
+  await page.keyboard.type('test');
+  assert.equal(await input.inputValue(), 'text\ntest');
+  assert(await drawingExport.isHidden(), 'e is typed normally while entering text');
+  await input.dispatchEvent('compositionstart');
+  await page.keyboard.press('Enter');
+  assert(await text.isVisible(), 'Enter must not submit during IME composition');
+  await input.dispatchEvent('compositionend');
+  await page.keyboard.press('Escape');
+  await text.waitFor({ state: 'hidden' });
+  assert.equal(page.url(), url, 'Escape cancels rather than returning to Vimmers');
+  assert(await canvas.evaluate(el => el === document.activeElement));
+
+  const masks = await page.evaluate(async () => {
+    const manifest = await (await fetch('/asset-manifest.json')).json();
+    const { textMask } = await import(manifest['canvas-text.mjs']);
+    const { text_drawing_limits } = await import(document.querySelector('#vimmer').dataset.module);
+    const limits = text_drawing_limits();
+    const { width, height, alpha } = textMask('t\nt', limits);
+    const occupied = (first, last) => alpha.slice(first * width, last * width).some(a => a > 116);
+    let cjk;
+    try {
+      const a = textMask('中', limits).alpha;
+      const b = textMask('文', limits).alpha;
+      cjk = a.some(a => a > 116) && b.some(b => b > 116) && a.some((v, i) => v !== b[i]);
+    } catch (error) {
+      if (!/No available font could draw/.test(error.message)) throw error;
+      cjk = null;
+    }
+    return { width, height, top: occupied(0, 48), gap: occupied(48, 56), bottom: occupied(56, height), cjk };
+  });
+  assert.deepEqual({ ...masks, cjk: undefined }, { width: 48, height: 104, top: true, gap: false, bottom: true, cjk: undefined });
+  assert.notEqual(masks.cjk, false, 'Chinese characters have distinct ink masks');
+  if (process.env.VIMMER_REQUIRE_CJK === '1') assert(masks.cjk, 'Chinese glyphs require a fallback font');
+
+  // Deliberately arm a live charge and pen lift: they must not alter generated text.
+  await page.keyboard.press('s');
+  await page.keyboard.press("'");
+  await page.keyboard.press('t');
+  await text.waitFor();
+  assert.equal(await input.inputValue(), '');
+  await input.fill('   ');
+  await page.keyboard.press('Enter');
+  assert.match(await text.getByRole('alert').innerText(), /no drawable ink/);
+  await input.fill('\u{10ffff}');
+  await page.keyboard.press('Enter');
+  assert.match(await text.getByRole('alert').innerText(), /No available font/);
+  await input.fill('—\n—');
+  await page.keyboard.press('Enter');
+  await text.waitFor({ state: 'hidden' });
+  await ready(false);
+  await ready(true);
+  await page.keyboard.press('e');
+  const preview = drawingExport.getByRole('img', { name: 'Preview of the entire drawing' });
+  await preview.waitFor();
+  assert(await preview.evaluate(svg => {
+    const { width, height } = svg.viewBox.baseVal;
+    return width > 10 && width <= 25 && height > 26 && height <= 52;
+  }), 'export contains both lines of the generated text at the default glyph size');
+  assert.deepEqual(errors, []);
+  console.log(`Canvas text entry, multiline drawing, and E export verified${masks.cjk ? ' (including Chinese glyphs)' : ''}`);
+} finally {
+  await browser.close();
+}

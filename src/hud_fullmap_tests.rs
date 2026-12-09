@@ -700,7 +700,10 @@ fn export_hint_sits_between_cycle_and_sound_and_follows_control_visibility() {
                 .map(|(entity, _, transform)| (entity, transform.translation))
                 .unwrap()
         });
-        assert_eq!(app.world().get::<Text2d>(export.0).unwrap().0, "t / export");
+        assert_eq!(
+            app.world().get::<Text2d>(export.0).unwrap().0,
+            "e / export   t / text"
+        );
         assert_eq!(cycle.1.x, export.1.x);
         assert_eq!(export.1.x, sound.1.x);
         assert!(cycle.1.y > export.1.y && export.1.y > sound.1.y);

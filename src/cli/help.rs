@@ -62,7 +62,7 @@ Usage:
 
 Commands:
   serve      Serve the web app without opening a browser
-  convert    Convert still images to Vimmerscript
+  convert    Convert still images or UTF-8 text to Vimmerscript
   vms        Compile or format Vimmerscript (.vms)
   vma        Decompile or inspect compiled drawings (.vma)
 
@@ -120,7 +120,7 @@ Examples:
   vimmer serve              Serve at http://127.0.0.1:8000/
   vimmer serve --port 8080  Use port 8080 instead";
 
-const CONVERT: &str = "Convert still images to centered, editable Vimmerscript.
+const CONVERT: &str = "Convert still images or UTF-8 text to centered, editable Vimmerscript.
 
 Usage:
   vimmer convert [OPTIONS] [INPUT [OUTPUT]]
@@ -129,21 +129,24 @@ Arguments:
   INPUT   SVG, JPEG, still PNG, BMP, or Netpbm (PBM, PGM, PPM, PAM).
           Images are detected by content. JPEG EXIF orientation is applied,
           and transparency is flattened onto white.
-          Omit INPUT or use - for stdin.
+          With --text, read UTF-8 instead. Omit INPUT or use - for stdin.
   OUTPUT  Vimmerscript (omit or use - for stdout). Replaces a named file.
 
 SVG is rendered as static vector artwork. Use outlined text and embedded paths;
 image references are ignored; patterns, filters, masks, and <use> are unsupported.
 
 Options:
-  --fit <WIDTHxHEIGHT>  Fit inside this box in Vimmer cells without stretching.
-                        Use positive dimensions; two image samples per cell
-                        on each axis [default: 180x180 cells = 360x360 samples].
-  --threshold <N>       Draw samples darker than N [0–255; default: 139]
+  --text               Draw UTF-8 symbols using installed fonts and fallback.
+                        Newlines start new rows; each symbol gets its own box.
+  --fit <WIDTHxHEIGHT>  Fit without stretching, in Vimmer cells.
+                        Image: whole drawing [default: 180x180].
+                        Text: per symbol [1–512 cells; default: 24x24].
+  --threshold <N>       Image only: draw samples darker than N [0–255; default: 139]
   -h, --help            Show this help
 
 Examples:
   vimmer convert artwork.svg art.vms --fit 128x128
+  vimmer convert --text poem.txt poem.vms --fit 24x24
   vimmer convert < artwork.svg > art.vms
   vimmer convert photo.jpeg | vimmer vms compile - art.vma";
 

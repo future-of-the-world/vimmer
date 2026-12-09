@@ -1,5 +1,6 @@
 //! Shared still-image conversion for the CLI and canvas clipboard.
 mod svg;
+pub(crate) mod text;
 
 use crate::command;
 use image::{
@@ -16,7 +17,7 @@ const MAX_CLIPBOARD_PIXELS: u64 = 16_777_216;
 pub(crate) const MAX_CLIPBOARD_BYTES: usize = 64 << 20;
 
 pub(crate) struct Options {
-    fit: (u32, u32),
+    pub fit: (u32, u32),
     pub threshold: u8,
 }
 impl Default for Options {
@@ -28,27 +29,27 @@ impl Default for Options {
     }
 }
 #[cfg(not(target_arch = "wasm32"))]
-impl Options {
-    pub fn set_fit(&mut self, s: &str) -> Result<()> {
-        let (a, b) = s.split_once('x').ok_or("expected --fit WIDTHxHEIGHT")?;
-        self.fit = (a.parse()?, b.parse()?);
-        if self.fit.0 == 0 || self.fit.1 == 0 {
-            return Err("--fit dimensions must be positive".into());
-        }
-        Ok(())
+pub(crate) fn parse_fit(s: &str) -> Result<(u32, u32)> {
+    let (a, b) = s.split_once('x').ok_or("expected --fit WIDTHxHEIGHT")?;
+    let (w, h) = (a.parse()?, b.parse()?);
+    if w == 0 || h == 0 {
+        return Err("--fit dimensions must be positive".into());
     }
+    Ok((w, h))
 }
+
 fn movement(s: &mut String, delta: i64, negative: char, positive: char) {
-    if delta == 0 {
-        return;
+    let mut halves = u32::try_from(delta.unsigned_abs()).expect("raster delta fits u32");
+    while halves > 0 {
+        // Unlike the offline compiler, live Canvas caps the charge for each move.
+        let step = halves.min(2 * vimmer_script::MAX_COUNTER);
+        command::write_charge(s, step.div_ceil(2));
+        if step % 2 == 1 {
+            s.push('f');
+        }
+        s.push(if delta < 0 { negative } else { positive });
+        halves -= step;
     }
-    // Grid dimensions are u32 and the raster is limited to four million samples.
-    let halves = u32::try_from(delta.unsigned_abs()).expect("raster delta fits u32");
-    command::write_charge(s, halves.div_ceil(2));
-    if halves % 2 == 1 {
-        s.push('f');
-    }
-    s.push(if delta < 0 { negative } else { positive });
 }
 
 fn check_dimensions(width: u32, height: u32, clipboard: bool) -> Result<()> {
@@ -220,11 +221,11 @@ mod tests {
     }
 
     #[test]
-    fn long_raster_span_uses_one_move() {
+    fn long_raster_span_respects_the_live_counter_cap() {
         let mut source = String::new();
         movement(&mut source, -4001, 'h', 'l');
         let mut endpoints = Vec::new();
-        vimmer_script::trace(&source, 1, |step| endpoints.push(step.to)).unwrap();
-        assert_eq!(endpoints, [[-4001, 0]]);
+        vimmer_script::trace(&source, 3, |step| endpoints.push(step.to)).unwrap();
+        assert_eq!(endpoints, [[-1998, 0], [-3996, 0], [-4001, 0]]);
     }
 }

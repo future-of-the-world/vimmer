@@ -108,7 +108,7 @@ try {
     await canvas.waitForTimeout(100);
   }
   await canvas.waitForFunction(w => Boolean(w.canvas_key_scope() & 32), wasm, { timeout: 90000 });
-  await canvas.keyboard.press('t');
+  await canvas.keyboard.press('e');
   const exportSvg = canvas.locator('#drawing-preview svg');
   await exportSvg.waitFor();
   const fittedSize = svg => svg.evaluate(node => {
@@ -188,9 +188,10 @@ try {
   }));
   await viewer.touchscreen.tap(420, 190);
   await checkCanvasGestures(viewer);
-  for (const key of ['Tab', 'j', 't', 'Escape']) await viewer.keyboard.press(key);
+  for (const key of ['Tab', 'j', 'e', 't', 'Escape']) await viewer.keyboard.press(key);
   assert.equal(viewer.url(), desktop + '/canvas?from=vimmers');
   assert(await viewer.locator('#drawing-export').isHidden());
+  assert(await viewer.locator('#canvas-text').isHidden());
   assert(await surface.evaluate(canvas => document.activeElement !== canvas));
   await mobile.close();
 

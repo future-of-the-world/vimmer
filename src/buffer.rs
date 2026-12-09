@@ -340,7 +340,8 @@ pub fn shortcuts(
 pub fn input(
     keys: Res<ButtonInput<KeyCode>>,
     window: Single<&Window, With<PrimaryWindow>>,
-    motion: Res<Motion>,
+    #[cfg(not(target_arch = "wasm32"))] motion: Res<Motion>,
+    #[cfg(target_arch = "wasm32")] mut motion: ResMut<Motion>,
     mut buffer: ResMut<TextBuffer>,
     mut clipboard: ResMut<Clipboard>,
     capture: Res<Capture>,
@@ -375,6 +376,10 @@ pub fn input(
         } else {
             match web_input::take_paste() {
                 Some(Paste::Text(paste)) => buffer.clipboard_paste(paste),
+                Some(Paste::TextDrawing(source)) => {
+                    motion.prepare_text_drawing();
+                    buffer.launch(source);
+                }
                 Some(Paste::Image(bytes)) => {
                     buffer.paste_image(crate::convert::clipboard_encoded(&bytes));
                 }

@@ -171,7 +171,7 @@ for (const name of names) {
     assert.equal(keys.filter(event => event.type === 'keydown' && event.trusted).length, 2);
     assert.equal(keys.filter(event => event.type === 'keyup' && event.trusted).length, 2);
     await hold('Backspace');
-    await tap('t');
+    await tap('e');
     const waitForEmptyCard = () => page.waitForFunction(() => {
       const dialog = document.querySelector('#drawing-export');
       return dialog.open && dialog.innerText === 'There is no ink to export yet';
@@ -185,7 +185,7 @@ for (const name of names) {
     }), 'the empty export card keeps focus without an outline');
     await tap('Escape');
     await waitForDismissal();
-    await tap('t');
+    await tap('e');
     await waitForEmptyCard();
     if (page.mouse) await page.mouse.click(2, 2);
     else await page.locator('body').click({ position: { x: 2, y: 2 } });

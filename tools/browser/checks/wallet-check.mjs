@@ -238,10 +238,10 @@ try {
   }
   await canvasPage.keyboard.press('=', { delay: 1400 });
   await waitForFullmap(true);
-  await canvasPage.keyboard.press('Shift+t');
+  await canvasPage.keyboard.press('Shift+e');
   const exportCard = canvasPage.getByRole('dialog', { name: 'Your Drawing', exact: true });
   assert(await exportCard.isHidden(), 'Modified export shortcut stays unclaimed');
-  await canvasPage.keyboard.press('t');
+  await canvasPage.keyboard.press('e');
   const downloadDrawing = exportCard.getByRole('link', { name: 'SVG', exact: true });
   assert.equal(await exportCard.getByRole('heading').count(), 0);
   assert.equal(await exportCard.getByRole('button', { name: 'Back', exact: true }).count(), 0);
@@ -454,7 +454,7 @@ try {
   await waitForFullmap(true);
   assert.equal(canvasPage.url(), drawingUrl, 'closing the export card stays in fullmap');
   assert(await canvasPage.locator('#vimmer').evaluate(canvas => document.activeElement === canvas));
-  await canvasPage.keyboard.press('t');
+  await canvasPage.keyboard.press('e');
   await downloadDrawing.waitFor();
   await preview.waitFor();
   assert.equal(await preview.locator('svg').evaluate(svg => svg.outerHTML), exportSvg, 'the Canvas drawing is unchanged by opening a draft');

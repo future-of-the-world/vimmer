@@ -1001,6 +1001,11 @@ pub fn paint(
     }
     #[cfg(target_arch = "wasm32")]
     {
+        let typed_directions = canvas
+            && !game.transitioning()
+            && overlay.is_none()
+            && !text_buffer.owns_movement(&motion);
+        let text_ready = typed_directions && !map.active && !motion.moving() && !motion.recording();
         crate::web_input::publish_key_scope(
             overlay.is_some(),
             projection.is_some(),
@@ -1013,10 +1018,8 @@ pub fn paint(
                 && overlay.is_none()
                 && !motion.recording()
                 && !motion.replaying(),
-            canvas
-                && !game.transitioning()
-                && overlay.is_none()
-                && !text_buffer.owns_movement(&motion),
+            typed_directions,
+            text_ready,
         );
         crate::web_input::publish_fullmap(
             size,

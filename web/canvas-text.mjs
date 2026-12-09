@@ -1,0 +1,106 @@
+// Canvas uses the browser's system font fallback. The same Rust stroke encoder
+// used by the CLI consumes the alpha mask at exactly two samples per cell.
+export function textMask(text, [size, maxBytes, maxEdge, maxSamples]) {
+  const encoder = new TextEncoder();
+  if (encoder.encode(text).length > maxBytes) throw new Error('Text is too long.');
+  const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+  const lines = text.replace(/\r\n?/g, '\n').split('\n').map(line =>
+    Array.from(segmenter.segment(line.replaceAll('\t', '    ')), part => part.segment));
+  const cols = Math.max(...lines.map(line => line.length));
+  if (!cols) throw new Error('Enter some text to draw.');
+  const box = size * 2;
+  const dx = box + Math.ceil(box / 8), dy = box + Math.ceil(box / 6);
+  const width = (cols - 1) * dx + box, height = (lines.length - 1) * dy + box;
+  if (width > maxEdge || height > maxEdge || width * height > maxSamples) {
+    throw new Error('Text drawing is too large; use fewer symbols.');
+  }
+  const alpha = new Uint8Array(width * height);
+  const scratch = document.createElement('canvas');
+  scratch.width = scratch.height = box;
+  const ctx = scratch.getContext('2d', { willReadFrequently: true });
+  if (!ctx) throw new Error('The browser could not render text.');
+  ctx.font = `${box}px sans-serif`;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  ctx.direction = 'ltr';
+
+  function tile(symbol) {
+    const { actualBoundingBoxLeft: left, actualBoundingBoxRight: right,
+      actualBoundingBoxAscent: above, actualBoundingBoxDescent: below } = ctx.measureText(symbol);
+    const w = left + right, h = above + below;
+    if (!(w > 0 && h > 0)) return null;
+    const scale = Math.min(1, box / w, box / h);
+    const top = Math.max(0, Math.min(box - h * scale, box * 0.8 - above * scale));
+    ctx.clearRect(0, 0, box, box);
+    ctx.save();
+    ctx.translate((box - w * scale) / 2 + left * scale, top + above * scale);
+    ctx.scale(scale, scale);
+    ctx.fillText(symbol, 0, 0);
+    ctx.restore();
+    return ctx.getImageData(0, 0, box, box).data;
+  }
+
+  // Canvas does not expose resolved glyph IDs. Detect the common system
+  // missing-glyph box by comparing it to the raster for an unassigned symbol.
+  const missing = tile('\u{10ffff}');
+  for (const [row, symbols] of lines.entries()) {
+    for (const [col, symbol] of symbols.entries()) {
+      if (/^\p{White_Space}+$/u.test(symbol)) continue;
+      if (/\p{Cc}/u.test(symbol) || encoder.encode(symbol).length > 128) {
+        throw new Error(`Cannot draw text symbol ${JSON.stringify(symbol)}.`);
+      }
+      const rgba = tile(symbol);
+      if (!rgba && /^\p{Default_Ignorable_Code_Point}+$/u.test(symbol)) continue;
+      if (!rgba || /\p{Noncharacter_Code_Point}/u.test(symbol) ||
+          (missing && rgba.every((value, i) => value === missing[i]))) {
+        throw new Error(`No available font could draw ${JSON.stringify(symbol)}.`);
+      }
+      for (let y = 0; y < box; y++) {
+        const start = (row * dy + y) * width + col * dx;
+        for (let x = 0; x < box; x++) alpha[start + x] = rgba[(y * box + x) * 4 + 3];
+      }
+    }
+  }
+  return { width, height, alpha };
+}
+
+export function installTextDrawing(canvas, dialog, keyboardScope, limits, queue) {
+  const form = dialog.querySelector('form');
+  const input = dialog.querySelector('textarea');
+  const status = dialog.querySelector('[role=alert]');
+  let composing = false;
+  const close = () => {
+    dialog.close();
+    canvas.focus();
+  };
+  dialog.querySelector('[type=button]').addEventListener('click', close);
+  input.addEventListener('input', () => { status.textContent = ''; });
+  input.addEventListener('compositionstart', () => { composing = true; });
+  input.addEventListener('compositionend', () => { composing = false; });
+  input.addEventListener('keydown', event => {
+    if (event.key !== 'Enter' || composing || event.isComposing || event.keyCode === 229 ||
+        event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
+    event.preventDefault();
+    if (!event.repeat) form.requestSubmit();
+  });
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    if (composing || !dialog.open) return;
+    try {
+      const { width, height, alpha } = textMask(input.value, limits);
+      queue(width, height, alpha);
+      close();
+    } catch (error) {
+      status.textContent = error?.message ?? String(error);
+    }
+  });
+  canvas.addEventListener('keydown', event => {
+    if (event.key !== 't' || event.repeat || event.isComposing || event.defaultPrevented ||
+        event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || dialog.open || !(keyboardScope() & 64)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    composing = false;
+    input.value = status.textContent = '';
+    dialog.showModal();
+  });
+}
