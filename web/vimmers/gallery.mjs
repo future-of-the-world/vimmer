@@ -307,10 +307,11 @@ function bindShelfActions(panel) {
 bindShelfActions(ui);
 
 const activeDrawings = () => pager && onlyMine ? phoneMine.drawings : ui.drawings;
+const activeFilter = () => finding ? find : onlyMine ? mine : all;
 function navigateDrawings(key, active) {
   const visible = [...activeDrawings().children].filter(card => !card.hidden);
   const index = visible.indexOf(active);
-  const filter = finding ? find : onlyMine ? mine : all;
+  const filter = activeFilter();
   if (index < 0) {
     if (key !== 'l' || (active !== document.body && active !== mine && active !== all)) return false;
     (visible[0] ?? filter).focus();
@@ -451,6 +452,11 @@ window.addEventListener('keydown', event => {
   if (finding && active === query) {
     event.preventDefault();
     (ui.drawings.querySelector('li:not([hidden])') ?? find).focus();
+    return;
+  }
+  if (active?.parentElement === activeDrawings()) {
+    event.preventDefault();
+    activeFilter().focus();
     return;
   }
   if (finding && !active?.closest('input, textarea, select')) {

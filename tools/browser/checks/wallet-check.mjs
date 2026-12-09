@@ -151,7 +151,9 @@ try {
   const match = desktop.getByRole('listitem', { name: 'two rooms', exact: true });
   await match.hover();
   assert(await match.evaluate(card => card === document.activeElement), 'moving from the field focuses the result');
-  await desktop.keyboard.press('Escape');
+  await move('Escape', 'Find');
+  assert.equal(await query.inputValue(), 'two', 'Escape from a result keeps the search intact');
+  await move('Escape', 'All');
   await move('l', 'vimmy');
   await move('l', 'a small diamond');
   await move('l', 'two rooms');
@@ -793,7 +795,11 @@ try {
     }
     await phoneAll.tap();
     await expectSingleDrawingColumn(phone);
-    await phone.locator('#drawings li:visible').first().tap();
+    const firstDrawing = phone.locator('#drawings li:visible').first();
+    await firstDrawing.focus();
+    await phone.keyboard.press('Escape');
+    assert(await phoneAll.evaluate(button => button === document.activeElement), 'Escape returns focus to the phone switch');
+    await firstDrawing.tap();
     const card = phone.locator('#drawing-detail');
     await expectFullWidthDetailActions(card);
     await phone.touchscreen.tap(2, 2);

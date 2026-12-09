@@ -33,6 +33,10 @@ try {
       assert(await rail.evaluate(button => document.activeElement === button), `${section}: left edge returns to rail`);
       assert.equal(await rail.getAttribute('aria-pressed'), 'true');
     }
+    await cards.nth(secondMiddle).focus();
+    await page.keyboard.press('Escape');
+    assert(await rail.evaluate(button => document.activeElement === button), `${section}: Escape returns to rail from any column`);
+    assert.equal(await rail.getAttribute('aria-pressed'), 'true');
     if (section === 'Find') {
       assert.equal(await query.inputValue(), 'rAiL');
       await cards.first().focus();
@@ -40,5 +44,5 @@ try {
       assert(await query.evaluate(input => document.activeElement === input), 'up still reaches the name field');
     }
   }
-  console.log('Verified horizontal navigation on both rows of My, All, and Find');
+  console.log('Verified horizontal navigation and Escape on My, All, and Find');
 } finally { await browser.close(); }
