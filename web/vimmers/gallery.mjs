@@ -2,6 +2,15 @@ import { renderVmaPreview, renderDraftPreview, validateMintVma } from '../vimmer
 import { bindPointerFocus } from '../pointer-focus.mjs';
 import { bindBackdropDismiss, drawingSizeLabel } from '../drawing-dialog.mjs';
 import { canvasSite, receiveDrawing, sendDrawing } from '../drawing-handoff.mjs';
+
+// Old mock links carried an optional build marker. Leave other gallery URLs alone.
+const galleryUrl = new URL(location.href);
+if (galleryUrl.searchParams.has('offers', 'demo')) {
+  galleryUrl.searchParams.delete('offers', 'demo');
+  galleryUrl.searchParams.delete('v');
+  history.replaceState(history.state, '', galleryUrl);
+}
+
 const ui = Object.fromEntries(['mobile-address', 'desktop-address', 'wallet-button', 'wallet-note', 'my-items',
   'shelf-tools', 'contract', 'refresh', 'shelf-status', 'drawings', 'more'].map(id => [id, document.getElementById(id)]));
 const walletButton = ui['wallet-button'];

@@ -111,8 +111,40 @@ async function openContext(options) {
 try {
   const context = await openContext();
   const samples = await context.newPage();
-  await samples.goto(gallery);
+  // Seed the same origin with the database the retired gallery used.
+  const seed = `${gallery}/legacy-mint-test`;
+  await samples.route(seed, route => route.fulfill({ contentType: 'text/html', body: '<title>Legacy mint fixture</title>' }));
+  await samples.goto(seed);
+  await samples.evaluate(() => new Promise((resolve, reject) => {
+    const request = indexedDB.open('vimmers-mock-mints', 1);
+    request.onupgradeneeded = () => request.result.createObjectStore('drawings', { autoIncrement: true });
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      const tx = db.transaction('drawings', 'readwrite');
+      tx.objectStore('drawings').add({ handle: 'Legacy_local_drawing', bytes: Uint8Array.of(86, 77, 65, 1, 0, 0, 0) });
+      tx.oncomplete = () => { db.close(); resolve(); };
+      tx.onabort = () => { db.close(); reject(tx.error); };
+    };
+  }));
+  await samples.addInitScript(() => {
+    window.legacyMintAccess = [];
+    for (const method of ['open', 'deleteDatabase']) {
+      const original = IDBFactory.prototype[method];
+      IDBFactory.prototype[method] = function (name, ...args) {
+        if (name === 'vimmers-mock-mints') window.legacyMintAccess.push(method);
+        return original.call(this, name, ...args);
+      };
+    }
+  });
+  await samples.goto(`${gallery}/?offers=demo&v=9b37ccf`);
   await samples.getByRole('listitem', { name: 'vimmy', exact: true }).waitFor();
+  assert.equal(samples.url(), `${gallery}/`);
+  await samples.goto(`${gallery}/?offers=demo&v=9b37ccf&keep=ok&offers=other#anchor`);
+  await samples.getByRole('listitem', { name: 'vimmy', exact: true }).waitFor();
+  assert.equal(samples.url(), `${gallery}/?keep=ok&offers=other#anchor`);
+  assert.equal(await samples.locator('#drawings li[aria-label="Legacy_local_drawing"]').count(), 0);
+  assert.deepEqual(await samples.evaluate(() => window.legacyMintAccess), [], 'never open or delete old local mints');
   await samples.getByRole('button', { name: 'Switch TON wallet account' }).click();
   await samples.getByRole('listitem', { name: 'a small diamond', exact: true }).waitFor();
   assert.equal(await samples.getByRole('listitem', { name: 'vimmy', exact: true }).count(), 0);
