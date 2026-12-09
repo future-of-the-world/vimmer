@@ -127,12 +127,15 @@ try {
   await desktop.keyboard.press('j');
   assert.equal(await find.getAttribute('aria-pressed'), 'true');
   await desktop.keyboard.press('l');
+  await move('Escape', 'Find'); // Empty query: return to the rail without leaving Find.
+  await move('l', 'Find by name');
   await query.fill('ViM');
   await move('Enter', 'vimmy');
   assert(await desktop.locator('#drawing-detail').isHidden(), 'Enter selects without opening');
   await move('k', 'Find by name');
   assert.equal(await query.inputValue(), 'ViM', 'moving up to Find preserves the query');
-  await move('Enter', 'vimmy');
+  await move('Escape', 'vimmy');
+  assert.equal(await query.inputValue(), 'ViM', 'Escape leaves the matches and query intact');
   await desktop.keyboard.press('Enter');
   await desktop.locator('#drawing-detail[open]').waitFor();
   await desktop.keyboard.press('Escape');
@@ -140,6 +143,10 @@ try {
   await query.fill('no matching name');
   await desktop.keyboard.press('Enter');
   assert(await query.evaluate(input => input === document.activeElement));
+  await move('Escape', 'Find');
+  assert.equal(await find.getAttribute('aria-pressed'), 'true');
+  assert.equal(await query.inputValue(), 'no matching name');
+  await move('l', 'Find by name');
   await query.fill('two');
   const match = desktop.getByRole('listitem', { name: 'two rooms', exact: true });
   await match.hover();

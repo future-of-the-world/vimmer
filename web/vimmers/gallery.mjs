@@ -422,7 +422,12 @@ window.addEventListener('keydown', event => {
   if (event.key !== 'Escape' || event.defaultPrevented || event.repeat || event.isComposing ||
       event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || modalOpen()) return;
   const active = document.activeElement;
-  if (finding && (active === query || !active?.closest('input, textarea, select'))) {
+  if (finding && active === query) {
+    event.preventDefault();
+    (ui.drawings.querySelector('li:not([hidden])') ?? find).focus();
+    return;
+  }
+  if (finding && !active?.closest('input, textarea, select')) {
     event.preventDefault();
     selectFilter(onlyMine);
     (returnFocus?.isConnected && !returnFocus.hidden && returnFocus !== find ? returnFocus : onlyMine ? mine : all).focus();
