@@ -1,6 +1,7 @@
 import { createReader } from './vimmers-reader.mjs';
 import { connectWallet } from './vimmers-wallet.mjs';
 
+export { mintBudget } from './client.mjs';
 export { hasWalletSession } from './vimmers-wallet.mjs';
 
 const config = VIMMER_TON_CONFIG;

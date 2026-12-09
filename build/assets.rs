@@ -183,8 +183,6 @@ pub fn prepare(root: &Path, doom: bool, ton_mode: Option<&str>) -> io::Result<Ar
             &[("./vimmer-preview-core.mjs", "vimmer-preview-core.mjs")][..],
         ),
         ("vimmers/gallery.css", &[][..]),
-        ("vimmers/mock-mints.mjs", &[][..]),
-        ("vimmers/mock-offers.mjs", &[][..]),
         (
             "vimmers/gallery.mjs",
             &[
@@ -192,9 +190,6 @@ pub fn prepare(root: &Path, doom: bool, ton_mode: Option<&str>) -> io::Result<Ar
                 ("../pointer-focus.mjs", "pointer-focus.mjs"),
                 ("../drawing-handoff.mjs", "drawing-handoff.mjs"),
                 ("../drawing-dialog.mjs", "drawing-dialog.mjs"),
-                ("./mock-mints.mjs", "vimmers/mock-mints.mjs"),
-                ("./mock-offers.mjs", "vimmers/mock-offers.mjs"),
-                ("/assets/vimmy.vms", "assets/vimmy.vms"),
             ][..],
         ),
         (
@@ -210,13 +205,9 @@ pub fn prepare(root: &Path, doom: bool, ton_mode: Option<&str>) -> io::Result<Ar
         let text = site.linked(Path::new("web").join(name), links)?;
         site.asset(name, text.as_bytes())?;
     }
-    for (mode, name) in [
-        ("live", "vimmers/ton-live.mjs"),
-        ("mock", "vimmers/ton-mock.mjs"),
-    ] {
-        if ton_mode == Some(mode) {
-            site.asset(name, &fs::read(root.join(name))?)?;
-        }
+    if ton_mode.is_some() {
+        let name = "vimmers/ton-live.mjs";
+        site.asset(name, &fs::read(root.join(name))?)?;
     }
     // Wallets fetch this stable URL without the browser's HTML or asset manifest.
     site.write(

@@ -126,6 +126,11 @@ def publish(args, output):
     if args.dry_run:
         print("Dry run: no upload.")
         return
+    if args.site == "vimmers":
+        ton = json.loads((output / "asset-manifest.json").read_text()).get("vimmers/ton-live.mjs")
+        gallery = (output / "index.html").read_text()
+        if not (ton and 'data-mode="live"' in gallery and f'data-ton-module="{ton}"' in gallery):
+            raise ValueError("Vimmers uploads require a configured TON testnet build")
     # Use the staged directory as cwd so Wrangler only sees this static release.
     subprocess.run(
         ["npx", "--yes", WRANGLER, "pages", "deploy", ".",

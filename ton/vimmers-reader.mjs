@@ -1,6 +1,7 @@
-import { Address, Cell, Dictionary } from '@ton/core';
+import { Address, beginCell, Cell, Dictionary } from '@ton/core';
 import { sha256_sync } from '@ton/crypto';
 import { Buffer } from 'buffer';
+import { mintAllowance, mintBody, packVma } from './client.mjs';
 
 const noClaim = -1n;
 const maxId = (1n << 256n) - 1n;
@@ -87,6 +88,48 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
     }
   }
 
+  const claimStatus = async id => stackValue(await get(vimmersContract, 'claim_status', [numberArg(id)]), 0, 'num');
+
+  async function readItem(id) {
+    const args = [numberArg(id)];
+    const address = stackValue(await get(vimmersContract, 'get_nft_address_by_index', args), 0, 'address');
+    const data = await get(address, 'get_nft_data');
+    if (stackValue(data, 0, 'num') !== -1n || stackValue(data, 1, 'num') !== id || !stackValue(data, 2, 'address').equals(vimmersContract)) {
+      throw new Error('Item does not match its claim');
+    }
+    const owner = stackValue(data, 3, 'address');
+    const art = stackValue(data, 4, 'cell');
+    const bytes = readDrawing(art);
+    if (sha256_sync(Buffer.from(bytes)).toString('hex') !== hexId(id)) throw new Error('Drawing does not match its on-chain ID');
+    const metadata = await get(vimmersContract, 'get_nft_content', [...args, cellArg(art)]);
+    return { id: hexId(id), handle: readName(stackValue(metadata, 0, 'cell')), address: format(address),
+      owner: format(owner), ownerKey: owner.toRawString(), bytes };
+  }
+
+  async function prepareMint(bytes, handle) {
+    if (!/^[a-z][a-z0-9_]{4,31}$/i.test(handle)) {
+      throw new Error('Use 5–32 ASCII letters, digits or underscores, starting with a letter.');
+    }
+    const art = packVma(bytes);
+    const id = BigInt(`0x${sha256_sync(Buffer.from(bytes)).toString('hex')}`);
+    if (await claimStatus(id) !== 0n) throw new Error('This drawing already has an on-chain claim.');
+    const name = beginCell().storeStringTail(handle).endCell();
+    const resolved = stackValue(await get(vimmersContract, 'resolve_handle', [cellArg(name)]), 0, 'num');
+    if (resolved !== noClaim) throw new Error('This name is already claimed (names are case-insensitive).');
+    const version = stackValue(await get(vimmersContract, 'get_policy'), 1, 'num');
+    const nameVersion = stackValue(await get(vimmersContract, 'name_policy'), 0, 'num');
+    if (!version || !nameVersion) throw new Error('Minting is paused on the contract.');
+    const price = stackValue(await get(vimmersContract, 'get_economics'), 0, 'num');
+    const body = mintBody(art, { version, nameVersion, price, handle });
+    return { id, price, message: {
+      address: vimmersContract.toString({ testOnly, bounceable: true }),
+      amount: (price + mintAllowance(bytes.length)).toString(),
+      payload: body.toBoc().toString('base64'),
+    } };
+  }
+
+  const confirmedMint = async id => await claimStatus(id) === 2n ? readItem(id) : null;
+
   async function page(after = noClaim) {
     let cursor = after;
     const items = [];
@@ -97,28 +140,16 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
       if (id === noClaim) return { items, cursor, pending, done: true };
       if (id <= cursor || id > maxId) throw new Error('Invalid Vimmers cursor');
       cursor = id;
-      const args = [numberArg(id)];
-      const status = stackValue(await get(vimmersContract, 'claim_status', args), 0, 'num');
+      const status = await claimStatus(id);
       if (status === 1n) {
         pending++;
         continue;
       }
       if (status !== 2n) throw new Error('Claim changed; refresh Vimmers');
-      const address = stackValue(await get(vimmersContract, 'get_nft_address_by_index', args), 0, 'address');
-      const data = await get(address, 'get_nft_data');
-      if (stackValue(data, 0, 'num') !== -1n || stackValue(data, 1, 'num') !== id || !stackValue(data, 2, 'address').equals(vimmersContract)) {
-        throw new Error('Item does not match its claim');
-      }
-      const owner = stackValue(data, 3, 'address');
-      const art = stackValue(data, 4, 'cell');
-      const bytes = readDrawing(art);
-      if (sha256_sync(Buffer.from(bytes)).toString('hex') !== hexId(id)) throw new Error('Drawing does not match its on-chain ID');
-      const metadata = await get(vimmersContract, 'get_nft_content', [...args, cellArg(art)]);
-      items.push({ id: hexId(id), handle: readName(stackValue(metadata, 0, 'cell')), address: format(address),
-        owner: format(owner), ownerKey: owner.toRawString(), bytes });
+      items.push(await readItem(id));
     }
     return { items, cursor, pending, done: false };
   }
 
-  return { page, address: format(vimmersContract), network: config.network };
+  return { page, prepareMint, confirmedMint, address: format(vimmersContract), network: config.network };
 }

@@ -62,17 +62,17 @@
   display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
   gap: .35rem; margin-top: .75rem;
 }
-.detail-actions button.is-selected {
+.detail-actions button:focus-visible {
   background: #353b34; color: #f2f3ee; border-color: #353b34;
 }
 #draw-note:empty { display: none; }
 #detail-name { margin: 0; overflow-wrap: anywhere; }
 #draft-mint:not([hidden]) { display: grid; grid-auto-rows: 1fr; gap: .5em; }
-#draft-name-input, #offer-amount {
+#draft-name-input {
   min-width: 0; padding: .35em .6em; font: inherit; color: #424940;
   background: #edf0e8; border: .0625em solid #757f71; border-radius: .3125em;
 }
-#draft-name-input:read-only:focus, #offer-amount:focus { outline: 2px solid #424940; outline-offset: 3px; }
+#draft-name-input:read-only:focus { outline: 2px solid #424940; outline-offset: 3px; }
 .vimmers-grid li { cursor: pointer; }
 .vimmers-stage {
   position: relative; display: grid; place-items: center; box-sizing: content-box; aspect-ratio: 16 / 9;
@@ -86,41 +86,6 @@
 .drawing-mark {
   flex: none; margin-inline-start: auto; font-size: var(--text-label); font-weight: 500; color: #50594d;
 }
-#offer-demo:not([hidden]) { display: flex; flex-wrap: wrap; align-items: baseline; gap: .3rem 1rem; margin-block: .6rem; }
-#offer-demo span, .offer-party, #offer-note { font-size: var(--text-small); color: #50594d; }
-#offer-profile {
-  min-width: 0; padding: .35rem .5rem; font: inherit; color: inherit;
-  background: #edf0e8; border: 1px solid #879081; border-radius: .3rem;
-}
-#detail-preview { position: relative; }
-#detail-offers {
-  padding: .6rem .75rem; border: 1px solid #a8b0a3;
-  border-radius: .4rem; background: #edf0e8;
-}
-/* Keep the preview's footprint while large offer lists scroll inside it. */
-#detail-preview[data-show-offers] #detail-picture { visibility: hidden; }
-#detail-preview[data-show-offers] #detail-offers {
-  position: absolute; inset: 0; overflow: auto; overscroll-behavior: contain;
-}
-#offers-title, #detail-offers p { margin: 0; }
-.offer-filters, #offers-pages:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; margin-top: .5rem; }
-.offer-filters [aria-pressed="true"] { font-weight: bold; border-color: currentColor; }
-.offer-filters button, #offers-pages { font-size: var(--text-small); }
-#detail-offers #offers-empty { margin-top: .5rem; }
-#offer-note:empty { display: none; }
-#offer-note:not(:empty) { margin-top: .5rem; }
-#offer-requests { margin: .35rem 0 0; padding: 0; list-style: none; }
-#offer-requests li {
-  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-  gap: .25rem .75rem; padding-block: .45rem; border-top: 1px solid #a8b0a3;
-}
-.offer-request-actions, .offer-compose { display: flex; flex-wrap: wrap; gap: .35rem; }
-.offer-request-actions button, .offer-compose button { font-size: var(--text-small); }
-.offer-compose input { flex: 1 1 8rem; }
-#detail-offers #offer-form:not([hidden]) { margin-top: .45rem; }
-#offer-form > label { display: block; margin-bottom: .25rem; font-size: var(--text-small); }
-.offer-compose { max-width: 24rem; }
-#detail-offers button.is-selected { background: #353b34; color: #f2f3ee; border-color: #353b34; }
 .vimmers-info h3 { margin: 0; font-size: .95rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (min-width: 48rem) {
   html:not([data-phone]) .vimmers-page { max-width: none; }
@@ -147,10 +112,6 @@
     --column-min: 12.5rem;
     grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--column-min)), 1fr));
     gap: var(--column-gap); margin-top: .85rem;
-  }
-  html:not([data-phone]) .vimmers-page:not([data-mode="live"]) .vimmers-grid {
-    /* Keep the studio's three-column row, including empty slots in My. */
-    --column-min: max(12.5rem, calc((100% - 2 * var(--column-gap)) / 3));
   }
   html:not([data-phone]) .vimmers-info { padding: .7rem .8rem; }
 }

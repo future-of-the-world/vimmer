@@ -1,10 +1,7 @@
-import { compileVmsToVma, renderVmaPreview, renderDraftPreview } from '../vimmer-preview-core.mjs';
+import { renderVmaPreview, renderDraftPreview, validateMintVma } from '../vimmer-preview-core.mjs';
 import { bindPointerFocus } from '../pointer-focus.mjs';
 import { bindBackdropDismiss, drawingSizeLabel } from '../drawing-dialog.mjs';
 import { canvasSite, receiveDrawing, sendDrawing } from '../drawing-handoff.mjs';
-import { loadMockMints, saveMockMint } from './mock-mints.mjs';
-import { compareOfferAmounts, isOfferAmountDraft, mockOffersKey, readMockOffers, resolveMockOffer, sendMockOffer } from './mock-offers.mjs';
-
 const ui = Object.fromEntries(['mobile-address', 'desktop-address', 'wallet-button', 'wallet-note', 'my-items',
   'shelf-tools', 'contract', 'refresh', 'shelf-status', 'drawings', 'more'].map(id => [id, document.getElementById(id)]));
 const walletButton = ui['wallet-button'];
@@ -16,69 +13,32 @@ const query = document.getElementById('find-name');
 let finding = false, returnFocus;
 const status = ui['shelf-status'];
 const { mode, tonModule: moduleUrl } = document.body.dataset;
-const mock = mode === 'mock';
 const hoverFocus = matchMedia('(any-hover: hover) and (any-pointer: fine)');
 const canHoverFocus = () => hoverFocus.matches && !document.documentElement.hasAttribute('data-phone');
-const offerDemo = mock && new URLSearchParams(location.search).get('offers') === 'demo';
-const studioProfiles = [
-  { key: 'studio:vimmy', address: 'Vimmy studio' },
-  { key: 'studio:diamond', address: 'Diamond studio' },
-  { key: 'studio:rooms', address: 'Rooms studio' },
-];
-let offers = [];
-function reloadOffers() {
-  try { offers = readMockOffers(); }
-  catch { offers = []; }
-}
-if (mock) {
-  reloadOffers();
-  window.addEventListener('storage', event => {
-    if (event.key !== mockOffersKey && event.key !== null) return;
-    reloadOffers();
-    update();
-    updateOffer();
-  });
-}
 const cards = [];
-const samplePreviews = new WeakMap();
-let reader, wallet, account, openingWallet = false;
-let cursor = -1n, pending = 0, done = false, busy = false, scanError;
+let reader, mintBudget, wallet, account, walletReady = false, openingWallet = false;
+let accountEpoch = 0, hasConnected = false, syncDraft = () => {};
+const mintStatus = document.getElementById('mint-status');
+function showMintStatus(message) {
+  mintStatus.hidden = !message;
+  mintStatus.textContent = message;
+}
+let cursor = -1n, pending = 0, done = false, busy = false, refreshQueued = false, scanError;
 const networkName = network => network === 'testnet' ? 'Testnet' : 'Mainnet';
 const explorer = address => `https://${reader.network === 'testnet' ? 'testnet.' : ''}tonviewer.com/${encodeURIComponent(address)}`;
 const shortWallet = address => `${address.slice(0, 4)}...${address.slice(-4)}`;
 const walletKey = () => account?.key;
-function owns(item) {
-  if (!item) return false;
-  return item.ownerKey ? item.ownerKey === walletKey() : !!item.mockMint;
-}
-const itemOffers = item => mock && walletKey() && item?.id ? offers.filter(offer => offer.itemId === item.id) : [];
-const involvesWallet = offer => offer.from === walletKey() || offer.to === walletKey();
-const offerCount = count => `${count} ${count === 1 ? 'OFFER' : 'OFFERS'}`;
+const tonAmount = nano => {
+  const fraction = (nano % 1_000_000_000n).toString().padStart(9, '0').replace(/0+$/, '');
+  return `${nano / 1_000_000_000n}${fraction ? `.${fraction}` : ''} TON`;
+};
+const owns = item => !!walletKey() && item.ownerKey === walletKey();
 
 function node(tag, text, cls) {
   const element = document.createElement(tag);
   if (text) element.textContent = text;
   if (cls) element.className = cls;
   return element;
-}
-
-async function scriptFor(item) {
-  if (item.source != null) return item.source;
-  const response = await fetch(item.sourceUrl);
-  if (!response.ok) throw new Error('Sample unavailable');
-  return response.text();
-}
-
-function previewBytes(item) {
-  if (item.bytes) return item.bytes;
-  // Compile samples once so their previews and playback use the same picture as mints.
-  if (!samplePreviews.has(item)) {
-    samplePreviews.set(item, scriptFor(item).then(compileVmsToVma).catch(error => {
-      samplePreviews.delete(item);
-      throw error;
-    }));
-  }
-  return samplePreviews.get(item);
 }
 
 function drawingSvg(label) {
@@ -95,7 +55,7 @@ function preview(item) {
   stage.append(picture, fallback);
   (async () => {
     try {
-      const dimensions = await renderVmaPreview(picture, await previewBytes(item));
+      const dimensions = await renderVmaPreview(picture, item.bytes);
       fallback.remove();
       stage.append(drawingSizeLabel(dimensions));
     } catch {
@@ -108,198 +68,20 @@ function preview(item) {
 
 const detail = document.getElementById('drawing-detail');
 const detailPicture = document.getElementById('detail-picture');
-const detailPreview = document.getElementById('detail-preview');
 const drawNote = document.getElementById('draw-note');
-const [activeOfferFilter, withdrawnFilter, emptyOffers, pages, prevPage, pageLabel, nextPage] =
-  ['offers-active', 'offers-withdrawn', 'offers-empty', 'offers-pages', 'offers-prev', 'offers-page', 'offers-next']
-    .map(id => document.getElementById(id));
-const offersPerPage = 20;
-const actionRow = detail.querySelector('.detail-actions');
-const [draw, offersView] = actionRow.querySelectorAll('button');
-const offerPanel = document.getElementById('detail-offers');
-const offerList = document.getElementById('offer-requests');
-const offerForm = document.getElementById('offer-form');
-const offerAmount = document.getElementById('offer-amount');
-const offerNote = document.getElementById('offer-note');
-const send = offerForm.querySelector('button');
-const keyboardOffer = canHoverFocus() && matchMedia('(pointer: fine)').matches;
-let selectedAction, detailItem, launchToken, amountDraft = '';
-let viewingOffers = false, offerFilter = 'active', offerPage = 0;
+const draw = document.getElementById('draw');
+let detailItem, launchToken;
 
-offerAmount.addEventListener('beforeinput', event => {
-  if (event.data == null) return;
-  const { value, selectionStart, selectionEnd } = offerAmount;
-  if (!isOfferAmountDraft(value.slice(0, selectionStart) + event.data + value.slice(selectionEnd))) {
-    event.preventDefault();
-  }
-});
-offerAmount.addEventListener('input', () => {
-  // Reject the entire edit when beforeinput did not expose the inserted text.
-  if (isOfferAmountDraft(offerAmount.value)) amountDraft = offerAmount.value;
-  else offerAmount.value = amountDraft;
-});
-function clearOfferAmount() {
-  offerAmount.value = amountDraft = '';
-}
-const detailControls = () => [draw, offersView, ...offerPanel.querySelectorAll('button, #offer-amount')];
-function selectAction(control) {
-  selectedAction = control;
-  for (const action of detailControls()) {
-    action.classList.toggle('is-selected', action === control);
-  }
-}
-function updateOffer() {
-  const ownItem = owns(detailItem);
-  const requests = itemOffers(detailItem);
-  const activeRequests = requests.filter(request => request.status === 'active');
-  const withdrawnRequests = requests.filter(request => request.status === 'withdrawn' && involvesWallet(request));
-  const sent = activeRequests.some(request => request.from === walletKey());
-  const knownOwner = !!detailItem?.id && !!detailItem.ownerKey && !!walletKey();
-  const ownerOffers = mock && ownItem;
-  const hasOffersView = mock && (knownOwner || ownerOffers);
-  const canOffer = mock && knownOwner && !ownItem && !sent;
-  if (!hasOffersView) viewingOffers = false;
-  offersView.hidden = !hasOffersView;
-  offersView.disabled = ownerOffers && !viewingOffers && !activeRequests.length && !withdrawnRequests.length;
-  offersView.textContent = viewingOffers ? 'Drawing'
-    : activeRequests.length ? `Offers · ${activeRequests.length}` : 'Offers';
-  detailPreview.toggleAttribute('data-show-offers', viewingOffers);
-  offerPanel.hidden = !viewingOffers;
-
-  const activeFilter = offerFilter === 'active' ? activeOfferFilter : withdrawnFilter;
-  activeOfferFilter.setAttribute('aria-pressed', String(activeFilter === activeOfferFilter));
-  withdrawnFilter.setAttribute('aria-pressed', String(activeFilter === withdrawnFilter));
-  const filtered = !viewingOffers ? [] : offerFilter === 'active'
-    ? activeRequests.sort(compareOfferAmounts)
-    // Older mock records lack a withdrawal timestamp; show them newest placement first.
-    : withdrawnRequests.reverse().sort((a, b) => (b.withdrawnAt ?? 0) - (a.withdrawnAt ?? 0));
-  const pageCount = Math.ceil(filtered.length / offersPerPage);
-  offerPage = Math.min(offerPage, Math.max(0, pageCount - 1));
-  pages.hidden = pageCount < 2;
-  prevPage.disabled = offerPage === 0;
-  nextPage.disabled = offerPage + 1 >= pageCount;
-  pageLabel.textContent = pageCount ? `Page ${offerPage + 1} of ${pageCount}` : '';
-  const start = offerPage * offersPerPage;
-  const hadRequestFocus = offerList.contains(selectedAction);
-  offerList.replaceChildren(...filtered.slice(start, start + offersPerPage).map(request => {
-    const outgoing = request.from === walletKey();
-    const row = node('li');
-    const summary = node('div');
-    summary.append(node('strong', `${request.amount} TON · ${request.status}`));
-    const recipient = studioProfiles.find(profile => profile.key === request.to)?.address ?? 'drawing owner';
-    summary.append(node('div', outgoing ? `To ${recipient}` : `From ${request.sender}`, 'offer-party'));
-    row.append(summary);
-    if (request.status === 'active' && (outgoing || (ownItem && request.to === walletKey()))) {
-      const rowActions = node('div', '', 'offer-request-actions');
-      const [label, status] = outgoing ? ['Withdraw', 'withdrawn'] : ['Accept', 'accepted'];
-      const button = node('button', label, 'vimmers-button');
-      button.type = 'button';
-      button.addEventListener('click', () => {
-        changeOffers(() => resolveMockOffer(request.id, walletKey(), status), outgoing ? '' : 'Offer accepted.');
-      });
-      rowActions.append(button);
-      row.append(rowActions);
-    }
-    return row;
-  }));
-  offerList.hidden = filtered.length === 0;
-  emptyOffers.hidden = !offerList.hidden;
-  emptyOffers.textContent = `No ${offerFilter} offers.`;
-  offerForm.hidden = !viewingOffers || offerFilter !== 'active' || !canOffer;
-  if (detail.open && (hadRequestFocus || (selectedAction &&
-      (selectedAction.disabled || selectedAction.closest('[hidden]'))))) {
-    const fallback = viewingOffers ? activeFilter : draw;
-    selectAction(fallback);
-    fallback.focus({ preventScroll: true });
-  }
-}
-function changeOffers(change, message) {
-  try {
-    offers = change();
-    clearOfferAmount();
-    offerNote.textContent = message;
-    update();
-    updateOffer();
-    return true;
-  } catch (error) {
-    offerNote.textContent = error.message || 'Could not save this mock offer.';
-    return false;
-  }
-}
-function showOffers(show, focus = offersView) {
-  viewingOffers = show;
-  offerFilter = 'active';
-  offerPage = 0;
-  offerNote.textContent = '';
-  clearOfferAmount();
-  updateOffer();
-  if (viewingOffers) offerPanel.scrollTop = 0;
-  (focus.disabled || focus.closest('[hidden]') ? draw : focus).focus();
-}
-offersView.addEventListener('click', () => showOffers(!viewingOffers));
-for (const [button, filter] of [[activeOfferFilter, 'active'], [withdrawnFilter, 'withdrawn']]) {
-  button.addEventListener('click', () => {
-    if (offerFilter === filter) return;
-    offerFilter = filter;
-    offerPage = 0;
-    updateOffer();
-  });
-}
-for (const [button, step] of [[prevPage, -1], [nextPage, 1]]) {
-  button.addEventListener('click', () => {
-    offerPage += step;
-    updateOffer();
-    if (button.disabled) (step < 0 ? nextPage : prevPage).focus();
-  });
-}
-offerForm.addEventListener('submit', event => {
-  event.preventDefault();
-  if (offerForm.hidden) return;
-  if (changeOffers(() => sendMockOffer(detailItem, account, offerAmount.value), 'Offer sent.')) {
-    offerPanel.scrollTop = 0;
-    (offerList.querySelector('button') ?? activeOfferFilter).focus();
-  }
-});
-function navigateDetail(key) {
-  const controls = detailControls().filter(control => !control.disabled && !control.closest('[hidden]'));
-  const index = controls.indexOf(selectedAction);
-  if (index >= 0) controls[index + (key === 'h' ? -1 : 1)]?.focus();
-}
-bindPointerFocus(actionRow, 'button', canHoverFocus, offerAmount);
-bindPointerFocus(offerPanel, 'button, #offer-amount', canHoverFocus, offerAmount);
-detail.addEventListener('focusin', event => {
-  if (event.target.matches('button, #offer-amount')) selectAction(event.target);
-});
+bindPointerFocus(draw.parentElement, 'button', canHoverFocus);
 detail.addEventListener('keydown', event => {
-  if (event.metaKey || event.altKey || event.ctrlKey || event.shiftKey || event.isComposing) return;
-  if (keyboardOffer && event.key === 'Escape' && event.repeat) {
-    event.preventDefault();
-    return;
-  }
-  if (keyboardOffer && event.target === offerAmount) {
-    if (event.key === 'Escape' || event.key === 'Enter') {
-      event.preventDefault();
-      if (event.repeat) return;
-      if (offerAmount.value) send.focus();
-      else if (event.key === 'Escape') showOffers(false, draw);
-      return;
-    }
-  } else if (event.target.matches('input, textarea, select')) return;
-  if (!['h', 'l', 'Enter'].includes(event.key)) return;
+  if (event.target !== detail || event.key !== 'Enter' || event.isComposing ||
+      event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return;
   event.preventDefault();
-  if (event.repeat || !selectedAction) return;
-  if (event.key === 'Enter') selectedAction.click();
-  else navigateDetail(event.key);
+  if (!event.repeat) draw.click();
 });
 bindBackdropDismiss(detail, () => detail.close(), detail.querySelector('.drawing-card'));
 detail.addEventListener('close', () => {
-  launchToken = detailItem = selectedAction = null;
-  viewingOffers = false;
-  offerFilter = 'active';
-  offerPage = 0;
-  offerNote.textContent = '';
-  clearOfferAmount();
-  updateOffer();
+  launchToken = detailItem = null;
   detailPicture.replaceChildren();
 });
 
@@ -308,7 +90,7 @@ draw.addEventListener('click', async () => {
   const item = detailItem, token = launchToken = {};
   try {
     await sendDrawing(new URL('/canvas?from=vimmers', canvasSite), async () => ({
-      kind: 'vma', data: (await previewBytes(item)).slice().buffer,
+      kind: 'vma', data: item.bytes.slice().buffer,
     }));
     if (launchToken === token && detail.open) detail.close();
   } catch {
@@ -337,8 +119,6 @@ function drawingCard(item) {
     li.focus({ preventScroll: true }); // Native dialog restores this card on close.
     detailItem = item;
     drawNote.textContent = '';
-    updateOffer();
-    selectAction(draw);
     document.getElementById('detail-name').textContent = item.handle;
     detailPicture.replaceChildren(preview(item));
     detail.showModal();
@@ -348,16 +128,14 @@ function drawingCard(item) {
 }
 
 function card(item) {
+  const existing = cards.find(entry => entry.item.id === item.id);
+  if (existing) {
+    Object.assign(existing.item, item);
+    return;
+  }
   const entry = drawingCard(item);
   cards.push(entry);
   ui.drawings.append(entry.element);
-}
-
-function activeOfferBadge(item) {
-  const active = itemOffers(item).filter(request => request.status === 'active' && involvesWallet(request));
-  const incoming = active.filter(request => request.to === walletKey()).length;
-  const outgoing = active.some(request => request.from === walletKey());
-  return { outgoing, label: outgoing ? 'OFFERED' : incoming ? offerCount(incoming) : '' };
 }
 
 function markCard(entry, label) {
@@ -371,7 +149,7 @@ function syncFilters() {
   mine.setAttribute('aria-pressed', String(!finding));
   find.setAttribute('aria-pressed', String(finding));
   prompt.hidden = !finding;
-  mine.disabled = mode === 'live' && !reader;
+  mine.disabled = !reader;
 }
 
 function update() {
@@ -385,7 +163,7 @@ function update() {
     const { element, item } = entry;
     const name = item.handle.toLowerCase();
     element.hidden = !prefix || !name.startsWith(prefix);
-    markCard(entry, activeOfferBadge(item).label || (owns(item) ? 'YOURS' : ''));
+    markCard(entry, owns(item) ? 'YOURS' : '');
     if (!element.hidden) first ??= element;
     if (name === prefix) exact ??= element;
   }
@@ -402,23 +180,13 @@ function update() {
 function renderShelf() {
   const { more, refresh } = ui;
   const walletKey = account?.key;
-  let visible = 0, visibleLocal = 0;
+  let visible = 0;
   for (const entry of cards) {
-    const { item, element } = entry;
-    const owned = owns(item);
-    const { outgoing, label } = activeOfferBadge(item);
-    element.hidden = !owned && !outgoing;
-    markCard(entry, label);
-    if (!element.hidden) {
-      if (item.mockMint) visibleLocal++;
-      else visible++;
-    }
+    entry.element.hidden = !owns(entry.item);
+    markCard(entry, '');
+    if (!entry.element.hidden) visible++;
   }
-  if (!reader) {
-    if (mode !== 'live') status.textContent = visible || visibleLocal ? '' : offerDemo
-      ? 'No drawings found for this profile.' : 'Studio samples aren’t owned by wallets.';
-    return;
-  }
+  if (!reader) return;
   more.hidden = done || !walletKey;
   more.disabled = busy;
   more.textContent = busy ? 'Scanning…' : scanError ? 'Retry page' : 'Scan next page ↓';
@@ -434,13 +202,16 @@ function renderShelf() {
 }
 
 async function scan(refresh = false) {
-  if (!reader || busy || (done && !refresh)) return;
+  if (!reader || (done && !refresh)) return;
+  if (busy) {
+    refreshQueued ||= refresh;
+    return;
+  }
   if (refresh) {
     cursor = -1n;
     pending = 0;
     done = false;
     for (let i = cards.length - 1; i >= 0; i--) {
-      if (cards[i].item.mockMint) continue;
       cards[i].element.remove();
       cards.splice(i, 1);
     }
@@ -457,7 +228,10 @@ async function scan(refresh = false) {
     scanError = error instanceof Error ? error.message : 'TON RPC unavailable.';
   } finally {
     busy = false;
-    update();
+    if (refreshQueued) {
+      refreshQueued = false;
+      void scan(true);
+    } else update();
   }
 }
 
@@ -601,30 +375,36 @@ const wrongNetwork = network => `Wrong network. Select a ${networkName(network)}
 
 function updateWalletButton(network) {
   const opening = openingWallet && !account;
-  walletButton.textContent = account ? 'Reset' : opening ? 'Opening…' : 'Connect';
-  if (account) walletButton.setAttribute('aria-label', 'Reset wallet connection');
+  walletButton.textContent = account ? 'Switch wallet' : opening ? 'Opening…' : 'Connect';
+  if (account) walletButton.setAttribute('aria-label', 'Switch TON wallet account');
   else walletButton.removeAttribute('aria-label');
   if (opening) walletButton.setAttribute('aria-busy', 'true');
   else walletButton.removeAttribute('aria-busy');
-  walletButton.title = account ? 'Disconnect wallet' : opening ? '' : `Connect TON ${networkName(network)} wallet`;
+  walletButton.title = account ? 'Disconnect and choose another account' : opening ? '' : `Connect TON ${networkName(network)} wallet`;
 }
 
 function setAccount(next, network) {
+  const changed = walletKey() !== next?.key;
+  if (changed) {
+    accountEpoch++;
+    showMintStatus('');
+    if (detail.open) detail.close();
+  }
   account = next;
-  viewingOffers = false;
-  offerNote.textContent = '';
-  clearOfferAmount();
-  updateOffer();
-  const address = !offerDemo && account?.key ? shortWallet(account.address) : '';
+  syncDraft();
+  const address = account?.key ? shortWallet(account.address) : '';
   document.body.toggleAttribute('data-wallet-connected', !!address);
   for (const element of [ui['mobile-address'], ui['desktop-address']]) {
     element.textContent = address;
+    element.title = address ? account.address : '';
     element.hidden = !address;
   }
   updateWalletButton(network);
   walletNote.textContent = account?.wrongNetwork ? wrongNetwork(network)
     : account?.invalid ? 'Wallet address or network unavailable.' : '';
-  update();
+  if (changed && walletKey() && hasConnected) void scan(true);
+  else update();
+  hasConnected ||= !!walletKey();
 }
 
 async function enableWallet(backend, network) {
@@ -656,7 +436,9 @@ async function enableWallet(backend, network) {
     try { await initialize(); }
     catch (error) { failed(error); }
   }
+  walletReady = true;
   walletButton.disabled = false;
+  syncDraft();
   walletButton.addEventListener('click', async () => {
     walletButton.disabled = true;
     openingWallet = !account;
@@ -668,7 +450,7 @@ async function enableWallet(backend, network) {
         if (account) return;
       }
       if (account) await wallet.disconnect();
-      else await wallet.open();
+      await wallet.open();
     } catch (error) {
       failed(error);
     } finally {
@@ -681,51 +463,25 @@ async function enableWallet(backend, network) {
 
 async function start() {
   if (mode !== 'live') {
-    walletButton.hidden = !mock || offerDemo;
-    [
-      { handle: 'vimmy', sourceUrl: '/assets/vimmy.vms' },
-      { handle: 'a small diamond', source: 'a(kl)a(jl)a(hj)a(hk)' },
-      { handle: 'two rooms', source: "galkahj'gdlgalkahjg" },
-    ].forEach((item, index) => {
-      const ownerKey = studioProfiles[index].key;
-      card(mock ? { ...item, id: ownerKey, ownerKey } : item);
-    });
-    update();
-    if (offerDemo) {
-      const profile = document.getElementById('offer-profile');
-      for (const { key, address } of studioProfiles) profile.add(new Option(address, key));
-      const switchProfile = () => setAccount(studioProfiles.find(({ key }) => key === profile.value), 'testnet');
-      profile.addEventListener('change', switchProfile);
-      document.getElementById('offer-demo').hidden = false;
-      switchProfile();
-    } else if (mock) {
-      try {
-        const development = await import(moduleUrl);
-        await enableWallet(development, development.network);
-      } catch {
-        walletNote.textContent = 'Could not load wallet connection. Reload to try again.';
-      }
-    }
+    walletButton.hidden = true;
+    find.disabled = true;
+    status.textContent = 'TON testnet is not configured in this build.';
     return;
   }
   status.textContent = 'Opening the archive…';
   try {
     const live = await import(moduleUrl);
-    reader = live.reader;
+    ({ reader, mintBudget } = live);
     ui.contract.href = explorer(reader.address);
     ui['shelf-tools'].hidden = false;
     await Promise.all([enableWallet(live, reader.network), scan()]);
   } catch {
     status.textContent = 'Vimmers could not load. Reload to try again.';
+    syncDraft();
   }
 }
 
 const incoming = receiveDrawing(canvasSite, ['vma']);
-const mockMintsLoaded = loadMockMints().then(drawings => {
-  for (const drawing of drawings) card({ ...drawing, mockMint: true });
-  if (drawings.length) update();
-}).catch(() => { /* An unavailable local store must not prevent browsing. */ });
-
 async function openDraft() {
   const drawing = await incoming;
   if (!drawing) return;
@@ -735,6 +491,8 @@ async function openDraft() {
   const form = document.getElementById('draft-mint');
   const input = form.elements.namedItem('drawing-name');
   const continueButton = form.querySelector('button[type=submit]');
+  const connect = document.getElementById('draft-connect');
+  const resume = document.getElementById('resume-draft');
   const bytes = new Uint8Array(drawing.data);
   bindBackdropDismiss(draft, () => draft.close());
   draft.showModal();
@@ -808,25 +566,111 @@ async function openDraft() {
     if (index >= 0) actions[index + (previous ? -1 : 1)]?.focus();
   });
 
-  input.addEventListener('input', () => { continueButton.disabled = !input.value.trim(); });
+  let working = false, submitted = false, quote;
+  const controls = () => {
+    continueButton.textContent = quote ? 'Open wallet' : 'Review mint';
+    connect.hidden = !walletReady || !!walletKey() || working || submitted;
+    continueButton.disabled = !walletReady || !walletKey() || !input.value.trim() || working || submitted;
+    input.disabled = working || submitted;
+  };
+  syncDraft = () => {
+    quote = undefined;
+    controls();
+    if (!working && !submitted) note.textContent = walletKey() ? '' : walletReady
+      ? 'Connect a TON testnet wallet to mint this drawing.'
+      : 'Minting requires a live testnet connection.';
+  };
+  connect.addEventListener('click', () => {
+    // TON Connect's modal is outside this native dialog's top layer.
+    draft.close();
+    resume.hidden = false;
+    walletButton.click();
+  });
+  resume.addEventListener('click', () => {
+    resume.hidden = true;
+    draft.showModal();
+    editName();
+  });
+  input.addEventListener('input', syncDraft);
   form.addEventListener('submit', async event => {
     event.preventDefault();
-    const handle = input.value.trim();
-    if (continueButton.disabled || !handle) return;
-    const record = { handle, bytes };
-    if (mock && walletKey()) Object.assign(record, { id: crypto.randomUUID(), ownerKey: walletKey() });
-    continueButton.disabled = input.disabled = true;
+    if (continueButton.disabled || !wallet || !reader) return;
+    const handle = input.value.trim(), payer = walletKey(), epoch = accountEpoch;
+    const sameAccount = () => accountEpoch === epoch;
+    if (!quote) {
+      working = true;
+      controls();
+      note.textContent = 'Checking the drawing, name and mint price on testnet…';
+      try {
+        try { await validateMintVma(bytes, mintBudget); }
+        catch { throw new Error('This drawing exceeds the current testnet mint limits or is not canonical.'); }
+        const prepared = await reader.prepareMint(bytes, handle);
+        if (!sameAccount() || !draft.open) return;
+        quote = prepared;
+        const allowance = BigInt(prepared.message.amount) - prepared.price;
+        note.textContent = `Testnet mint price: ${tonAmount(prepared.price)}. Attach ${tonAmount(allowance)} for contract execution; unused TON is returned. Your wallet shows the total.`;
+      } catch (error) {
+        if (sameAccount()) note.textContent = error.message;
+      } finally {
+        working = false;
+        if (sameAccount()) {
+          controls();
+          if (quote && draft.open) continueButton.focus();
+        } else syncDraft();
+      }
+      return;
+    }
+    const { id, message } = quote;
+    quote = undefined;
+    let requested = false;
+    working = true;
+    controls();
     try {
-      await mockMintsLoaded;
-      await saveMockMint(record);
-      card({ ...record, mockMint: true });
-      update();
+      // Open the SDK from this click and let its own confirmation/deep link take focus.
       draft.close();
-    } catch {
-      note.textContent = 'Could not save this drawing on this device. Try again.';
-      continueButton.disabled = input.disabled = false;
+      const response = wallet.mint(message, payer);
+      requested = true;
+      showMintStatus('Review the mint and amount in your wallet.');
+      await response;
+      submitted = true;
+      if (!sameAccount()) return;
+      showMintStatus('Wallet submitted the mint. Waiting for testnet confirmation…');
+      const stopAt = Date.now() + 300_000;
+      while (sameAccount() && Date.now() < stopAt) {
+        let item;
+        try { item = await reader.confirmedMint(id); }
+        catch { /* An RPC outage is not proof that the mint failed. */ }
+        if (!sameAccount()) return;
+        if (item) {
+          card(item);
+          update();
+          if (item.ownerKey === payer && item.handle.toLowerCase() === handle.toLowerCase()) {
+            showMintStatus('Mint confirmed on TON testnet. ');
+            const itemLink = node('a', 'View NFT ↗');
+            itemLink.href = explorer(item.address);
+            mintStatus.append(itemLink);
+          } else showMintStatus('This drawing was claimed with a different name or owner.');
+          return;
+        }
+        await new Promise(resolve => setTimeout(resolve, 3500));
+      }
+      if (sameAccount()) showMintStatus('Mint not confirmed yet. Check your wallet history and refresh before trying again.');
+    } catch (error) {
+      if (requested && error?.name !== 'UserRejectsError') {
+        submitted = true;
+        if (sameAccount()) showMintStatus('Could not verify submission. Check your wallet history and refresh before trying again.');
+      } else {
+        if (requested && sameAccount()) showMintStatus('');
+        if (!draft.open) resume.hidden = false;
+        if (sameAccount()) note.textContent = requested ? 'Mint canceled in the wallet.' : error.message;
+      }
+    } finally {
+      working = false;
+      if (!sameAccount()) syncDraft();
+      else controls();
     }
   });
+  syncDraft();
   editName();
 }
 

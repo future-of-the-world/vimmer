@@ -1,3 +1,4 @@
+export function validateMintVma(bytes: Uint8Array, budget: { bytes: number; strokes: number }): Promise<void>;
 export function compileVmsToVma(source: string): Promise<Uint8Array>;
 export function renderVmaPreview(svg: SVGSVGElement, bytes: Uint8Array): Promise<InkSize>;
 export function renderDraftPreview(svg: SVGSVGElement, bytes: Uint8Array): Promise<InkSize>;

@@ -23,10 +23,8 @@
       </div>
     </header>
     <p id="wallet-note" role="status"></p>
-    <div id="offer-demo" hidden>
-      <label>Mock profile <select id="offer-profile"></select></label>
-      <span>Switch profiles to send and receive offers in this browser.</span>
-    </div>
+    <button class="vimmers-button" id="resume-draft" type="button" hidden>Resume drawing draft</button>
+    <p id="mint-status" role="status" hidden></p>
     <section aria-label="Vimmer drawings" class="vimmers-shelf">
       <div class="vimmers-filters" role="group" aria-label="Filter drawings">
         <button type="button" id="my-items" aria-pressed="true" disabled>My</button>
@@ -35,7 +33,7 @@
       <div class="shelf-content">
         <label id="find-prompt" hidden><span aria-hidden="true">@</span><input id="find-name" aria-label="Find by name" placeholder="Type or paste a name" autocomplete="off" spellcheck="false"></label>
         <div id="shelf-tools" class="shelf-tools" hidden>
-          <a id="contract">View contract ↗</a>
+          <a id="contract">Testnet contract ↗</a>
           <button class="vimmers-button" id="refresh" type="button">Refresh</button>
         </div>
         <p id="shelf-status" class="shelf-status" role="status"></p>
@@ -52,45 +50,20 @@
       </header>
       <div id="detail-preview">
         <div id="detail-picture"></div>
-        <section id="detail-offers" aria-labelledby="offers-title" hidden>
-          <!-- Keep the existing controls dormant while the offers panel is being redesigned. -->
-          <div id="offer-panel-content" hidden>
-            <h3 id="offers-title">Offers</h3>
-            <div class="offer-filters" role="group" aria-label="Offer status">
-              <button class="vimmers-button" id="offers-active" type="button" aria-pressed="true">Active</button>
-              <button class="vimmers-button" id="offers-withdrawn" type="button" aria-pressed="false">Withdrawn</button>
-            </div>
-            <p id="offer-note" role="status"></p>
-            <p id="offers-empty" hidden></p>
-            <ul id="offer-requests" hidden></ul>
-            <div id="offers-pages" role="group" aria-label="Offer pages" hidden>
-              <button class="vimmers-button" id="offers-prev" type="button">Previous</button>
-              <span id="offers-page" role="status"></span>
-              <button class="vimmers-button" id="offers-next" type="button">Next</button>
-            </div>
-            <form id="offer-form" hidden>
-              <label for="offer-amount">Mock TON amount</label>
-              <div class="offer-compose">
-                <input id="offer-amount" type="text" inputmode="decimal" autocomplete="off" required>
-                <button class="vimmers-button" type="submit">Send</button>
-              </div>
-            </form>
-          </div>
-        </section>
       </div>
       <p id="draw-note" role="status"></p>
       <footer class="detail-actions" role="group" aria-label="Drawing actions">
         <button class="vimmers-button" id="draw" type="button">Draw<span class="selection-arrow" aria-hidden="true">→</span></button>
-        <button class="vimmers-button" id="offers-view" type="button" hidden>Offers</button>
       </footer>
     </div>
   </dialog>
   <dialog id="drawing-draft" class="drawing-dialog" aria-label="Drawing draft">
     <div id="draft-picture" class="drawing-dialog-preview" hidden></div>
     <p id="draft-note" role="status"></p>
+    <button class="vimmers-button" id="draft-connect" type="button" hidden>Connect testnet wallet</button>
     <form id="draft-mint" hidden>
-      <input id="draft-name-input" name="drawing-name" type="text" readonly required maxlength="64" autocomplete="off" aria-label="Name" aria-keyshortcuts="Enter I" placeholder="Name">
-      <button type="submit" disabled>Continue</button>
+      <input id="draft-name-input" name="drawing-name" type="text" readonly required maxlength="32" autocomplete="off" aria-label="Name" aria-keyshortcuts="Enter I" placeholder="Name">
+      <button type="submit" disabled>Review mint</button>
     </form>
   </dialog>
 </body>

@@ -1,8 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Address } from '@ton/core';
-import { hasWalletSession, walletAccount } from './vimmers-wallet.mjs';
-import { createWallet } from './vimmers-mock.mjs';
+import { connectWallet, hasWalletSession, walletAccount } from './vimmers-wallet.mjs';
 
 const address = `0:${'a'.repeat(64)}`;
 const mainnet = { address, chain: '-239' };
@@ -45,29 +44,42 @@ test('normalizes wallet identities and rejects accounts on the wrong network', (
   assert.equal(walletAccount(null), null);
 });
 
-test('development wallet requests Testnet, rejects restored Mainnet, and never exposes signing', async t => {
-  Object.defineProperty(globalThis, 'location', { value: { origin: 'http://localhost:8181' }, configurable: true });
+test('testnet wallet refuses stale senders and switches signing accounts in the same session', async t => {
+  Object.defineProperty(globalThis, 'location', { value: { origin: 'https://vimmers.dev' }, configurable: true });
   t.after(() => delete globalThis.location);
-  const events = [], accounts = [];
-  const onError = () => assert.fail('unexpected wallet error');
+  const accounts = [], sends = [];
+  const second = { ...testnet, address: `0:${'b'.repeat(64)}` };
+  let ui;
   class StubUI {
     account = mainnet;
     connectionRestored = Promise.resolve();
     constructor(options) {
-      assert.equal(options.manifestUrl, 'http://localhost:8181/tonconnect-manifest.json');
+      assert.equal(options.manifestUrl, 'https://vimmers.dev/tonconnect-manifest.json');
       assert.equal(options.analytics.mode, 'off');
+      ui = this;
     }
-    setConnectionNetwork(chain) { events.push(chain); }
-    onStatusChange(callback) { this.update = callback; }
-    openModal() { events.push('open'); this.update({ account: testnet }); }
-    disconnect() { events.push('disconnect'); this.update(undefined); }
+    setConnectionNetwork(chain) { assert.equal(chain, '-3'); }
+    onStatusChange(callback) { this.status = callback; }
+    change(account) { this.account = account; this.status(account && { account }); }
+    openModal() { this.change(testnet); }
+    disconnect() { this.change(null); }
+    sendTransaction(tx) { sends.push(tx); }
   }
-  const wallet = await createWallet(account => accounts.push(account), onError, async () => ({ TonConnectUI: StubUI }));
-  assert.deepEqual(Object.keys(wallet).sort(), ['disconnect', 'open']);
-  await wallet.disconnect();
+  const wallet = await connectWallet(a => accounts.push(a), assert.fail, 'testnet', async () => ({ TonConnectUI: StubUI }));
+  const message = { address: 'testnet contract', amount: '130000000', payload: 'mint payload' };
+  assert.throws(() => wallet.mint(message, address), /active testnet wallet changed/);
   await wallet.open();
-  assert.deepEqual(events, ['-3', 'disconnect', 'open']);
-  assert.deepEqual(accounts, [{ wrongNetwork: true }, null, walletAccount(testnet)]);
+  await wallet.mint(message, address);
+  await wallet.disconnect();
+  assert.throws(() => wallet.mint(message, address), /active testnet wallet changed/);
+  ui.change(second);
+  assert.throws(() => wallet.mint(message, address), /active testnet wallet changed/);
+  await wallet.mint(message, second.address);
+  assert.deepEqual(accounts, [{ wrongNetwork: true }, walletAccount(testnet), null, walletAccount(second)]);
+  assert.deepEqual(sends.map(({ from, network, messages }) => ({ from, network, messages })), [
+    { from: address, network: '-3', messages: [message] },
+    { from: second.address, network: '-3', messages: [message] },
+  ]);
 });
 
 test('a rejected restoration reports the error without clearing it as disconnected', async t => {
@@ -81,6 +93,6 @@ test('a rejected restoration reports the error without clearing it as disconnect
       this.connectionRestored = Promise.resolve().then(() => onError(error));
     }
   }
-  await createWallet(account => seen.push(account), err => seen.push(err), async () => ({ TonConnectUI: StubUI }));
+  await connectWallet(account => seen.push(account), err => seen.push(err), 'testnet', async () => ({ TonConnectUI: StubUI }));
   assert.deepEqual(seen, [error]);
 });

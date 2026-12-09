@@ -10,7 +10,7 @@ DEPLOY = Path(__file__).resolve().parents[1] / "bin/deploy"
 ICON = "assets/vimmy-wallet.png"
 ICON_URL = f"/_immutable/{'a' * 32}/{ICON}"
 WALLET = "tonconnect-manifest.json"
-TON = "vimmers/ton-mock.mjs"
+TON = "vimmers/ton-live.mjs"
 CANVAS = "vimmer.js"
 POINTER = "pointer-focus.mjs"
 HANDOFF = "drawing-handoff.mjs"
@@ -19,6 +19,7 @@ DIALOG_JS = "drawing-dialog.mjs"
 TYPOGRAPHY = "typography.css"
 REGULAR = "assets/fonts/FiraMono-Regular.ttf"
 TON_URL = f"/_immutable/{'b' * 32}/{TON}"
+GALLERY_HTML = f'<body data-mode="live" data-ton-module="{TON_URL}">gallery home</body>'
 CANVAS_URL = f"/_immutable/{'c' * 32}/{CANVAS}"
 POINTER_URL = f"/_immutable/{'d' * 32}/{POINTER}"
 HANDOFF_URL = f"/_immutable/{'e' * 32}/{HANDOFF}"
@@ -40,7 +41,7 @@ class DeployTest(unittest.TestCase):
         for name in ("index.html", "404.html", "canvas/index.html", "tour/index.html", "vimmers/index.html"):
             self.write(name, "site")
         self.write("index.html", "desktop home")
-        self.write("vimmers/index.html", "gallery home")
+        self.write("vimmers/index.html", GALLERY_HTML)
         self.write("asset-manifest.json", json.dumps({
             ICON: ICON_URL, TON: TON_URL, CANVAS: CANVAS_URL, POINTER: POINTER_URL,
             HANDOFF: HANDOFF_URL, DIALOG: DIALOG_URL, DIALOG_JS: DIALOG_JS_URL,
@@ -112,7 +113,7 @@ class DeployTest(unittest.TestCase):
         })
         self.assertEqual(json.loads((self.build / WALLET).read_text())["url"], "https://vimmer.lol")
         self.assertEqual((self.stage / ICON_URL[1:]).read_text(), "icon")
-        self.assertEqual((self.stage / "index.html").read_text(), "gallery home")
+        self.assertEqual((self.stage / "index.html").read_text(), GALLERY_HTML)
         self.assertFalse((self.stage / "vimmers").exists())
         self.assertFalse((self.stage / "canvas").exists())
         self.assertEqual(json.loads((self.stage / "asset-manifest.json").read_text()), {
@@ -136,6 +137,13 @@ class DeployTest(unittest.TestCase):
         self.assertEqual(args[0], "--yes")
         self.assertTrue(args[1].startswith("wrangler@"))
         self.assertEqual(args[2:], ["pages", "deploy", ".", "--project-name=vimmer-wallet", "--branch=wallet-test"])
+
+    def test_gallery_refuses_upload_without_a_live_ton_build(self):
+        self.write("vimmers/index.html", '<body data-mode="preview" data-ton-module="">gallery home</body>')
+        result = self.deploy("--project", "vimmer-wallet", "--branch", "wallet-test")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("require a configured TON testnet build", result.stderr)
+        self.assertFalse(self.upload.exists())
 
     def mobile_canvas_release(self):
         manifest = self.build / "asset-manifest.json"

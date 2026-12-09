@@ -133,20 +133,11 @@ pub fn build(out: &Path) -> io::Result<()> {
     for var in ton_vars {
         println!("cargo:rerun-if-env-changed={var}");
     }
-    println!("cargo:rerun-if-env-changed=VIMMER_TON_MOCK");
-    // The default studio gallery needs neither Node nor wallet services.
-    let ton_live = ton_vars.iter().any(|var| env::var_os(var).is_some());
-    let ton_mock = env::var("VIMMER_TON_MOCK").as_deref() == Ok("1");
-    let ton_mode = match (ton_live, ton_mock) {
-        (true, true) => {
-            return Err(io::Error::other(
-                "TON mock and live builds are mutually exclusive",
-            ));
-        }
-        (true, false) => Some("live"),
-        (false, true) => Some("mock"),
-        (false, false) => None,
-    };
+    // Canvas-only development builds need neither Node nor a TON contract.
+    let ton_mode = ton_vars
+        .iter()
+        .any(|var| env::var_os(var).is_some())
+        .then_some("live");
     if ton_mode.is_some() {
         for input in [
             "ton/package.json",
@@ -154,7 +145,7 @@ pub fn build(out: &Path) -> io::Result<()> {
             "ton/build-vimmers.mjs",
             "ton/vimmers-buffer.mjs",
             "ton/vimmers-live.mjs",
-            "ton/vimmers-mock.mjs",
+            "ton/client.mjs",
             "ton/vimmers-reader.mjs",
             "ton/vimmers-wallet.mjs",
         ] {
@@ -220,12 +211,11 @@ pub fn build(out: &Path) -> io::Result<()> {
         &bundle,
         "vimmer_preview_engine",
     )?;
-    if let Some(mode) = ton_mode {
+    if ton_mode.is_some() {
         run(
             Command::new("node")
                 .arg("ton/build-vimmers.mjs")
-                .arg(bundle.join(format!("vimmers/ton-{mode}.mjs")))
-                .arg(mode),
+                .arg(bundle.join("vimmers/ton-live.mjs")),
             "install the wallet build dependencies with npm ci --prefix ton",
         )?;
     }

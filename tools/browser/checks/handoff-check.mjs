@@ -11,6 +11,7 @@ assert(manifestResponse.ok);
 const assets = await manifestResponse.json();
 const handoff = assets['drawing-handoff.mjs'];
 const previewEngine = assets['vimmer_preview_engine.js'];
+const fixtureModule = '/handoff-test-backend.mjs';
 assert(handoff && previewEngine);
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 async function openContext(options) {
@@ -68,8 +69,40 @@ async function openContext(options) {
           }
         </script>` });
     }
+    // Only the browser harness supplies fixture drawings. Release HTML and code use the chain.
+    if (url.origin === gallery && url.pathname === fixtureModule) {
+      return route.fulfill({ contentType: 'text/javascript', body: `
+        import init, { compile_vms } from '${previewEngine}';
+        await init();
+        const vimmy = await (await fetch('${assets['assets/vimmy.vms']}')).text();
+        const accounts = [
+          { key: 'first', address: 'test-first-account', network: 'testnet' },
+          { key: 'second', address: 'test-second-wallet', network: 'testnet' },
+        ];
+        const items = [
+          { id: 'vimmy', handle: 'vimmy', bytes: compile_vms(vimmy), ownerKey: 'first' },
+          { id: 'diamond', handle: 'a small diamond', bytes: compile_vms('a(kl)a(jl)a(hj)a(hk)'), ownerKey: 'second' },
+        ];
+        export const mintBudget = { bytes: 8192, strokes: 1024 };
+        export const reader = {
+          address: 'test-handoff', network: 'testnet',
+          page: async () => ({ items, cursor: -1n, done: true, pending: 0 }),
+        };
+        export const hasWalletSession = () => true;
+        export const createWallet = async update => {
+          update(accounts[0]);
+          return { disconnect: () => update(null), open: () => update(accounts[1]) };
+        };
+      ` });
+    }
     const pathname = url.origin === gallery && url.pathname === '/' ? '/vimmers' : url.pathname;
     const response = await route.fetch({ url: new URL(pathname + url.search, base).href });
+    if (url.origin === gallery && url.pathname === '/') {
+      const body = (await response.text())
+        .replace(/data-mode="[^"]*"/, 'data-mode="live"')
+        .replace(/data-ton-module="[^"]*"/, `data-ton-module="${fixtureModule}"`);
+      return route.fulfill({ response, body });
+    }
     await route.fulfill({ response });
   });
   return context;
@@ -79,6 +112,10 @@ try {
   const context = await openContext();
   const samples = await context.newPage();
   await samples.goto(gallery);
+  await samples.getByRole('listitem', { name: 'vimmy', exact: true }).waitFor();
+  await samples.getByRole('button', { name: 'Switch TON wallet account' }).click();
+  await samples.getByRole('listitem', { name: 'a small diamond', exact: true }).waitFor();
+  assert.equal(await samples.getByRole('listitem', { name: 'vimmy', exact: true }).count(), 0);
   await samples.getByRole('button', { name: 'Find', exact: true }).click();
   await samples.getByRole('textbox', { name: 'Find by name' }).fill('vimmy');
   await samples.getByRole('listitem', { name: 'vimmy', exact: true }).click();
@@ -96,7 +133,7 @@ try {
     if (window.receivedDrawing?.kind === 'vma') return Array.from(new Uint8Array(window.receivedDrawing.data));
   });
   const sampleBytes = await receivedBytes(canvas);
-  assert(sampleBytes?.length, 'Draw hands the built-in Vimmy to Canvas as VMA');
+  assert(sampleBytes?.length, 'Draw hands the fixture drawing to Canvas as VMA');
   if (await canvas.locator('#sound-hint').isVisible()) {
     await canvas.keyboard.press('Enter');
     await canvas.locator('#sound-hint').waitFor({ state: 'hidden' });
@@ -131,25 +168,8 @@ try {
   assert.equal(await vimmyDraft.getByRole('button', { name: 'Edit', exact: true }).count(), 0);
   assert(await vimmyName.evaluate(input => document.activeElement === input && !input.readOnly),
     'the name is ready for typing as soon as the draft opens');
-  await vimmyDraft.keyboard.type('Minted Vimmy');
-  assert.equal(await vimmyName.inputValue(), 'Minted Vimmy');
-  assert(await vimmyDraft.locator('#draft-note').isHidden());
-  await vimmyDraft.getByRole('button', { name: 'Continue', exact: true }).click();
-  await vimmyDraft.getByRole('dialog', { name: 'Drawing draft' }).waitFor({ state: 'hidden' });
-  await vimmyDraft.getByRole('listitem', { name: 'Minted Vimmy', exact: true }).click();
-  const [mintedCanvas] = await Promise.all([
-    vimmyDraft.waitForEvent('popup'), vimmyDraft.getByRole('button', { name: 'Draw', exact: true }).click(),
-  ]);
-  await mintedCanvas.locator('#canvas-loading').waitFor({ state: 'detached', timeout: 60000 });
-  assert(await mintedCanvas.locator('#error').isHidden());
-  assert.deepEqual(await receivedBytes(mintedCanvas), sampleBytes, 'the same Vimmy starts Canvas playback with identical VMA');
-  await mintedCanvas.close();
-  // Keep the later gallery-count assertions independent of this round trip.
-  await vimmyDraft.evaluate(() => new Promise((resolve, reject) => {
-    const request = indexedDB.deleteDatabase('vimmers-mock-mints');
-    request.onsuccess = resolve;
-    request.onerror = () => reject(request.error);
-  }));
+  await vimmyDraft.keyboard.type('Test_Vimmy');
+  assert.equal(await vimmyName.inputValue(), 'Test_Vimmy');
   await vimmyDraft.close();
   await samples.close();
 
@@ -207,7 +227,7 @@ try {
     const dialog = page.getByRole('dialog', { name: 'Drawing draft' });
     const name = dialog.getByRole('textbox', { name: 'Name' });
     await name.waitFor();
-    return { page, dialog, name, mint: dialog.getByRole('button', { name: 'Continue', exact: true }) };
+    return { page, dialog, name, mint: dialog.getByRole('button', { name: 'Review mint', exact: true }) };
   }
   async function artGeometry(svg) {
     await svg.locator('path').first().waitFor({ state: 'attached' });
@@ -236,33 +256,9 @@ try {
     });
     assert(gaps.every(gap => gap > 0 && gap < 16), 'size sits inside the bottom-right corner');
   }
-  async function checkGalleryArtwork(page, handle, expected, width, height) {
-    const card = page.getByRole('listitem', { name: handle, exact: true });
-    const label = `Preview of ${handle}`;
-    for (const filter of ['My', 'Find']) {
-      await page.getByRole('button', { name: filter, exact: true }).click();
-      if (filter === 'Find') await page.getByRole('textbox', { name: 'Find by name' }).fill(handle);
-      assert.deepEqual(await artGeometry(card.getByRole('img', { name: label })), expected,
-        `${handle} has the same ink and bounds in ${filter} as in the draft`);
-      await checkDrawingSize(card, width, height);
-    }
-    await card.click();
-    const detail = page.getByRole('dialog', { name: handle, exact: true });
-    assert.deepEqual(await artGeometry(detail.getByRole('img', { name: label })), expected,
-      `${handle} has the same ink and bounds in the detail view`);
-    await checkDrawingSize(detail, width, height);
-    const offer = detail.locator('#offer');
-    assert(await offer.isHidden() && await offer.isDisabled(), 'locally minted drawings cannot receive offers');
-    const stage = await detail.locator('.vimmers-stage').boundingBox();
-    const draw = await detail.getByRole('button', { name: 'Draw', exact: true }).boundingBox();
-    assert(Math.abs(draw.x - stage.x) < 1 && Math.abs(draw.width - stage.width) < 1,
-      'Draw fills the preview width for a locally minted drawing');
-    await page.keyboard.press('Escape');
-    await detail.waitFor({ state: 'hidden' });
-  }
   const { page: target, dialog: draft, name, mint } = await openFixtureDraft('Send large drawing');
   const draftArtwork = dialog => dialog.getByRole('img', { name: 'Preview of drawing draft' });
-  const wideGeometry = await artGeometry(draftArtwork(draft));
+  await artGeometry(draftArtwork(draft));
   // 3,000 dots one cell apart cover 2,999¾ × ¾ cells including the pen radius.
   await checkDrawingSize(draft, 3000, 1);
   const viewport = target.viewportSize();
@@ -273,65 +269,22 @@ try {
   assert.equal(await target.evaluate(() => window.opener), null);
   await sender.waitForFunction(() => Number(document.body.dataset.sent) === 9004);
   assert(await mint.isDisabled());
-  const handle = 'Large drawing with a very long name to test the shelf';
   await name.click();
   await name.fill('   ');
   assert(await mint.isDisabled(), 'whitespace alone cannot advance the draft');
-  await name.fill(`  ${handle}  `);
-  await target.evaluate(() => {
-    const add = IDBObjectStore.prototype.add;
-    IDBObjectStore.prototype.add = function () {
-      IDBObjectStore.prototype.add = add;
-      throw new DOMException('Test save failure', 'QuotaExceededError');
-    };
-  });
+  await name.fill('Large_drawing');
   await mint.click();
-  await draft.getByText('Could not save this drawing on this device. Try again.').waitFor();
-  assert(await draft.isVisible(), 'a failed mint leaves the draft open');
-  assert.equal(await name.inputValue(), `  ${handle}  `);
-  await mint.click();
-  await draft.waitFor({ state: 'hidden' });
-  await target.getByRole('listitem', { name: handle, exact: true }).waitFor();
-  await target.reload();
-  const item = target.getByRole('listitem', { name: handle, exact: true });
-  await item.getByRole('img', { name: `Preview of ${handle}` }).waitFor();
-  assert.equal(await item.locator('.vimmers-info').innerText(), handle, 'saved cards have no extra label');
-  assert.equal(await target.locator('#shelf-status').textContent(), '', 'the shelf has no local-save note');
-  await item.locator('.vimmers-stage span').waitFor({ state: 'detached' });
-  const my = target.getByRole('button', { name: 'My', exact: true });
-  const find = target.getByRole('button', { name: 'Find', exact: true });
-  const query = target.getByRole('textbox', { name: 'Find by name' });
-  const sample = target.getByRole('listitem', { name: 'vimmy', exact: true });
-  const size = async card => {
-    const { width, height } = await card.boundingBox();
-    return [width, height].map(Math.round);
-  };
-  for (const width of [1728, 800, 768, 767, 390]) {
-    await target.setViewportSize({ width, height: 900 });
-    await my.click();
-    assert.equal(await target.locator('#drawings li:visible').count(), 1);
-    const mySize = await size(item);
-    const grid = await target.locator('#drawings').boundingBox();
-    if (width < 768) assert(Math.abs(mySize[0] - grid.width) < 1, `a drawing fills the compact row at ${width}px`);
-    else assert(mySize[0] < grid.width, `a lone mint doesn't fill the row at ${width}px`);
-    await find.click();
-    await query.fill(handle);
-    assert.deepEqual(await size(item), mySize, `mint size doesn't change between My and Find at ${width}px`);
-    await query.fill('vimmy');
-    await sample.waitFor();
-    assert.deepEqual(await size(sample), mySize, `the mint and studio cards match at ${width}px`);
-  }
-  await my.click();
-  assert.equal(target.url(), gallery + '/');
-  await target.setViewportSize({ width: 1280, height: 900 });
-  await checkGalleryArtwork(target, handle, wideGeometry, 3000, 1);
-  for (const [button, title, width, height] of [
-    ['Send dense drawing', 'Dense drawing', 31, 26],
-    ['Send diamond', 'Diamond drawing', 5, 5],
+  await draft.getByText('This drawing exceeds the current testnet mint limits or is not canonical.').waitFor();
+  assert(await draft.isVisible(), 'preflight rejection leaves the draft open');
+  assert.equal(await name.inputValue(), 'Large_drawing');
+  await target.close();
+  for (const [button, width, height] of [
+    ['Send dense drawing', 31, 26],
+    ['Send diamond', 5, 5],
   ]) {
     const test = await openFixtureDraft(button);
     const artwork = draftArtwork(test.dialog);
-    const geometry = await artGeometry(artwork);
+    await artGeometry(artwork);
     await checkDrawingSize(test.dialog, width, height);
     if (button === 'Send diamond') {
       const scaled = await openFixtureDraft('Send scaled diamond');
@@ -344,29 +297,9 @@ try {
       await scaled.dialog.waitFor({ state: 'hidden' });
       await scaled.page.close();
     }
-    await test.name.click();
-    await test.name.fill(title);
-    await test.mint.click();
-    await test.dialog.waitFor({ state: 'hidden' });
-    await checkGalleryArtwork(test.page, title, geometry, width, height);
-    if (button === 'Send diamond') {
-      const sample = test.page.getByRole('listitem', { name: 'a small diamond', exact: true });
-      const sampleArt = sample.getByRole('img', { name: 'Preview of a small diamond' });
-      const mintedArt = test.page.getByRole('listitem', { name: title, exact: true })
-        .getByRole('img', { name: `Preview of ${title}` });
-      const mintedSize = await fittedSize(mintedArt);
-      await test.page.getByRole('button', { name: 'Find', exact: true }).click();
-      await test.page.getByRole('textbox', { name: 'Find by name' }).fill('a small diamond');
-      assert.deepEqual(await artGeometry(sampleArt), geometry, 'the built-in sample uses the same ink as its mock mint');
-      assert.deepEqual(await fittedSize(sampleArt), mintedSize, 'the sample and its mint fill the same space');
-      await sample.click();
-      const detail = test.page.getByRole('dialog', { name: 'a small diamond', exact: true });
-      assert.deepEqual(await artGeometry(detail.getByRole('img', { name: 'Preview of a small diamond' })), geometry);
-      await checkDrawingSize(detail, width, height);
-    }
     await test.page.close();
   }
-  console.log('VMA previews match across drafts, thumbnails, and details, including a sample and its mock mint.');
+  console.log('Drawing handoff, same-tab ownership switching, previews and mint limits passed.');
 } finally {
   await browser.close();
 }
