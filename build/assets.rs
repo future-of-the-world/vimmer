@@ -182,26 +182,6 @@ pub fn prepare(root: &Path, doom: bool, ton_mode: Option<&str>) -> io::Result<Ar
             "vimmer-preview.mjs",
             &[("./vimmer-preview-core.mjs", "vimmer-preview-core.mjs")][..],
         ),
-        // Swiper 12.2.0 core, vendored from npm so studio builds still need no Node or CDN.
-        ("vimmers/vendor/swiper/LICENSE.txt", &[][..]),
-        ("vimmers/vendor/swiper/ssr-window.esm.min.mjs", &[][..]),
-        (
-            "vimmers/vendor/swiper/utils.min.mjs",
-            &[(
-                "./ssr-window.esm.min.mjs",
-                "vimmers/vendor/swiper/ssr-window.esm.min.mjs",
-            )][..],
-        ),
-        (
-            "vimmers/vendor/swiper/swiper-core.min.mjs",
-            &[
-                (
-                    "./ssr-window.esm.min.mjs",
-                    "vimmers/vendor/swiper/ssr-window.esm.min.mjs",
-                ),
-                ("./utils.min.mjs", "vimmers/vendor/swiper/utils.min.mjs"),
-            ][..],
-        ),
         ("vimmers/gallery.css", &[][..]),
         ("vimmers/mock-mints.mjs", &[][..]),
         (
@@ -212,10 +192,6 @@ pub fn prepare(root: &Path, doom: bool, ton_mode: Option<&str>) -> io::Result<Ar
                 ("../drawing-handoff.mjs", "drawing-handoff.mjs"),
                 ("../drawing-dialog.mjs", "drawing-dialog.mjs"),
                 ("./mock-mints.mjs", "vimmers/mock-mints.mjs"),
-                (
-                    "./vendor/swiper/swiper-core.min.mjs",
-                    "vimmers/vendor/swiper/swiper-core.min.mjs",
-                ),
                 ("/assets/vimmy.vms", "assets/vimmy.vms"),
             ][..],
         ),

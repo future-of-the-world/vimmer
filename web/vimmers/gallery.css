@@ -19,17 +19,6 @@
 #wallet-note:empty, .shelf-status:empty { margin: 0; }
 .vimmers-shelf { margin-top: .8rem; }
 .shelf-content { display: flow-root; }
-.shelf-viewport.has-pager { overflow: clip; touch-action: pan-y pinch-zoom; }
-/* Show a taller incoming shelf without extending the page at rest. */
-.shelf-viewport.has-pager.is-swiping { overflow-y: visible; }
-.has-pager .swiper-wrapper { display: flex; align-items: flex-start; transition-property: transform; }
-.has-pager .swiper-slide { flex: 0 0 100%; min-width: 0; min-height: 50vh; box-sizing: border-box; }
-/* Only the selected shelf sets page height; its neighbor can still slide into view. */
-.has-pager .swiper-slide[inert] { contain: size; }
-@media (any-pointer: coarse) {
-  /* Leave room to swipe even when My has no drawings. */
-  .shelf-viewport { min-height: 50vh; }
-}
 .vimmers-filters {
   display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); align-items: center;
   border-bottom: 1px solid #abb0a6;
