@@ -87,7 +87,7 @@
   flex: none; margin-inline-start: auto; font-size: var(--text-label); font-weight: 500; color: #50594d;
 }
 #offer-demo:not([hidden]) { display: flex; flex-wrap: wrap; align-items: baseline; gap: .3rem 1rem; margin-block: .6rem; }
-#offer-demo span, .offers-help, .offer-party, #offer-note { font-size: var(--text-small); color: #50594d; }
+#offer-demo span, .offer-party, #offer-note { font-size: var(--text-small); color: #50594d; }
 #offer-profile {
   min-width: 0; padding: .35rem .5rem; font: inherit; color: inherit;
   background: #edf0e8; border: 1px solid #879081; border-radius: .3rem;

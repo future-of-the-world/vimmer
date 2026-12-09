@@ -51,8 +51,8 @@ function owns(item) {
   if (!item) return false;
   return item.ownerKey ? item.ownerKey === walletKey() : !!item.mockMint;
 }
-const requestsFor = item => mock && walletKey() && item?.id ? offers.filter(request =>
-  request.itemId === item.id && (request.from === walletKey() || request.to === walletKey())) : [];
+const itemOffers = item => mock && walletKey() && item?.id ? offers.filter(offer => offer.itemId === item.id) : [];
+const involvesWallet = offer => offer.from === walletKey() || offer.to === walletKey();
 const offerCount = count => `${count} ${count === 1 ? 'OFFER' : 'OFFERS'}`;
 
 function node(tag, text, cls) {
@@ -110,12 +110,12 @@ const detail = document.getElementById('drawing-detail');
 const detailPicture = document.getElementById('detail-picture');
 const detailPreview = document.getElementById('detail-preview');
 const drawNote = document.getElementById('draw-note');
-const [offerFilters, activeOfferFilter, withdrawnFilter, emptyOffers, pages, prevPage, pageLabel, nextPage] =
-  ['offer-filters', 'offers-active', 'offers-withdrawn', 'offers-empty', 'offers-pages', 'offers-prev', 'offers-page', 'offers-next']
+const [activeOfferFilter, withdrawnFilter, emptyOffers, pages, prevPage, pageLabel, nextPage] =
+  ['offers-active', 'offers-withdrawn', 'offers-empty', 'offers-pages', 'offers-prev', 'offers-page', 'offers-next']
     .map(id => document.getElementById(id));
 const offersPerPage = 20;
 const actionRow = detail.querySelector('.detail-actions');
-const [draw, offersView, offer] = actionRow.querySelectorAll('button');
+const [draw, offersView] = actionRow.querySelectorAll('button');
 const offerPanel = document.getElementById('detail-offers');
 const offerList = document.getElementById('offer-requests');
 const offerForm = document.getElementById('offer-form');
@@ -124,9 +124,7 @@ const offerNote = document.getElementById('offer-note');
 const send = offerForm.querySelector('button');
 const keyboardOffer = canHoverFocus() && matchMedia('(pointer: fine)').matches;
 let selectedAction, detailItem, launchToken, amountDraft = '';
-let detailView = 'drawing', offerFilter = 'active', offerPage = 0;
-// After submitting, keep the same Drawing toggle until the bidder returns to the preview.
-const usingOfferButton = () => detailView === 'compose' || detailView === 'submitted';
+let viewingOffers = false, offerFilter = 'active', offerPage = 0;
 
 offerAmount.addEventListener('beforeinput', event => {
   if (event.data == null) return;
@@ -143,7 +141,7 @@ offerAmount.addEventListener('input', () => {
 function clearOfferAmount() {
   offerAmount.value = amountDraft = '';
 }
-const detailControls = () => [draw, offersView, offer, ...offerPanel.querySelectorAll('button, #offer-amount')];
+const detailControls = () => [draw, offersView, ...offerPanel.querySelectorAll('button, #offer-amount')];
 function selectAction(control) {
   selectedAction = control;
   for (const action of detailControls()) {
@@ -152,38 +150,29 @@ function selectAction(control) {
 }
 function updateOffer() {
   const ownItem = owns(detailItem);
-  const requests = requestsFor(detailItem);
+  const requests = itemOffers(detailItem);
   const activeRequests = requests.filter(request => request.status === 'active');
+  const withdrawnRequests = requests.filter(request => request.status === 'withdrawn' && involvesWallet(request));
   const sent = activeRequests.some(request => request.from === walletKey());
   const knownOwner = !!detailItem?.id && !!detailItem.ownerKey && !!walletKey();
   const ownerOffers = mock && ownItem;
   const hasOffersView = mock && (knownOwner || ownerOffers);
-  const canOffer = knownOwner && !ownItem && !sent;
-  if (!hasOffersView || (detailView === 'compose' && !canOffer)) detailView = 'drawing';
-  const viewingOffers = detailView !== 'drawing';
-  const composingOffer = detailView === 'compose';
-  const offerToggle = usingOfferButton();
-  offer.hidden = ownItem || (sent && !offerToggle);
-  offer.disabled = !canOffer && !offerToggle;
-  offer.textContent = offerToggle ? 'Drawing' : 'Offer';
+  const canOffer = mock && knownOwner && !ownItem && !sent;
+  if (!hasOffersView) viewingOffers = false;
   offersView.hidden = !hasOffersView;
-  offersView.disabled = ownerOffers && !viewingOffers && !activeRequests.length &&
-    !requests.some(request => request.status === 'withdrawn');
-  offersView.textContent = detailView === 'inbox' ? 'Drawing'
+  offersView.disabled = ownerOffers && !viewingOffers && !activeRequests.length && !withdrawnRequests.length;
+  offersView.textContent = viewingOffers ? 'Drawing'
     : activeRequests.length ? `Offers · ${activeRequests.length}` : 'Offers';
   detailPreview.toggleAttribute('data-show-offers', viewingOffers);
   offerPanel.hidden = !viewingOffers;
-  offerFilters.hidden = composingOffer;
-  offerPanel.querySelector('h3').textContent = composingOffer ? 'Make an offer' : 'Offers';
 
   const activeFilter = offerFilter === 'active' ? activeOfferFilter : withdrawnFilter;
   activeOfferFilter.setAttribute('aria-pressed', String(activeFilter === activeOfferFilter));
   withdrawnFilter.setAttribute('aria-pressed', String(activeFilter === withdrawnFilter));
-  const filtered = !viewingOffers || composingOffer ? [] : offerFilter === 'active'
+  const filtered = !viewingOffers ? [] : offerFilter === 'active'
     ? activeRequests.sort(compareOfferAmounts)
     // Older mock records lack a withdrawal timestamp; show them newest placement first.
-    : requests.filter(request => request.status === 'withdrawn').reverse()
-      .sort((a, b) => (b.withdrawnAt ?? 0) - (a.withdrawnAt ?? 0));
+    : withdrawnRequests.reverse().sort((a, b) => (b.withdrawnAt ?? 0) - (a.withdrawnAt ?? 0));
   const pageCount = Math.ceil(filtered.length / offersPerPage);
   offerPage = Math.min(offerPage, Math.max(0, pageCount - 1));
   pages.hidden = pageCount < 2;
@@ -200,13 +189,13 @@ function updateOffer() {
     const recipient = studioProfiles.find(profile => profile.key === request.to)?.address ?? 'drawing owner';
     summary.append(node('div', outgoing ? `To ${recipient}` : `From ${request.sender}`, 'offer-party'));
     row.append(summary);
-    if (request.status === 'active') {
+    if (request.status === 'active' && (outgoing || (ownItem && request.to === walletKey()))) {
       const rowActions = node('div', '', 'offer-request-actions');
       const [label, status] = outgoing ? ['Withdraw', 'withdrawn'] : ['Accept', 'accepted'];
       const button = node('button', label, 'vimmers-button');
       button.type = 'button';
       button.addEventListener('click', () => {
-        changeOffers(() => resolveMockOffer(request.id, walletKey(), status), `Offer ${status}.`);
+        changeOffers(() => resolveMockOffer(request.id, walletKey(), status), outgoing ? '' : 'Offer accepted.');
       });
       rowActions.append(button);
       row.append(rowActions);
@@ -214,12 +203,12 @@ function updateOffer() {
     return row;
   }));
   offerList.hidden = filtered.length === 0;
-  emptyOffers.hidden = composingOffer || !offerList.hidden;
+  emptyOffers.hidden = !offerList.hidden;
   emptyOffers.textContent = `No ${offerFilter} offers.`;
-  offerForm.hidden = !composingOffer;
+  offerForm.hidden = !viewingOffers || offerFilter !== 'active' || !canOffer;
   if (detail.open && (hadRequestFocus || (selectedAction &&
       (selectedAction.disabled || selectedAction.closest('[hidden]'))))) {
-    const fallback = composingOffer ? offerAmount : viewingOffers ? activeFilter : draw;
+    const fallback = viewingOffers ? activeFilter : draw;
     selectAction(fallback);
     fallback.focus({ preventScroll: true });
   }
@@ -237,17 +226,17 @@ function changeOffers(change, message) {
     return false;
   }
 }
-function showDetailView(view, focus) {
-  detailView = view;
+function showOffers(show, focus = offersView) {
+  viewingOffers = show;
   offerFilter = 'active';
   offerPage = 0;
   offerNote.textContent = '';
   clearOfferAmount();
   updateOffer();
-  if (detailView !== 'drawing') offerPanel.scrollTop = 0;
+  if (viewingOffers) offerPanel.scrollTop = 0;
   (focus.disabled || focus.closest('[hidden]') ? draw : focus).focus();
 }
-offersView.addEventListener('click', () => showDetailView(detailView === 'inbox' ? 'drawing' : 'inbox', offersView));
+offersView.addEventListener('click', () => showOffers(!viewingOffers));
 for (const [button, filter] of [[activeOfferFilter, 'active'], [withdrawnFilter, 'withdrawn']]) {
   button.addEventListener('click', () => {
     if (offerFilter === filter) return;
@@ -263,21 +252,12 @@ for (const [button, step] of [[prevPage, -1], [nextPage, 1]]) {
     if (button.disabled) (step < 0 ? nextPage : prevPage).focus();
   });
 }
-offer.addEventListener('click', () => {
-  if (!mock || offer.disabled) return;
-  if (usingOfferButton()) showDetailView('drawing', detailView === 'submitted' ? offersView : offer);
-  else showDetailView('compose', offerAmount);
-});
 offerForm.addEventListener('submit', event => {
   event.preventDefault();
-  if (!mock || detailView !== 'compose') return;
-  if (changeOffers(() => {
-    const saved = sendMockOffer(detailItem, account, offerAmount.value);
-    detailView = 'submitted';
-    return saved;
-  }, 'Offer sent.')) {
+  if (offerForm.hidden) return;
+  if (changeOffers(() => sendMockOffer(detailItem, account, offerAmount.value), 'Offer sent.')) {
     offerPanel.scrollTop = 0;
-    offerList.querySelector('button')?.focus();
+    (offerList.querySelector('button') ?? activeOfferFilter).focus();
   }
 });
 function navigateDetail(key) {
@@ -301,7 +281,7 @@ detail.addEventListener('keydown', event => {
       event.preventDefault();
       if (event.repeat) return;
       if (offerAmount.value) send.focus();
-      else if (event.key === 'Escape') showDetailView('drawing', draw);
+      else if (event.key === 'Escape') showOffers(false, draw);
       return;
     }
   } else if (event.target.matches('input, textarea, select')) return;
@@ -314,7 +294,7 @@ detail.addEventListener('keydown', event => {
 bindBackdropDismiss(detail, () => detail.close(), detail.querySelector('.drawing-card'));
 detail.addEventListener('close', () => {
   launchToken = detailItem = selectedAction = null;
-  detailView = 'drawing';
+  viewingOffers = false;
   offerFilter = 'active';
   offerPage = 0;
   offerNote.textContent = '';
@@ -374,7 +354,7 @@ function card(item) {
 }
 
 function activeOfferBadge(item) {
-  const active = requestsFor(item).filter(request => request.status === 'active');
+  const active = itemOffers(item).filter(request => request.status === 'active' && involvesWallet(request));
   const incoming = active.filter(request => request.to === walletKey()).length;
   const outgoing = active.some(request => request.from === walletKey());
   return { outgoing, label: outgoing ? 'OFFERED' : incoming ? offerCount(incoming) : '' };
@@ -631,7 +611,7 @@ function updateWalletButton(network) {
 
 function setAccount(next, network) {
   account = next;
-  detailView = 'drawing';
+  viewingOffers = false;
   offerNote.textContent = '';
   clearOfferAmount();
   updateOffer();
