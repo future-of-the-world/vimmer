@@ -16,8 +16,12 @@ try {
     const card = page.locator('#drawings > li[aria-label="vimmy"]');
     const detail = page.getByRole('dialog', { name: 'vimmy', exact: true });
     const requests = detail.locator('#offer-requests');
+    const desktop = !device.hasTouch;
     const amount = detail.getByLabel('Mock TON amount');
-    const send = detail.getByRole('button', { name: 'Send offer' });
+    const draw = detail.getByRole('button', { name: 'Draw', exact: true });
+    const opener = detail.locator('#offer');
+    const send = detail.locator('#offer-form button');
+    const firstAmount = desktop ? '12' : '1.25';
     const mark = card.locator('.drawing-mark');
     const close = async () => {
       await page.keyboard.press('Escape');
@@ -27,10 +31,59 @@ try {
       await find.click();
       await page.getByRole('textbox', { name: 'Find by name' }).fill('vim');
     }
+    const selected = control => control.evaluate(element =>
+      document.activeElement === element && element.classList.contains('is-selected'));
     async function makeOffer(value, invalid = false) {
       await card.click();
-      await detail.getByRole('button', { name: 'Offer', exact: true }).click();
+      const oldOfferBox = await opener.boundingBox();
+      const drawBox = await draw.boundingBox();
+      await opener.click();
       assert(await amount.evaluate(input => input === document.activeElement));
+      if (invalid && desktop) {
+        assert(await opener.isHidden(), 'the desktop form replaces the Offer button');
+        assert.equal(await send.innerText(), 'Offer');
+        assert.equal(await detail.getByRole('button', { name: 'Back', exact: true }).count(), 0);
+        const inputBox = await amount.boundingBox(), sendBox = await send.boundingBox();
+        assert.deepEqual(await draw.boundingBox(), drawBox, 'Draw stays in place');
+        assert(Math.abs(inputBox.x - oldOfferBox.x) < 1 && Math.abs(inputBox.y - oldOfferBox.y) < 1 &&
+          sendBox.y === inputBox.y && sendBox.x > inputBox.x && sendBox.width < oldOfferBox.width / 2 &&
+          Math.abs(sendBox.x + sendBox.width - oldOfferBox.x - oldOfferBox.width) < 1,
+          'the amount and smaller Offer button occupy the original Offer slot');
+
+        assert(await selected(amount));
+        await amount.press('Escape');
+        assert(await selected(draw) && await amount.isHidden() && await opener.isVisible(),
+          'Escape from an empty amount returns to Draw without closing the card');
+        await draw.press('l');
+        assert(await selected(opener));
+        await opener.press('Enter');
+        assert(await selected(amount));
+        await amount.fill(value);
+        await page.keyboard.insertText('.25');
+        assert.equal(await amount.inputValue(), value, 'reject a non-digit edit without changing the amount');
+        await page.keyboard.down('Escape');
+        await page.keyboard.down('Escape');
+        await page.keyboard.up('Escape');
+        assert(await selected(send) && await requests.isHidden(), 'Escape selects Offer without submitting or closing');
+        await send.press('h');
+        assert(await selected(amount));
+        await amount.press('h');
+        assert(await selected(draw));
+        await amount.hover();
+        assert(await selected(amount));
+        await send.hover();
+        assert(await selected(send));
+        await send.press('h');
+        await amount.press('l');
+        assert(await selected(send), 'l moves from the amount to Offer');
+        await send.press('h');
+        await amount.press('Enter');
+        assert(await selected(send) && await requests.isHidden(), 'Enter in the amount field selects Offer');
+      } else if (invalid) {
+        assert(await opener.isVisible(), 'mobile keeps the separate form');
+        assert.equal(await amount.getAttribute('inputmode'), 'decimal');
+        assert.equal(await send.innerText(), 'Send offer');
+      }
       if (invalid) {
         await amount.fill('0');
         await send.click();
@@ -38,7 +91,8 @@ try {
         assert(await requests.isHidden());
       }
       await amount.fill(value);
-      await send.click();
+      if (desktop) await send.press('Enter');
+      else await send.click();
       const pending = requests.getByRole('listitem').filter({ hasText: `${value} TON · pending` });
       await pending.getByText('To Vimmy studio', { exact: true }).waitFor();
       assert(await detail.getByRole('button', { name: 'Offer', exact: true }).isHidden(), 'no second pending offer');
@@ -48,7 +102,7 @@ try {
     await profile.selectOption({ label: 'Diamond studio' });
     assert(await card.isHidden(), 'another profile’s drawing does not start in My');
     await findVimmy();
-    await makeOffer('1.25', true);
+    await makeOffer(firstAmount, true);
     await mine.click();
     assert.equal(await mark.innerText(), 'OFFERED');
     await page.reload();
@@ -73,7 +127,7 @@ try {
     const rooms = requests.getByRole('listitem').filter({ hasText: 'From Rooms studio' });
     await diamond.getByRole('button', { name: 'Accept', exact: true }).focus();
     await page.keyboard.press('Enter');
-    await diamond.getByText('1.25 TON · accepted').waitFor();
+    await diamond.getByText(`${firstAmount} TON · accepted`).waitFor();
     assert.equal(await mark.innerText(), '1 OFFER');
     await rooms.getByRole('button', { name: 'Decline', exact: true }).click();
     await rooms.getByText('2 TON · declined').waitFor();

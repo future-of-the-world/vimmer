@@ -116,21 +116,47 @@ const offerForm = document.getElementById('offer-form');
 const offerAmount = document.getElementById('offer-amount');
 const offerNote = document.getElementById('offer-note');
 const send = offerForm.querySelector('button');
-let selectedAction, detailItem, launchToken, composingOffer = false;
+const inlineOffer = canHoverFocus() && matchMedia('(pointer: fine)').matches;
+let selectedAction, detailItem, launchToken, composingOffer = false, wholeAmount = '';
 
-function detailButtons() {
-  return [draw, offer, ...offerList.querySelectorAll('button'), send];
+if (inlineOffer) {
+  actionRow.append(offerForm);
+  actionRow.after(offerNote);
+  offerAmount.inputMode = 'numeric';
+  offerAmount.maxLength = 9;
+  offerAmount.pattern = '[0-9]+';
+  offerAmount.placeholder = 'Mock TON amount';
+  send.textContent = 'Offer';
+  offerAmount.addEventListener('beforeinput', event => {
+    if (event.data && /[^0-9]/.test(event.data)) event.preventDefault();
+  });
+  offerAmount.addEventListener('input', () => {
+    // Reject the whole edit: a pasted decimal must not become a larger integer.
+    if (/^[0-9]*$/.test(offerAmount.value)) wholeAmount = offerAmount.value;
+    else offerAmount.value = wholeAmount;
+  });
 }
-function selectAction(button) {
-  selectedAction = button;
-  for (const action of detailButtons()) action.classList.toggle('is-selected', action === button);
+function clearOfferAmount() {
+  offerAmount.value = wholeAmount = '';
+}
+function detailControls() {
+  const requestButtons = [...offerList.querySelectorAll('button')];
+  return inlineOffer
+    ? [draw, offer, offerAmount, send, ...requestButtons]
+    : [draw, offer, ...requestButtons, send];
+}
+function selectAction(control) {
+  selectedAction = control;
+  for (const action of detailControls()) action.classList.toggle('is-selected', action === control);
 }
 function updateOffer() {
   const ownItem = owns(detailItem);
   const requests = requestsFor(detailItem);
   const sent = requests.some(request => request.from === walletKey() && request.status === 'pending');
-  offer.hidden = ownItem || sent;
-  offer.disabled = !detailItem?.id || !walletKey() || !detailItem.ownerKey || offer.hidden;
+  const canOffer = !!detailItem?.id && !!walletKey() && !!detailItem.ownerKey && !ownItem && !sent;
+  if (!canOffer) composingOffer = false;
+  offer.hidden = ownItem || sent || (inlineOffer && composingOffer);
+  offer.disabled = !canOffer;
 
   const hadRequestFocus = offerList.contains(selectedAction);
   offerList.replaceChildren(...requests.map(request => {
@@ -157,10 +183,10 @@ function updateOffer() {
     return row;
   }));
   offerList.hidden = requests.length === 0;
-  if (offer.disabled) composingOffer = false;
   offerForm.hidden = !composingOffer;
-  offerPanel.hidden = offerList.hidden && offerForm.hidden && !offerNote.textContent;
-  if (hadRequestFocus || (selectedAction === offer && offer.disabled) || (selectedAction === send && offerForm.hidden)) {
+  offerPanel.hidden = offerList.hidden && (inlineOffer || (offerForm.hidden && !offerNote.textContent));
+  if (hadRequestFocus || (selectedAction === offer && (offer.disabled || offer.hidden)) ||
+      (offerForm.contains(selectedAction) && offerForm.hidden)) {
     selectAction(draw);
     if (detail.open && hadRequestFocus) draw.focus({ preventScroll: true });
   }
@@ -169,7 +195,7 @@ function changeOffers(change, message) {
   try {
     offers = change();
     composingOffer = false;
-    offerAmount.value = '';
+    clearOfferAmount();
     offerNote.textContent = message;
     update();
     updateOffer();
@@ -193,18 +219,35 @@ offerForm.addEventListener('submit', event => {
     offerList.querySelector('button')?.focus();
   }
 });
-bindPointerFocus(actionRow, 'button', canHoverFocus);
+bindPointerFocus(actionRow, 'button, #offer-amount', canHoverFocus, offerAmount);
 bindPointerFocus(offerPanel, 'button', canHoverFocus);
 detail.addEventListener('focusin', event => {
-  if (detailButtons().includes(event.target)) selectAction(event.target);
+  if (detailControls().includes(event.target)) selectAction(event.target);
 });
 detail.addEventListener('keydown', event => {
-  if (event.metaKey || event.altKey || event.ctrlKey || event.shiftKey || event.isComposing ||
-      event.target.matches('input, textarea, select')) return;
+  if (event.metaKey || event.altKey || event.ctrlKey || event.shiftKey || event.isComposing) return;
+  if (inlineOffer && event.key === 'Escape' && event.repeat) {
+    event.preventDefault();
+    return;
+  }
+  if (inlineOffer && event.target === offerAmount) {
+    if (event.key === 'Escape' || event.key === 'Enter') {
+      event.preventDefault();
+      if (event.repeat) return;
+      if (offerAmount.value) send.focus();
+      else if (event.key === 'Escape') {
+        composingOffer = false;
+        offerNote.textContent = '';
+        updateOffer();
+        draw.focus();
+      }
+      return;
+    }
+  } else if (event.target.matches('input, textarea, select')) return;
   if (!['h', 'l', 'Enter'].includes(event.key)) return;
   event.preventDefault();
   if (event.repeat) return;
-  const available = detailButtons().filter(button => !button.disabled && !button.hidden && !button.closest('[hidden]'));
+  const available = detailControls().filter(control => !control.disabled && !control.closest('[hidden]'));
   if (event.key === 'Enter') selectedAction?.click();
   else available[available.indexOf(selectedAction) + (event.key === 'h' ? -1 : 1)]?.focus();
 });
@@ -212,7 +255,8 @@ bindBackdropDismiss(detail, () => detail.close(), detail.querySelector('.drawing
 detail.addEventListener('close', () => {
   launchToken = detailItem = selectedAction = null;
   composingOffer = false;
-  offerNote.textContent = offerAmount.value = '';
+  offerNote.textContent = '';
+  clearOfferAmount();
   updateOffer();
   detailPicture.replaceChildren();
 });
@@ -521,7 +565,8 @@ function updateWalletButton(network) {
 function setAccount(next, network) {
   account = next;
   composingOffer = false;
-  offerNote.textContent = offerAmount.value = '';
+  offerNote.textContent = '';
+  clearOfferAmount();
   updateOffer();
   const address = !offerDemo && account?.key ? shortWallet(account.address) : '';
   document.body.toggleAttribute('data-wallet-connected', !!address);
