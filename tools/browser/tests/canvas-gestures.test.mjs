@@ -5,7 +5,7 @@ import { bindCanvasGestures } from '../../../web/canvas-gestures.mjs';
 function fixture(moveMap) {
   const handlers = new Map(), captures = [], updates = [];
   const button = () => ({
-    disabled: false,
+    setAttribute(name, value) { this[name] = value; },
     addEventListener(type, handler) { this[type] = handler; },
   });
   const zoomOut = button(), zoomIn = button();
@@ -60,7 +60,9 @@ test('Fullmap gets touch deltas and zoom requests without changing the saved Can
   zoomOut.click();
   const saved = updates.at(-1);
   gestures.setFullmap(true, false, true);
-  assert(zoomOut.disabled && !zoomIn.disabled);
+  assert.equal(zoomOut['aria-disabled'], 'true');
+  assert.equal(zoomIn['aria-disabled'], 'false');
+  zoomOut.click();
   emit('pointerdown', 1, 120, 80);
   emit('pointermove', 1, 150, 70);
   emit('pointerup', 1, 150, 70);
@@ -68,7 +70,8 @@ test('Fullmap gets touch deltas and zoom requests without changing the saved Can
   assert.deepEqual(mapUpdates, [[-30, 10, 0], [0, 0, 1]]);
   assert.deepEqual(updates, [saved]);
   gestures.setFullmap(false, false, false);
-  assert(!zoomOut.disabled && !zoomIn.disabled);
+  assert.equal(zoomOut['aria-disabled'], 'false');
+  assert.equal(zoomIn['aria-disabled'], 'false');
   emit('pointerdown', 2, 120, 80);
   emit('pointermove', 2, 150, 70);
   assert.deepEqual(updates.at(-1), [-60, 20, 0.5]);
@@ -79,12 +82,22 @@ test('zoom buttons change the scale around the current center and stop at both l
   emit('pointerdown', 1, 10, 10);
   emit('pointermove', 1, 30, 10);
   emit('pointerup', 1, 30, 10);
-  assert.equal(zoomIn.disabled, true);
+  assert.equal(zoomIn['aria-disabled'], 'true');
   zoomIn.click();
   assert.deepEqual(updates, [[-20, 0, 1]]);
   const stops = [1, 2, 3, 5, 10, 20, 30].map(factor => 1 / factor);
   for (const _ of stops) zoomOut.click();
-  assert.equal(zoomOut.disabled, true);
+  assert.equal(zoomOut['aria-disabled'], 'true');
+  let cancelled = 0;
+  for (let tap = 0; tap < 2; tap++) {
+    zoomOut.touchstart({ cancelable: true, preventDefault() { cancelled++; } });
+    zoomOut.click();
+  }
+  assert.equal(cancelled, 2, 'extra taps at the widest stop cannot trigger a browser gesture');
+  zoomOut.touchstart({ cancelable: false, preventDefault() { assert.fail('cannot cancel this touchstart'); } });
+  zoomOut.touchend({ cancelable: true, preventDefault() { cancelled++; } });
+  assert.equal(cancelled, 3, 'a cancelable end still suppresses a tap with an uncancelable start');
+  zoomIn.touchstart({ cancelable: true, preventDefault() { assert.fail('an available control must still tap normally'); } });
   assert.deepEqual(updates.map(view => view[2]), stops);
   assert(updates.every(([x, y]) => x === -20 && y === 0), 'zoom preserves the center');
   emit('pointerdown', 2, 50, 50);
@@ -92,8 +105,8 @@ test('zoom buttons change the scale around the current center and stop at both l
   emit('pointerup', 2, 65, 50);
   assert.deepEqual(updates.at(-1), [-470, 0, 1 / 30]);
   for (const _ of stops) zoomIn.click();
-  assert.equal(zoomOut.disabled, false);
-  assert.equal(zoomIn.disabled, true);
+  assert.equal(zoomOut['aria-disabled'], 'false');
+  assert.equal(zoomIn['aria-disabled'], 'true');
   assert.deepEqual(updates.slice(8).map(view => view[2]), stops.slice(0, -1).reverse());
   assert.deepEqual(updates.at(-1), [-470, 0, 1]);
 });

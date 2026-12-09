@@ -8,24 +8,34 @@ export function bindCanvasGestures(surface, zoomOut, zoomIn, setView, moveMap) {
   let level = 0, x = 0, y = 0;
   const last = zoomOutFactors.length - 1;
   const apply = () => setView(x, y, 1 / zoomOutFactors[level]);
+  const canZoom = step => map
+    ? (step > 0 ? map.canZoomOut : map.canZoomIn)
+    : (step > 0 ? level < last : level > 0);
+  const buttons = [[zoomOut, 1], [zoomIn, -1]];
   const syncButtons = () => {
-    zoomIn.disabled = map ? !map.canZoomIn : level === 0;
-    zoomOut.disabled = map ? !map.canZoomOut : level === last;
+    for (const [button, step] of buttons) button.setAttribute("aria-disabled", String(!canZoom(step)));
   };
   const zoomBy = step => {
+    if (!canZoom(step)) return;
     if (map) {
       moveMap(0, 0, -step);
       return;
     }
-    const next = Math.min(last, Math.max(0, level + step));
-    if (next === level) return;
-    level = next;
+    level += step;
     syncButtons();
     apply(); // Keep the current drawing point at the center.
   };
   syncButtons();
-  zoomOut.addEventListener("click", () => zoomBy(1));
-  zoomIn.addEventListener("click", () => zoomBy(-1));
+  for (const [button, step] of buttons) {
+    button.addEventListener("click", () => zoomBy(step));
+    // Keep capped buttons hit-testable so Safari cannot turn extra taps into page zoom.
+    const suppressPageGesture = event => {
+      if (!canZoom(step) && event.cancelable) event.preventDefault();
+    };
+    button.addEventListener("touchstart", suppressPageGesture, { passive: false });
+    // The browser can deliver an uncancelable start but a cancelable end.
+    button.addEventListener("touchend", suppressPageGesture, { passive: false });
+  }
 
   surface.addEventListener("pointerdown", event => {
     if (event.pointerType !== "touch") return;

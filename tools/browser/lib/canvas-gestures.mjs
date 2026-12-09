@@ -13,29 +13,65 @@ export async function checkCanvasGestures(viewer) {
   const zoomIn = viewer.getByRole('button', { name: 'Zoom in', exact: true });
   const zoomOut = viewer.getByRole('button', { name: 'Zoom out', exact: true });
   assert(await zoomIn.isVisible() && await zoomOut.isVisible(), 'mobile Canvas exposes both zoom buttons');
-  await viewer.setViewportSize({ width: 844, height: 390 });
-
   const cdp = await viewer.context().newCDPSession(viewer);
   try {
     const touch = (type, ...points) => cdp.send('Input.dispatchTouchEvent', {
       type, touchPoints: points.map(([x, y], id) => ({ id, x, y })),
     });
-    // Sample the grid away from Vimmy so an idle blink cannot look like camera movement.
-    const image = () => viewer.screenshot({ scale: 'css', clip: { x: 10, y: 10, width: 250, height: 95 } });
-    const initialPageScale = await viewer.evaluate(() => visualViewport.scale);
-    const initialView = await image();
-    const out = await zoomOut.boundingBox(), plus = await zoomIn.boundingBox();
-    const gap = (out.x + out.width + plus.x) / 2, buttonY = out.y + out.height / 2;
-    assert.equal(await viewer.evaluate(() => getComputedStyle(document.documentElement).touchAction), 'manipulation',
-      'the mobile Canvas root also opts out of browser double-tap zoom');
-    for (const point of [[340, 140], [gap, buttonY], [plus.x + plus.width / 2, buttonY]]) {
+    async function doubleTap(point) {
       for (let tap = 0; tap < 2; tap++) {
         await touch('touchStart', point);
         await touch('touchEnd');
       }
     }
-    assert.equal(await viewer.evaluate(() => visualViewport.scale), initialPageScale,
-      'double taps on Canvas, beside zoom controls, and on a disabled zoom button do not zoom the page');
+    const pageScale = () => viewer.evaluate(() => visualViewport.scale);
+    async function tapLimit(button) {
+      await button.and(viewer.locator('[aria-disabled="true"]')).waitFor();
+      assert(await button.isDisabled(), 'the zoom limit is announced as disabled');
+      assert(await button.evaluate(element => !element.disabled), 'a capped control still receives touch input');
+      await button.evaluate(element => {
+        element.limitTaps = [];
+        const start = event => element.limitTaps.push(event.defaultPrevented);
+        const end = event => {
+          const last = element.limitTaps.length - 1;
+          element.limitTaps[last] ||= event.defaultPrevented;
+          if (last !== 1) return;
+          element.removeEventListener('touchstart', start);
+          element.removeEventListener('touchend', end);
+        };
+        element.addEventListener('touchstart', start, { passive: true });
+        element.addEventListener('touchend', end, { passive: true });
+      });
+      const { x, y, width, height } = await button.boundingBox();
+      const scale = await pageScale();
+      await doubleTap([x + width / 2, y + height / 2]);
+      assert.deepEqual(await button.evaluate(element => element.limitTaps), [true, true],
+        'the capped control consumes both taps before the browser can zoom');
+      assert.equal(await pageScale(), scale, 'double-tapping at the zoom limit does not magnify the page');
+    }
+
+    // Reproduce the phone report: reach 30× in portrait and then tap − twice more.
+    await viewer.setViewportSize({ width: 390, height: 664 });
+    const zoomOutFactors = [2, 3, 5, 10, 20, 30];
+    for (const _ of zoomOutFactors) await zoomOut.tap();
+    await tapLimit(zoomOut);
+    for (const _ of zoomOutFactors) await zoomIn.tap();
+    assert(await zoomIn.isDisabled(), 'plus takes the drawing back to 1×');
+
+    await viewer.setViewportSize({ width: 844, height: 390 });
+    // Sample the grid away from Vimmy so an idle blink cannot look like camera movement.
+    const image = () => viewer.screenshot({ scale: 'css', clip: { x: 10, y: 10, width: 250, height: 95 } });
+    const initialPageScale = await pageScale();
+    const initialView = await image();
+    const out = await zoomOut.boundingBox(), plus = await zoomIn.boundingBox();
+    // Stay outside the touch target expansion around these closely spaced buttons.
+    const nearControls = [(out.x + out.width + plus.x) / 2, out.y - 28];
+    assert.equal(await viewer.evaluate(() => getComputedStyle(document.documentElement).touchAction), 'manipulation',
+      'the mobile Canvas root also opts out of browser double-tap zoom');
+    await doubleTap([340, 140]);
+    await doubleTap(nearControls);
+    await tapLimit(zoomIn);
+    assert.equal(await pageScale(), initialPageScale, 'double taps on Canvas and beside zoom controls do not zoom the page');
     assert.deepEqual(await image(), initialView, 'double taps outside enabled buttons do not zoom the drawing');
     await touch('touchStart', [340, 140]);
     await touch('touchMove', [390, 180]);
@@ -49,7 +85,6 @@ export async function checkCanvasGestures(viewer) {
     assert.deepEqual(await image(), pannedView, 'two fingers neither pan nor zoom the drawing');
     assert(await zoomIn.isDisabled(), '1× is the maximum magnification');
     let previousView = pannedView;
-    const zoomOutFactors = [2, 3, 5, 10, 20, 30];
     for (const factor of zoomOutFactors) {
       assert(await zoomOut.isEnabled(), `${factor}× zoom-out must be reachable`);
       await zoomOut.tap();
@@ -71,7 +106,7 @@ export async function checkCanvasGestures(viewer) {
     assert.notDeepEqual(fullmapView, canvasPaper, 'Fullmap renders the paper and rulers');
     await zoomOut.tap();
     await zoomOut.tap();
-    await viewer.locator('#zoom-out:disabled').waitFor();
+    await tapLimit(zoomOut);
     const wideMap = await mapImage();
     assert.notDeepEqual(wideMap, fullmapView, 'Fullmap zoom changes the map projection');
     await touch('touchStart', [340, 140]);
@@ -79,7 +114,7 @@ export async function checkCanvasGestures(viewer) {
     await touch('touchEnd');
     assert.notDeepEqual(await mapImage(), wideMap, 'one finger pans Fullmap');
     for (let step = 0; step < 4; step++) await zoomIn.tap();
-    await viewer.locator('#zoom-in:disabled').waitFor();
+    await viewer.locator('#zoom-in[aria-disabled="true"]').waitFor();
     await back.tap();
     await viewer.getByRole('button', { name: 'Fullmap', exact: true }).waitFor();
     assert(await zoomOut.isDisabled(), 'closing Fullmap restores the 30× Canvas zoom stop');
