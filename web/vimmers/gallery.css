@@ -58,12 +58,12 @@
   background: #e1e3dd; border: 1px solid #757f71; border-radius: .4rem;
 }
 .drawing-card header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .45rem; margin-bottom: .75rem; }
-#offers-view { flex: none; }
+#offers-back { flex: none; }
 .detail-actions {
   display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
   gap: .35rem; margin-top: .75rem;
 }
-.detail-actions button.is-selected, #offers-view.is-selected {
+.detail-actions button.is-selected, #offers-back.is-selected {
   background: #353b34; color: #f2f3ee; border-color: #353b34;
 }
 #draw-note:empty { display: none; }

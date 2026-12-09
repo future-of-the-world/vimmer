@@ -110,12 +110,12 @@ function preview(item) {
 const detail = document.getElementById('drawing-detail');
 const detailPicture = document.getElementById('detail-picture');
 const detailDrawing = document.getElementById('detail-drawing');
-const [offersView, activeOfferFilter, withdrawnFilter, emptyOffers, pages, prevPage, pageLabel, nextPage] =
-  ['offers-view', 'offers-active', 'offers-withdrawn', 'offers-empty', 'offers-pages', 'offers-prev', 'offers-page', 'offers-next']
+const [offersBack, activeOfferFilter, withdrawnFilter, emptyOffers, pages, prevPage, pageLabel, nextPage] =
+  ['offers-back', 'offers-active', 'offers-withdrawn', 'offers-empty', 'offers-pages', 'offers-prev', 'offers-page', 'offers-next']
     .map(id => document.getElementById(id));
 const offersPerPage = 20;
 const actionRow = detail.querySelector('.detail-actions');
-const [draw, offer] = actionRow.querySelectorAll('button');
+const [draw, offersView, offer] = actionRow.querySelectorAll('button');
 const offerPanel = document.getElementById('detail-offers');
 const offerList = document.getElementById('offer-requests');
 const offerForm = document.getElementById('offer-form');
@@ -166,8 +166,8 @@ function updateOffer() {
   offer.hidden = ownItem || sent || (inlineOffer && composingOffer);
   offer.disabled = !canOffer;
   offersView.hidden = !hasOffersView;
-  offersView.textContent = viewingOffers ? 'Back to drawing'
-    : activeRequests.length ? `Offers · ${activeRequests.length}` : 'Offers';
+  offersView.textContent = activeRequests.length ? `Offers · ${activeRequests.length}` : 'Offers';
+  offersBack.hidden = !viewingOffers;
   detailDrawing.hidden = viewingOffers;
   offerPanel.hidden = !viewingOffers;
 
@@ -233,16 +233,18 @@ function changeOffers(change, message) {
     return false;
   }
 }
-offersView.addEventListener('click', () => {
-  viewingOffers = !viewingOffers;
+function showOffers(show) {
+  viewingOffers = show;
   offerFilter = 'active';
   offerPage = 0;
   composingOffer = false;
   offerNote.textContent = '';
   clearOfferAmount();
   updateOffer();
-  offersView.focus();
-});
+  (viewingOffers ? offersBack : offersView).focus();
+}
+offersView.addEventListener('click', () => showOffers(true));
+offersBack.addEventListener('click', () => showOffers(false));
 for (const [button, filter] of [[activeOfferFilter, 'active'], [withdrawnFilter, 'withdrawn']]) {
   button.addEventListener('click', () => {
     if (offerFilter === filter) return;

@@ -17,6 +17,7 @@ try {
     const detail = page.getByRole('dialog', { name: 'vimmy', exact: true });
     const requests = detail.locator('#offer-requests');
     const offers = detail.locator('#offers-view');
+    const back = detail.getByRole('button', { name: 'Back to drawing', exact: true });
     const picture = detail.locator('#detail-picture');
     const withdrawn = detail.getByRole('button', { name: 'Withdrawn', exact: true });
     const activeTab = detail.getByRole('button', { name: 'Active', exact: true });
@@ -43,6 +44,11 @@ try {
       await card.click();
       const oldOfferBox = await opener.boundingBox();
       const drawBox = await draw.boundingBox();
+      const offersBox = await offers.boundingBox();
+      assert(drawBox.y === offersBox.y && offersBox.y === oldOfferBox.y &&
+        drawBox.x + drawBox.width < offersBox.x && offersBox.x + offersBox.width < oldOfferBox.x,
+        'the drawing action row is Draw, Offers, Offer');
+      assert(await back.isHidden());
       await opener.click();
       assert(await amount.evaluate(input => input === document.activeElement));
       if (invalid && desktop) {
@@ -66,6 +72,8 @@ try {
         assert(await selected(draw) && await amount.isHidden() && await opener.isVisible(),
           'Escape from an empty amount returns to Draw without closing the card');
         await draw.press('l');
+        assert(await selected(offers));
+        await offers.press('l');
         assert(await selected(opener));
         await opener.press('Enter');
         assert(await selected(amount));
@@ -79,6 +87,8 @@ try {
         await send.press('h');
         assert(await selected(amount));
         await amount.press('h');
+        assert(await selected(offers));
+        await offers.press('h');
         assert(await selected(draw));
         await amount.hover();
         assert(await selected(amount));
@@ -112,9 +122,10 @@ try {
       else await send.click();
       const active = requests.getByRole('listitem').filter({ hasText: `${normalized} TON · active` });
       await active.getByText('To Vimmy studio', { exact: true }).waitFor();
-      assert(await picture.isHidden(), 'sending opens the offer inbox');
-      await offers.click();
+      assert(await picture.isHidden() && await offers.isHidden(), 'sending opens the offer inbox');
+      await back.click();
       assert(await picture.isVisible() && await requests.isHidden(), 'Back to drawing hides the inbox');
+      assert(await selected(offers), 'returning from the inbox focuses Offers');
       assert(await opener.isHidden(), 'no second active offer');
       await close();
       assert.equal(await mark.innerText(), 'OFFERED', 'Find marks outgoing active offers');
@@ -148,23 +159,27 @@ try {
     assert.equal(await mark.innerText(), '2 OFFERS', 'Find shows incoming offers before the ownership badge');
     await card.click();
     assert.equal(await offers.innerText(), 'Offers · 2');
+    const drawBox = await draw.boundingBox(), offersBox = await offers.boundingBox();
+    assert(drawBox.y === offersBox.y && drawBox.x + drawBox.width < offersBox.x &&
+      Math.abs(drawBox.width - offersBox.width) < 1, 'owners get Draw and Offers side by side');
     if (desktop) {
       await draw.focus();
-      await draw.press('h');
-      assert(await selected(draw), 'left does not jump from Draw to the header');
+      await draw.press('k');
+      assert(await selected(draw), 'up does not jump to Offers');
       await draw.press('l');
-      assert(await selected(draw), 'right skips the hidden Offer button');
-      await draw.press('k');
-      assert(await selected(offers), 'up from Draw reaches Offers');
-      await offers.press('j');
-      assert(await selected(draw), 'down from Offers returns to Draw');
-      await draw.press('k');
+      assert(await selected(offers), 'right from Draw reaches Offers');
+      await offers.press('l');
+      assert(await selected(offers), 'right stops at Offers when Offer is hidden');
+      await offers.press('h');
+      assert(await selected(draw), 'left from Offers returns to Draw');
+      await draw.press('l');
       await offers.press('Enter');
+      assert(await selected(back), 'entering the inbox focuses Back to drawing');
       await activeTab.focus();
       await activeTab.press('l');
       assert(await selected(withdrawn), 'right reaches the Withdrawn filter');
       await withdrawn.press('k');
-      assert(await selected(offers), 'up reaches Back to drawing');
+      assert(await selected(back), 'up reaches Back to drawing');
     } else await offers.click();
     const diamond = requests.getByRole('listitem').filter({ hasText: 'From Diamond studio' });
     const rooms = requests.getByRole('listitem').filter({ hasText: 'From Rooms studio' });
