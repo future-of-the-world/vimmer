@@ -19,6 +19,8 @@ try {
     const offers = detail.locator('#offers-view');
     const back = detail.getByRole('button', { name: 'Back to drawing', exact: true });
     const picture = detail.locator('#detail-picture');
+    const panel = detail.locator('#detail-offers');
+    const drawingCard = detail.locator('.drawing-card');
     const withdrawn = detail.getByRole('button', { name: 'Withdrawn', exact: true });
     const activeTab = detail.getByRole('button', { name: 'Active', exact: true });
     const desktop = !device.hasTouch;
@@ -160,6 +162,7 @@ try {
     await card.click();
     assert.equal(await offers.innerText(), 'Offers · 2');
     const drawBox = await draw.boundingBox(), offersBox = await offers.boundingBox();
+    const cardBox = await drawingCard.boundingBox(), pictureBox = await picture.boundingBox();
     assert(drawBox.y === offersBox.y && drawBox.x + drawBox.width < offersBox.x &&
       Math.abs(drawBox.width - offersBox.width) < 1, 'owners get Draw and Offers side by side');
     if (desktop) {
@@ -174,13 +177,21 @@ try {
       assert(await selected(draw), 'left from Offers returns to Draw');
       await draw.press('l');
       await offers.press('Enter');
-      assert(await selected(back), 'entering the inbox focuses Back to drawing');
+      assert(await selected(offers), 'the owner toggle keeps focus');
       await activeTab.focus();
       await activeTab.press('l');
       assert(await selected(withdrawn), 'right reaches the Withdrawn filter');
-      await withdrawn.press('k');
-      assert(await selected(back), 'up reaches Back to drawing');
     } else await offers.click();
+    assert(await picture.isHidden() && await back.isHidden());
+    assert.equal(await offers.innerText(), 'Drawing');
+    assert.deepEqual(await panel.boundingBox(), pictureBox, 'owner offers replace the exact preview area');
+    assert.deepEqual(await drawingCard.boundingBox(), cardBox, 'switching does not resize or move the card');
+    assert.deepEqual(await draw.boundingBox(), drawBox, 'Draw stays in place');
+    assert.deepEqual(await offers.boundingBox(), offersBox, 'the toggle stays in place');
+    await offers.click();
+    assert(await picture.isVisible() && await panel.isHidden());
+    assert.equal(await offers.innerText(), 'Offers · 2');
+    await offers.click();
     const diamond = requests.getByRole('listitem').filter({ hasText: 'From Diamond studio' });
     const rooms = requests.getByRole('listitem').filter({ hasText: 'From Rooms studio' });
     assert.equal(await requests.getByRole('listitem').first().innerText(), await rooms.innerText(), 'highest amount first');
@@ -195,6 +206,18 @@ try {
     await rooms.getByRole('button', { name: 'Accept', exact: true }).click();
     await detail.getByText('No active offers.').waitFor();
     assert.equal(await mark.innerText(), 'YOURS', 'Find restores the ownership badge when no active offers remain');
+    assert(await offers.isEnabled(), 'Drawing can still leave the inbox after the last offer is accepted');
+    assert.deepEqual(await drawingCard.boundingBox(), cardBox, 'offer status feedback fits inside the preview area');
+    await offers.click();
+    assert.equal(await offers.innerText(), 'Offers');
+    assert(await offers.isVisible() && await offers.isDisabled(), 'no offers leaves a visible disabled button');
+    assert(await selected(draw));
+    if (desktop) {
+      await offers.hover({ force: true });
+      await draw.press('l');
+      assert(await selected(draw), 'hover and directional focus skip disabled Offers');
+      assert(await offers.evaluate(button => !button.classList.contains('is-selected')));
+    }
     await close();
 
     await mine.click();
@@ -216,6 +239,8 @@ try {
     assert(await card.isVisible(), 'handling a mock offer does not transfer ownership');
     assert(await mark.isHidden(), 'withdrawn offers do not count as incoming');
     await card.click();
+    assert.equal(await offers.innerText(), 'Offers');
+    assert(await offers.isEnabled(), 'withdrawn-only history is still available');
     await offers.click();
     await withdrawn.click();
     await requests.getByText('3 TON · withdrawn').waitFor();
@@ -242,6 +267,7 @@ try {
     assert.equal(await offers.innerText(), 'Offers · 41');
     await offers.click();
     assert.equal(await requests.getByRole('listitem').count(), 20);
+    assert(await panel.evaluate(element => element.scrollHeight > element.clientHeight), 'busy inbox scrolls within the preview');
     await requests.getByRole('listitem').first().getByText('From Sender 40').waitFor();
     const next = detail.getByRole('button', { name: 'Next', exact: true });
     await next.click();

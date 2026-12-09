@@ -51,37 +51,37 @@
         <h2 id="detail-name"></h2>
         <button class="vimmers-button" id="offers-back" type="button" hidden>Back to drawing</button>
       </header>
-      <section id="detail-offers" aria-labelledby="offers-title" hidden>
-        <h3 id="offers-title">Offers</h3>
-        <p class="offers-help">Mock offers stay in this browser. No TON is sent.</p>
-        <div class="offer-filters" role="group" aria-label="Offer status">
-          <button class="vimmers-button" id="offers-active" type="button" aria-pressed="true">Active</button>
-          <button class="vimmers-button" id="offers-withdrawn" type="button" aria-pressed="false">Withdrawn</button>
-        </div>
-        <p id="offers-empty" hidden></p>
-        <ul id="offer-requests" hidden></ul>
-        <div id="offers-pages" role="group" aria-label="Offer pages" hidden>
-          <button class="vimmers-button" id="offers-prev" type="button">Previous</button>
-          <span id="offers-page" role="status"></span>
-          <button class="vimmers-button" id="offers-next" type="button">Next</button>
-        </div>
-        <form id="offer-form" hidden>
-          <label for="offer-amount">Mock TON amount</label>
-          <div class="offer-compose">
-            <input id="offer-amount" type="text" inputmode="decimal" autocomplete="off" required>
-            <button class="vimmers-button" type="submit">Send offer</button>
-          </div>
-        </form>
-      </section>
-      <div id="detail-drawing">
+      <div id="detail-preview">
         <div id="detail-picture"></div>
-        <p id="draw-note" role="status"></p>
-        <footer class="detail-actions" role="group" aria-label="Drawing actions">
-          <button class="vimmers-button" id="draw" type="button">Draw<span class="selection-arrow" aria-hidden="true">→</span></button>
-          <button class="vimmers-button" id="offers-view" type="button" hidden>Offers</button>
-          <button class="vimmers-button" id="offer" type="button" disabled>Offer</button>
-        </footer>
+        <section id="detail-offers" aria-labelledby="offers-title" hidden>
+          <h3 id="offers-title">Offers</h3>
+          <p class="offers-help">Mock offers stay in this browser. No TON is sent.</p>
+          <div class="offer-filters" role="group" aria-label="Offer status">
+            <button class="vimmers-button" id="offers-active" type="button" aria-pressed="true">Active</button>
+            <button class="vimmers-button" id="offers-withdrawn" type="button" aria-pressed="false">Withdrawn</button>
+          </div>
+          <p id="offers-empty" hidden></p>
+          <ul id="offer-requests" hidden></ul>
+          <div id="offers-pages" role="group" aria-label="Offer pages" hidden>
+            <button class="vimmers-button" id="offers-prev" type="button">Previous</button>
+            <span id="offers-page" role="status"></span>
+            <button class="vimmers-button" id="offers-next" type="button">Next</button>
+          </div>
+          <form id="offer-form" hidden>
+            <label for="offer-amount">Mock TON amount</label>
+            <div class="offer-compose">
+              <input id="offer-amount" type="text" inputmode="decimal" autocomplete="off" required>
+              <button class="vimmers-button" type="submit">Send offer</button>
+            </div>
+          </form>
+        </section>
       </div>
+      <p id="draw-note" role="status"></p>
+      <footer class="detail-actions" role="group" aria-label="Drawing actions">
+        <button class="vimmers-button" id="draw" type="button">Draw<span class="selection-arrow" aria-hidden="true">→</span></button>
+        <button class="vimmers-button" id="offers-view" type="button" hidden>Offers</button>
+        <button class="vimmers-button" id="offer" type="button" disabled>Offer</button>
+      </footer>
       <p id="offer-note" role="status"></p>
     </div>
   </dialog>

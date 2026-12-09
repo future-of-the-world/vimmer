@@ -93,9 +93,15 @@
   min-width: 0; padding: .35rem .5rem; font: inherit; color: inherit;
   background: #edf0e8; border: 1px solid #879081; border-radius: .3rem;
 }
+#detail-preview { position: relative; }
 #detail-offers {
   padding: .6rem .75rem; border: 1px solid #a8b0a3;
   border-radius: .4rem; background: #edf0e8;
+}
+/* Keep the preview's footprint while large offer lists scroll inside it. */
+#detail-preview[data-owner-offers] #detail-picture { visibility: hidden; }
+#detail-preview[data-owner-offers] #detail-offers {
+  position: absolute; inset: 0; overflow: auto; overscroll-behavior: contain;
 }
 #offers-title, #detail-offers p { margin: 0; }
 .offer-filters, #offers-pages:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; margin-top: .5rem; }
