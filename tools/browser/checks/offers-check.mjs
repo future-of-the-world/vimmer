@@ -16,6 +16,10 @@ try {
     const card = page.locator('#drawings > li[aria-label="vimmy"]');
     const detail = page.getByRole('dialog', { name: 'vimmy', exact: true });
     const requests = detail.locator('#offer-requests');
+    const offers = detail.locator('#offers-view');
+    const picture = detail.locator('#detail-picture');
+    const withdrawn = detail.getByRole('button', { name: 'Withdrawn', exact: true });
+    const pendingTab = detail.getByRole('button', { name: 'Pending', exact: true });
     const desktop = !device.hasTouch;
     const amount = detail.getByLabel('Mock TON amount');
     const draw = detail.getByRole('button', { name: 'Draw', exact: true });
@@ -87,7 +91,7 @@ try {
         await amount.press('Enter');
         assert(await selected(send) && await requests.isHidden(), 'Enter in the amount field selects Offer');
       } else if (invalid) {
-        assert(await opener.isVisible(), 'mobile keeps the separate form');
+        assert(await picture.isHidden(), 'mobile opens the form in the separate offers view');
         assert.equal(await send.innerText(), 'Send offer');
       }
       if (invalid) {
@@ -108,7 +112,10 @@ try {
       else await send.click();
       const pending = requests.getByRole('listitem').filter({ hasText: `${normalized} TON · pending` });
       await pending.getByText('To Vimmy studio', { exact: true }).waitFor();
-      assert(await detail.getByRole('button', { name: 'Offer', exact: true }).isHidden(), 'no second pending offer');
+      assert(await picture.isHidden(), 'sending opens the offer inbox');
+      await offers.click();
+      assert(await picture.isVisible() && await requests.isHidden(), 'Back to drawing hides the inbox');
+      assert(await opener.isHidden(), 'no second pending offer');
       await close();
     }
 
@@ -122,6 +129,9 @@ try {
     await profile.selectOption({ label: 'Diamond studio' });
     assert.equal(await mark.innerText(), 'OFFERED', 'the pending request survives reload');
     await card.click();
+    assert(await picture.isVisible() && await requests.isHidden());
+    assert.equal(await offers.innerText(), 'Offers · 1');
+    await offers.click();
     await requests.getByRole('button', { name: 'Withdraw', exact: true }).waitFor();
     assert.equal(await requests.getByRole('button', { name: 'Accept', exact: true }).count(), 0);
     await close();
@@ -136,33 +146,82 @@ try {
     assert.equal(await mark.innerText(), 'YOURS');
     await mine.click();
     await card.click();
+    assert.equal(await offers.innerText(), 'Offers · 2');
+    await offers.click();
     const diamond = requests.getByRole('listitem').filter({ hasText: 'From Diamond studio' });
     const rooms = requests.getByRole('listitem').filter({ hasText: 'From Rooms studio' });
+    assert.equal(await requests.getByRole('listitem').first().innerText(), await rooms.innerText(), 'highest amount first');
+    assert.equal(await requests.getByRole('button', { name: /Decline|Withdraw/ }).count(), 0);
     await diamond.getByRole('button', { name: 'Accept', exact: true }).focus();
     await page.keyboard.press('Enter');
-    await diamond.getByText('0.001 TON · accepted').waitFor();
+    await diamond.waitFor({ state: 'detached' });
     assert.equal(await mark.innerText(), '1 OFFER');
-    await rooms.getByRole('button', { name: 'Decline', exact: true }).click();
-    await rooms.getByText('0.1 TON · declined').waitFor();
+    await withdrawn.click();
+    await detail.getByText('No withdrawn offers.').waitFor();
+    await pendingTab.click();
+    await rooms.getByRole('button', { name: 'Accept', exact: true }).click();
+    await detail.getByText('No pending offers.').waitFor();
     assert(await mark.isHidden());
     await close();
 
     await profile.selectOption({ label: 'Rooms studio' });
     assert(await card.isHidden(), 'resolved outgoing offers no longer pin a drawing in My');
     await findVimmy();
-    await card.click();
-    await requests.getByText('0.1 TON · declined').waitFor();
-    await close();
     await makeOffer('3');
     await mine.click();
     await card.click();
+    await offers.click();
     await requests.getByRole('button', { name: 'Withdraw', exact: true }).click();
+    await detail.getByText('No pending offers.').waitFor();
+    await withdrawn.click();
     await requests.getByText('3 TON · withdrawn').waitFor();
+    assert.equal(await requests.getByRole('button').count(), 0, 'withdrawn offers are read-only');
     await close();
     assert(await card.isHidden());
     await profile.selectOption({ label: 'Vimmy studio' });
     assert(await card.isVisible(), 'handling a mock offer does not transfer ownership');
     assert(await mark.isHidden(), 'withdrawn offers do not count as incoming');
+    await card.click();
+    await offers.click();
+    await withdrawn.click();
+    await requests.getByText('3 TON · withdrawn').waitFor();
+    await close();
+
+    // Seed enough requests to exercise page boundaries without creating wallets.
+    await page.evaluate(() => {
+      const key = 'vimmers-mock-offers-v1';
+      const offers = JSON.parse(localStorage.getItem(key));
+      const { itemId, to } = offers.at(-1);
+      const seeds = Array.from({ length: 41 }, (_, i) => ({
+        itemId, to, id: `seed-${i}`, from: `wallet:${i}`, sender: `Sender ${i}`,
+        amount: `1000000000.${String(i).padStart(9, '0')}`, status: 'pending',
+      }));
+      offers.push(...seeds, { ...seeds[0], id: 'legacy', status: 'declined' },
+        { ...seeds[0], id: 'other-item', itemId: 'other-item' },
+        { ...seeds[1], id: 'newer-withdrawal', status: 'withdrawn', withdrawnAt: 2000 },
+        { ...seeds[2], id: 'older-withdrawal', status: 'withdrawn', withdrawnAt: 1000 });
+      localStorage.setItem(key, JSON.stringify(offers));
+    });
+    await page.reload();
+    await profile.selectOption({ label: 'Vimmy studio' });
+    await card.click();
+    assert.equal(await offers.innerText(), 'Offers · 41');
+    await offers.click();
+    assert.equal(await requests.getByRole('listitem').count(), 20);
+    await requests.getByRole('listitem').first().getByText('From Sender 40').waitFor();
+    const next = detail.getByRole('button', { name: 'Next', exact: true });
+    await next.click();
+    await next.click();
+    assert.equal(await requests.getByRole('listitem').count(), 1);
+    await requests.getByText('From Sender 0').waitFor();
+    assert(await next.isDisabled());
+    await withdrawn.click();
+    const historyRows = requests.getByRole('listitem');
+    assert.equal(await historyRows.count(), 3, 'legacy declined offers are excluded');
+    await historyRows.nth(1).getByText('From Sender 1').waitFor();
+    await historyRows.nth(2).getByText('From Sender 2').waitFor();
+    await pendingTab.click();
+    await requests.getByRole('listitem').first().getByText('From Sender 40').waitFor();
     await page.context().close();
   }
   console.log('Mock offer sending, persistence, receiving, and actions verified on desktop and phone');

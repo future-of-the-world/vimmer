@@ -38,14 +38,24 @@ export function sendMockOffer(item, sender, value) {
   }]);
 }
 
+export function compareOfferAmounts(a, b) {
+  const nano = amount => {
+    const [whole, fraction = ''] = amount.split('.');
+    return BigInt(whole + fraction.padEnd(9, '0'));
+  };
+  const difference = nano(b.amount) - nano(a.amount);
+  return difference > 0n ? 1 : difference < 0n ? -1 : 0;
+}
+
 export function resolveMockOffer(id, key, status) {
   const offers = readMockOffers();
   const offer = offers.find(offer => offer.id === id);
   const allowed = status === 'withdrawn' ? offer?.from === key
-    : ['accepted', 'declined'].includes(status) && offer?.to === key;
+    : status === 'accepted' && offer?.to === key;
   if (!key || !allowed || offer?.status !== 'pending') {
     throw new Error('This offer is no longer available for that action.');
   }
   offer.status = status;
+  if (status === 'withdrawn') offer.withdrawnAt = Date.now();
   return write(offers);
 }

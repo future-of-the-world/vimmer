@@ -3,7 +3,7 @@ import { bindPointerFocus } from '../pointer-focus.mjs';
 import { bindBackdropDismiss, drawingSizeLabel } from '../drawing-dialog.mjs';
 import { canvasSite, receiveDrawing, sendDrawing } from '../drawing-handoff.mjs';
 import { loadMockMints, saveMockMint } from './mock-mints.mjs';
-import { isOfferAmountDraft, mockOffersKey, readMockOffers, resolveMockOffer, sendMockOffer } from './mock-offers.mjs';
+import { compareOfferAmounts, isOfferAmountDraft, mockOffersKey, readMockOffers, resolveMockOffer, sendMockOffer } from './mock-offers.mjs';
 
 const ui = Object.fromEntries(['mobile-address', 'desktop-address', 'wallet-button', 'wallet-note', 'my-items',
   'shelf-tools', 'contract', 'refresh', 'shelf-status', 'drawings', 'more'].map(id => [id, document.getElementById(id)]));
@@ -108,6 +108,11 @@ function preview(item) {
 
 const detail = document.getElementById('drawing-detail');
 const detailPicture = document.getElementById('detail-picture');
+const detailDrawing = document.getElementById('detail-drawing');
+const [offersView, pendingFilter, withdrawnFilter, emptyOffers, pages, prevPage, pageLabel, nextPage] =
+  ['offers-view', 'offers-pending', 'offers-withdrawn', 'offers-empty', 'offers-pages', 'offers-prev', 'offers-page', 'offers-next']
+    .map(id => document.getElementById(id));
+const offersPerPage = 20;
 const actionRow = detail.querySelector('.detail-actions');
 const [draw, offer] = actionRow.querySelectorAll('button');
 const offerPanel = document.getElementById('detail-offers');
@@ -118,10 +123,10 @@ const offerNote = document.getElementById('offer-note');
 const send = offerForm.querySelector('button');
 const inlineOffer = canHoverFocus() && matchMedia('(pointer: fine)').matches;
 let selectedAction, detailItem, launchToken, composingOffer = false, amountDraft = '';
+let viewingOffers = false, offerFilter = 'pending', offerPage = 0;
 
 if (inlineOffer) {
   actionRow.append(offerForm);
-  actionRow.after(offerNote);
   offerAmount.placeholder = 'Mock TON amount';
   send.textContent = 'Offer';
 }
@@ -142,25 +147,51 @@ function clearOfferAmount() {
 }
 function detailControls() {
   const requestButtons = [...offerList.querySelectorAll('button')];
-  return inlineOffer
-    ? [draw, offer, offerAmount, send, ...requestButtons]
-    : [draw, offer, ...requestButtons, send];
+  return viewingOffers
+    ? [offersView, pendingFilter, withdrawnFilter, ...requestButtons, prevPage, nextPage, offerAmount, send]
+    : [offersView, draw, offer, offerAmount, send];
 }
 function selectAction(control) {
   selectedAction = control;
-  for (const action of detailControls()) action.classList.toggle('is-selected', action === control);
+  for (const action of detail.querySelectorAll('button, #offer-amount')) {
+    action.classList.toggle('is-selected', action === control);
+  }
 }
 function updateOffer() {
   const ownItem = owns(detailItem);
   const requests = requestsFor(detailItem);
-  const sent = requests.some(request => request.from === walletKey() && request.status === 'pending');
-  const canOffer = !!detailItem?.id && !!walletKey() && !!detailItem.ownerKey && !ownItem && !sent;
+  const pendingRequests = requests.filter(request => request.status === 'pending');
+  const sent = pendingRequests.some(request => request.from === walletKey());
+  const knownOwner = !!detailItem?.id && !!detailItem.ownerKey && !!walletKey();
+  const hasOffersView = mock && knownOwner;
+  const canOffer = knownOwner && !ownItem && !sent;
   if (!canOffer) composingOffer = false;
+  if (!hasOffersView) viewingOffers = false;
   offer.hidden = ownItem || sent || (inlineOffer && composingOffer);
   offer.disabled = !canOffer;
+  offersView.hidden = !hasOffersView;
+  offersView.textContent = viewingOffers ? 'Back to drawing'
+    : pendingRequests.length ? `Offers · ${pendingRequests.length}` : 'Offers';
+  detailDrawing.hidden = viewingOffers;
+  offerPanel.hidden = !viewingOffers;
 
+  const activeFilter = offerFilter === 'pending' ? pendingFilter : withdrawnFilter;
+  pendingFilter.setAttribute('aria-pressed', String(activeFilter === pendingFilter));
+  withdrawnFilter.setAttribute('aria-pressed', String(activeFilter === withdrawnFilter));
+  const filtered = !viewingOffers ? [] : offerFilter === 'pending'
+    ? pendingRequests.sort(compareOfferAmounts)
+    // Older mock records lack a withdrawal timestamp; show them newest placement first.
+    : requests.filter(request => request.status === 'withdrawn').reverse()
+      .sort((a, b) => (b.withdrawnAt ?? 0) - (a.withdrawnAt ?? 0));
+  const pageCount = Math.ceil(filtered.length / offersPerPage);
+  offerPage = Math.min(offerPage, Math.max(0, pageCount - 1));
+  pages.hidden = pageCount < 2;
+  prevPage.disabled = offerPage === 0;
+  nextPage.disabled = offerPage + 1 >= pageCount;
+  pageLabel.textContent = pageCount ? `Page ${offerPage + 1} of ${pageCount}` : '';
+  const start = offerPage * offersPerPage;
   const hadRequestFocus = offerList.contains(selectedAction);
-  offerList.replaceChildren(...requests.map(request => {
+  offerList.replaceChildren(...filtered.slice(start, start + offersPerPage).map(request => {
     const outgoing = request.from === walletKey();
     const row = node('li');
     const summary = node('div');
@@ -170,26 +201,26 @@ function updateOffer() {
     row.append(summary);
     if (request.status === 'pending') {
       const rowActions = node('div', '', 'offer-request-actions');
-      for (const [label, status] of outgoing ? [['Withdraw', 'withdrawn']]
-        : [['Accept', 'accepted'], ['Decline', 'declined']]) {
-        const button = node('button', label, 'vimmers-button');
-        button.type = 'button';
-        button.addEventListener('click', () => {
-          changeOffers(() => resolveMockOffer(request.id, walletKey(), status), `Offer ${status}.`);
-        });
-        rowActions.append(button);
-      }
+      const [label, status] = outgoing ? ['Withdraw', 'withdrawn'] : ['Accept', 'accepted'];
+      const button = node('button', label, 'vimmers-button');
+      button.type = 'button';
+      button.addEventListener('click', () => {
+        changeOffers(() => resolveMockOffer(request.id, walletKey(), status), `Offer ${status}.`);
+      });
+      rowActions.append(button);
       row.append(rowActions);
     }
     return row;
   }));
-  offerList.hidden = requests.length === 0;
-  offerForm.hidden = !composingOffer;
-  offerPanel.hidden = offerList.hidden && (inlineOffer || (offerForm.hidden && !offerNote.textContent));
-  if (hadRequestFocus || (selectedAction === offer && (offer.disabled || offer.hidden)) ||
-      (offerForm.contains(selectedAction) && offerForm.hidden)) {
-    selectAction(draw);
-    if (detail.open && hadRequestFocus) draw.focus({ preventScroll: true });
+  offerList.hidden = filtered.length === 0;
+  emptyOffers.hidden = !offerList.hidden;
+  emptyOffers.textContent = `No ${offerFilter} offers.`;
+  offerForm.hidden = !composingOffer || (viewingOffers && offerFilter !== 'pending');
+  if (detail.open && (hadRequestFocus || (selectedAction &&
+      (selectedAction.disabled || selectedAction.closest('[hidden]'))))) {
+    const fallback = viewingOffers ? activeFilter : draw;
+    selectAction(fallback);
+    fallback.focus({ preventScroll: true });
   }
 }
 function changeOffers(change, message) {
@@ -206,9 +237,39 @@ function changeOffers(change, message) {
     return false;
   }
 }
+offersView.addEventListener('click', () => {
+  viewingOffers = !viewingOffers;
+  offerFilter = 'pending';
+  offerPage = 0;
+  composingOffer = false;
+  offerNote.textContent = '';
+  clearOfferAmount();
+  updateOffer();
+  offersView.focus();
+});
+for (const [button, filter] of [[pendingFilter, 'pending'], [withdrawnFilter, 'withdrawn']]) {
+  button.addEventListener('click', () => {
+    if (offerFilter === filter) return;
+    offerFilter = filter;
+    offerPage = 0;
+    updateOffer();
+  });
+}
+for (const [button, step] of [[prevPage, -1], [nextPage, 1]]) {
+  button.addEventListener('click', () => {
+    offerPage += step;
+    updateOffer();
+    if (button.disabled) (step < 0 ? nextPage : prevPage).focus();
+  });
+}
 offer.addEventListener('click', () => {
   if (!mock || offer.disabled) return;
   composingOffer = true;
+  if (!inlineOffer) {
+    viewingOffers = true;
+    offerFilter = 'pending';
+    offerPage = 0;
+  }
   offerNote.textContent = '';
   updateOffer();
   offerAmount.focus();
@@ -216,7 +277,13 @@ offer.addEventListener('click', () => {
 offerForm.addEventListener('submit', event => {
   event.preventDefault();
   if (!mock || !composingOffer || offer.disabled) return;
-  if (changeOffers(() => sendMockOffer(detailItem, account, offerAmount.value), 'Offer sent.')) {
+  if (changeOffers(() => {
+    const saved = sendMockOffer(detailItem, account, offerAmount.value);
+    viewingOffers = true;
+    offerFilter = 'pending';
+    offerPage = 0;
+    return saved;
+  }, 'Offer sent.')) {
     offerList.querySelector('button')?.focus();
   }
 });
@@ -255,7 +322,9 @@ detail.addEventListener('keydown', event => {
 bindBackdropDismiss(detail, () => detail.close(), detail.querySelector('.drawing-card'));
 detail.addEventListener('close', () => {
   launchToken = detailItem = selectedAction = null;
-  composingOffer = false;
+  composingOffer = viewingOffers = false;
+  offerFilter = 'pending';
+  offerPage = 0;
   offerNote.textContent = '';
   clearOfferAmount();
   updateOffer();
