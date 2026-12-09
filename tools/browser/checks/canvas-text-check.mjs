@@ -18,9 +18,12 @@ try {
   const drawingExport = page.getByRole('dialog', { name: 'Your Drawing' });
   await page.evaluate(async () => {
     const { canvas_key_scope } = await import(document.querySelector('#vimmer').dataset.module);
-    window.textDrawingReady = () => Boolean(canvas_key_scope() & 64);
+    window.readCanvasKeyScope = canvas_key_scope;
   });
-  const ready = value => page.waitForFunction(value => window.textDrawingReady() === value, value);
+  const scope = (flag, active = true) => page.waitForFunction(
+    ([flag, active]) => Boolean(window.readCanvasKeyScope() & flag) === active, [flag, active]);
+  const ready = value => scope(64, value);
+  const fullmap = value => scope(2, value);
 
   await canvas.focus();
   await ready(true);
@@ -34,7 +37,7 @@ try {
     const { outlineStyle, outlineWidth, outlineColor } = getComputedStyle(el);
     return outlineStyle === 'solid' && parseFloat(outlineWidth) >= 2 && outlineColor === 'rgb(66, 73, 64)';
   }), 'the recording field has a visible Vimmer focus ring');
-  assert.deepEqual(await text.locator('kbd').allTextContents(), ['Enter', 'Shift+Enter', 'Esc']);
+  assert.equal(await text.locator('#canvas-text-help').textContent(), 'Enter / draw · Shift+Enter / new line · Esc / cancel');
   await page.keyboard.type('text');
   await page.keyboard.press('Shift+Enter');
   await page.keyboard.type('test');
@@ -93,6 +96,23 @@ try {
   assert.notEqual(masks.cjk, false, 'Chinese characters have distinct ink masks');
   if (process.env.VIMMER_REQUIRE_CJK === '1') assert(masks.cjk, 'Chinese glyphs require a fallback font');
 
+  for (let i = 0; i < 3; i++) {
+    await page.keyboard.press('=', { delay: 80 });
+    await page.waitForTimeout(120);
+  }
+  await page.keyboard.press('=', { delay: 1400 });
+  await fullmap(true);
+  await page.keyboard.press('t');
+  await text.waitFor();
+  await input.fill('Discard this');
+  await page.keyboard.down('Escape');
+  await text.waitFor({ state: 'hidden' });
+  await page.keyboard.down('Escape'); // Repeat after focus has returned to the full map.
+  await page.waitForTimeout(120);
+  await page.keyboard.up('Escape');
+  await fullmap(true);
+  assert(await canvas.evaluate(el => el === document.activeElement), 'cancel returns focus to the full map');
+
   // Deliberately arm a live charge and pen lift: they must not alter generated text.
   await page.keyboard.press('s');
   await page.keyboard.press("'");
@@ -106,7 +126,7 @@ try {
     assert(await input.evaluate(el => el === document.activeElement));
     assert.equal(await input.inputValue(), blank);
     assert.equal(await text.locator('output').textContent(), '', 'blank Enter shows no message');
-    assert(await page.evaluate(() => window.textDrawingReady()), 'blank Enter starts no drawing');
+    assert(await page.evaluate(() => Boolean(window.readCanvasKeyScope() & 64)), 'blank Enter starts no drawing');
   }
   await input.fill('\u{10ffff}');
   await page.keyboard.press('Enter');
@@ -116,6 +136,7 @@ try {
   await text.waitFor({ state: 'hidden' });
   await ready(false);
   await ready(true);
+  await fullmap(true);
   await page.keyboard.press('e');
   const preview = drawingExport.getByRole('img', { name: 'Preview of the entire drawing' });
   await preview.waitFor();
@@ -123,8 +144,14 @@ try {
     const { width, height } = svg.viewBox.baseVal;
     return width > 10 && width <= 25 && height > 26 && height <= 52;
   }), 'export contains both lines of the generated text at the default glyph size');
+  await page.keyboard.press('Escape');
+  await drawingExport.waitFor({ state: 'hidden' });
+  await fullmap(true);
+  await page.keyboard.press('Escape');
+  await fullmap(false);
+  assert.equal(page.url(), canvasUrl, 'Escape closes the full map rather than leaving Canvas');
   assert.deepEqual(errors, []);
-  console.log(`Inline Canvas recording, append-only paste, grapheme deletion, multiline drawing, and E export verified${masks.cjk ? ' (including Chinese glyphs)' : ''}`);
+  console.log(`Canvas and full-map recording, append-only paste, grapheme deletion, multiline drawing, and E export verified${masks.cjk ? ' (including Chinese glyphs)' : ''}`);
 } finally {
   await browser.close();
 }

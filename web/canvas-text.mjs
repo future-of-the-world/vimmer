@@ -91,7 +91,7 @@ export function installTextDrawing(canvas, hud, keyboardScope, limits, queue) {
   const input = hud.querySelector('textarea');
   const status = hud.querySelector('[role=alert]');
   const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
-  let composing = false;
+  let composing = false, cancelHeld = false;
   const close = () => {
     hud.hidden = true;
     canvas.inert = false;
@@ -115,12 +115,25 @@ export function installTextDrawing(canvas, hud, keyboardScope, limits, queue) {
     event.preventDefault();
     input.focus();
   });
+  // Focus returns to Canvas immediately, but the rest of the cancel press
+  // still belongs to the recorder, not to the full map or page navigation.
+  window.addEventListener('keydown', event => {
+    if (!cancelHeld || event.key !== 'Escape' || !event.repeat) return;
+    event.preventDefault();
+    event.stopPropagation();
+  }, { capture: true });
+  window.addEventListener('keyup', event => {
+    if (event.key === 'Escape') cancelHeld = false;
+  }, { capture: true });
   window.addEventListener('keydown', event => {
     if (hud.hidden || event.defaultPrevented || composing || event.isComposing || event.keyCode === 229 ||
         event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
     if (event.key === 'Escape') {
       event.preventDefault();
-      if (!event.repeat) close();
+      if (!event.repeat) {
+        cancelHeld = true;
+        close();
+      }
     } else if (document.activeElement === input && (event.key === 'Backspace' || event.key === 'Delete')) {
       event.preventDefault();
       const end = input.value.length;

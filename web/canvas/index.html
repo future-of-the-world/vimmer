@@ -85,9 +85,7 @@
       border: 1px solid #878d83; border-radius: .25rem; color: inherit; background: #f5f6f1;
     }
     #canvas-text textarea:focus { outline: 2px solid #424940; outline-offset: 1px; }
-    #canvas-text-help { display: flex; flex-wrap: wrap; gap: .35rem .8rem; font-size: .75rem; }
-    #canvas-text-help span { white-space: nowrap; }
-    #canvas-text-help kbd { padding: .1em .3em; border-radius: .2em; background: #f5f6f1; }
+    #canvas-text-help { display: block; font-size: .75rem; }
     #canvas-text output { display: block; margin-top: .45rem; overflow-wrap: anywhere; }
     #canvas-text output:empty { display: none; }
   </style>
@@ -119,11 +117,7 @@
     <label for="canvas-text-input">Recording text</label>
     <textarea id="canvas-text-input" rows="2" dir="auto" aria-describedby="canvas-text-help"
       autocomplete="off" spellcheck="false"></textarea>
-    <small id="canvas-text-help">
-      <span><kbd>Enter</kbd> draw</span>
-      <span><kbd>Shift+Enter</kbd> new line</span>
-      <span><kbd>Esc</kbd> cancel</span>
-    </small>
+    <small id="canvas-text-help">Enter / draw · Shift+Enter / new line · Esc / cancel</small>
     <output role="alert"></output>
   </div>
   <script type="module">

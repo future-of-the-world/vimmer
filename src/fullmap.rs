@@ -1005,7 +1005,7 @@ pub fn paint(
             && !game.transitioning()
             && overlay.is_none()
             && !text_buffer.owns_movement(&motion);
-        let text_ready = typed_directions && !map.active && !motion.moving() && !motion.recording();
+        let text_ready = typed_directions && !motion.moving() && !motion.recording();
         crate::web_input::publish_key_scope(
             overlay.is_some(),
             projection.is_some(),
