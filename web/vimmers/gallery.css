@@ -62,17 +62,17 @@
   display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
   gap: .35rem; margin-top: .75rem;
 }
-.detail-actions .is-selected, .detail-actions #offer-amount.is-selected {
+.detail-actions button.is-selected {
   background: #353b34; color: #f2f3ee; border-color: #353b34;
 }
 #draw-note:empty { display: none; }
 #detail-name { margin: 0; overflow-wrap: anywhere; }
 #draft-mint:not([hidden]) { display: grid; grid-auto-rows: 1fr; gap: .5em; }
-#draft-name-input {
-  min-width: 0; padding: .35em .6em; font: inherit; color: inherit;
+#draft-name-input, .detail-actions #offer-amount {
+  min-width: 0; padding: .35em .6em; font: inherit; color: #424940;
   background: #edf0e8; border: .0625em solid #757f71; border-radius: .3125em;
 }
-#draft-name-input:read-only:focus { outline: 2px solid #424940; outline-offset: 3px; }
+#draft-name-input:read-only:focus, .detail-actions #offer-amount:focus { outline: 2px solid #424940; outline-offset: 3px; }
 .vimmers-grid li { cursor: pointer; }
 .vimmers-stage {
   position: relative; display: grid; place-items: center; box-sizing: content-box; aspect-ratio: 16 / 9;
@@ -109,11 +109,10 @@
 .offer-compose input { flex: 1 1 8rem; }
 #detail-offers #offer-form:not([hidden]) { margin-top: .45rem; }
 .detail-actions #offer-form > label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.detail-actions .offer-compose { display: grid; grid-template-columns: minmax(0, 1fr) max-content; }
+.detail-actions .offer-compose { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
 .detail-actions .offer-compose button { padding-inline: .65rem; }
 .detail-actions #offer-amount { width: 100%; font-size: .82rem; }
 .detail-actions #offer-amount::placeholder { color: currentColor; opacity: .7; }
-.detail-actions #offer-amount:focus-visible { outline: 2px solid #424940; outline-offset: 3px; }
 #detail-offers .is-selected { background: #353b34; color: #f2f3ee; border-color: #353b34; }
 .vimmers-info h3 { margin: 0; font-size: .95rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (min-width: 48rem) {

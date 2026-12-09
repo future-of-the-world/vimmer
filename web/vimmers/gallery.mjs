@@ -3,7 +3,7 @@ import { bindPointerFocus } from '../pointer-focus.mjs';
 import { bindBackdropDismiss, drawingSizeLabel } from '../drawing-dialog.mjs';
 import { canvasSite, receiveDrawing, sendDrawing } from '../drawing-handoff.mjs';
 import { loadMockMints, saveMockMint } from './mock-mints.mjs';
-import { mockOffersKey, readMockOffers, resolveMockOffer, sendMockOffer } from './mock-offers.mjs';
+import { isOfferAmountDraft, mockOffersKey, readMockOffers, resolveMockOffer, sendMockOffer } from './mock-offers.mjs';
 
 const ui = Object.fromEntries(['mobile-address', 'desktop-address', 'wallet-button', 'wallet-note', 'my-items',
   'shelf-tools', 'contract', 'refresh', 'shelf-status', 'drawings', 'more'].map(id => [id, document.getElementById(id)]));
@@ -117,27 +117,28 @@ const offerAmount = document.getElementById('offer-amount');
 const offerNote = document.getElementById('offer-note');
 const send = offerForm.querySelector('button');
 const inlineOffer = canHoverFocus() && matchMedia('(pointer: fine)').matches;
-let selectedAction, detailItem, launchToken, composingOffer = false, wholeAmount = '';
+let selectedAction, detailItem, launchToken, composingOffer = false, amountDraft = '';
 
 if (inlineOffer) {
   actionRow.append(offerForm);
   actionRow.after(offerNote);
-  offerAmount.inputMode = 'numeric';
-  offerAmount.maxLength = 9;
-  offerAmount.pattern = '[0-9]+';
   offerAmount.placeholder = 'Mock TON amount';
   send.textContent = 'Offer';
-  offerAmount.addEventListener('beforeinput', event => {
-    if (event.data && /[^0-9]/.test(event.data)) event.preventDefault();
-  });
-  offerAmount.addEventListener('input', () => {
-    // Reject the whole edit: a pasted decimal must not become a larger integer.
-    if (/^[0-9]*$/.test(offerAmount.value)) wholeAmount = offerAmount.value;
-    else offerAmount.value = wholeAmount;
-  });
 }
+offerAmount.addEventListener('beforeinput', event => {
+  if (event.data == null) return;
+  const { value, selectionStart, selectionEnd } = offerAmount;
+  if (!isOfferAmountDraft(value.slice(0, selectionStart) + event.data + value.slice(selectionEnd))) {
+    event.preventDefault();
+  }
+});
+offerAmount.addEventListener('input', () => {
+  // Reject the entire edit when beforeinput did not expose the inserted text.
+  if (isOfferAmountDraft(offerAmount.value)) amountDraft = offerAmount.value;
+  else offerAmount.value = amountDraft;
+});
 function clearOfferAmount() {
-  offerAmount.value = wholeAmount = '';
+  offerAmount.value = amountDraft = '';
 }
 function detailControls() {
   const requestButtons = [...offerList.querySelectorAll('button')];

@@ -9,11 +9,22 @@ function write(offers) {
   return offers;
 }
 
-export function sendMockOffer(item, sender, value) {
+// An unfinished decimal (including a bare separator) is fine while editing.
+export const isOfferAmountDraft = value => /^[0-9]*(?:[.,][0-9]{0,9})?$/.test(value);
+
+export function normalizeOfferAmount(value) {
   const amount = value.trim();
-  if (!/^(?:0|[1-9]\d{0,8})(?:\.\d{1,9})?$/.test(amount) || !/[1-9]/.test(amount)) {
+  if (!isOfferAmountDraft(amount) || !/[0-9]$/.test(amount) || !/[1-9]/.test(amount)) {
     throw new Error('Enter a positive amount, with up to 9 decimal places.');
   }
+  // Keep the amount as text so even the smallest TON fraction is exact.
+  const [whole, fraction] = amount.split(/[.,]/);
+  const integer = whole.replace(/^0+(?=[0-9])/, '') || '0';
+  return fraction ? `${integer}.${fraction}` : integer;
+}
+
+export function sendMockOffer(item, sender, value) {
+  const amount = normalizeOfferAmount(value);
   if (!item.id || !item.ownerKey || !sender?.key || item.ownerKey === sender.key) {
     throw new Error('You can only send an offer for someone else’s drawing.');
   }

@@ -21,7 +21,8 @@ try {
     const draw = detail.getByRole('button', { name: 'Draw', exact: true });
     const opener = detail.locator('#offer');
     const send = detail.locator('#offer-form button');
-    const firstAmount = desktop ? '12' : '1.25';
+    const firstAmount = desktop ? '0,001' : '0.001';
+    const secondAmount = desktop ? '0.1' : '0,1';
     const mark = card.locator('.drawing-mark');
     const close = async () => {
       await page.keyboard.press('Escape');
@@ -34,6 +35,7 @@ try {
     const selected = control => control.evaluate(element =>
       document.activeElement === element && element.classList.contains('is-selected'));
     async function makeOffer(value, invalid = false) {
+      const normalized = value.replace(',', '.');
       await card.click();
       const oldOfferBox = await opener.boundingBox();
       const drawBox = await draw.boundingBox();
@@ -46,11 +48,16 @@ try {
         const inputBox = await amount.boundingBox(), sendBox = await send.boundingBox();
         assert.deepEqual(await draw.boundingBox(), drawBox, 'Draw stays in place');
         assert(Math.abs(inputBox.x - oldOfferBox.x) < 1 && Math.abs(inputBox.y - oldOfferBox.y) < 1 &&
-          sendBox.y === inputBox.y && sendBox.x > inputBox.x && sendBox.width < oldOfferBox.width / 2 &&
+          sendBox.y === inputBox.y && sendBox.x > inputBox.x && sendBox.width > inputBox.width &&
           Math.abs(sendBox.x + sendBox.width - oldOfferBox.x - oldOfferBox.width) < 1,
-          'the amount and smaller Offer button occupy the original Offer slot');
+          'the larger Offer button and narrower field occupy the original Offer slot');
 
         assert(await selected(amount));
+        assert(await amount.evaluate(input => {
+          const field = getComputedStyle(input), draft = getComputedStyle(document.getElementById('draft-name-input'));
+          return field.backgroundColor === draft.backgroundColor && field.color === draft.color &&
+            field.outlineStyle === 'solid';
+        }), 'the selected amount is a light draft-style field with a focus outline');
         await amount.press('Escape');
         assert(await selected(draw) && await amount.isHidden() && await opener.isVisible(),
           'Escape from an empty amount returns to Draw without closing the card');
@@ -60,7 +67,7 @@ try {
         assert(await selected(amount));
         await amount.fill(value);
         await page.keyboard.insertText('.25');
-        assert.equal(await amount.inputValue(), value, 'reject a non-digit edit without changing the amount');
+        assert.equal(await amount.inputValue(), value, 'reject a second decimal separator without changing the amount');
         await page.keyboard.down('Escape');
         await page.keyboard.down('Escape');
         await page.keyboard.up('Escape');
@@ -81,11 +88,17 @@ try {
         assert(await selected(send) && await requests.isHidden(), 'Enter in the amount field selects Offer');
       } else if (invalid) {
         assert(await opener.isVisible(), 'mobile keeps the separate form');
-        assert.equal(await amount.getAttribute('inputmode'), 'decimal');
         assert.equal(await send.innerText(), 'Send offer');
       }
       if (invalid) {
-        await amount.fill('0');
+        assert.equal(await amount.getAttribute('inputmode'), 'decimal');
+        await amount.fill('');
+        await page.keyboard.insertText('-0.1');
+        assert.equal(await amount.inputValue(), '', 'negative input is rejected rather than turned positive');
+        await amount.fill('0,000000001');
+        await page.keyboard.insertText('5');
+        assert.equal(await amount.inputValue(), '0,000000001', 'the tenth decimal digit is rejected');
+        await amount.fill('0,000');
         await send.click();
         await detail.getByRole('status').filter({ hasText: 'Enter a positive amount' }).waitFor();
         assert(await requests.isHidden());
@@ -93,7 +106,7 @@ try {
       await amount.fill(value);
       if (desktop) await send.press('Enter');
       else await send.click();
-      const pending = requests.getByRole('listitem').filter({ hasText: `${value} TON · pending` });
+      const pending = requests.getByRole('listitem').filter({ hasText: `${normalized} TON · pending` });
       await pending.getByText('To Vimmy studio', { exact: true }).waitFor();
       assert(await detail.getByRole('button', { name: 'Offer', exact: true }).isHidden(), 'no second pending offer');
       await close();
@@ -115,7 +128,7 @@ try {
 
     await profile.selectOption({ label: 'Rooms studio' });
     await findVimmy();
-    await makeOffer('2');
+    await makeOffer(secondAmount);
     await mine.click();
     await profile.selectOption({ label: 'Vimmy studio' });
     assert.equal(await mark.innerText(), '2 OFFERS');
@@ -127,10 +140,10 @@ try {
     const rooms = requests.getByRole('listitem').filter({ hasText: 'From Rooms studio' });
     await diamond.getByRole('button', { name: 'Accept', exact: true }).focus();
     await page.keyboard.press('Enter');
-    await diamond.getByText(`${firstAmount} TON · accepted`).waitFor();
+    await diamond.getByText('0.001 TON · accepted').waitFor();
     assert.equal(await mark.innerText(), '1 OFFER');
     await rooms.getByRole('button', { name: 'Decline', exact: true }).click();
-    await rooms.getByText('2 TON · declined').waitFor();
+    await rooms.getByText('0.1 TON · declined').waitFor();
     assert(await mark.isHidden());
     await close();
 
@@ -138,7 +151,7 @@ try {
     assert(await card.isHidden(), 'resolved outgoing offers no longer pin a drawing in My');
     await findVimmy();
     await card.click();
-    await requests.getByText('2 TON · declined').waitFor();
+    await requests.getByText('0.1 TON · declined').waitFor();
     await close();
     await makeOffer('3');
     await mine.click();
