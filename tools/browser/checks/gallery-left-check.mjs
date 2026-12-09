@@ -13,7 +13,7 @@ try {
   });
   await page.reload();
   await page.getByRole('listitem', { name: 'Rail 6', exact: true }).waitFor();
-  for (const section of ['My', 'All', 'Find']) {
+  for (const section of ['My', 'Find']) {
     const rail = page.getByRole('button', { name: section, exact: true });
     await rail.click();
     const query = page.getByRole('textbox', { name: 'Find by name' });
@@ -44,5 +44,5 @@ try {
       assert(await query.evaluate(input => document.activeElement === input), 'up still reaches the name field');
     }
   }
-  console.log('Verified horizontal navigation and Escape on My, All, and Find');
+  console.log('Verified horizontal navigation and Escape on My and Find');
 } finally { await browser.close(); }

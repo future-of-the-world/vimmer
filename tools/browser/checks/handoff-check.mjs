@@ -79,7 +79,8 @@ try {
   const context = await openContext();
   const samples = await context.newPage();
   await samples.goto(gallery);
-  await samples.getByRole('button', { name: 'All', exact: true }).click();
+  await samples.getByRole('button', { name: 'Find', exact: true }).click();
+  await samples.getByRole('textbox', { name: 'Find by name' }).fill('vimmy');
   await samples.getByRole('listitem', { name: 'vimmy', exact: true }).click();
   const [canvas] = await Promise.all([
     samples.waitForEvent('popup'), samples.getByRole('button', { name: 'Draw', exact: true }).click(),
@@ -102,7 +103,8 @@ try {
   }
   const wasm = await canvas.evaluateHandle(() => import(document.querySelector('#vimmer').dataset.module));
   await canvas.waitForFunction(w => !(w.canvas_key_scope() & 32), wasm);
-  // Finish the sample's reconstructed playback before exporting its ink.
+  // Finish playback in the headless popup before exporting its ink.
+  await canvas.bringToFront();
   for (let i = 0; i < 4; i++) {
     await canvas.keyboard.press('Shift', { delay: 75 });
     await canvas.waitForTimeout(100);
@@ -155,7 +157,8 @@ try {
   async function openMobileSample(name) {
     const mobileGallery = await mobile.newPage();
     await mobileGallery.goto(gallery);
-    await mobileGallery.getByRole('button', { name: 'All', exact: true }).tap();
+    await mobileGallery.getByRole('button', { name: 'Find', exact: true }).tap();
+    await mobileGallery.getByRole('textbox', { name: 'Find by name' }).fill(name);
     await mobileGallery.getByRole('listitem', { name, exact: true }).tap();
     const [viewer] = await Promise.all([
       mobileGallery.waitForEvent('popup'), mobileGallery.getByRole('button', { name: 'Draw', exact: true }).tap(),
@@ -236,8 +239,9 @@ try {
   async function checkGalleryArtwork(page, handle, expected, width, height) {
     const card = page.getByRole('listitem', { name: handle, exact: true });
     const label = `Preview of ${handle}`;
-    for (const filter of ['My', 'All']) {
+    for (const filter of ['My', 'Find']) {
       await page.getByRole('button', { name: filter, exact: true }).click();
+      if (filter === 'Find') await page.getByRole('textbox', { name: 'Find by name' }).fill(handle);
       assert.deepEqual(await artGeometry(card.getByRole('img', { name: label })), expected,
         `${handle} has the same ink and bounds in ${filter} as in the draft`);
       await checkDrawingSize(card, width, height);
@@ -295,7 +299,8 @@ try {
   assert.equal(await target.locator('#shelf-status').textContent(), '', 'the shelf has no local-save note');
   await item.locator('.vimmers-stage span').waitFor({ state: 'detached' });
   const my = target.getByRole('button', { name: 'My', exact: true });
-  const all = target.getByRole('button', { name: 'All', exact: true });
+  const find = target.getByRole('button', { name: 'Find', exact: true });
+  const query = target.getByRole('textbox', { name: 'Find by name' });
   const sample = target.getByRole('listitem', { name: 'vimmy', exact: true });
   const size = async card => {
     const { width, height } = await card.boundingBox();
@@ -309,11 +314,14 @@ try {
     const grid = await target.locator('#drawings').boundingBox();
     if (width < 768) assert(Math.abs(mySize[0] - grid.width) < 1, `a drawing fills the compact row at ${width}px`);
     else assert(mySize[0] < grid.width, `a lone mint doesn't fill the row at ${width}px`);
-    await all.click();
+    await find.click();
+    await query.fill(handle);
+    assert.deepEqual(await size(item), mySize, `mint size doesn't change between My and Find at ${width}px`);
+    await query.fill('vimmy');
     await sample.waitFor();
-    assert.deepEqual(await size(item), mySize, `mint size doesn't change between My and All at ${width}px`);
     assert.deepEqual(await size(sample), mySize, `the mint and studio cards match at ${width}px`);
   }
+  await my.click();
   assert.equal(target.url(), gallery + '/');
   await target.setViewportSize({ width: 1280, height: 900 });
   await checkGalleryArtwork(target, handle, wideGeometry, 3000, 1);
@@ -346,8 +354,11 @@ try {
       const sampleArt = sample.getByRole('img', { name: 'Preview of a small diamond' });
       const mintedArt = test.page.getByRole('listitem', { name: title, exact: true })
         .getByRole('img', { name: `Preview of ${title}` });
+      const mintedSize = await fittedSize(mintedArt);
+      await test.page.getByRole('button', { name: 'Find', exact: true }).click();
+      await test.page.getByRole('textbox', { name: 'Find by name' }).fill('a small diamond');
       assert.deepEqual(await artGeometry(sampleArt), geometry, 'the built-in sample uses the same ink as its mock mint');
-      assert.deepEqual(await fittedSize(sampleArt), await fittedSize(mintedArt), 'the sample and its mint fill the same space');
+      assert.deepEqual(await fittedSize(sampleArt), mintedSize, 'the sample and its mint fill the same space');
       await sample.click();
       const detail = test.page.getByRole('dialog', { name: 'a small diamond', exact: true });
       assert.deepEqual(await artGeometry(detail.getByRole('img', { name: 'Preview of a small diamond' })), geometry);

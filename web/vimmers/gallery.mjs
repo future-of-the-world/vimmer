@@ -4,23 +4,21 @@ import { bindBackdropDismiss, drawingSizeLabel } from '../drawing-dialog.mjs';
 import { canvasSite, receiveDrawing, sendDrawing } from '../drawing-handoff.mjs';
 import { loadMockMints, saveMockMint } from './mock-mints.mjs';
 
-const ui = Object.fromEntries(['mobile-address', 'desktop-address', 'wallet-button', 'wallet-note', 'all-items', 'my-items',
+const ui = Object.fromEntries(['mobile-address', 'desktop-address', 'wallet-button', 'wallet-note', 'my-items',
   'shelf-tools', 'contract', 'refresh', 'shelf-status', 'drawings', 'more'].map(id => [id, document.getElementById(id)]));
 const walletButton = ui['wallet-button'];
 const walletNote = ui['wallet-note'];
-const all = ui['all-items'];
 const mine = ui['my-items'];
 const find = document.getElementById('find-items');
 const prompt = document.getElementById('find-prompt');
 const query = document.getElementById('find-name');
-const wide = matchMedia('(min-width: 48rem)');
 let finding = false, returnFocus;
 const status = ui['shelf-status'];
 const { mode, tonModule: moduleUrl } = document.body.dataset;
 const mock = mode === 'mock';
 const cards = [];
 const samplePreviews = new WeakMap();
-let reader, wallet, account, onlyMine = true, openingWallet = false;
+let reader, wallet, account, openingWallet = false;
 let cursor = -1n, pending = 0, done = false, busy = false, scanError;
 const networkName = network => network === 'testnet' ? 'Testnet' : 'Mainnet';
 const explorer = address => `https://${reader.network === 'testnet' ? 'testnet.' : ''}tonviewer.com/${encodeURIComponent(address)}`;
@@ -162,8 +160,7 @@ function card(item) {
 }
 
 function syncFilters() {
-  all.setAttribute('aria-pressed', String(!finding && !onlyMine));
-  mine.setAttribute('aria-pressed', String(!finding && onlyMine));
+  mine.setAttribute('aria-pressed', String(!finding));
   find.setAttribute('aria-pressed', String(finding));
   prompt.hidden = !finding;
   mine.disabled = mode === 'live' && !reader;
@@ -173,7 +170,8 @@ function update() {
   syncFilters();
   if (!finding) return renderShelf();
 
-  const prefix = query.value.toLowerCase();
+  const nameQuery = query.value.trim();
+  const prefix = nameQuery.toLowerCase();
   let first, exact;
   for (const { element, item } of cards) {
     const name = item.handle.toLowerCase();
@@ -182,7 +180,7 @@ function update() {
     if (name === prefix) exact ??= element;
   }
   if (exact && ui.drawings.firstElementChild !== exact) ui.drawings.prepend(exact);
-  status.textContent = prefix && !first ? `No names start with ${query.value}${reader && !done ? ' on pages scanned' : ''}` : '';
+  status.textContent = prefix && !first ? `No names start with ${nameQuery}${reader && !done ? ' on pages scanned' : ''}` : '';
   if (reader) {
     ui.more.hidden = done;
     ui.more.disabled = ui.refresh.disabled = busy;
@@ -196,28 +194,28 @@ function renderShelf() {
   const walletKey = account?.key;
   let visible = 0, hasLocalDrawings = false;
   for (const { item, element } of cards) {
-    const hidden = onlyMine && !item.mockMint && (!reader || !walletKey || item.ownerKey !== walletKey);
+    const hidden = !item.mockMint && (!reader || !walletKey || item.ownerKey !== walletKey);
     element.hidden = hidden;
     if (item.mockMint) hasLocalDrawings = true;
     else if (!hidden) visible++;
   }
   if (!reader) {
-    if (mode !== 'live') status.textContent = onlyMine && !hasLocalDrawings
+    if (mode !== 'live') status.textContent = !hasLocalDrawings
       ? 'Studio samples aren’t owned by wallets.' : '';
     return;
   }
-  more.hidden = done || (onlyMine && !walletKey);
+  more.hidden = done || !walletKey;
   more.disabled = busy;
   more.textContent = busy ? 'Scanning…' : scanError ? 'Retry page' : 'Scan next page ↓';
   refresh.disabled = busy;
   const count = `${visible} ${visible === 1 ? 'drawing' : 'drawings'}`;
   const skipped = pending ? ` ${pending} pending ${pending === 1 ? 'claim' : 'claims'} skipped.` : '';
-  if (onlyMine && !walletKey) status.textContent = 'Connect to see your wallet’s drawings.';
+  if (!walletKey) status.textContent = 'Connect to see your wallet’s drawings.';
   else if (busy) status.textContent = 'Reading TON… Each page can take a few seconds.';
   else if (scanError) status.textContent = `Could not read Vimmers. ${scanError} Retry this page or refresh.`;
-  else if (!done) status.textContent = `${count} ${onlyMine ? 'owned on pages scanned' : 'loaded'}. Scan the next page to continue.${skipped}`;
-  else if (!visible) status.textContent = `${onlyMine ? 'No drawings found for this wallet.' : 'No minted drawings yet.'}${skipped}`;
-  else status.textContent = `${count} ${onlyMine ? 'owned by this wallet' : 'in the archive'}.${skipped}`;
+  else if (!done) status.textContent = `${count} owned on pages scanned. Scan the next page to continue.${skipped}`;
+  else if (!visible) status.textContent = `No drawings found for this wallet.${skipped}`;
+  else status.textContent = `${count} owned by this wallet.${skipped}`;
 }
 
 async function scan(refresh = false) {
@@ -248,27 +246,18 @@ async function scan(refresh = false) {
   }
 }
 
-all.addEventListener('click', () => selectFilter(false));
-mine.addEventListener('click', () => selectFilter(true));
+mine.addEventListener('click', showMine);
+mine.addEventListener('focus', showMine);
 function enterFind(from, edit) {
   if (!finding) {
-    returnFocus = from === find || from === document.body ? (onlyMine ? mine : all) : from;
+    returnFocus = from === find || from === document.body ? mine : from;
     finding = true;
     update();
   }
   if (edit) query.focus();
 }
-function syncFindWidth() {
-  find.hidden = !wide.matches || document.documentElement.hasAttribute('data-phone');
-  if (find.hidden && finding) selectFilter(onlyMine);
-}
-syncFindWidth();
-wide.addEventListener('change', syncFindWidth);
 find.addEventListener('focus', event => enterFind(event.relatedTarget ?? find, false));
 find.addEventListener('click', () => enterFind(find, true));
-for (const button of [mine, all]) button.addEventListener('focus', () => {
-  if (!find.hidden) selectFilter(button === mine);
-});
 query.addEventListener('input', update);
 query.addEventListener('keydown', event => {
   if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
@@ -279,13 +268,13 @@ query.addEventListener('keydown', event => {
 ui.more.addEventListener('click', () => { void scan(); });
 ui.refresh.addEventListener('click', () => { void scan(true); });
 
-const activeFilter = () => finding ? find : onlyMine ? mine : all;
+const activeFilter = () => finding ? find : mine;
 function navigateDrawings(key, active) {
   const visible = [...ui.drawings.children].filter(card => !card.hidden);
   const index = visible.indexOf(active);
   const filter = activeFilter();
   if (index < 0) {
-    if (key !== 'l' || (active !== document.body && active !== mine && active !== all)) return false;
+    if (key !== 'l' || (active !== document.body && active !== mine)) return false;
     (visible[0] ?? filter).focus();
     return true;
   }
@@ -308,14 +297,12 @@ function navigateDrawings(key, active) {
 const modalOpen = () => [...document.querySelectorAll('dialog[open], [aria-modal="true"]')]
   .some(dialog => dialog.getClientRects().length > 0);
 
-function selectFilter(next) {
-  if (finding) {
-    finding = false;
-    query.value = '';
-    // Restore shelf order after promoting an exact name in the results.
-    for (const { element } of cards) ui.drawings.append(element);
-  }
-  onlyMine = next;
+function showMine() {
+  if (!finding) return;
+  finding = false;
+  query.value = '';
+  // Restore shelf order after promoting an exact name in the results.
+  for (const { element } of cards) ui.drawings.append(element);
   update();
 }
 
@@ -336,8 +323,9 @@ window.addEventListener('keydown', event => {
   }
   if (finding && !active?.closest('input, textarea, select')) {
     event.preventDefault();
-    selectFilter(onlyMine);
-    (returnFocus?.isConnected && !returnFocus.hidden && returnFocus !== find ? returnFocus : onlyMine ? mine : all).focus();
+    showMine();
+    const previous = returnFocus?.isConnected && !returnFocus.hidden && !returnFocus.disabled ? returnFocus : mine;
+    previous.focus();
     return;
   }
   if (active?.isContentEditable || active?.closest('input, textarea, select')) return;
@@ -353,18 +341,16 @@ document.addEventListener('keydown', event => {
   if (active?.isContentEditable || active?.closest('input, textarea, select')) return;
 
   if (modalOpen()) return;
-  if (!find.hidden) {
-    if (event.key === '/' || (active === find && ['l','Enter'].includes(event.key))) {
-      event.preventDefault();
-      enterFind(active, true);
-      return;
-    }
-    if ((event.key === 'j' && (active === all || (active === document.body && !onlyMine))) ||
-        (event.key === 'k' && active === find)) {
-      event.preventDefault();
-      (event.key === 'j' ? find : all).focus();
-      return;
-    }
+  if (event.key === '/' || (active === find && ['l', 'Enter'].includes(event.key))) {
+    event.preventDefault();
+    enterFind(active, true);
+    return;
+  }
+  if ((event.key === 'j' && (active === mine || active === document.body)) ||
+      (event.key === 'k' && active === find && !mine.disabled)) {
+    event.preventDefault();
+    (event.key === 'j' ? find : mine).focus();
+    return;
   }
   if (!['h', 'j', 'k', 'l', 'Enter', 'Backspace', 'Delete'].includes(event.key)) return;
   if (active === find) return;
@@ -376,15 +362,13 @@ document.addEventListener('keydown', event => {
 
   let button;
   switch (event.key) {
-    case 'j': button = all; break;
-    case 'k': button = mine; break;
     case 'Enter':
       if (active?.parentElement === ui.drawings) {
         event.preventDefault();
         active.click();
         return;
       }
-      if (active !== document.body && active !== mine && active !== all) return;
+      if (active !== document.body && active !== mine) return;
       // Enter here belongs to the wallet shortcut, not native filter activation.
       event.preventDefault();
       if (!account) button = walletButton;
@@ -396,7 +380,6 @@ document.addEventListener('keydown', event => {
   }
   if (!button || button.disabled || button.hidden) return;
   event.preventDefault();
-  if ((active === mine || active === all) && (button === mine || button === all)) button.focus();
   button.click();
 });
 

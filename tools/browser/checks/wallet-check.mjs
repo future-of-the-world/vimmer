@@ -59,12 +59,11 @@ async function expectFilterWidths(filters, count) {
 
 async function expectSingleDrawingColumn(page) {
   const cards = page.locator('#drawings > li:visible');
-  await cards.nth(2).waitFor();
+  await cards.first().waitFor();
   const { grid, boxes } = await cards.evaluateAll(items => ({
     grid: items[0].parentElement.getBoundingClientRect().toJSON(),
     boxes: items.map(item => item.getBoundingClientRect().toJSON()),
   }));
-  assert.equal(boxes.length, 3);
   assert(boxes.every((box, i) => Math.abs(box.left - grid.left) < 1 &&
     Math.abs(box.width - grid.width) < 1 && (i === 0 || box.top >= boxes[i - 1].bottom)),
   'each drawing fills its own compact row');
@@ -105,7 +104,13 @@ try {
   await desktop.goto(vimmers.href);
   await fixture(desktop);
   await desktop.reload();
-  const all = desktop.getByRole('button', { name: 'All', exact: true });
+  const mine = desktop.getByRole('button', { name: 'My', exact: true });
+  const find = desktop.getByRole('button', { name: 'Find', exact: true });
+  const query = desktop.getByRole('textbox', { name: 'Find by name' });
+  async function search(prefix) {
+    await find.click();
+    await query.fill(prefix);
+  }
   async function expectMyDefault() {
     await desktop.getByText('Studio samples aren’t owned by wallets.', { exact: true }).waitFor();
     assert.equal(await desktop.locator('#my-items').getAttribute('aria-pressed'), 'true');
@@ -114,19 +119,15 @@ try {
   await expectMyDefault();
   await desktop.keyboard.press('l');
   assert.equal(await desktop.locator(':focus').getAttribute('id'), 'my-items');
-  await desktop.keyboard.press('j');
-  assert.equal(await all.getAttribute('aria-pressed'), 'true');
-  assert.equal(await desktop.locator('#drawings li:visible').count(), 3);
   async function move(key, expected) {
     await desktop.keyboard.press(key);
     const focused = desktop.locator(':focus');
     assert.equal(await focused.getAttribute('aria-label') ?? await focused.innerText(), expected, key + ' moves keyboard focus');
   }
-  const find = desktop.getByRole('button', { name: 'Find', exact: true });
-  const query = desktop.getByRole('textbox', { name: 'Find by name' });
-  await desktop.keyboard.press('j');
+  await move('j', 'Find');
   assert.equal(await find.getAttribute('aria-pressed'), 'true');
-  await desktop.keyboard.press('l');
+  assert.equal(await desktop.locator('#drawings li:visible').count(), 0, 'blank Find is not an archive view');
+  await move('l', 'Find by name');
   await move('Escape', 'Find'); // Empty query: return to the rail without leaving Find.
   await move('l', 'Find by name');
   await query.fill('ViM');
@@ -153,43 +154,31 @@ try {
   assert(await match.evaluate(card => card === document.activeElement), 'moving from the field focuses the result');
   await move('Escape', 'Find');
   assert.equal(await query.inputValue(), 'two', 'Escape from a result keeps the search intact');
-  await move('Escape', 'All');
-  await move('l', 'vimmy');
-  await move('l', 'a small diamond');
-  await move('l', 'two rooms');
-  await move('l', 'two rooms');
-  await move('h', 'a small diamond');
+  await move('Escape', 'My');
+  await search('  a SmAlL  ');
+  assert.deepEqual(await desktop.locator('#drawings li:visible h3').allTextContents(), ['a small diamond']);
   await desktop.setViewportSize({ width: 640, height: 800 });
-  await find.waitFor({ state: 'hidden' }); // The media-query change updates the desktop rail asynchronously.
   assert.equal(await desktop.locator('html').getAttribute('data-phone'), null);
-  await find.waitFor({ state: 'hidden' });
   await expectFilterWidths(desktop.getByRole('group', { name: 'Filter drawings' }), 2);
+  assert.equal(await query.inputValue(), '  a SmAlL  ', 'Find stays active across the compact breakpoint');
   await expectSingleDrawingColumn(desktop);
-  await move('l', 'a small diamond');
-  await move('j', 'two rooms');
-  await move('k', 'a small diamond');
-  await move('k', 'vimmy');
-  await move('k', 'vimmy');
-  await move('j', 'a small diamond');
-  await move('h', 'All');
-  assert.equal(await all.getAttribute('aria-pressed'), 'true');
+  await move('Enter', 'a small diamond');
+  await move('h', 'Find');
+  await move('k', 'My');
   await desktop.setViewportSize({ width: 1728, height: 900 });
-  await desktop.keyboard.press('k');
   await expectMyDefault();
   await desktop.reload();
   await expectMyDefault();
-  await all.click();
+  await search('a small');
   const connect = desktop.getByRole('button', { name: 'Connect', exact: true });
   const reset = desktop.getByRole('button', { name: 'Reset wallet connection', exact: true });
   const note = desktop.locator('#wallet-note');
   assert.equal(await note.textContent(), '');
   const samples = desktop.locator('#drawings li');
-  await samples.nth(2).waitFor();
+  await samples.nth(2).waitFor({ state: 'attached' });
   assert.equal(await samples.count(), 3);
-  await samples.locator('.vimmers-stage span').first().waitFor({ state: 'detached' });
-  assert.deepEqual(await samples.getByRole('heading').allInnerTexts(), ['vimmy', 'a small diamond', 'two rooms']);
-  assert.deepEqual(await samples.getByRole('note', { name: /^Drawing size:/ }).allInnerTexts(),
-    ['143 × 143', '5 × 5', '9 × 2'], 'sample thumbnails show their ink dimensions');
+  assert.deepEqual(await samples.locator('h3').allTextContents(), ['vimmy', 'a small diamond', 'two rooms']);
+  await samples.nth(1).getByRole('note', { name: 'Drawing size: 5 by 5 Vimmer cells' }).waitFor();
   const detail = desktop.locator('#drawing-detail');
   async function expectDetail(name) {
     await detail.getByRole('heading', { name, exact: true }).waitFor();
@@ -474,7 +463,9 @@ try {
     if (!canvasPage.isClosed()) throw error;
   })]);
   await desktop.locator('#drawings li[aria-label="a small diamond"]:focus').waitFor();
-  await move('l', 'two rooms');
+  await search('two');
+  await samples.nth(2).getByRole('note', { name: 'Drawing size: 9 by 2 Vimmer cells' }).waitFor();
+  await move('Enter', 'two rooms');
   await desktop.keyboard.press('Enter');
   await expectDetail('two rooms');
   await detail.locator('.vimmers-stage').click();
@@ -482,6 +473,8 @@ try {
   await desktop.mouse.click(2, 2);
   await detail.waitFor({ state: 'hidden' });
   assert.equal(await desktop.locator(':focus').getAttribute('aria-label'), 'two rooms');
+  await search('vim');
+  await samples.first().getByRole('note', { name: 'Drawing size: 143 by 143 Vimmer cells' }).waitFor();
   await samples.first().click();
   await expectDetail('vimmy');
   await desktop.keyboard.press('Escape');
@@ -492,13 +485,11 @@ try {
   assert(header.x > 0 && header.x <= 48 && 1728 - header.x - header.width <= 48,
     'wide desktop uses the window width with side padding');
   assert(rail.x + rail.width <= desktopGrid.x, 'desktop filters sit left of the grid');
-  assert.deepEqual(await desktop.locator('.vimmers-filters button').allTextContents(), ['My', 'All', 'Find']);
-  assert.equal(await desktop.locator('#all-items').getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(await desktop.locator('.vimmers-filters button').allTextContents(), ['My', 'Find']);
+  assert.equal(await find.getAttribute('aria-pressed'), 'true');
   const firstSample = await samples.first().boundingBox();
-  const lastSample = await samples.last().boundingBox();
-  assert.equal(firstSample.y, lastSample.y, 'the samples share a row at desktop width');
-  assert(Math.abs(lastSample.x + lastSample.width - desktopGrid.x - desktopGrid.width) < 1,
-    'the desktop sample row fills the gallery');
+  assert(Math.abs(firstSample.x - desktopGrid.x) < 1 && firstSample.width < desktopGrid.width,
+    'a desktop result occupies the first column');
   await desktop.evaluate(() => {
     window.walletError = 'UnknownError';
     window.walletOpenGate = new Promise(resolve => { window.finishWalletOpen = resolve; });
@@ -539,8 +530,8 @@ try {
   await desktop.keyboard.press('Backspace');
   await connect.waitFor();
   assert(!(await desktop.locator('#desktop-address').isVisible()));
-  await desktop.getByRole('button', { name: 'All', exact: true }).click();
-  assert.equal(await desktop.locator('#drawings li:visible').count(), 3);
+  await search('vim');
+  assert.deepEqual(await desktop.locator('#drawings li:visible h3').allTextContents(), ['vimmy']);
 
   // Exercise live ownership behavior with a local reader; neither test contacts an RPC or wallet.
   const liveFixture = async route => {
@@ -549,7 +540,6 @@ try {
   };
   await desktop.route(onVimmers, liveFixture);
   await desktop.reload();
-  const mine = desktop.getByRole('button', { name: 'My', exact: true });
   await desktop.locator('#wallet-button:enabled').waitFor();
   assert.equal(await desktop.locator('#shelf-status').textContent(), 'Connect to see your wallet’s drawings.');
   assert.equal(await desktop.evaluate(() => window.walletInitialized), undefined, 'no wallet startup without saved state');
@@ -583,10 +573,12 @@ try {
     await detail.waitFor({ state: 'hidden' });
   }
   await checkOwnItemActions(); // My
-  await all.click();
-  assert.deepEqual(await desktop.locator('#drawings li:visible h3').allTextContents(), ['Wallet item', 'Another item']);
-  await checkOwnItemActions(); // All
-  await desktop.locator('#drawings li').nth(1).click();
+  await search('wallet');
+  await checkOwnItemActions(); // Find
+  await search('another');
+  assert.deepEqual(await desktop.locator('#drawings li:visible h3').allTextContents(), ['Another item']);
+  const otherItem = desktop.getByRole('listitem', { name: 'Another item', exact: true });
+  await otherItem.click();
   await expectFullWidthDetailActions(detail);
   await offer.hover();
   await desktop.keyboard.press('Enter');
@@ -595,7 +587,7 @@ try {
   assert(await draw.evaluate(button => button === document.activeElement), 'h moves from Offer to Draw');
   await desktop.keyboard.press('Escape');
   await detail.waitFor({ state: 'hidden' });
-  await desktop.locator('#drawings li').nth(1).click();
+  await otherItem.click();
   const [mintedCanvas] = await Promise.all([desktop.waitForEvent('popup'), draw.click()]);
   await mintedCanvas.waitForURL(url => url.pathname === '/canvas' && url.search === '?from=vimmers' && !url.hash);
   await mintedCanvas.locator('#canvas-loading').waitFor({ state: 'detached', timeout: 60000 });
@@ -605,7 +597,7 @@ try {
   })]);
   await desktop.locator('#drawings li[aria-label="Another item"]:focus').waitFor();
   await reset.waitFor();
-  await all.focus();
+  await find.focus();
   await desktop.keyboard.press('k');
   assert.deepEqual(await desktop.locator('#drawings li:visible h3').allTextContents(), ['Wallet item']);
 
@@ -645,15 +637,16 @@ try {
   await reset.waitFor(); // Enter on My connects
   await desktop.keyboard.press('Backspace');
   await connect.waitFor();
-  await all.click();
-  await move('l', 'Wallet item');
+  await search('wallet');
+  await move('Enter', 'Wallet item');
   await desktop.keyboard.press('Enter');
   await expectDetail('Wallet item');
   assert(await offer.isDisabled(), 'disconnected wallets cannot offer');
   await desktop.keyboard.press('Escape');
   assert(await connect.isVisible(), 'Enter on a drawing does not connect');
-  await move('h', 'All');
-  assert.equal(await all.evaluate(button => getComputedStyle(button).outlineStyle), 'none');
+  await move('h', 'Find');
+  assert.equal(await find.evaluate(button => getComputedStyle(button).outlineStyle), 'none');
+  await move('k', 'My');
   await desktop.keyboard.press('Enter');
   await reset.waitFor();
   await move('l', 'Wallet item');
@@ -662,7 +655,7 @@ try {
     await desktop.keyboard.press(key);
     assert(await reset.isVisible(), key + ' on a drawing leaves the wallet connected');
   }
-  await move('h', 'All');
+  await move('h', 'My');
   await desktop.keyboard.press('Delete');
   await desktop.locator('#wallet-button:enabled').filter({ hasText: 'Connect' }).waitFor();
   await desktop.reload();
@@ -698,12 +691,20 @@ try {
   const mobileBefore = await mobileButton.boundingBox();
   assert.equal(await mobileTitle.innerText(), 'Vimmers');
   const phoneFilters = phone.getByRole('group', { name: 'Filter drawings' });
-  const phoneAll = phoneFilters.getByRole('button', { name: 'All', exact: true });
+  const phoneFind = phoneFilters.getByRole('button', { name: 'Find', exact: true });
+  const phoneQuery = phone.getByRole('textbox', { name: 'Find by name' });
   const phoneMy = phoneFilters.getByRole('button', { name: 'My', exact: true });
-  assert.deepEqual(await phoneFilters.getByRole('button').allTextContents(), ['My', 'All']);
+  assert.deepEqual(await phoneFilters.getByRole('button').allTextContents(), ['My', 'Find']);
   assert.equal(await phoneMy.getAttribute('aria-pressed'), 'true');
-  async function expectPhoneDrawingRows() {
-    await phoneAll.tap();
+  async function expectPhoneDrawingRows({ scroll = false } = {}) {
+    await phoneFind.tap();
+    assert(await phoneQuery.evaluate(input => input === document.activeElement), 'Find opens ready for typing on a phone');
+    assert.equal(await phoneQuery.inputValue(), '', 'leaving Find clears the query');
+    assert.equal(await phone.locator('#drawings li:visible').count(), 0);
+    await phoneQuery.fill('no matching name');
+    await phone.getByText('No names start with no matching name', { exact: true }).waitFor();
+    await phoneQuery.fill('  ViM  ');
+    assert.deepEqual(await phone.locator('#drawings li:visible h3').allTextContents(), ['vimmy']);
     await expectSingleDrawingColumn(phone);
     const firstDrawing = phone.locator('#drawings li:visible').first();
     const cdp = await phone.context().newCDPSession(phone);
@@ -717,21 +718,22 @@ try {
       for (const dx of [30, 60, 120]) await touch('touchMove', x + dx, y);
       assert.equal((await firstDrawing.boundingBox()).x, drawing.x, 'horizontal dragging does not slide the shelf');
       await touch('touchEnd');
-      assert.equal(await phoneAll.getAttribute('aria-pressed'), 'true', 'a horizontal swipe does not switch filters');
+      assert.equal(await phoneFind.getAttribute('aria-pressed'), 'true', 'a horizontal swipe does not switch filters');
       assert(await phone.locator('#drawing-detail').isHidden(), 'dragging a drawing does not open it');
-
-      await touch('touchStart', x, y);
-      for (const dy of [30, 60, 120]) await touch('touchMove', x, y - dy);
-      await touch('touchEnd');
-      await phone.waitForFunction(() => window.scrollY > 0);
-      assert.equal(await phoneAll.getAttribute('aria-pressed'), 'true', 'vertical scrolling leaves All selected');
-      await phone.evaluate(() => window.scrollTo(0, 0));
+      if (scroll) {
+        await touch('touchStart', x, y);
+        for (const dy of [30, 60, 120]) await touch('touchMove', x, y - dy);
+        await touch('touchEnd');
+        await phone.waitForFunction(() => window.scrollY > 0);
+        assert.equal(await phoneFind.getAttribute('aria-pressed'), 'true', 'vertical scrolling leaves Find selected');
+        await phone.evaluate(() => window.scrollTo(0, 0));
+      }
     } finally {
       await cdp.detach();
     }
     await firstDrawing.focus();
     await phone.keyboard.press('Escape');
-    assert(await phoneAll.evaluate(button => button === document.activeElement), 'Escape returns focus to the phone switch');
+    assert(await phoneFind.evaluate(button => button === document.activeElement), 'Escape returns focus to the phone switch');
     await firstDrawing.tap();
     const card = phone.locator('#drawing-detail');
     await expectFullWidthDetailActions(card);
@@ -758,7 +760,7 @@ try {
   await phone.setViewportSize({ width: 844, height: 390 });
   assert.equal(await mobileTitle.innerText(), address, 'landscape phones retain the mobile header');
   await expectFilterWidths(phoneFilters, 2);
-  await expectPhoneDrawingRows();
+  await expectPhoneDrawingRows({ scroll: true });
   await mobileButton.click();
   assert.equal(await mobileTitle.innerText(), 'Vimmers');
   await phone.route(home, route => route.fulfill({ contentType: 'text/html', body: '<title>Home</title>' }));

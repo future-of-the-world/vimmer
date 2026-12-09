@@ -14,7 +14,8 @@ try {
   if (process.env.VIMMER_GALLERY_URL) {
     const gallery = await context.newPage();
     await gallery.goto(process.env.VIMMER_GALLERY_URL);
-    await gallery.getByRole('button', { name: 'All', exact: true }).tap();
+    await gallery.getByRole('button', { name: 'Find', exact: true }).tap();
+    await gallery.getByRole('textbox', { name: 'Find by name' }).fill('vimmy');
     await gallery.getByRole('listitem', { name: 'vimmy', exact: true }).tap();
     const [drawing] = await Promise.all([
       gallery.waitForEvent('popup'), gallery.getByRole('button', { name: 'Draw', exact: true }).tap(),
