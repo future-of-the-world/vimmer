@@ -53,26 +53,29 @@
       <div id="detail-preview">
         <div id="detail-picture"></div>
         <section id="detail-offers" aria-labelledby="offers-title" hidden>
-          <h3 id="offers-title">Offers</h3>
-          <div class="offer-filters" role="group" aria-label="Offer status">
-            <button class="vimmers-button" id="offers-active" type="button" aria-pressed="true">Active</button>
-            <button class="vimmers-button" id="offers-withdrawn" type="button" aria-pressed="false">Withdrawn</button>
-          </div>
-          <p id="offer-note" role="status"></p>
-          <p id="offers-empty" hidden></p>
-          <ul id="offer-requests" hidden></ul>
-          <div id="offers-pages" role="group" aria-label="Offer pages" hidden>
-            <button class="vimmers-button" id="offers-prev" type="button">Previous</button>
-            <span id="offers-page" role="status"></span>
-            <button class="vimmers-button" id="offers-next" type="button">Next</button>
-          </div>
-          <form id="offer-form" hidden>
-            <label for="offer-amount">Mock TON amount</label>
-            <div class="offer-compose">
-              <input id="offer-amount" type="text" inputmode="decimal" autocomplete="off" required>
-              <button class="vimmers-button" type="submit">Send</button>
+          <!-- Keep the existing controls dormant while the offers panel is being redesigned. -->
+          <div id="offer-panel-content" hidden>
+            <h3 id="offers-title">Offers</h3>
+            <div class="offer-filters" role="group" aria-label="Offer status">
+              <button class="vimmers-button" id="offers-active" type="button" aria-pressed="true">Active</button>
+              <button class="vimmers-button" id="offers-withdrawn" type="button" aria-pressed="false">Withdrawn</button>
             </div>
-          </form>
+            <p id="offer-note" role="status"></p>
+            <p id="offers-empty" hidden></p>
+            <ul id="offer-requests" hidden></ul>
+            <div id="offers-pages" role="group" aria-label="Offer pages" hidden>
+              <button class="vimmers-button" id="offers-prev" type="button">Previous</button>
+              <span id="offers-page" role="status"></span>
+              <button class="vimmers-button" id="offers-next" type="button">Next</button>
+            </div>
+            <form id="offer-form" hidden>
+              <label for="offer-amount">Mock TON amount</label>
+              <div class="offer-compose">
+                <input id="offer-amount" type="text" inputmode="decimal" autocomplete="off" required>
+                <button class="vimmers-button" type="submit">Send</button>
+              </div>
+            </form>
+          </div>
         </section>
       </div>
       <p id="draw-note" role="status"></p>

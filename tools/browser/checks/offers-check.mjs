@@ -19,6 +19,8 @@ try {
     const offers = detail.locator('#offers-view');
     const picture = detail.locator('#detail-picture');
     const panel = detail.locator('#detail-offers');
+    // Exercise the dormant flow without making it available in the shipped page.
+    const revealOfferContent = () => page.locator('#offer-panel-content').evaluate(element => { element.hidden = false; });
     const drawingCard = detail.locator('.drawing-card');
     const withdrawn = detail.getByRole('button', { name: 'Withdrawn', exact: true });
     const activeTab = detail.getByRole('button', { name: 'Active', exact: true });
@@ -39,6 +41,22 @@ try {
     }
     const selected = control => control.evaluate(element =>
       document.activeElement === element && element.classList.contains('is-selected'));
+    async function checkBlankPanel() {
+      const pictureBox = await picture.boundingBox();
+      await offers.click();
+      assert.equal(await offers.innerText(), 'Drawing');
+      assert(await picture.isHidden());
+      assert.deepEqual(await panel.boundingBox(), pictureBox, 'the blank panel occupies the preview area');
+      assert.equal((await panel.innerText()).trim(), '', 'no offer content is visible');
+      assert.equal(await panel.getByRole('button').count(), 0);
+      assert.equal(await panel.getByRole('textbox').count(), 0);
+      if (desktop) {
+        await offers.press('l');
+        assert(await selected(offers), 'hidden controls cannot take keyboard focus');
+      }
+      await offers.click();
+      assert(await picture.isVisible() && await panel.isHidden(), 'Drawing restores the preview');
+    }
     async function makeOffer(value, { invalid = false, existing = '' } = {}) {
       const normalized = value.replace(',', '.');
       await card.click();
@@ -148,6 +166,10 @@ try {
     await profile.selectOption({ label: 'Diamond studio' });
     assert(await card.isHidden(), 'another profile’s drawing does not start in My');
     await findVimmy();
+    await card.click();
+    await checkBlankPanel();
+    await close();
+    await revealOfferContent();
     await makeOffer(firstAmount, { invalid: true });
     await mine.click();
     assert.equal(await mark.innerText(), 'OFFERED');
@@ -157,6 +179,11 @@ try {
     await card.click();
     assert(await picture.isVisible() && await requests.isHidden());
     assert.equal(await offers.innerText(), 'Offers · 1');
+    const storedOffers = () => page.evaluate(() => localStorage.getItem('vimmers-mock-offers-v1'));
+    const before = await storedOffers();
+    await checkBlankPanel();
+    assert.equal(await storedOffers(), before, 'the blank panel does not change saved offers');
+    await revealOfferContent();
     const bidderPictureBox = await picture.boundingBox();
     await offers.click();
     assert.equal(await offers.innerText(), 'Drawing');
@@ -289,6 +316,7 @@ try {
       localStorage.setItem(key, JSON.stringify(offers));
     });
     await page.reload();
+    await revealOfferContent();
     await profile.selectOption({ label: 'Vimmy studio' });
     await card.click();
     assert.equal(await offers.innerText(), 'Offers · 41');
@@ -312,7 +340,7 @@ try {
     await requests.getByRole('listitem').first().getByText('From Sender 40').waitFor();
     await page.context().close();
   }
-  console.log('Mock offer sending, persistence, receiving, and actions verified on desktop and phone');
+  console.log('Blank Offers panel, saved offers, and dormant offer actions verified on desktop and phone');
 } finally {
   await browser.close();
 }
