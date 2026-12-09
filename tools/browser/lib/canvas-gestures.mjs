@@ -24,6 +24,19 @@ export async function checkCanvasGestures(viewer) {
     const image = () => viewer.screenshot({ scale: 'css', clip: { x: 10, y: 10, width: 250, height: 95 } });
     const initialPageScale = await viewer.evaluate(() => visualViewport.scale);
     const initialView = await image();
+    const out = await zoomOut.boundingBox(), plus = await zoomIn.boundingBox();
+    const gap = (out.x + out.width + plus.x) / 2, buttonY = out.y + out.height / 2;
+    assert.equal(await viewer.evaluate(() => getComputedStyle(document.documentElement).touchAction), 'manipulation',
+      'the mobile Canvas root also opts out of browser double-tap zoom');
+    for (const point of [[340, 140], [gap, buttonY], [plus.x + plus.width / 2, buttonY]]) {
+      for (let tap = 0; tap < 2; tap++) {
+        await touch('touchStart', point);
+        await touch('touchEnd');
+      }
+    }
+    assert.equal(await viewer.evaluate(() => visualViewport.scale), initialPageScale,
+      'double taps on Canvas, beside zoom controls, and on a disabled zoom button do not zoom the page');
+    assert.deepEqual(await image(), initialView, 'double taps outside enabled buttons do not zoom the drawing');
     await touch('touchStart', [340, 140]);
     await touch('touchMove', [390, 180]);
     await touch('touchEnd');
