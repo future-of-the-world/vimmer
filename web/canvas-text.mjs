@@ -6,7 +6,6 @@ export function textMask(text, [size, maxBytes, maxEdge, maxSamples]) {
   const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
   const lines = text.replace(/\r\n?/g, '\n').split('\n').map(line =>
     Array.from(segmenter.segment(line.replaceAll('\t', '    ')), part => part.segment));
-  if (!lines.some(line => line.length)) throw new Error('Enter some text to draw.');
   const box = size * 2, dy = box + Math.ceil(box / 6);
   const height = (lines.length - 1) * dy + box;
   const checkSize = width => {
@@ -130,7 +129,7 @@ export function installTextDrawing(canvas, hud, keyboardScope, limits, queue) {
       clearStatus();
     } else if (document.activeElement === input && event.key === 'Enter') {
       event.preventDefault();
-      if (event.repeat) return;
+      if (event.repeat || /^\p{White_Space}*$/u.test(input.value)) return;
       try {
         const { width, height, alpha } = textMask(input.value, limits);
         queue(width, height, alpha);

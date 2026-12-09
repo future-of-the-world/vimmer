@@ -94,9 +94,15 @@ try {
   await page.keyboard.press('t');
   await text.waitFor();
   assert.equal(await input.inputValue(), '');
-  await input.fill('   ');
-  await page.keyboard.press('Enter');
-  assert.match(await text.getByRole('alert').innerText(), /no drawable ink/);
+  for (const blank of ['', ' \t\n\u00a0']) {
+    await input.fill(blank);
+    await page.keyboard.press('Enter');
+    assert(await text.isVisible(), 'blank Enter keeps recording open');
+    assert(await input.evaluate(el => el === document.activeElement));
+    assert.equal(await input.inputValue(), blank);
+    assert.equal(await text.locator('output').textContent(), '', 'blank Enter shows no message');
+    assert(await page.evaluate(() => window.textDrawingReady()), 'blank Enter starts no drawing');
+  }
   await input.fill('\u{10ffff}');
   await page.keyboard.press('Enter');
   assert.match(await text.getByRole('alert').innerText(), /No available font/);
