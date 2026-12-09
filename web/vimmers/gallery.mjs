@@ -381,6 +381,8 @@ async function enablePhonePager() {
 
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const speed = () => reducedMotion.matches ? 0 : 200;
+  let clipTimer;
+  const restoreClip = () => viewport.classList.remove('is-swiping');
   function showSelected(swiper) {
     onlyMine = swiper.activeIndex === 0;
     for (const [slide, inactive] of [[owned, !onlyMine], [content, onlyMine]]) {
@@ -400,7 +402,19 @@ async function enablePhonePager() {
     on: {
       init: showSelected,
       slideChange: showSelected,
+      sliderFirstMove() {
+        clearTimeout(clipTimer);
+        viewport.classList.add('is-swiping');
+      },
+      transitionEnd(swiper) {
+        if (!swiper.touchEventsData.isTouched) restoreClip();
+      },
       touchEnd(swiper, event) {
+        // A release at the edge might not start a transition at all.
+        if (viewport.classList.contains('is-swiping')) {
+          clearTimeout(clipTimer);
+          clipTimer = setTimeout(restoreClip, swiper.params.speed + 50);
+        }
         if (event.type !== 'touchcancel' && event.type !== 'pointercancel') return;
         // Swiper routes cancellation through its release handler. Snap back
         // without letting that handler interpret the cancelled drag as a flick.
@@ -410,6 +424,20 @@ async function enablePhonePager() {
     },
   });
   swipe.init();
+  document.addEventListener('pointercancel', event => {
+    const data = swipe.touchEventsData;
+    const { pointerId, touchId } = data;
+    if (pointerId !== event.pointerId || touchId == null) return;
+    requestAnimationFrame(() => {
+      // Core ignores pointer cancellation while tracking a Touch. If WebKit
+      // did not send the matching touchcancel, finish that same gesture here.
+      if (data.pointerId === pointerId && data.touchId === touchId) {
+        swipe.onTouchEnd({
+          type: 'touchcancel', target: viewport, changedTouches: [{ identifier: touchId }],
+        });
+      }
+    });
+  }, { passive: true });
   pager = swipe;
   update();
   reducedMotion.addEventListener('change', () => { pager.params.speed = speed(); });

@@ -731,9 +731,26 @@ try {
       assert(Math.abs((await allPanel.boundingBox()).x - (shelf.x + shelf.width + offset)) < 2,
         'All slides in beside My');
       assert(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'the slides do not widen the page');
+      assert.equal(await viewport.evaluate(el => getComputedStyle(el).overflowY), 'visible',
+        'the empty My shelf does not cut off the taller incoming shelf');
+      async function expectCancelledDrag() {
+        await phone.waitForFunction(() => {
+          const el = document.querySelector('.shelf-viewport');
+          return Math.abs(el.swiper.getTranslate()) < 1 && getComputedStyle(el).overflowY === 'clip';
+        });
+        assert.equal(await phoneMy.getAttribute('aria-pressed'), 'true', 'cancelling the drag leaves My selected');
+        assert(Math.abs((await viewport.boundingBox()).height - shelf.height) < 1);
+      }
       await touch('touchCancel');
-      await phone.waitForFunction(() => !document.querySelector('.shelf-viewport').swiper.animating);
-      assert.equal(await phoneMy.getAttribute('aria-pressed'), 'true', 'cancelling the drag leaves My selected');
+      await expectCancelledDrag();
+      await drag(startX, startY, -100, 0);
+      await viewport.evaluate(el => {
+        const { pointerId, touchId } = el.swiper.touchEventsData;
+        if (pointerId == null || touchId == null) throw new Error('Expected an active touch pointer');
+        el.dispatchEvent(new PointerEvent('pointercancel', { bubbles: true, pointerId, pointerType: 'touch' }));
+      });
+      await expectCancelledDrag(); // No matching touchcancel or touchend has arrived yet.
+      await touch('touchEnd');
       await drag(startX, startY, -60, 0);
       await touch('touchEnd');
       await phone.locator('#all-items[aria-pressed="true"]').waitFor();
