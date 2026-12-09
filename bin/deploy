@@ -59,6 +59,8 @@ def validate_canvas_viewer(output, assets):
         raise ValueError("Canvas gesture release has inconsistent HTML and asset manifest")
     glue = (output / module[1:]).read_text()
     required_exports = ["set_mobile_canvas_view"]
+    if "mobile_zoom_out_factors" in canvas:
+        required_exports += ["mobile_zoom_out_factors"]
     if 'id="canvas-speed"' in canvas:
         required_exports += ["observe_mobile_playback_speed", "speed_up_mobile_playback"]
     if 'id="canvas-map"' in canvas:

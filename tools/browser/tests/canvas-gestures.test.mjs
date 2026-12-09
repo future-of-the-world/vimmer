@@ -6,13 +6,14 @@ function fixture(moveMap) {
   const handlers = new Map(), captures = [], updates = [];
   const button = () => ({
     setAttribute(name, value) { this[name] = value; },
+    getAttribute(name) { return this[name]; },
     addEventListener(type, handler) { this[type] = handler; },
   });
   const zoomOut = button(), zoomIn = button();
   const gestures = bindCanvasGestures({
     addEventListener: (type, handler) => handlers.set(type, handler),
     setPointerCapture: id => captures.push(id),
-  }, zoomOut, zoomIn, (...view) => updates.push(view), moveMap);
+  }, zoomOut, zoomIn, (...view) => updates.push(view), moveMap, [1, 2, 3, 5, 10, 20, 30]);
   const emit = (type, pointerId, clientX, clientY, isPrimary = true, pointerType = 'touch') =>
     handlers.get(type)({ pointerId, clientX, clientY, pointerType, isPrimary });
   return { emit, captures, updates, zoomOut, zoomIn, gestures };

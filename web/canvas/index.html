@@ -42,7 +42,7 @@
       font: inherit;
     }
     #canvas-zoom button { width: 44px; padding: 0; font-size: 1.5rem; }
-    #canvas-zoom button[aria-disabled="true"], #canvas-speed:disabled { opacity: .5; }
+    #canvas-zoom button[aria-disabled="true"], #canvas-speed[aria-disabled="true"] { opacity: .5; }
     #canvas-loading {
       position: fixed;
       inset: 0;
@@ -123,7 +123,7 @@
     <output role="alert"></output>
   </div>
   <script type="module">
-    import { bindCanvasGestures } from "/canvas-gestures.mjs";
+    import { bindCanvasGestures, bindCappedControl } from "/canvas-gestures.mjs";
     import { installTextDrawing } from "/canvas-text.mjs";
     import { bindPointerFocus } from "/pointer-focus.mjs";
     import { bindBackdropDismiss, drawingSizeLabel } from "/drawing-dialog.mjs";
@@ -553,7 +553,7 @@
       const { default: init, start, set_startup_audio_ready, gallery_script, admit_fullmap_menu, clear_web_input, queue_paste,
         begin_image_paste, finish_image_paste, canvas_key_scope, set_playback_visibility, canvas_has_frame,
         set_canvas_export_requested, take_canvas_export, queue_text_drawing, text_drawing_limits, canvas_fullmap_grid_top,
-        set_mobile_canvas_view,
+        set_mobile_canvas_view, mobile_zoom_out_factors,
         observe_mobile_playback_speed, speed_up_mobile_playback,
         update_mobile_fullmap, observe_mobile_fullmap } = await import(canvas.dataset.module);
       await init();
@@ -571,10 +571,10 @@
       if (readOnly) {
         if (script && typeof observe_mobile_playback_speed === "function" &&
             typeof speed_up_mobile_playback === "function") {
-          speedButton.addEventListener("click", () => speed_up_mobile_playback());
+          bindCappedControl(speedButton, speed_up_mobile_playback);
           observe_mobile_playback_speed((rate, canIncrease) => {
             speedButton.hidden = rate === 0;
-            speedButton.disabled = !canIncrease;
+            speedButton.setAttribute("aria-disabled", String(!canIncrease));
             if (rate === 0) return;
             speedButton.textContent = `Speed ${rate}×`;
             speedButton.setAttribute("aria-label", `Playback speed: ${rate}×`);
@@ -586,7 +586,8 @@
         mapAvailable = typeof update_mobile_fullmap === "function" && typeof observe_mobile_fullmap === "function";
         const gestures = bindCanvasGestures(viewer, zoomControls.querySelector("#zoom-out"),
           zoomControls.querySelector("#zoom-in"), set_mobile_canvas_view,
-          mapAvailable ? (x, y, zoom) => update_mobile_fullmap(undefined, x, y, zoom) : undefined);
+          mapAvailable ? (x, y, zoom) => update_mobile_fullmap(undefined, x, y, zoom) : undefined,
+          mobile_zoom_out_factors());
         if (gestures) {
           viewer.setAttribute("data-viewer", "");
           const labelViewer = (open) => {

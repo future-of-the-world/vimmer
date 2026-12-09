@@ -366,6 +366,7 @@ enum GridStyle {
     Hidden,
     Cells,
     TenCell,
+    Major(i64),
 }
 
 fn terrain(p: Projection, size: Vec2, terrain: &Terrain, style: GridStyle) -> Geometry {
@@ -386,7 +387,7 @@ fn terrain(p: Projection, size: Vec2, terrain: &Terrain, style: GridStyle) -> Ge
             }
         }
     }
-    if style == GridStyle::TenCell {
+    if matches!(style, GridStyle::TenCell | GridStyle::Major(_)) {
         grid_strips(&mut g, p, style);
     }
     g
@@ -414,8 +415,20 @@ fn grid_strips(g: &mut Geometry, p: Projection, style: GridStyle) {
     g.clip = Some(clip);
     let [lo, hi] = p.visible();
     for axis in 0..2 {
-        for cell in lo[axis]..=hi[axis] {
-            let (width, color) = if style == GridStyle::TenCell {
+        let (first, step) = match style {
+            GridStyle::Major(stride) => {
+                let phase = (p.origin[axis].rem_euclid(stride) + lo[axis]).rem_euclid(stride);
+                (
+                    lo[axis] + (stride - phase).rem_euclid(stride),
+                    stride as usize,
+                )
+            }
+            _ => (lo[axis], 1),
+        };
+        for cell in (first..=hi[axis]).step_by(step) {
+            let (width, color) = if matches!(style, GridStyle::Major(_)) {
+                (0.8_f32.min(p.pitch * 0.2), GRID)
+            } else if style == GridStyle::TenCell {
                 // Phase the major boundaries in world cells so they stay put when panning.
                 let major = (p.origin[axis].rem_euclid(10) + cell).rem_euclid(10) == 0;
                 if major {
@@ -770,6 +783,7 @@ pub fn paint(
         // An overlay drawing treats the grid as part of the paper, not the HUD.
         let grid_style = match stride.filter(|_| show_guides || overlay.is_some()) {
             Some(10) => GridStyle::TenCell,
+            Some(stride) if stride > 10 => GridStyle::Major(stride),
             Some(_) if p.pitch >= GRID_MIN_PITCH => GridStyle::Cells,
             _ => GridStyle::Hidden,
         };

@@ -1,6 +1,11 @@
 //! Presentation-only navigation, with exact integer origins for unbounded worlds.
 use crate::world::{Cell, offset};
+#[cfg(any(target_arch = "wasm32", test))]
+use crate::{motion::CELL, web_view::MOBILE_ZOOM_FACTORS};
 use bevy::prelude::*;
+
+#[cfg(any(target_arch = "wasm32", test))]
+const MOBILE_ENTRY_STOP: usize = 3; // 80 / 5 keeps the existing 16 px Fullmap entry pitch.
 
 // Bound procedural terrain sampling even on very large Journey viewports.
 const JOURNEY_MAX_SPAN: Vec2 = Vec2::new(226.0, 150.0);
@@ -30,6 +35,9 @@ fn zoom_scale(content: Rect, scene: Option<MapScene>) -> f32 {
 }
 
 pub fn ruler_stride(p: Projection, scene: Option<MapScene>) -> i64 {
+    if matches!(scene, Some(MapScene::Canvas { .. })) && p.pitch < ZOOM[0].0 {
+        return 20; // Keep ruler labels separated at the mobile 30× stop.
+    }
     stride_at_pitch(p.pitch, zoom_scale(p.content, scene))
 }
 
@@ -146,6 +154,8 @@ pub struct MapState {
     pub framing: Framing,
     // Journey pitch is stored before viewport scaling so resize keeps the zoom stop.
     pitch: f32,
+    #[cfg(any(target_arch = "wasm32", test))]
+    mobile_zoom_stop: Option<usize>,
     center: MapPoint,
     anchor: MapPoint,
     scene: Option<MapScene>,
@@ -257,6 +267,10 @@ impl MapState {
     fn reset(&mut self) {
         self.framing = Framing::Follow;
         self.pitch = 0.0;
+        #[cfg(any(target_arch = "wasm32", test))]
+        {
+            self.mobile_zoom_stop = None;
+        }
         self.center = self.anchor;
     }
     pub fn reconcile(&mut self, scene: Option<MapScene>, player: MapPoint) {
@@ -295,15 +309,17 @@ impl MapState {
                 self.open_following(context.player);
             }
         }
+        if self.active {
+            self.mobile_zoom_stop.get_or_insert(MOBILE_ENTRY_STOP);
+        }
         let Some(p) = self.projection(context) else {
             return;
         };
         self.center = p.center_point();
-        if self.pitch == 0.0 {
-            self.pitch = self.entry_pitch(context.content);
-        }
-        for _ in 0..input.zoom.unsigned_abs() {
-            self.step_zoom(context, input.zoom > 0);
+        if let Some(stop) = &mut self.mobile_zoom_stop {
+            *stop = stop
+                .saturating_add_signed(-isize::from(input.zoom))
+                .min(MOBILE_ZOOM_FACTORS.len() - 1);
         }
         if input.pan != Vec2::ZERO {
             // Drag in logical screen pixels, independent of the ruler interval.
@@ -315,9 +331,11 @@ impl MapState {
 
     #[cfg(any(target_arch = "wasm32", test))]
     pub(crate) fn mobile_zoom_availability(&self, context: Context) -> (bool, bool) {
-        self.projection(context).map_or((false, false), |p| {
-            (p.pitch > ZOOM[0].0, p.pitch < ZOOM[4].0)
-        })
+        self.mobile_zoom_stop
+            .filter(|_| self.projection(context).is_some())
+            .map_or((false, false), |stop| {
+                (stop + 1 < MOBILE_ZOOM_FACTORS.len(), stop > 0)
+            })
     }
 
     fn step_zoom(&mut self, context: Context, inward: bool) {
@@ -379,6 +397,10 @@ impl MapState {
             } else {
                 self.pitch.clamp(stops[0], stops[4])
             } * zoom_scale(context.content, self.scene);
+        #[cfg(any(target_arch = "wasm32", test))]
+        let pitch = self
+            .mobile_zoom_stop
+            .map_or(pitch, |stop| CELL / f32::from(MOBILE_ZOOM_FACTORS[stop]));
         if let Some(d) = dimensions {
             let MapScene::Level { bounds, .. } = self.scene? else {
                 unreachable!()
@@ -631,7 +653,7 @@ impl MapState {
 mod tests {
     use super::*;
     #[test]
-    fn mobile_fullmap_uses_desktop_stops_and_pans_in_pixels() {
+    fn mobile_fullmap_uses_canvas_zoom_factors_and_pans_in_pixels() {
         let size = Vec2::new(390.0, 844.0);
         let scene = Some(MapScene::Canvas { revision: 1 });
         let player = MapPoint::new([1_000_000_000, -70], Vec2::splat(0.5));
@@ -670,15 +692,31 @@ mod tests {
             player.shifted(Vec2::new(2.5, -1.5))
         );
         assert_eq!(map.framing, Framing::Inspect);
-        assert_eq!(map.mobile_zoom_availability(ctx), (false, true));
+        assert_eq!(map.mobile_zoom_availability(ctx), (true, true));
         map.advance_mobile(
             ctx,
             MobileMapInput {
-                zoom: 4,
+                zoom: -2,
                 ..default()
             },
         );
-        assert_eq!(map.projection(ctx).unwrap().pitch, 80.0);
+        let widest = map.projection(ctx).unwrap();
+        assert_eq!(widest.pitch, CELL / 30.0);
+        assert_eq!(ruler_stride(widest, scene), 20);
+        assert_eq!(map.mobile_zoom_availability(ctx), (false, true));
+        for factor in MOBILE_ZOOM_FACTORS.into_iter().rev().skip(1) {
+            map.advance_mobile(
+                ctx,
+                MobileMapInput {
+                    zoom: 1,
+                    ..default()
+                },
+            );
+            let projection = map.projection(ctx).unwrap();
+            assert_eq!(projection.pitch, CELL / f32::from(factor));
+            assert_eq!(projection.center_point(), widest.center_point());
+        }
+        assert_eq!(map.projection(ctx).unwrap().pitch, CELL);
         assert_eq!(map.mobile_zoom_availability(ctx), (true, false));
         map.advance_mobile(
             ctx,

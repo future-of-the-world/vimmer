@@ -7,7 +7,14 @@ use bevy::prelude::*;
 #[cfg(target_arch = "wasm32")]
 use {crate::map_view::MobileMapInput, js_sys::Function, wasm_bindgen::JsValue};
 
-const MIN_ZOOM: f32 = 1.0 / 30.0;
+pub(crate) const MOBILE_ZOOM_FACTORS: [u8; 7] = [1, 2, 3, 5, 10, 20, 30];
+const MIN_ZOOM: f32 = 1.0 / MOBILE_ZOOM_FACTORS[MOBILE_ZOOM_FACTORS.len() - 1] as f32;
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn mobile_zoom_out_factors() -> Box<[u8]> {
+    MOBILE_ZOOM_FACTORS.into()
+}
 
 #[derive(Default)]
 struct View {
@@ -92,7 +99,8 @@ pub fn update_mobile_fullmap(open: Option<bool>, x: f32, y: f32, zoom: i8) {
         }
         let limit = Vec2::splat(1_000_000.0);
         input.pan = (input.pan + pan).clamp(-limit, limit);
-        input.zoom = input.zoom.saturating_add(zoom).clamp(-4, 4);
+        let steps = (MOBILE_ZOOM_FACTORS.len() - 1) as i8;
+        input.zoom = input.zoom.saturating_add(zoom).clamp(-steps, steps);
     });
     crate::web_pacing::wake();
 }
