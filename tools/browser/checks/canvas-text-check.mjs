@@ -30,6 +30,11 @@ try {
   await text.waitFor();
   assert(await input.evaluate(el => el === document.activeElement));
   assert.equal(await page.locator('dialog[open]').count(), 0, 'recording never opens a dialog');
+  assert(await input.evaluate(el => {
+    const { outlineStyle, outlineWidth, outlineColor } = getComputedStyle(el);
+    return outlineStyle === 'solid' && parseFloat(outlineWidth) >= 2 && outlineColor === 'rgb(66, 73, 64)';
+  }), 'the recording field has a visible Vimmer focus ring');
+  assert.deepEqual(await text.locator('kbd').allTextContents(), ['Enter', 'Shift+Enter', 'Esc']);
   await page.keyboard.type('text');
   await page.keyboard.press('Shift+Enter');
   await page.keyboard.type('test');
