@@ -49,17 +49,17 @@
     <div class="drawing-card">
       <header>
         <h2 id="detail-name"></h2>
-        <button class="vimmers-button" id="offers-back" type="button" hidden>Back to drawing</button>
       </header>
       <div id="detail-preview">
         <div id="detail-picture"></div>
         <section id="detail-offers" aria-labelledby="offers-title" hidden>
           <h3 id="offers-title">Offers</h3>
           <p class="offers-help">Mock offers stay in this browser. No TON is sent.</p>
-          <div class="offer-filters" role="group" aria-label="Offer status">
+          <div id="offer-filters" class="offer-filters" role="group" aria-label="Offer status">
             <button class="vimmers-button" id="offers-active" type="button" aria-pressed="true">Active</button>
             <button class="vimmers-button" id="offers-withdrawn" type="button" aria-pressed="false">Withdrawn</button>
           </div>
+          <p id="offer-note" role="status"></p>
           <p id="offers-empty" hidden></p>
           <ul id="offer-requests" hidden></ul>
           <div id="offers-pages" role="group" aria-label="Offer pages" hidden>
@@ -82,7 +82,6 @@
         <button class="vimmers-button" id="offers-view" type="button" hidden>Offers</button>
         <button class="vimmers-button" id="offer" type="button" disabled>Offer</button>
       </footer>
-      <p id="offer-note" role="status"></p>
     </div>
   </dialog>
   <dialog id="drawing-draft" class="drawing-dialog" aria-label="Drawing draft">

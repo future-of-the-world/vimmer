@@ -50,21 +50,27 @@ try {
       assert(drawBox.y === offersBox.y && offersBox.y === oldOfferBox.y &&
         drawBox.x + drawBox.width < offersBox.x && offersBox.x + offersBox.width < oldOfferBox.x,
         'the drawing action row is Draw, Offers, Offer');
-      assert(await back.isHidden());
+      const pictureBox = await picture.boundingBox(), cardBox = await drawingCard.boundingBox();
       await opener.click();
-      assert(await amount.evaluate(input => input === document.activeElement));
+      assert(await selected(amount));
+      assert(await picture.isHidden() && await back.isHidden() && await activeTab.isHidden());
+      assert.equal(await opener.innerText(), 'Drawing');
+      assert.equal(await send.innerText(), 'Send offer');
+      assert.deepEqual(await panel.boundingBox(), pictureBox, 'the form replaces the entire preview');
+      assert.deepEqual(await drawingCard.boundingBox(), cardBox, 'opening the form does not resize or move the card');
+      assert.deepEqual(await draw.boundingBox(), drawBox, 'Draw stays in place');
+      assert.deepEqual(await offers.boundingBox(), offersBox, 'Offers stays in place');
+      assert.deepEqual(await opener.boundingBox(), oldOfferBox, 'Drawing occupies the Offer button slot');
+      if (invalid) {
+        await amount.fill('2');
+        await opener.click();
+        assert(await picture.isVisible() && await panel.isHidden() && await selected(opener));
+        assert.equal(await opener.innerText(), 'Offer');
+        assert.deepEqual(await picture.boundingBox(), pictureBox, 'Drawing restores the original preview area');
+        await opener.click();
+        assert.equal(await amount.inputValue(), '', 'leaving the form discards the unsent amount');
+      }
       if (invalid && desktop) {
-        assert(await opener.isHidden(), 'the desktop form replaces the Offer button');
-        assert.equal(await send.innerText(), 'Offer');
-        assert.equal(await detail.getByRole('button', { name: 'Back', exact: true }).count(), 0);
-        const inputBox = await amount.boundingBox(), sendBox = await send.boundingBox();
-        assert.deepEqual(await draw.boundingBox(), drawBox, 'Draw stays in place');
-        assert(Math.abs(inputBox.x - oldOfferBox.x) < 1 && Math.abs(inputBox.y - oldOfferBox.y) < 1 &&
-          sendBox.y === inputBox.y && sendBox.x > inputBox.x && sendBox.width > inputBox.width &&
-          Math.abs(sendBox.x + sendBox.width - oldOfferBox.x - oldOfferBox.width) < 1,
-          'the larger Offer button and narrower field occupy the original Offer slot');
-
-        assert(await selected(amount));
         assert(await amount.evaluate(input => {
           const field = getComputedStyle(input), draft = getComputedStyle(document.getElementById('draft-name-input'));
           return field.backgroundColor === draft.backgroundColor && field.color === draft.color &&
@@ -85,26 +91,25 @@ try {
         await page.keyboard.down('Escape');
         await page.keyboard.down('Escape');
         await page.keyboard.up('Escape');
-        assert(await selected(send) && await requests.isHidden(), 'Escape selects Offer without submitting or closing');
+        assert(await selected(send) && await requests.isHidden(), 'Escape selects Send offer without submitting or closing');
         await send.press('h');
         assert(await selected(amount));
         await amount.press('h');
-        assert(await selected(offers));
-        await offers.press('h');
-        assert(await selected(draw));
+        assert(await selected(amount), 'left does not jump from the form to the footer');
+        await amount.press('j');
+        assert(await selected(draw), 'down reaches the footer');
+        await draw.press('k');
+        assert(await selected(amount), 'up reaches the form');
         await amount.hover();
         assert(await selected(amount));
         await send.hover();
         assert(await selected(send));
         await send.press('h');
         await amount.press('l');
-        assert(await selected(send), 'l moves from the amount to Offer');
+        assert(await selected(send), 'right moves from the amount to Send offer');
         await send.press('h');
         await amount.press('Enter');
-        assert(await selected(send) && await requests.isHidden(), 'Enter in the amount field selects Offer');
-      } else if (invalid) {
-        assert(await picture.isHidden(), 'mobile opens the form in the separate offers view');
-        assert.equal(await send.innerText(), 'Send offer');
+        assert(await selected(send) && await requests.isHidden(), 'Enter in the amount field selects Send offer');
       }
       if (invalid) {
         assert.equal(await amount.getAttribute('inputmode'), 'decimal');
@@ -124,9 +129,11 @@ try {
       else await send.click();
       const active = requests.getByRole('listitem').filter({ hasText: `${normalized} TON · active` });
       await active.getByText('To Vimmy studio', { exact: true }).waitFor();
-      assert(await picture.isHidden() && await offers.isHidden(), 'sending opens the offer inbox');
-      await back.click();
-      assert(await picture.isVisible() && await requests.isHidden(), 'Back to drawing hides the inbox');
+      assert(await picture.isHidden() && await offers.isVisible(), 'sending shows the offer in the preview area');
+      assert.deepEqual(await panel.boundingBox(), pictureBox);
+      assert.deepEqual(await opener.boundingBox(), oldOfferBox, 'sending keeps the Drawing toggle in place');
+      await opener.click();
+      assert(await picture.isVisible() && await requests.isHidden(), 'Drawing hides the inbox');
       assert(await selected(offers), 'returning from the inbox focuses Offers');
       assert(await opener.isHidden(), 'no second active offer');
       await close();
@@ -146,7 +153,11 @@ try {
     await card.click();
     assert(await picture.isVisible() && await requests.isHidden());
     assert.equal(await offers.innerText(), 'Offers · 1');
+    const bidderPictureBox = await picture.boundingBox();
     await offers.click();
+    assert.equal(await offers.innerText(), 'Drawing');
+    assert(await picture.isHidden() && await draw.isVisible());
+    assert.deepEqual(await panel.boundingBox(), bidderPictureBox, 'bidder history also replaces the preview');
     await requests.getByRole('button', { name: 'Withdraw', exact: true }).waitFor();
     assert.equal(await requests.getByRole('button', { name: 'Accept', exact: true }).count(), 0);
     await close();

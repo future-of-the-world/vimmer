@@ -57,23 +57,22 @@
   overflow: auto; overscroll-behavior: contain; padding: 1rem;
   background: #e1e3dd; border: 1px solid #757f71; border-radius: .4rem;
 }
-.drawing-card header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .45rem; margin-bottom: .75rem; }
-#offers-back { flex: none; }
+.drawing-card header { margin-bottom: .75rem; }
 .detail-actions {
   display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
   gap: .35rem; margin-top: .75rem;
 }
-.detail-actions button.is-selected, #offers-back.is-selected {
+.detail-actions button.is-selected {
   background: #353b34; color: #f2f3ee; border-color: #353b34;
 }
 #draw-note:empty { display: none; }
 #detail-name { margin: 0; overflow-wrap: anywhere; }
 #draft-mint:not([hidden]) { display: grid; grid-auto-rows: 1fr; gap: .5em; }
-#draft-name-input, .detail-actions #offer-amount {
+#draft-name-input, #offer-amount {
   min-width: 0; padding: .35em .6em; font: inherit; color: #424940;
   background: #edf0e8; border: .0625em solid #757f71; border-radius: .3125em;
 }
-#draft-name-input:read-only:focus, .detail-actions #offer-amount:focus { outline: 2px solid #424940; outline-offset: 3px; }
+#draft-name-input:read-only:focus, #offer-amount:focus { outline: 2px solid #424940; outline-offset: 3px; }
 .vimmers-grid li { cursor: pointer; }
 .vimmers-stage {
   position: relative; display: grid; place-items: center; box-sizing: content-box; aspect-ratio: 16 / 9;
@@ -89,7 +88,7 @@
 }
 #offer-demo:not([hidden]) { display: flex; flex-wrap: wrap; align-items: baseline; gap: .3rem 1rem; margin-block: .6rem; }
 #offer-demo span, .offers-help, .offer-party, #offer-note { font-size: var(--text-small); color: #50594d; }
-#offer-profile, #offer-amount {
+#offer-profile {
   min-width: 0; padding: .35rem .5rem; font: inherit; color: inherit;
   background: #edf0e8; border: 1px solid #879081; border-radius: .3rem;
 }
@@ -99,8 +98,8 @@
   border-radius: .4rem; background: #edf0e8;
 }
 /* Keep the preview's footprint while large offer lists scroll inside it. */
-#detail-preview[data-owner-offers] #detail-picture { visibility: hidden; }
-#detail-preview[data-owner-offers] #detail-offers {
+#detail-preview[data-show-offers] #detail-picture { visibility: hidden; }
+#detail-preview[data-show-offers] #detail-offers {
   position: absolute; inset: 0; overflow: auto; overscroll-behavior: contain;
 }
 #offers-title, #detail-offers p { margin: 0; }
@@ -119,12 +118,9 @@
 .offer-request-actions button, .offer-compose button { font-size: var(--text-small); }
 .offer-compose input { flex: 1 1 8rem; }
 #detail-offers #offer-form:not([hidden]) { margin-top: .45rem; }
-.detail-actions #offer-form > label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.detail-actions .offer-compose { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
-.detail-actions .offer-compose button { padding-inline: .65rem; }
-.detail-actions #offer-amount { width: 100%; font-size: .82rem; }
-.detail-actions #offer-amount::placeholder { color: currentColor; opacity: .7; }
-#detail-offers .is-selected { background: #353b34; color: #f2f3ee; border-color: #353b34; }
+#offer-form > label { display: block; margin-bottom: .25rem; font-size: var(--text-small); }
+.offer-compose { max-width: 24rem; }
+#detail-offers button.is-selected { background: #353b34; color: #f2f3ee; border-color: #353b34; }
 .vimmers-info h3 { margin: 0; font-size: .95rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (min-width: 48rem) {
   html:not([data-phone]) .vimmers-page { max-width: none; }

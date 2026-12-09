@@ -111,8 +111,8 @@ const detail = document.getElementById('drawing-detail');
 const detailPicture = document.getElementById('detail-picture');
 const detailPreview = document.getElementById('detail-preview');
 const drawNote = document.getElementById('draw-note');
-const [offersBack, activeOfferFilter, withdrawnFilter, emptyOffers, pages, prevPage, pageLabel, nextPage] =
-  ['offers-back', 'offers-active', 'offers-withdrawn', 'offers-empty', 'offers-pages', 'offers-prev', 'offers-page', 'offers-next']
+const [offerFilters, activeOfferFilter, withdrawnFilter, emptyOffers, pages, prevPage, pageLabel, nextPage] =
+  ['offer-filters', 'offers-active', 'offers-withdrawn', 'offers-empty', 'offers-pages', 'offers-prev', 'offers-page', 'offers-next']
     .map(id => document.getElementById(id));
 const offersPerPage = 20;
 const actionRow = detail.querySelector('.detail-actions');
@@ -123,15 +123,12 @@ const offerForm = document.getElementById('offer-form');
 const offerAmount = document.getElementById('offer-amount');
 const offerNote = document.getElementById('offer-note');
 const send = offerForm.querySelector('button');
-const inlineOffer = canHoverFocus() && matchMedia('(pointer: fine)').matches;
-let selectedAction, detailItem, launchToken, composingOffer = false, amountDraft = '';
-let viewingOffers = false, offerFilter = 'active', offerPage = 0;
+const keyboardOffer = canHoverFocus() && matchMedia('(pointer: fine)').matches;
+let selectedAction, detailItem, launchToken, amountDraft = '';
+let detailView = 'drawing', offerFilter = 'active', offerPage = 0;
+// After submitting, keep the same Drawing toggle until the bidder returns to the preview.
+const usingOfferButton = () => detailView === 'compose' || detailView === 'submitted';
 
-if (inlineOffer) {
-  actionRow.append(offerForm);
-  offerAmount.placeholder = 'Mock TON amount';
-  send.textContent = 'Offer';
-}
 offerAmount.addEventListener('beforeinput', event => {
   if (event.data == null) return;
   const { value, selectionStart, selectionEnd } = offerAmount;
@@ -163,27 +160,27 @@ function updateOffer() {
   const ownerOffers = mock && ownItem;
   const hasOffersView = mock && (knownOwner || ownerOffers);
   const canOffer = knownOwner && !ownItem && !sent;
-  if (!canOffer) composingOffer = false;
-  if (!hasOffersView) viewingOffers = false;
-  const ownerInbox = viewingOffers && ownerOffers;
-  const bidderInbox = viewingOffers && !ownerOffers;
-  offer.hidden = ownItem || sent || (inlineOffer && composingOffer);
-  offer.disabled = !canOffer;
+  if (!hasOffersView || (detailView === 'compose' && !canOffer)) detailView = 'drawing';
+  const viewingOffers = detailView !== 'drawing';
+  const composingOffer = detailView === 'compose';
+  const offerToggle = usingOfferButton();
+  offer.hidden = ownItem || (sent && !offerToggle);
+  offer.disabled = !canOffer && !offerToggle;
+  offer.textContent = offerToggle ? 'Drawing' : 'Offer';
   offersView.hidden = !hasOffersView;
-  offersView.disabled = ownerOffers && !ownerInbox && !activeRequests.length &&
+  offersView.disabled = ownerOffers && !viewingOffers && !activeRequests.length &&
     !requests.some(request => request.status === 'withdrawn');
-  offersView.textContent = ownerInbox ? 'Drawing' : activeRequests.length ? `Offers · ${activeRequests.length}` : 'Offers';
-  offersBack.hidden = !bidderInbox;
-  detailPreview.toggleAttribute('data-owner-offers', ownerInbox);
-  detailPicture.hidden = actionRow.hidden = drawNote.hidden = bidderInbox;
+  offersView.textContent = detailView === 'inbox' ? 'Drawing'
+    : activeRequests.length ? `Offers · ${activeRequests.length}` : 'Offers';
+  detailPreview.toggleAttribute('data-show-offers', viewingOffers);
   offerPanel.hidden = !viewingOffers;
-  if (ownerInbox && offerNote.parentElement !== offerPanel) offerList.before(offerNote);
-  if (!ownerInbox && offerNote.parentElement === offerPanel) actionRow.after(offerNote);
+  offerFilters.hidden = composingOffer;
+  offerPanel.querySelector('h3').textContent = composingOffer ? 'Make an offer' : 'Offers';
 
   const activeFilter = offerFilter === 'active' ? activeOfferFilter : withdrawnFilter;
   activeOfferFilter.setAttribute('aria-pressed', String(activeFilter === activeOfferFilter));
   withdrawnFilter.setAttribute('aria-pressed', String(activeFilter === withdrawnFilter));
-  const filtered = !viewingOffers ? [] : offerFilter === 'active'
+  const filtered = !viewingOffers || composingOffer ? [] : offerFilter === 'active'
     ? activeRequests.sort(compareOfferAmounts)
     // Older mock records lack a withdrawal timestamp; show them newest placement first.
     : requests.filter(request => request.status === 'withdrawn').reverse()
@@ -218,12 +215,12 @@ function updateOffer() {
     return row;
   }));
   offerList.hidden = filtered.length === 0;
-  emptyOffers.hidden = !offerList.hidden;
+  emptyOffers.hidden = composingOffer || !offerList.hidden;
   emptyOffers.textContent = `No ${offerFilter} offers.`;
-  offerForm.hidden = !composingOffer || (viewingOffers && offerFilter !== 'active');
+  offerForm.hidden = !composingOffer;
   if (detail.open && (hadRequestFocus || (selectedAction &&
       (selectedAction.disabled || selectedAction.closest('[hidden]'))))) {
-    const fallback = viewingOffers ? activeFilter : draw;
+    const fallback = composingOffer ? offerAmount : viewingOffers ? activeFilter : draw;
     selectAction(fallback);
     fallback.focus({ preventScroll: true });
   }
@@ -231,7 +228,6 @@ function updateOffer() {
 function changeOffers(change, message) {
   try {
     offers = change();
-    composingOffer = false;
     clearOfferAmount();
     offerNote.textContent = message;
     update();
@@ -242,20 +238,17 @@ function changeOffers(change, message) {
     return false;
   }
 }
-function showOffers(show) {
-  viewingOffers = show;
+function showDetailView(view, focus) {
+  detailView = view;
   offerFilter = 'active';
   offerPage = 0;
-  composingOffer = false;
   offerNote.textContent = '';
   clearOfferAmount();
   updateOffer();
-  if (viewingOffers) offerPanel.scrollTop = 0;
-  const target = !offersBack.hidden ? offersBack : offersView.disabled ? draw : offersView;
-  target.focus();
+  if (detailView !== 'drawing') offerPanel.scrollTop = 0;
+  (focus.disabled || focus.closest('[hidden]') ? draw : focus).focus();
 }
-offersView.addEventListener('click', () => showOffers(!viewingOffers));
-offersBack.addEventListener('click', () => showOffers(false));
+offersView.addEventListener('click', () => showDetailView(detailView === 'inbox' ? 'drawing' : 'inbox', offersView));
 for (const [button, filter] of [[activeOfferFilter, 'active'], [withdrawnFilter, 'withdrawn']]) {
   button.addEventListener('click', () => {
     if (offerFilter === filter) return;
@@ -273,32 +266,24 @@ for (const [button, step] of [[prevPage, -1], [nextPage, 1]]) {
 }
 offer.addEventListener('click', () => {
   if (!mock || offer.disabled) return;
-  composingOffer = true;
-  if (!inlineOffer) {
-    viewingOffers = true;
-    offerFilter = 'active';
-    offerPage = 0;
-  }
-  offerNote.textContent = '';
-  updateOffer();
-  offerAmount.focus();
+  if (usingOfferButton()) showDetailView('drawing', detailView === 'submitted' ? offersView : offer);
+  else showDetailView('compose', offerAmount);
 });
 offerForm.addEventListener('submit', event => {
   event.preventDefault();
-  if (!mock || !composingOffer || offer.disabled) return;
+  if (!mock || detailView !== 'compose') return;
   if (changeOffers(() => {
     const saved = sendMockOffer(detailItem, account, offerAmount.value);
-    viewingOffers = true;
-    offerFilter = 'active';
-    offerPage = 0;
+    detailView = 'submitted';
     return saved;
   }, 'Offer sent.')) {
+    offerPanel.scrollTop = 0;
     offerList.querySelector('button')?.focus();
   }
 });
 function navigateDetail(key) {
   const controls = [...detailControls()];
-  if (!detailPreview.hasAttribute('data-owner-offers')) return directionalTarget(selectedAction, controls, key);
+  if (detailView === 'drawing') return directionalTarget(selectedAction, controls, key);
   const inOfferPanel = control => offerPanel.contains(control);
   if (inOfferPanel(selectedAction)) {
     // Let focus scroll through the list before leaving its viewport for the footer.
@@ -312,29 +297,23 @@ function navigateDetail(key) {
     return rect.top >= top && rect.bottom <= bottom;
   }), key);
 }
-bindPointerFocus(actionRow, 'button, #offer-amount', canHoverFocus, offerAmount);
-bindPointerFocus(detail.querySelector('header'), 'button', canHoverFocus);
-bindPointerFocus(offerPanel, 'button', canHoverFocus);
+bindPointerFocus(actionRow, 'button', canHoverFocus, offerAmount);
+bindPointerFocus(offerPanel, 'button, #offer-amount', canHoverFocus, offerAmount);
 detail.addEventListener('focusin', event => {
   if (event.target.matches('button, #offer-amount')) selectAction(event.target);
 });
 detail.addEventListener('keydown', event => {
   if (event.metaKey || event.altKey || event.ctrlKey || event.shiftKey || event.isComposing) return;
-  if (inlineOffer && event.key === 'Escape' && event.repeat) {
+  if (keyboardOffer && event.key === 'Escape' && event.repeat) {
     event.preventDefault();
     return;
   }
-  if (inlineOffer && event.target === offerAmount) {
+  if (keyboardOffer && event.target === offerAmount) {
     if (event.key === 'Escape' || event.key === 'Enter') {
       event.preventDefault();
       if (event.repeat) return;
       if (offerAmount.value) send.focus();
-      else if (event.key === 'Escape') {
-        composingOffer = false;
-        offerNote.textContent = '';
-        updateOffer();
-        draw.focus();
-      }
+      else if (event.key === 'Escape') showDetailView('drawing', draw);
       return;
     }
   } else if (event.target.matches('input, textarea, select')) return;
@@ -347,7 +326,7 @@ detail.addEventListener('keydown', event => {
 bindBackdropDismiss(detail, () => detail.close(), detail.querySelector('.drawing-card'));
 detail.addEventListener('close', () => {
   launchToken = detailItem = selectedAction = null;
-  composingOffer = viewingOffers = false;
+  detailView = 'drawing';
   offerFilter = 'active';
   offerPage = 0;
   offerNote.textContent = '';
@@ -653,7 +632,7 @@ function updateWalletButton(network) {
 
 function setAccount(next, network) {
   account = next;
-  composingOffer = false;
+  detailView = 'drawing';
   offerNote.textContent = '';
   clearOfferAmount();
   updateOffer();
