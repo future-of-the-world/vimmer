@@ -310,7 +310,7 @@ const activeDrawings = () => pager && onlyMine ? phoneMine.drawings : ui.drawing
 function navigateDrawings(key, active) {
   const visible = [...activeDrawings().children].filter(card => !card.hidden);
   const index = visible.indexOf(active);
-  const filter = finding ? query : onlyMine ? mine : all;
+  const filter = finding ? find : onlyMine ? mine : all;
   if (index < 0) {
     if (key !== 'l' || (active !== document.body && active !== mine && active !== all)) return false;
     (visible[0] ?? filter).focus();
