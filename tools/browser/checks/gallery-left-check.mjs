@@ -24,6 +24,16 @@ try {
       if (next < 2 || !items[next + 1]) throw new Error('Expected two rows and two columns');
       return [0, next, next + 1];
     });
+    const topMiddle = cards.nth(topLeft + 1);
+    await topMiddle.focus();
+    await page.keyboard.press('j');
+    assert(await cards.nth(secondMiddle).evaluate(card => document.activeElement === card), `${section}: down stays in column`);
+    await page.keyboard.press('k');
+    assert(await topMiddle.evaluate(card => document.activeElement === card), `${section}: up stays in column`);
+    const topRight = cards.nth(secondLeft - 1);
+    await topRight.focus();
+    await page.keyboard.press('l');
+    assert(await topRight.evaluate(card => document.activeElement === card), `${section}: right does not wrap to the next row`);
     await cards.nth(secondMiddle).focus();
     await page.keyboard.press('h');
     assert(await cards.nth(secondLeft).evaluate(card => document.activeElement === card), `${section}: left within row`);
@@ -44,5 +54,5 @@ try {
       assert(await query.evaluate(input => document.activeElement === input), 'up still reaches the name field');
     }
   }
-  console.log('Verified horizontal navigation and Escape on My and Find');
+  console.log('Verified directional navigation and Escape on My and Find');
 } finally { await browser.close(); }

@@ -117,6 +117,8 @@ try {
       assert(await picture.isVisible() && await requests.isHidden(), 'Back to drawing hides the inbox');
       assert(await opener.isHidden(), 'no second pending offer');
       await close();
+      assert.equal(await mark.innerText(), 'OFFERED', 'Find marks outgoing pending offers');
+      assert.equal(await card.getAttribute('aria-description'), 'OFFERED');
     }
 
     await profile.selectOption({ label: 'Diamond studio' });
@@ -143,11 +145,27 @@ try {
     await profile.selectOption({ label: 'Vimmy studio' });
     assert.equal(await mark.innerText(), '2 OFFERS');
     await findVimmy();
-    assert.equal(await mark.innerText(), 'YOURS');
-    await mine.click();
+    assert.equal(await mark.innerText(), '2 OFFERS', 'Find shows incoming offers before the ownership badge');
     await card.click();
     assert.equal(await offers.innerText(), 'Offers · 2');
-    await offers.click();
+    if (desktop) {
+      await draw.focus();
+      await draw.press('h');
+      assert(await selected(draw), 'left does not jump from Draw to the header');
+      await draw.press('l');
+      assert(await selected(draw), 'right skips the hidden Offer button');
+      await draw.press('k');
+      assert(await selected(offers), 'up from Draw reaches Offers');
+      await offers.press('j');
+      assert(await selected(draw), 'down from Offers returns to Draw');
+      await draw.press('k');
+      await offers.press('Enter');
+      await pendingTab.focus();
+      await pendingTab.press('l');
+      assert(await selected(withdrawn), 'right reaches the Withdrawn filter');
+      await withdrawn.press('k');
+      assert(await selected(offers), 'up reaches Back to drawing');
+    } else await offers.click();
     const diamond = requests.getByRole('listitem').filter({ hasText: 'From Diamond studio' });
     const rooms = requests.getByRole('listitem').filter({ hasText: 'From Rooms studio' });
     assert.equal(await requests.getByRole('listitem').first().innerText(), await rooms.innerText(), 'highest amount first');
@@ -161,9 +179,10 @@ try {
     await pendingTab.click();
     await rooms.getByRole('button', { name: 'Accept', exact: true }).click();
     await detail.getByText('No pending offers.').waitFor();
-    assert(await mark.isHidden());
+    assert.equal(await mark.innerText(), 'YOURS', 'Find restores the ownership badge when no pending offers remain');
     await close();
 
+    await mine.click();
     await profile.selectOption({ label: 'Rooms studio' });
     assert(await card.isHidden(), 'resolved outgoing offers no longer pin a drawing in My');
     await findVimmy();

@@ -166,8 +166,16 @@ try {
   assert.equal(await query.inputValue(), '  a SmAlL  ', 'Find stays active across the compact breakpoint');
   await expectSingleDrawingColumn(desktop);
   await move('Enter', 'a small diamond');
-  await move('h', 'Find');
-  await move('k', 'My');
+  await move('h', 'a small diamond'); // The compact filters are above the card, not to its left.
+  await move('k', 'Find by name');
+  await move('Escape', 'a small diamond');
+  await move('Escape', 'Find');
+  await move('h', 'My');
+  await move('l', 'Find');
+  await move('j', 'Find by name');
+  await move('Escape', 'a small diamond');
+  await move('Escape', 'Find');
+  await move('h', 'My');
   await desktop.setViewportSize({ width: 1728, height: 900 });
   await expectMyDefault();
   await desktop.reload();
@@ -431,9 +439,10 @@ try {
   await draftPage.keyboard.press('j');
   assert(await focusIs(continueDraft), 'j moves down from the name to Continue');
   await draftPage.keyboard.press('h');
-  assert(await nameSelected(), 'h still moves to the name');
+  assert(await focusIs(continueDraft), 'left does not move to a control above Continue');
+  await draftPage.keyboard.press('k');
   await draftPage.keyboard.press('l');
-  assert(await focusIs(continueDraft), 'l still moves to Continue');
+  assert(await nameSelected(), 'right does not move to a control below the name');
   assert(await draftPage.evaluate(() => !window.opener && !location.hash && !window.walletOpened));
   assert.equal(canvasPage.url(), drawingUrl, 'Opening a draft does not navigate away from Canvas');
   await draftPage.keyboard.press('Escape');
@@ -658,7 +667,8 @@ try {
   await move('k', 'My');
   await desktop.keyboard.press('Enter');
   await reset.waitFor();
-  await move('l', 'Wallet item');
+  await move('l', 'View contract ↗');
+  await move('j', 'Wallet item');
   assert.equal(await desktop.locator(':focus').evaluate(card => getComputedStyle(card).outlineStyle), 'solid');
   for (const key of ['Backspace', 'Delete']) {
     await desktop.keyboard.press(key);
