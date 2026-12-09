@@ -59,10 +59,11 @@ enum Group {
     ClearInk,
     Pen,
     Export,
+    Text,
 }
 
 impl Group {
-    const ALL: [Self; 16] = [
+    const ALL: [Self; 17] = [
         Self::Coordinates,
         Self::Mission,
         Self::Clock,
@@ -79,6 +80,7 @@ impl Group {
         Self::ClearInk,
         Self::Pen,
         Self::Export,
+        Self::Text,
     ];
 
     fn read_only_header(self) -> bool {
@@ -92,7 +94,7 @@ impl Group {
         match self {
             Self::HubReturn => mode.holds_to_hub(),
             Self::ClearInk | Self::Pen => mode == Mode::Canvas,
-            Self::Export => scene::UtilityLayout::HAS_EXPORT && mode == Mode::Canvas,
+            Self::Export | Self::Text => scene::UtilityLayout::HAS_EXPORT && mode == Mode::Canvas,
             Self::Cycle => motion.recording(),
             Self::EndCycle => motion.recording() && motion.has_nested_cycle(),
             _ => true,
@@ -140,10 +142,12 @@ impl Group {
             | Self::HubReturn
             | Self::ClearInk
             | Self::Pen
-            | Self::Export => {
+            | Self::Export
+            | Self::Text => {
                 let point = match self {
                     Self::Pen => utility.pen(),
                     Self::Export => utility.export(),
+                    Self::Text => utility.text(),
                     Self::ClearInk => utility.clear(),
                     Self::Hold => utility.row(2),
                     Self::Cycle => utility.row(4),
@@ -210,7 +214,7 @@ pub fn spawn(
             Visibility::Inherited,
         ));
     for group in Group::ALL {
-        if group == Group::Export && !scene::UtilityLayout::HAS_EXPORT {
+        if matches!(group, Group::Export | Group::Text) && !scene::UtilityLayout::HAS_EXPORT {
             continue;
         }
         commands.spawn((
@@ -278,6 +282,8 @@ fn text_group(node: Option<&SceneNode>, world: Option<&WorldNode>) -> Option<Gro
         (Some(SceneNode::PenLabel), _) => Some(Group::Pen),
         #[cfg(any(test, target_arch = "wasm32"))]
         (Some(SceneNode::ExportLabel), _) => Some(Group::Export),
+        #[cfg(any(test, target_arch = "wasm32"))]
+        (Some(SceneNode::TextLabel), _) => Some(Group::Text),
         (Some(SceneNode::SoundLabel), _) => Some(Group::Sound),
         _ => None,
     }
@@ -462,9 +468,10 @@ fn paint(
                 | Group::ClearInk
                 | Group::Pen
                 | Group::Export
+                | Group::Text
         );
         let padding = if utility && mode == Mode::Canvas {
-            Vec2::new(PADDING.x, 1.0) * scale
+            Vec2::new(PADDING.x, scene::UtilityLayout::CANVAS_ROW_SCALE) * scale
         } else {
             padding
         };
@@ -589,8 +596,10 @@ mod tests {
                 .into_iter()
                 .filter(|group| {
                     (!matches!(group, Group::HubReturn) || can_return_to_hub)
-                        && (!matches!(group, Group::ClearInk | Group::Pen | Group::Export)
-                            || mode == Mode::Canvas)
+                        && (!matches!(
+                            group,
+                            Group::ClearInk | Group::Pen | Group::Export | Group::Text
+                        ) || mode == Mode::Canvas)
                 })
                 .map(|group| group.slot(size, mode, &utility))
                 .collect();
@@ -1040,6 +1049,7 @@ mod tests {
             SceneNode::ClearInkLabel,
             SceneNode::PenLabel,
             SceneNode::ExportLabel,
+            SceneNode::TextLabel,
             SceneNode::SoundLabel,
             SceneNode::SpeedKey(0),
             SceneNode::SpeedKeyLabel(0),
@@ -1129,11 +1139,16 @@ mod tests {
                             | SceneNode::ClearInkLabel
                             | SceneNode::PenLabel
                             | SceneNode::ExportLabel
+                            | SceneNode::TextLabel
                     )
                 ) || app.world().get::<Island>(entity).is_some_and(|i| {
                     matches!(
                         i.group,
-                        Group::HubReturn | Group::ClearInk | Group::Pen | Group::Export
+                        Group::HubReturn
+                            | Group::ClearInk
+                            | Group::Pen
+                            | Group::Export
+                            | Group::Text
                     )
                 });
                 assert_eq!(

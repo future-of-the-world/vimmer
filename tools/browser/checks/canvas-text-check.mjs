@@ -9,10 +9,12 @@ try {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.goto(url);
+  const canvasUrl = page.url(); // Cloudflare Pages adds the trailing slash.
   await page.locator('#canvas-loading').waitFor({ state: 'detached', timeout: 60000 });
+  assert(await page.locator('#error').isHidden(), await page.locator('#error').textContent());
   const canvas = page.locator('#vimmer');
-  const text = page.getByRole('dialog', { name: 'Text to draw' });
-  const input = text.getByRole('textbox');
+  const text = page.locator('#canvas-text');
+  const input = page.getByRole('textbox', { name: 'Recording text' });
   const drawingExport = page.getByRole('dialog', { name: 'Your Drawing' });
   await page.evaluate(async () => {
     const { canvas_key_scope } = await import(document.querySelector('#vimmer').dataset.module);
@@ -27,18 +29,33 @@ try {
   await page.keyboard.press('t');
   await text.waitFor();
   assert(await input.evaluate(el => el === document.activeElement));
+  assert.equal(await page.locator('dialog[open]').count(), 0, 'recording never opens a dialog');
   await page.keyboard.type('text');
   await page.keyboard.press('Shift+Enter');
   await page.keyboard.type('test');
   assert.equal(await input.inputValue(), 'text\ntest');
   assert(await drawingExport.isHidden(), 'e is typed normally while entering text');
+  await input.evaluate(el => {
+    el.setSelectionRange(0, 4);
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/plain', 'e\u0301👩🏽‍💻\r\n');
+    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+  });
+  assert.equal(await input.inputValue(), 'text\nteste\u0301👩🏽‍💻\n', 'paste appends even with text selected');
+  await input.evaluate(el => el.setSelectionRange(0, 4));
+  await page.keyboard.press('Delete');
+  assert.equal(await input.inputValue(), 'text\nteste\u0301👩🏽‍💻');
+  await page.keyboard.press('Backspace');
+  assert.equal(await input.inputValue(), 'text\nteste\u0301', 'Backspace removes the whole emoji');
+  await page.keyboard.press('Delete');
+  assert.equal(await input.inputValue(), 'text\ntest', 'Delete removes the base letter and its accent together');
   await input.dispatchEvent('compositionstart');
   await page.keyboard.press('Enter');
   assert(await text.isVisible(), 'Enter must not submit during IME composition');
   await input.dispatchEvent('compositionend');
   await page.keyboard.press('Escape');
   await text.waitFor({ state: 'hidden' });
-  assert.equal(page.url(), url, 'Escape cancels rather than returning to Vimmers');
+  assert.equal(page.url(), canvasUrl, 'Escape cancels rather than returning to Vimmers');
   assert(await canvas.evaluate(el => el === document.activeElement));
 
   const masks = await page.evaluate(async () => {
@@ -88,7 +105,7 @@ try {
     return width > 10 && width <= 25 && height > 26 && height <= 52;
   }), 'export contains both lines of the generated text at the default glyph size');
   assert.deepEqual(errors, []);
-  console.log(`Canvas text entry, multiline drawing, and E export verified${masks.cjk ? ' (including Chinese glyphs)' : ''}`);
+  console.log(`Inline Canvas recording, append-only paste, grapheme deletion, multiline drawing, and E export verified${masks.cjk ? ' (including Chinese glyphs)' : ''}`);
 } finally {
   await browser.close();
 }

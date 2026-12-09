@@ -97,6 +97,8 @@ enum SceneNode {
     PenLabel,
     #[cfg(any(test, target_arch = "wasm32"))]
     ExportLabel,
+    #[cfg(any(test, target_arch = "wasm32"))]
+    TextLabel,
     SpeedKey(usize),
     SpeedKeyLabel(usize),
     SpeedAmount(usize),
@@ -672,13 +674,12 @@ fn setup(
         Anchor::CENTER_LEFT,
     );
     #[cfg(any(test, target_arch = "wasm32"))]
-    spawn_text(
-        &mut commands,
-        SceneNode::ExportLabel,
-        "e / export   t / text",
-        12.0,
-        Anchor::CENTER_LEFT,
-    );
+    for (node, label) in [
+        (SceneNode::ExportLabel, "e / export"),
+        (SceneNode::TextLabel, "t / text"),
+    ] {
+        spawn_text(&mut commands, node, label, 12.0, Anchor::CENTER_LEFT);
+    }
     spawn_text(
         &mut commands,
         SceneNode::SoundLabel,
@@ -1465,6 +1466,8 @@ fn paint(
             SceneNode::PenLabel => utility.pen(),
             #[cfg(any(test, target_arch = "wasm32"))]
             SceneNode::ExportLabel => utility.export(),
+            #[cfg(any(test, target_arch = "wasm32"))]
+            SceneNode::TextLabel => utility.text(),
             SceneNode::HubReturnLabel | SceneNode::ClearInkLabel => {
                 let action = if matches!(node, SceneNode::HubReturnLabel) {
                     game::HeldAction::Hub

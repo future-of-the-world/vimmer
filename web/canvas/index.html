@@ -67,10 +67,18 @@
     #drawing-export > p { margin-block-start: 0; }
     #drawing-export > p:has(+ footer[hidden]) { margin-block-end: 0; }
     #drawing-formats { display: flex; gap: .5em; }
-    #canvas-text form { display: grid; gap: .75em; }
-    #canvas-text p { margin: 0; }
-    #canvas-text [role=alert]:empty { display: none; }
-    #canvas-text textarea { box-sizing: border-box; width: 100%; resize: vertical; font: inherit; }
+    #canvas-text {
+      position: fixed; top: 52px; left: 50%; transform: translateX(-50%);
+      width: min(32rem, calc(100% - 24px)); font-size: .875rem;
+    }
+    #canvas-text :is(label, small, output) { padding: .2em .45em; background: #e6e8e1; }
+    #canvas-text textarea {
+      display: block; box-sizing: border-box; width: 100%; resize: none; font: inherit;
+      margin: .25em 0; padding: .4em; border: 1px solid #878d83;
+      color: inherit; background: #e6e8e1;
+    }
+    #canvas-text output { display: block; width: fit-content; }
+    #canvas-text output:empty { display: none; }
   </style>
 </head>
 <body>
@@ -96,18 +104,13 @@
       <button id="open-vimmers-draft" type="button" aria-label="Open in Vimmers (new tab)" hidden>Open in Vimmers<span class="selection-arrow" aria-hidden="true">→</span></button>
     </footer>
   </dialog>
-  <dialog id="canvas-text" class="drawing-dialog" aria-labelledby="canvas-text-label">
-    <form>
-      <label id="canvas-text-label" for="canvas-text-input">Text to draw</label>
-      <textarea id="canvas-text-input" rows="4" dir="auto" aria-describedby="canvas-text-help" autofocus></textarea>
-      <p id="canvas-text-help">Enter to draw · Shift+Enter for a new line</p>
-      <p role="alert"></p>
-      <footer>
-        <button type="button">Cancel</button>
-        <button type="submit">Draw text</button>
-      </footer>
-    </form>
-  </dialog>
+  <div id="canvas-text" hidden>
+    <label for="canvas-text-input">Recording text</label>
+    <textarea id="canvas-text-input" rows="2" dir="auto" aria-describedby="canvas-text-help"
+      autocomplete="off" spellcheck="false"></textarea>
+    <small id="canvas-text-help">Enter / draw · Shift+Enter / new line · Esc / cancel</small>
+    <output role="alert"></output>
+  </div>
   <script type="module">
     import { bindCanvasGestures } from "/canvas-gestures.mjs";
     import { installTextDrawing } from "/canvas-text.mjs";
@@ -121,7 +124,7 @@
     const speedButton = document.querySelector("#canvas-speed");
     const mapButton = document.querySelector("#canvas-map");
     const drawingExport = document.querySelector("#drawing-export");
-    const textDialog = document.querySelector("#canvas-text");
+    const textHud = document.querySelector("#canvas-text");
     const params = new URLSearchParams(location.search);
     const readOnly = document.documentElement.hasAttribute("data-phone") ||
       matchMedia("(pointer: coarse) and (hover: none)").matches;
@@ -145,7 +148,7 @@
         else location.replace(galleryPage.href);
       };
       window.addEventListener("keydown", event => {
-        if (drawingExport.open || textDialog.open || event.key !== "Escape" || event.repeat || event.isComposing ||
+        if (drawingExport.open || !textHud.hidden || event.key !== "Escape" || event.repeat || event.isComposing ||
             event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return;
         // Let Canvas receive Escape while fullmap owns it.
         if (readCanvasKeyScope() & 2) return;
@@ -545,7 +548,7 @@
       if (!readOnly) {
         installInputDefaults(admit_fullmap_menu, clear_web_input, queue_paste, begin_image_paste, finish_image_paste, canvas_key_scope);
         installDrawingExport(set_canvas_export_requested, take_canvas_export, canvas_key_scope);
-        installTextDrawing(canvas, textDialog, canvas_key_scope, text_drawing_limits(), queue_text_drawing);
+        installTextDrawing(canvas, textHud, canvas_key_scope, text_drawing_limits(), queue_text_drawing);
       }
       installPlaybackVisibility(set_playback_visibility);
       const script = drawing?.kind === "vma" ? gallery_script(new Uint8Array(drawing.data)) : drawing?.data;

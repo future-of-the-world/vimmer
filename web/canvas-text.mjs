@@ -64,43 +64,69 @@ export function textMask(text, [size, maxBytes, maxEdge, maxSamples]) {
   return { width, height, alpha };
 }
 
-export function installTextDrawing(canvas, dialog, keyboardScope, limits, queue) {
-  const form = dialog.querySelector('form');
-  const input = dialog.querySelector('textarea');
-  const status = dialog.querySelector('[role=alert]');
+export function installTextDrawing(canvas, hud, keyboardScope, limits, queue) {
+  // Don't prevent Canvas startup in older browsers that can't segment text.
+  if (typeof Intl.Segmenter !== 'function') return;
+  const input = hud.querySelector('textarea');
+  const status = hud.querySelector('[role=alert]');
+  const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
   let composing = false;
   const close = () => {
-    dialog.close();
+    hud.hidden = true;
+    canvas.inert = false;
     canvas.focus();
   };
-  dialog.querySelector('[type=button]').addEventListener('click', close);
-  input.addEventListener('input', () => { status.textContent = ''; });
+  const clearStatus = () => { status.textContent = ''; };
+  input.addEventListener('input', clearStatus);
   input.addEventListener('compositionstart', () => { composing = true; });
   input.addEventListener('compositionend', () => { composing = false; });
-  input.addEventListener('keydown', event => {
-    if (event.key !== 'Enter' || composing || event.isComposing || event.keyCode === 229 ||
-        event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
+  input.addEventListener('paste', event => {
+    // Paste is an addition to the recording, regardless of caret or selection.
     event.preventDefault();
-    if (!event.repeat) form.requestSubmit();
+    const text = event.clipboardData?.getData('text/plain').replace(/\r\n?/g, '\n');
+    if (!text) return;
+    const end = input.value.length;
+    input.setRangeText(text, end, end, 'end');
+    clearStatus();
   });
-  form.addEventListener('submit', event => {
+  canvas.parentElement.addEventListener('pointerdown', event => {
+    if (hud.hidden) return;
     event.preventDefault();
-    if (composing || !dialog.open) return;
-    try {
-      const { width, height, alpha } = textMask(input.value, limits);
-      queue(width, height, alpha);
-      close();
-    } catch (error) {
-      status.textContent = error?.message ?? String(error);
+    input.focus();
+  });
+  window.addEventListener('keydown', event => {
+    if (hud.hidden || event.defaultPrevented || composing || event.isComposing || event.keyCode === 229 ||
+        event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      if (!event.repeat) close();
+    } else if (document.activeElement === input && (event.key === 'Backspace' || event.key === 'Delete')) {
+      event.preventDefault();
+      const end = input.value.length;
+      const last = segmenter.segment(input.value).containing(end - 1);
+      if (last) input.setRangeText('', last.index, end, 'end');
+      clearStatus();
+    } else if (document.activeElement === input && event.key === 'Enter') {
+      event.preventDefault();
+      if (event.repeat) return;
+      try {
+        const { width, height, alpha } = textMask(input.value, limits);
+        queue(width, height, alpha);
+        close();
+      } catch (error) {
+        status.textContent = error?.message ?? String(error);
+      }
     }
   });
   canvas.addEventListener('keydown', event => {
     if (event.key !== 't' || event.repeat || event.isComposing || event.defaultPrevented ||
-        event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || dialog.open || !(keyboardScope() & 64)) return;
+        event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || !hud.hidden || !(keyboardScope() & 64)) return;
     event.preventDefault();
     event.stopPropagation();
     composing = false;
     input.value = status.textContent = '';
-    dialog.showModal();
+    hud.hidden = false;
+    input.focus();
+    canvas.inert = true;
   });
 }

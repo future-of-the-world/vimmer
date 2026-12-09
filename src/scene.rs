@@ -337,7 +337,7 @@ pub fn utility_text_scale(size: Vec2) -> f32 {
 }
 
 /// Esc and Del occupy footer rows only in modes that support them. Canvas
-/// inserts the pen row above Tab and, on web, the export row above sound.
+/// inserts the pen row above Tab and, on web, export and text above sound.
 pub struct UtilityLayout {
     origin: Vec2,
     step: f32,
@@ -361,9 +361,15 @@ impl UtilityLayout {
         } else {
             utility_text_scale(size)
         };
-        // Fit the extra Canvas rows by tightening pitch, not shrinking the labels.
+        // Keep the taller web stack inside the same footer, including its paper rows.
         let spacing_scale = if mode == Mode::Canvas {
-            if size.y < 360.0 { 0.64 } else { 0.75 }
+            let base = if size.y < 360.0 { 0.64 } else { 0.75 };
+            base * Self::CANVAS_ROW_SCALE
+        } else {
+            text_scale
+        };
+        let text_scale = if mode == Mode::Canvas {
+            text_scale * Self::CANVAS_ROW_SCALE
         } else {
             text_scale
         };
@@ -379,14 +385,19 @@ impl UtilityLayout {
     /// Rows relative to Tab: Esc -1, sound 1, G 2, depth 3, nesting note 3/4.
     pub fn row(&self, relative_to_tab: i32) -> Vec2 {
         let inserted = i32::from(self.has_pen && relative_to_tab > 0)
-            + i32::from(self.has_pen && Self::HAS_EXPORT && relative_to_tab >= 2);
+            + 2 * i32::from(self.has_pen && Self::HAS_EXPORT && relative_to_tab >= 2);
         self.origin + Vec2::Y * self.step * (self.tab_row + relative_to_tab + inserted) as f32
     }
 
     // Exercise the web-specific footer in native layout tests too.
     pub(crate) const HAS_EXPORT: bool = cfg!(any(test, target_arch = "wasm32"));
+    pub(crate) const CANVAS_ROW_SCALE: f32 = if Self::HAS_EXPORT { 8.0 / 9.0 } else { 1.0 };
 
     pub fn export(&self) -> Vec2 {
+        self.row(1) + Vec2::Y * self.step * 2.0
+    }
+
+    pub fn text(&self) -> Vec2 {
         self.row(1) + Vec2::Y * self.step
     }
 
