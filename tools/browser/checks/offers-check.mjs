@@ -19,7 +19,7 @@ try {
     const offers = detail.locator('#offers-view');
     const picture = detail.locator('#detail-picture');
     const withdrawn = detail.getByRole('button', { name: 'Withdrawn', exact: true });
-    const pendingTab = detail.getByRole('button', { name: 'Pending', exact: true });
+    const activeTab = detail.getByRole('button', { name: 'Active', exact: true });
     const desktop = !device.hasTouch;
     const amount = detail.getByLabel('Mock TON amount');
     const draw = detail.getByRole('button', { name: 'Draw', exact: true });
@@ -110,14 +110,14 @@ try {
       await amount.fill(value);
       if (desktop) await send.press('Enter');
       else await send.click();
-      const pending = requests.getByRole('listitem').filter({ hasText: `${normalized} TON · pending` });
-      await pending.getByText('To Vimmy studio', { exact: true }).waitFor();
+      const active = requests.getByRole('listitem').filter({ hasText: `${normalized} TON · active` });
+      await active.getByText('To Vimmy studio', { exact: true }).waitFor();
       assert(await picture.isHidden(), 'sending opens the offer inbox');
       await offers.click();
       assert(await picture.isVisible() && await requests.isHidden(), 'Back to drawing hides the inbox');
-      assert(await opener.isHidden(), 'no second pending offer');
+      assert(await opener.isHidden(), 'no second active offer');
       await close();
-      assert.equal(await mark.innerText(), 'OFFERED', 'Find marks outgoing pending offers');
+      assert.equal(await mark.innerText(), 'OFFERED', 'Find marks outgoing active offers');
       assert.equal(await card.getAttribute('aria-description'), 'OFFERED');
     }
 
@@ -129,7 +129,7 @@ try {
     assert.equal(await mark.innerText(), 'OFFERED');
     await page.reload();
     await profile.selectOption({ label: 'Diamond studio' });
-    assert.equal(await mark.innerText(), 'OFFERED', 'the pending request survives reload');
+    assert.equal(await mark.innerText(), 'OFFERED', 'the active request survives reload');
     await card.click();
     assert(await picture.isVisible() && await requests.isHidden());
     assert.equal(await offers.innerText(), 'Offers · 1');
@@ -160,8 +160,8 @@ try {
       assert(await selected(draw), 'down from Offers returns to Draw');
       await draw.press('k');
       await offers.press('Enter');
-      await pendingTab.focus();
-      await pendingTab.press('l');
+      await activeTab.focus();
+      await activeTab.press('l');
       assert(await selected(withdrawn), 'right reaches the Withdrawn filter');
       await withdrawn.press('k');
       assert(await selected(offers), 'up reaches Back to drawing');
@@ -176,10 +176,10 @@ try {
     assert.equal(await mark.innerText(), '1 OFFER');
     await withdrawn.click();
     await detail.getByText('No withdrawn offers.').waitFor();
-    await pendingTab.click();
+    await activeTab.click();
     await rooms.getByRole('button', { name: 'Accept', exact: true }).click();
-    await detail.getByText('No pending offers.').waitFor();
-    assert.equal(await mark.innerText(), 'YOURS', 'Find restores the ownership badge when no pending offers remain');
+    await detail.getByText('No active offers.').waitFor();
+    assert.equal(await mark.innerText(), 'YOURS', 'Find restores the ownership badge when no active offers remain');
     await close();
 
     await mine.click();
@@ -191,7 +191,7 @@ try {
     await card.click();
     await offers.click();
     await requests.getByRole('button', { name: 'Withdraw', exact: true }).click();
-    await detail.getByText('No pending offers.').waitFor();
+    await detail.getByText('No active offers.').waitFor();
     await withdrawn.click();
     await requests.getByText('3 TON · withdrawn').waitFor();
     assert.equal(await requests.getByRole('button').count(), 0, 'withdrawn offers are read-only');
@@ -213,7 +213,7 @@ try {
       const { itemId, to } = offers.at(-1);
       const seeds = Array.from({ length: 41 }, (_, i) => ({
         itemId, to, id: `seed-${i}`, from: `wallet:${i}`, sender: `Sender ${i}`,
-        amount: `1000000000.${String(i).padStart(9, '0')}`, status: 'pending',
+        amount: `1000000000.${String(i).padStart(9, '0')}`, status: i === 0 ? 'pending' : 'active',
       }));
       offers.push(...seeds, { ...seeds[0], id: 'legacy', status: 'declined' },
         { ...seeds[0], id: 'other-item', itemId: 'other-item' },
@@ -232,6 +232,7 @@ try {
     await next.click();
     await next.click();
     assert.equal(await requests.getByRole('listitem').count(), 1);
+    await requests.getByText('1000000000.000000000 TON · active').waitFor();
     await requests.getByText('From Sender 0').waitFor();
     assert(await next.isDisabled());
     await withdrawn.click();
@@ -239,7 +240,7 @@ try {
     assert.equal(await historyRows.count(), 3, 'legacy declined offers are excluded');
     await historyRows.nth(1).getByText('From Sender 1').waitFor();
     await historyRows.nth(2).getByText('From Sender 2').waitFor();
-    await pendingTab.click();
+    await activeTab.click();
     await requests.getByRole('listitem').first().getByText('From Sender 40').waitFor();
     await page.context().close();
   }

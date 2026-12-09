@@ -110,8 +110,8 @@ function preview(item) {
 const detail = document.getElementById('drawing-detail');
 const detailPicture = document.getElementById('detail-picture');
 const detailDrawing = document.getElementById('detail-drawing');
-const [offersView, pendingFilter, withdrawnFilter, emptyOffers, pages, prevPage, pageLabel, nextPage] =
-  ['offers-view', 'offers-pending', 'offers-withdrawn', 'offers-empty', 'offers-pages', 'offers-prev', 'offers-page', 'offers-next']
+const [offersView, activeOfferFilter, withdrawnFilter, emptyOffers, pages, prevPage, pageLabel, nextPage] =
+  ['offers-view', 'offers-active', 'offers-withdrawn', 'offers-empty', 'offers-pages', 'offers-prev', 'offers-page', 'offers-next']
     .map(id => document.getElementById(id));
 const offersPerPage = 20;
 const actionRow = detail.querySelector('.detail-actions');
@@ -124,7 +124,7 @@ const offerNote = document.getElementById('offer-note');
 const send = offerForm.querySelector('button');
 const inlineOffer = canHoverFocus() && matchMedia('(pointer: fine)').matches;
 let selectedAction, detailItem, launchToken, composingOffer = false, amountDraft = '';
-let viewingOffers = false, offerFilter = 'pending', offerPage = 0;
+let viewingOffers = false, offerFilter = 'active', offerPage = 0;
 
 if (inlineOffer) {
   actionRow.append(offerForm);
@@ -156,8 +156,8 @@ function selectAction(control) {
 function updateOffer() {
   const ownItem = owns(detailItem);
   const requests = requestsFor(detailItem);
-  const pendingRequests = requests.filter(request => request.status === 'pending');
-  const sent = pendingRequests.some(request => request.from === walletKey());
+  const activeRequests = requests.filter(request => request.status === 'active');
+  const sent = activeRequests.some(request => request.from === walletKey());
   const knownOwner = !!detailItem?.id && !!detailItem.ownerKey && !!walletKey();
   const hasOffersView = mock && knownOwner;
   const canOffer = knownOwner && !ownItem && !sent;
@@ -167,15 +167,15 @@ function updateOffer() {
   offer.disabled = !canOffer;
   offersView.hidden = !hasOffersView;
   offersView.textContent = viewingOffers ? 'Back to drawing'
-    : pendingRequests.length ? `Offers · ${pendingRequests.length}` : 'Offers';
+    : activeRequests.length ? `Offers · ${activeRequests.length}` : 'Offers';
   detailDrawing.hidden = viewingOffers;
   offerPanel.hidden = !viewingOffers;
 
-  const activeFilter = offerFilter === 'pending' ? pendingFilter : withdrawnFilter;
-  pendingFilter.setAttribute('aria-pressed', String(activeFilter === pendingFilter));
+  const activeFilter = offerFilter === 'active' ? activeOfferFilter : withdrawnFilter;
+  activeOfferFilter.setAttribute('aria-pressed', String(activeFilter === activeOfferFilter));
   withdrawnFilter.setAttribute('aria-pressed', String(activeFilter === withdrawnFilter));
-  const filtered = !viewingOffers ? [] : offerFilter === 'pending'
-    ? pendingRequests.sort(compareOfferAmounts)
+  const filtered = !viewingOffers ? [] : offerFilter === 'active'
+    ? activeRequests.sort(compareOfferAmounts)
     // Older mock records lack a withdrawal timestamp; show them newest placement first.
     : requests.filter(request => request.status === 'withdrawn').reverse()
       .sort((a, b) => (b.withdrawnAt ?? 0) - (a.withdrawnAt ?? 0));
@@ -195,7 +195,7 @@ function updateOffer() {
     const recipient = studioProfiles.find(profile => profile.key === request.to)?.address ?? 'drawing owner';
     summary.append(node('div', outgoing ? `To ${recipient}` : `From ${request.sender}`, 'offer-party'));
     row.append(summary);
-    if (request.status === 'pending') {
+    if (request.status === 'active') {
       const rowActions = node('div', '', 'offer-request-actions');
       const [label, status] = outgoing ? ['Withdraw', 'withdrawn'] : ['Accept', 'accepted'];
       const button = node('button', label, 'vimmers-button');
@@ -211,7 +211,7 @@ function updateOffer() {
   offerList.hidden = filtered.length === 0;
   emptyOffers.hidden = !offerList.hidden;
   emptyOffers.textContent = `No ${offerFilter} offers.`;
-  offerForm.hidden = !composingOffer || (viewingOffers && offerFilter !== 'pending');
+  offerForm.hidden = !composingOffer || (viewingOffers && offerFilter !== 'active');
   if (detail.open && (hadRequestFocus || (selectedAction &&
       (selectedAction.disabled || selectedAction.closest('[hidden]'))))) {
     const fallback = viewingOffers ? activeFilter : draw;
@@ -235,7 +235,7 @@ function changeOffers(change, message) {
 }
 offersView.addEventListener('click', () => {
   viewingOffers = !viewingOffers;
-  offerFilter = 'pending';
+  offerFilter = 'active';
   offerPage = 0;
   composingOffer = false;
   offerNote.textContent = '';
@@ -243,7 +243,7 @@ offersView.addEventListener('click', () => {
   updateOffer();
   offersView.focus();
 });
-for (const [button, filter] of [[pendingFilter, 'pending'], [withdrawnFilter, 'withdrawn']]) {
+for (const [button, filter] of [[activeOfferFilter, 'active'], [withdrawnFilter, 'withdrawn']]) {
   button.addEventListener('click', () => {
     if (offerFilter === filter) return;
     offerFilter = filter;
@@ -263,7 +263,7 @@ offer.addEventListener('click', () => {
   composingOffer = true;
   if (!inlineOffer) {
     viewingOffers = true;
-    offerFilter = 'pending';
+    offerFilter = 'active';
     offerPage = 0;
   }
   offerNote.textContent = '';
@@ -276,7 +276,7 @@ offerForm.addEventListener('submit', event => {
   if (changeOffers(() => {
     const saved = sendMockOffer(detailItem, account, offerAmount.value);
     viewingOffers = true;
-    offerFilter = 'pending';
+    offerFilter = 'active';
     offerPage = 0;
     return saved;
   }, 'Offer sent.')) {
@@ -319,7 +319,7 @@ bindBackdropDismiss(detail, () => detail.close(), detail.querySelector('.drawing
 detail.addEventListener('close', () => {
   launchToken = detailItem = selectedAction = null;
   composingOffer = viewingOffers = false;
-  offerFilter = 'pending';
+  offerFilter = 'active';
   offerPage = 0;
   offerNote.textContent = '';
   clearOfferAmount();
@@ -377,10 +377,10 @@ function card(item) {
   ui.drawings.append(entry.element);
 }
 
-function pendingOfferBadge(item) {
-  const pending = requestsFor(item).filter(request => request.status === 'pending');
-  const incoming = pending.filter(request => request.to === walletKey()).length;
-  const outgoing = pending.some(request => request.from === walletKey());
+function activeOfferBadge(item) {
+  const active = requestsFor(item).filter(request => request.status === 'active');
+  const incoming = active.filter(request => request.to === walletKey()).length;
+  const outgoing = active.some(request => request.from === walletKey());
   return { outgoing, label: outgoing ? 'OFFERED' : incoming ? offerCount(incoming) : '' };
 }
 
@@ -409,7 +409,7 @@ function update() {
     const { element, item } = entry;
     const name = item.handle.toLowerCase();
     element.hidden = !prefix || !name.startsWith(prefix);
-    markCard(entry, pendingOfferBadge(item).label || (owns(item) ? 'YOURS' : ''));
+    markCard(entry, activeOfferBadge(item).label || (owns(item) ? 'YOURS' : ''));
     if (!element.hidden) first ??= element;
     if (name === prefix) exact ??= element;
   }
@@ -430,7 +430,7 @@ function renderShelf() {
   for (const entry of cards) {
     const { item, element } = entry;
     const owned = owns(item);
-    const { outgoing, label } = pendingOfferBadge(item);
+    const { outgoing, label } = activeOfferBadge(item);
     element.hidden = !owned && !outgoing;
     markCard(entry, label);
     if (!element.hidden) {

@@ -1,7 +1,9 @@
 export const mockOffersKey = 'vimmers-mock-offers-v1';
 
 export function readMockOffers() {
-  return JSON.parse(localStorage.getItem(mockOffersKey) ?? '[]');
+  const offers = JSON.parse(localStorage.getItem(mockOffersKey) ?? '[]');
+  // Read older offers without rewriting storage until the next successful change.
+  return offers.map(offer => offer.status === 'pending' ? { ...offer, status: 'active' } : offer);
 }
 
 function write(offers) {
@@ -29,12 +31,12 @@ export function sendMockOffer(item, sender, value) {
     throw new Error('You can only send an offer for someone else’s drawing.');
   }
   const offers = readMockOffers();
-  if (offers.some(offer => offer.itemId === item.id && offer.from === sender.key && offer.status === 'pending')) {
-    throw new Error('You already have a pending offer for this drawing.');
+  if (offers.some(offer => offer.itemId === item.id && offer.from === sender.key && offer.status === 'active')) {
+    throw new Error('You already have an active offer for this drawing.');
   }
   return write([...offers, {
     id: crypto.randomUUID(), itemId: item.id, from: sender.key, sender: sender.address,
-    to: item.ownerKey, amount, status: 'pending',
+    to: item.ownerKey, amount, status: 'active',
   }]);
 }
 
@@ -52,7 +54,7 @@ export function resolveMockOffer(id, key, status) {
   const offer = offers.find(offer => offer.id === id);
   const allowed = status === 'withdrawn' ? offer?.from === key
     : status === 'accepted' && offer?.to === key;
-  if (!key || !allowed || offer?.status !== 'pending') {
+  if (!key || !allowed || offer?.status !== 'active') {
     throw new Error('This offer is no longer available for that action.');
   }
   offer.status = status;

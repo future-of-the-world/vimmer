@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { isOfferAmountDraft, normalizeOfferAmount, resolveMockOffer } from '../../../web/vimmers/mock-offers.mjs';
+import { isOfferAmountDraft, normalizeOfferAmount, readMockOffers, resolveMockOffer, sendMockOffer } from '../../../web/vimmers/mock-offers.mjs';
 
 test('offer editing allows unfinished decimals but rejects signs and extra separators', () => {
   for (const draft of ['', '0', '.', ',', '0.', '0,', '0.1', '0,001', '0.000000001']) {
@@ -23,21 +23,26 @@ test('submitted offers must be positive and normalize comma decimals without rou
   }
 });
 
-test('only the recipient can accept and only the sender can withdraw', () => {
+test('active and legacy pending offers enforce the same action permissions', () => {
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
-  let saved = JSON.stringify(['a', 'b'].map(id => ({ id, from: 'sender', to: 'owner', status: 'pending' })));
+  let saved = JSON.stringify(['pending', 'active', 'withdrawn'].map((status, i) => ({
+    id: String(i), itemId: String(i), from: 'sender', to: 'owner', status,
+  })));
   Object.defineProperty(globalThis, 'localStorage', {
     configurable: true,
     value: { getItem: () => saved, setItem: (key, value) => { saved = value; } },
   });
   try {
-    assert.throws(() => resolveMockOffer('a', 'owner', 'declined'), /no longer available/);
-    assert.throws(() => resolveMockOffer('a', 'sender', 'accepted'), /no longer available/);
-    assert.throws(() => resolveMockOffer('a', 'owner', 'withdrawn'), /no longer available/);
-    const [accepted] = resolveMockOffer('a', 'owner', 'accepted');
+    assert.deepEqual(readMockOffers().map(offer => offer.status), ['active', 'active', 'withdrawn']);
+    assert.equal(JSON.parse(saved)[0].status, 'pending', 'reading legacy offers does not write storage');
+    assert.throws(() => sendMockOffer({ id: '0', ownerKey: 'owner' }, { key: 'sender' }, '1'), /already have an active offer/);
+    assert.throws(() => resolveMockOffer('0', 'owner', 'declined'), /no longer available/);
+    assert.throws(() => resolveMockOffer('0', 'sender', 'accepted'), /no longer available/);
+    assert.throws(() => resolveMockOffer('0', 'owner', 'withdrawn'), /no longer available/);
+    const [accepted] = resolveMockOffer('0', 'owner', 'accepted');
     assert.equal(accepted.status, 'accepted');
-    assert.throws(() => resolveMockOffer('a', 'sender', 'withdrawn'), /no longer available/);
-    const [, withdrawn] = resolveMockOffer('b', 'sender', 'withdrawn');
+    assert.throws(() => resolveMockOffer('0', 'sender', 'withdrawn'), /no longer available/);
+    const [, withdrawn] = resolveMockOffer('1', 'sender', 'withdrawn');
     assert.equal(withdrawn.status, 'withdrawn');
     assert(withdrawn.withdrawnAt > 0);
   } finally {
