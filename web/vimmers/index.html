@@ -23,6 +23,10 @@
       </div>
     </header>
     <p id="wallet-note" role="status"></p>
+    <div id="offer-demo" hidden>
+      <label>Mock profile <select id="offer-profile"></select></label>
+      <span>Switch profiles to send and receive offers in this browser.</span>
+    </div>
     <section aria-label="Vimmer drawings" class="vimmers-shelf">
       <div class="vimmers-filters" role="group" aria-label="Filter drawings">
         <button type="button" id="my-items" aria-pressed="true" disabled>My</button>
@@ -45,6 +49,19 @@
     <header>
       <h2 id="detail-name"></h2>
     </header>
+    <section id="detail-offers" aria-labelledby="offers-title" hidden>
+      <h3 id="offers-title">Offers</h3>
+      <p class="offers-help">Mock offers stay in this browser. No TON is sent.</p>
+      <ul id="offer-requests" hidden></ul>
+      <form id="offer-form" hidden>
+        <label for="offer-amount">Mock TON amount</label>
+        <div class="offer-compose">
+          <input id="offer-amount" type="text" inputmode="decimal" maxlength="19" autocomplete="off" required>
+          <button class="vimmers-button" type="submit">Send offer</button>
+        </div>
+      </form>
+      <p id="offer-note" role="status"></p>
+    </section>
     <div id="detail-picture"></div>
     <p id="draw-note" role="status"></p>
     <footer class="detail-actions" role="group" aria-label="Drawing actions">

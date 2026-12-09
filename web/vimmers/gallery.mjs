@@ -3,6 +3,7 @@ import { bindPointerFocus } from '../pointer-focus.mjs';
 import { bindBackdropDismiss, drawingSizeLabel } from '../drawing-dialog.mjs';
 import { canvasSite, receiveDrawing, sendDrawing } from '../drawing-handoff.mjs';
 import { loadMockMints, saveMockMint } from './mock-mints.mjs';
+import { mockOffersKey, readMockOffers, resolveMockOffer, sendMockOffer } from './mock-offers.mjs';
 
 const ui = Object.fromEntries(['mobile-address', 'desktop-address', 'wallet-button', 'wallet-note', 'my-items',
   'shelf-tools', 'contract', 'refresh', 'shelf-status', 'drawings', 'more'].map(id => [id, document.getElementById(id)]));
@@ -16,6 +17,26 @@ let finding = false, returnFocus;
 const status = ui['shelf-status'];
 const { mode, tonModule: moduleUrl } = document.body.dataset;
 const mock = mode === 'mock';
+const offerDemo = mock && new URLSearchParams(location.search).get('offers') === 'demo';
+const studioProfiles = [
+  { key: 'studio:vimmy', address: 'Vimmy studio' },
+  { key: 'studio:diamond', address: 'Diamond studio' },
+  { key: 'studio:rooms', address: 'Rooms studio' },
+];
+let offers = [];
+function reloadOffers() {
+  try { offers = readMockOffers(); }
+  catch { offers = []; }
+}
+if (mock) {
+  reloadOffers();
+  window.addEventListener('storage', event => {
+    if (event.key !== mockOffersKey && event.key !== null) return;
+    reloadOffers();
+    update();
+    updateOffer();
+  });
+}
 const cards = [];
 const samplePreviews = new WeakMap();
 let reader, wallet, account, openingWallet = false;
@@ -23,6 +44,14 @@ let cursor = -1n, pending = 0, done = false, busy = false, scanError;
 const networkName = network => network === 'testnet' ? 'Testnet' : 'Mainnet';
 const explorer = address => `https://${reader.network === 'testnet' ? 'testnet.' : ''}tonviewer.com/${encodeURIComponent(address)}`;
 const shortWallet = address => `${address.slice(0, 4)}...${address.slice(-4)}`;
+const walletKey = () => account?.key;
+function owns(item) {
+  if (!item) return false;
+  return item.ownerKey ? item.ownerKey === walletKey() : !!item.mockMint;
+}
+const requestsFor = item => mock && walletKey() && item?.id ? offers.filter(request =>
+  request.itemId === item.id && (request.from === walletKey() || request.to === walletKey())) : [];
+const offerCount = count => `${count} ${count === 1 ? 'OFFER' : 'OFFERS'}`;
 
 function node(tag, text, cls) {
   const element = document.createElement(tag);
@@ -78,36 +107,111 @@ function preview(item) {
 const detail = document.getElementById('drawing-detail');
 const detailPicture = document.getElementById('detail-picture');
 const actionRow = detail.querySelector('.detail-actions');
-const actions = [...actionRow.querySelectorAll('button')];
-const [draw, offer] = actions;
-let selectedAction, detailItem, launchToken;
+const [draw, offer] = actionRow.querySelectorAll('button');
+const offerPanel = document.getElementById('detail-offers');
+const offerList = document.getElementById('offer-requests');
+const offerForm = document.getElementById('offer-form');
+const offerAmount = document.getElementById('offer-amount');
+const offerNote = document.getElementById('offer-note');
+const send = offerForm.querySelector('button');
+let selectedAction, detailItem, launchToken, composingOffer = false;
 
+function detailButtons() {
+  return [draw, offer, ...offerList.querySelectorAll('button'), send];
+}
 function selectAction(button) {
   selectedAction = button;
-  for (const action of actions) action.classList.toggle('is-selected', action === button);
+  for (const action of detailButtons()) action.classList.toggle('is-selected', action === button);
 }
 function updateOffer() {
-  const ownItem = !!(detailItem?.mockMint || (account?.key && detailItem?.ownerKey === account.key));
-  offer.hidden = ownItem;
-  offer.disabled = !(detailItem?.id && account?.key && detailItem.ownerKey) || ownItem;
-  if (offer.disabled && selectedAction === offer) selectAction(draw);
+  const ownItem = owns(detailItem);
+  const requests = requestsFor(detailItem);
+  const sent = requests.some(request => request.from === walletKey() && request.status === 'pending');
+  offer.hidden = ownItem || sent;
+  offer.disabled = !detailItem?.id || !walletKey() || !detailItem.ownerKey || offer.hidden;
+
+  const hadRequestFocus = offerList.contains(selectedAction);
+  offerList.replaceChildren(...requests.map(request => {
+    const outgoing = request.from === walletKey();
+    const row = node('li');
+    const summary = node('div');
+    summary.append(node('strong', `${request.amount} TON · ${request.status}`));
+    const recipient = studioProfiles.find(profile => profile.key === request.to)?.address ?? 'drawing owner';
+    summary.append(node('div', outgoing ? `To ${recipient}` : `From ${request.sender}`, 'offer-party'));
+    row.append(summary);
+    if (request.status === 'pending') {
+      const rowActions = node('div', '', 'offer-request-actions');
+      for (const [label, status] of outgoing ? [['Withdraw', 'withdrawn']]
+        : [['Accept', 'accepted'], ['Decline', 'declined']]) {
+        const button = node('button', label, 'vimmers-button');
+        button.type = 'button';
+        button.addEventListener('click', () => {
+          changeOffers(() => resolveMockOffer(request.id, walletKey(), status), `Offer ${status}.`);
+        });
+        rowActions.append(button);
+      }
+      row.append(rowActions);
+    }
+    return row;
+  }));
+  offerList.hidden = requests.length === 0;
+  if (offer.disabled) composingOffer = false;
+  offerForm.hidden = !composingOffer;
+  offerPanel.hidden = offerList.hidden && offerForm.hidden && !offerNote.textContent;
+  if (hadRequestFocus || (selectedAction === offer && offer.disabled) || (selectedAction === send && offerForm.hidden)) {
+    selectAction(draw);
+    if (detail.open && hadRequestFocus) draw.focus({ preventScroll: true });
+  }
 }
+function changeOffers(change, message) {
+  try {
+    offers = change();
+    composingOffer = false;
+    offerAmount.value = '';
+    offerNote.textContent = message;
+    update();
+    updateOffer();
+    return true;
+  } catch (error) {
+    offerNote.textContent = error.message || 'Could not save this mock offer.';
+    return false;
+  }
+}
+offer.addEventListener('click', () => {
+  if (!mock || offer.disabled) return;
+  composingOffer = true;
+  offerNote.textContent = '';
+  updateOffer();
+  offerAmount.focus();
+});
+offerForm.addEventListener('submit', event => {
+  event.preventDefault();
+  if (!mock || !composingOffer || offer.disabled) return;
+  if (changeOffers(() => sendMockOffer(detailItem, account, offerAmount.value), 'Offer sent.')) {
+    offerList.querySelector('button')?.focus();
+  }
+});
 bindPointerFocus(actionRow, 'button');
-for (const button of actions) {
-  button.addEventListener('focus', () => selectAction(button));
-}
+bindPointerFocus(offerPanel, 'button');
+detail.addEventListener('focusin', event => {
+  if (detailButtons().includes(event.target)) selectAction(event.target);
+});
 detail.addEventListener('keydown', event => {
-  if (event.metaKey || event.altKey || event.ctrlKey || event.shiftKey || event.isComposing) return;
+  if (event.metaKey || event.altKey || event.ctrlKey || event.shiftKey || event.isComposing ||
+      event.target.matches('input, textarea, select')) return;
   if (!['h', 'l', 'Enter'].includes(event.key)) return;
   event.preventDefault();
   if (event.repeat) return;
-  const available = actions.filter(action => !action.disabled);
-  if (event.key === 'Enter') selectedAction.click();
+  const available = detailButtons().filter(button => !button.disabled && !button.hidden && !button.closest('[hidden]'));
+  if (event.key === 'Enter') selectedAction?.click();
   else available[available.indexOf(selectedAction) + (event.key === 'h' ? -1 : 1)]?.focus();
 });
 bindBackdropDismiss(detail, () => detail.close());
 detail.addEventListener('close', () => {
-  launchToken = detailItem = null;
+  launchToken = detailItem = selectedAction = null;
+  composingOffer = false;
+  offerNote.textContent = offerAmount.value = '';
+  updateOffer();
   detailPicture.replaceChildren();
 });
 
@@ -136,7 +240,9 @@ function drawingCard(item) {
   li.setAttribute('aria-label', item.handle);
   li.setAttribute('aria-haspopup', 'dialog');
   const info = node('div', '', 'vimmers-info');
-  info.append(node('h3', item.handle));
+  const mark = node('span', '', 'drawing-mark');
+  mark.hidden = true;
+  info.append(node('h3', item.handle), mark);
   li.append(preview(item), info);
   li.addEventListener('click', () => {
     if (detail.open) return;
@@ -150,13 +256,20 @@ function drawingCard(item) {
     detail.showModal();
     detail.focus({ preventScroll: true });
   });
-  return li;
+  return { element: li, item, mark };
 }
 
 function card(item) {
-  const element = drawingCard(item);
-  cards.push({ element, item });
-  ui.drawings.append(element);
+  const entry = drawingCard(item);
+  cards.push(entry);
+  ui.drawings.append(entry.element);
+}
+
+function markCard(entry, label) {
+  entry.mark.textContent = label;
+  entry.mark.hidden = !label;
+  if (label) entry.element.setAttribute('aria-description', label);
+  else entry.element.removeAttribute('aria-description');
 }
 
 function syncFilters() {
@@ -173,9 +286,11 @@ function update() {
   const nameQuery = query.value.trim();
   const prefix = nameQuery.toLowerCase();
   let first, exact;
-  for (const { element, item } of cards) {
+  for (const entry of cards) {
+    const { element, item } = entry;
     const name = item.handle.toLowerCase();
     element.hidden = !prefix || !name.startsWith(prefix);
+    markCard(entry, owns(item) ? 'YOURS' : '');
     if (!element.hidden) first ??= element;
     if (name === prefix) exact ??= element;
   }
@@ -192,16 +307,23 @@ function update() {
 function renderShelf() {
   const { more, refresh } = ui;
   const walletKey = account?.key;
-  let visible = 0, hasLocalDrawings = false;
-  for (const { item, element } of cards) {
-    const hidden = !item.mockMint && (!reader || !walletKey || item.ownerKey !== walletKey);
-    element.hidden = hidden;
-    if (item.mockMint) hasLocalDrawings = true;
-    else if (!hidden) visible++;
+  let visible = 0, visibleLocal = 0;
+  for (const entry of cards) {
+    const { item, element } = entry;
+    const owned = owns(item);
+    const pending = requestsFor(item).filter(request => request.status === 'pending');
+    const incoming = pending.filter(request => request.to === walletKey).length;
+    const outgoing = pending.some(request => request.from === walletKey);
+    element.hidden = !owned && !outgoing;
+    markCard(entry, outgoing ? 'OFFERED' : incoming ? offerCount(incoming) : '');
+    if (!element.hidden) {
+      if (item.mockMint) visibleLocal++;
+      else visible++;
+    }
   }
   if (!reader) {
-    if (mode !== 'live') status.textContent = !hasLocalDrawings
-      ? 'Studio samples aren’t owned by wallets.' : '';
+    if (mode !== 'live') status.textContent = visible || visibleLocal ? '' : offerDemo
+      ? 'No drawings found for this profile.' : 'Studio samples aren’t owned by wallets.';
     return;
   }
   more.hidden = done || !walletKey;
@@ -397,8 +519,10 @@ function updateWalletButton(network) {
 
 function setAccount(next, network) {
   account = next;
+  composingOffer = false;
+  offerNote.textContent = offerAmount.value = '';
   updateOffer();
-  const address = account?.key ? shortWallet(account.address) : '';
+  const address = !offerDemo && account?.key ? shortWallet(account.address) : '';
   document.body.toggleAttribute('data-wallet-connected', !!address);
   for (const element of [ui['mobile-address'], ui['desktop-address']]) {
     element.textContent = address;
@@ -464,14 +588,24 @@ async function enableWallet(backend, network) {
 
 async function start() {
   if (mode !== 'live') {
-    walletButton.hidden = !mock;
+    walletButton.hidden = !mock || offerDemo;
     [
       { handle: 'vimmy', sourceUrl: '/assets/vimmy.vms' },
       { handle: 'a small diamond', source: 'a(kl)a(jl)a(hj)a(hk)' },
       { handle: 'two rooms', source: "galkahj'gdlgalkahjg" },
-    ].forEach(card);
+    ].forEach((item, index) => {
+      const ownerKey = studioProfiles[index].key;
+      card(mock ? { ...item, id: ownerKey, ownerKey } : item);
+    });
     update();
-    if (mock) {
+    if (offerDemo) {
+      const profile = document.getElementById('offer-profile');
+      for (const { key, address } of studioProfiles) profile.add(new Option(address, key));
+      const switchProfile = () => setAccount(studioProfiles.find(({ key }) => key === profile.value), 'testnet');
+      profile.addEventListener('change', switchProfile);
+      document.getElementById('offer-demo').hidden = false;
+      switchProfile();
+    } else if (mock) {
       try {
         const development = await import(moduleUrl);
         await enableWallet(development, development.network);
@@ -587,6 +721,7 @@ async function openDraft() {
     const handle = input.value.trim();
     if (continueButton.disabled || !handle) return;
     const record = { handle, bytes };
+    if (mock && walletKey()) Object.assign(record, { id: crypto.randomUUID(), ownerKey: walletKey() });
     continueButton.disabled = input.disabled = true;
     try {
       await mockMintsLoaded;
