@@ -130,6 +130,9 @@ try {
   await query.fill('ViM');
   await move('Enter', 'vimmy');
   assert(await desktop.locator('#drawing-detail').isHidden(), 'Enter selects without opening');
+  await move('k', 'Find by name');
+  assert.equal(await query.inputValue(), 'ViM', 'moving up to Find preserves the query');
+  await move('Enter', 'vimmy');
   await desktop.keyboard.press('Enter');
   await desktop.locator('#drawing-detail[open]').waitFor();
   await desktop.keyboard.press('Escape');
@@ -148,6 +151,7 @@ try {
   await move('l', 'two rooms');
   await move('h', 'a small diamond');
   await desktop.setViewportSize({ width: 640, height: 800 });
+  await find.waitFor({ state: 'hidden' }); // The media-query change updates the desktop rail asynchronously.
   assert.equal(await desktop.locator('html').getAttribute('data-phone'), null);
   await expectFilterWidths(desktop.getByRole('group', { name: 'Filter drawings' }), 2);
   await expectSingleDrawingColumn(desktop);

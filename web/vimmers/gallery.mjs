@@ -290,7 +290,7 @@ function navigateDrawings(key, active) {
     case 'h': next = column ? visible[index - 1] : filter; break;
     case 'l': if (column + 1 < columns) next = visible[index + 1]; break;
     case 'j': next = visible[index + columns]; break;
-    case 'k': next = visible[index - columns]; break;
+    case 'k': next = finding && index < columns ? query : visible[index - columns]; break;
   }
   next?.focus();
   return true;
