@@ -11,7 +11,11 @@
 .vimmers-button { border: 1px solid #757f71; border-radius: .3rem; padding: .35rem .6rem; }
 .vimmers-button.button { color: #f2f3ee; background: #353b34; border-color: #353b34; }
 .vimmers-page button:disabled { opacity: .65; cursor: default; }
-.vimmers-page button:focus-visible, .vimmers-grid li:focus { outline: 2px solid #424940; outline-offset: 3px; }
+.vimmers-page button:focus-visible, .vimmers-grid li:focus-visible { outline: 2px solid #424940; outline-offset: 3px; }
+@media (any-hover: hover) and (any-pointer: fine) {
+  html:not([data-phone]) .vimmers-grid li:focus { outline: 2px solid #424940; outline-offset: 3px; }
+  html:not([data-phone]) #find-prompt:focus-within { outline: 2px solid currentColor; }
+}
 .vimmers-button.button, .detail-actions button { height: 2.65rem; padding-inline: .35rem; font-size: .82rem; }
 .vimmers-button.button { width: 5rem; }
 #wallet-note, .shelf-status { font-size: var(--text-small); color: #50594d; overflow-wrap: anywhere; }
@@ -38,12 +42,21 @@
 #find-prompt:not([hidden]) { display: flex; align-items: baseline; gap: .4ch; margin-top: .8rem; padding: .35rem .5rem; border-bottom: 1px solid #879081; }
 #find-name { flex: 1; min-width: 0; font: inherit; color: inherit; background: transparent; border: 0; }
 #find-name:focus { outline: none; }
-#find-prompt:focus-within { outline: 2px solid currentColor; }
+#find-prompt:focus-within { border-color: currentColor; }
 .vimmers-grid:empty { margin: 0; }
 .vimmers-grid li { min-width: 0; overflow: hidden; border: 1px solid #a8b0a3; border-radius: .4rem; background: #e1e3dd; }
-.drawing-card { width: min(68rem, 92vw); max-height: 92vh; box-sizing: border-box; padding: 1rem; color: inherit; background: #e1e3dd; border: 1px solid #757f71; border-radius: .4rem; }
-.drawing-card:focus { outline: none; }
-.drawing-card::backdrop { background: rgb(28 32 29 / 60%); }
+/* Keep the tap target inside the dialog even outside the visible card. */
+#drawing-detail[open] {
+  position: fixed; inset: 0; display: grid; place-items: center;
+  width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0;
+  border: 0; outline: none; background: transparent; color: inherit; touch-action: manipulation;
+}
+#drawing-detail::backdrop { background: rgb(28 32 29 / 60%); }
+.drawing-card {
+  width: min(68rem, 92vw); max-height: 92vh; max-height: 92dvh;
+  overflow: auto; overscroll-behavior: contain; padding: 1rem;
+  background: #e1e3dd; border: 1px solid #757f71; border-radius: .4rem;
+}
 .drawing-card header { margin-bottom: .75rem; }
 .detail-actions {
   display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);

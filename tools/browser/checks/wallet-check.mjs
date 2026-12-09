@@ -155,6 +155,9 @@ try {
   await move('Escape', 'Find');
   assert.equal(await query.inputValue(), 'two', 'Escape from a result keeps the search intact');
   await move('Escape', 'My');
+  await find.click();
+  assert.equal(await query.inputValue(), 'two', 'desktop Find keeps its query when returning from My');
+  assert.deepEqual(await desktop.locator('#drawings li:visible h3').allTextContents(), ['two rooms']);
   await search('  a SmAlL  ');
   assert.deepEqual(await desktop.locator('#drawings li:visible h3').allTextContents(), ['a small diamond']);
   await desktop.setViewportSize({ width: 640, height: 800 });
@@ -470,6 +473,12 @@ try {
   await expectDetail('two rooms');
   await detail.locator('.vimmers-stage').click();
   assert(await detail.isVisible(), 'clicking the preview keeps the card open');
+  const previewBounds = await detail.locator('.vimmers-stage').boundingBox();
+  await desktop.mouse.move(previewBounds.x + 5, previewBounds.y + 5);
+  await desktop.mouse.down();
+  await desktop.mouse.move(2, 2);
+  await desktop.mouse.up();
+  assert(await detail.isVisible(), 'dragging from inside the card onto the backdrop does not close it');
   await desktop.mouse.click(2, 2);
   await detail.waitFor({ state: 'hidden' });
   assert.equal(await desktop.locator(':focus').getAttribute('aria-label'), 'two rooms');
@@ -699,14 +708,21 @@ try {
   async function expectPhoneDrawingRows({ scroll = false } = {}) {
     await phoneFind.tap();
     assert(await phoneQuery.evaluate(input => input === document.activeElement), 'Find opens ready for typing on a phone');
-    assert.equal(await phoneQuery.inputValue(), '', 'leaving Find clears the query');
-    assert.equal(await phone.locator('#drawings li:visible').count(), 0);
-    await phoneQuery.fill('no matching name');
-    await phone.getByText('No names start with no matching name', { exact: true }).waitFor();
-    await phoneQuery.fill('  ViM  ');
+    assert.equal(await phoneQuery.evaluate(input => getComputedStyle(input.parentElement).outlineStyle), 'none',
+      'mobile Find has no desktop focus box');
+    if (!scroll) {
+      assert.equal(await phoneQuery.inputValue(), '');
+      assert.equal(await phone.locator('#drawings li:visible').count(), 0);
+      await phoneQuery.fill('no matching name');
+      await phone.getByText('No names start with no matching name', { exact: true }).waitFor();
+      await phoneQuery.fill('  ViM  ');
+    }
+    assert.equal(await phoneQuery.inputValue(), '  ViM  ', 'mobile Find restores the query after My');
     assert.deepEqual(await phone.locator('#drawings li:visible h3').allTextContents(), ['vimmy']);
     await expectSingleDrawingColumn(phone);
     const firstDrawing = phone.locator('#drawings li:visible').first();
+    await firstDrawing.hover();
+    assert(await phoneQuery.evaluate(input => input === document.activeElement), 'mouse-like hover on a phone does not select a card');
     const cdp = await phone.context().newCDPSession(phone);
     try {
       const drawing = await firstDrawing.boundingBox();
@@ -737,8 +753,14 @@ try {
     await firstDrawing.tap();
     const card = phone.locator('#drawing-detail');
     await expectFullWidthDetailActions(card);
-    await phone.touchscreen.tap(2, 2);
+    const panel = card.locator('.drawing-card');
+    const panelRect = await panel.boundingBox();
+    await phone.touchscreen.tap(panelRect.x - 3, panelRect.y + panelRect.height / 2);
     await card.waitFor({ state: 'hidden' });
+    assert.equal(await phoneQuery.inputValue(), '  ViM  ', 'tapping the backdrop keeps the search');
+    assert(await firstDrawing.isVisible());
+    assert.equal(await firstDrawing.evaluate(item => getComputedStyle(item).outlineStyle), 'none',
+      'touch dismissal does not leave a desktop highlight on the card');
     await phoneMy.tap();
     assert.equal(await phoneMy.getAttribute('aria-pressed'), 'true');
     assert.equal(await phone.locator('#drawings li:visible').count(), 0, 'My hides studio samples');

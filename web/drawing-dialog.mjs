@@ -1,8 +1,8 @@
-export function bindBackdropDismiss(dialog, dismiss) {
+export function bindBackdropDismiss(dialog, dismiss, panel = dialog) {
   let startedOnBackdrop = false;
   const isBackdrop = event => {
     if (event.target !== dialog) return false;
-    const { left, top, right, bottom } = dialog.getBoundingClientRect();
+    const { left, top, right, bottom } = panel.getBoundingClientRect();
     return event.clientX < left || event.clientX >= right ||
       event.clientY < top || event.clientY >= bottom;
   };

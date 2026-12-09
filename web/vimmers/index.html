@@ -45,29 +45,31 @@
       </div>
     </section>
   </main>
-  <dialog id="drawing-detail" class="drawing-card" aria-labelledby="detail-name" autofocus>
-    <header>
-      <h2 id="detail-name"></h2>
-    </header>
-    <section id="detail-offers" aria-labelledby="offers-title" hidden>
-      <h3 id="offers-title">Offers</h3>
-      <p class="offers-help">Mock offers stay in this browser. No TON is sent.</p>
-      <ul id="offer-requests" hidden></ul>
-      <form id="offer-form" hidden>
-        <label for="offer-amount">Mock TON amount</label>
-        <div class="offer-compose">
-          <input id="offer-amount" type="text" inputmode="decimal" maxlength="19" autocomplete="off" required>
-          <button class="vimmers-button" type="submit">Send offer</button>
-        </div>
-      </form>
-      <p id="offer-note" role="status"></p>
-    </section>
-    <div id="detail-picture"></div>
-    <p id="draw-note" role="status"></p>
-    <footer class="detail-actions" role="group" aria-label="Drawing actions">
-      <button class="vimmers-button" id="draw" type="button">Draw<span class="selection-arrow" aria-hidden="true">→</span></button>
-      <button class="vimmers-button" id="offer" type="button" disabled>Offer</button>
-    </footer>
+  <dialog id="drawing-detail" aria-labelledby="detail-name" autofocus>
+    <div class="drawing-card">
+      <header>
+        <h2 id="detail-name"></h2>
+      </header>
+      <section id="detail-offers" aria-labelledby="offers-title" hidden>
+        <h3 id="offers-title">Offers</h3>
+        <p class="offers-help">Mock offers stay in this browser. No TON is sent.</p>
+        <ul id="offer-requests" hidden></ul>
+        <form id="offer-form" hidden>
+          <label for="offer-amount">Mock TON amount</label>
+          <div class="offer-compose">
+            <input id="offer-amount" type="text" inputmode="decimal" maxlength="19" autocomplete="off" required>
+            <button class="vimmers-button" type="submit">Send offer</button>
+          </div>
+        </form>
+        <p id="offer-note" role="status"></p>
+      </section>
+      <div id="detail-picture"></div>
+      <p id="draw-note" role="status"></p>
+      <footer class="detail-actions" role="group" aria-label="Drawing actions">
+        <button class="vimmers-button" id="draw" type="button">Draw<span class="selection-arrow" aria-hidden="true">→</span></button>
+        <button class="vimmers-button" id="offer" type="button" disabled>Offer</button>
+      </footer>
+    </div>
   </dialog>
   <dialog id="drawing-draft" class="drawing-dialog" aria-label="Drawing draft">
     <div id="draft-picture" class="drawing-dialog-preview" hidden></div>

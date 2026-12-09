@@ -17,6 +17,8 @@ let finding = false, returnFocus;
 const status = ui['shelf-status'];
 const { mode, tonModule: moduleUrl } = document.body.dataset;
 const mock = mode === 'mock';
+const hoverFocus = matchMedia('(any-hover: hover) and (any-pointer: fine)');
+const canHoverFocus = () => hoverFocus.matches && !document.documentElement.hasAttribute('data-phone');
 const offerDemo = mock && new URLSearchParams(location.search).get('offers') === 'demo';
 const studioProfiles = [
   { key: 'studio:vimmy', address: 'Vimmy studio' },
@@ -191,8 +193,8 @@ offerForm.addEventListener('submit', event => {
     offerList.querySelector('button')?.focus();
   }
 });
-bindPointerFocus(actionRow, 'button');
-bindPointerFocus(offerPanel, 'button');
+bindPointerFocus(actionRow, 'button', canHoverFocus);
+bindPointerFocus(offerPanel, 'button', canHoverFocus);
 detail.addEventListener('focusin', event => {
   if (detailButtons().includes(event.target)) selectAction(event.target);
 });
@@ -206,7 +208,7 @@ detail.addEventListener('keydown', event => {
   if (event.key === 'Enter') selectedAction?.click();
   else available[available.indexOf(selectedAction) + (event.key === 'h' ? -1 : 1)]?.focus();
 });
-bindBackdropDismiss(detail, () => detail.close());
+bindBackdropDismiss(detail, () => detail.close(), detail.querySelector('.drawing-card'));
 detail.addEventListener('close', () => {
   launchToken = detailItem = selectedAction = null;
   composingOffer = false;
@@ -232,7 +234,7 @@ draw.addEventListener('click', async () => {
 });
 
 // A deliberate mouse move onto a result hands off focus even while Find is editing.
-bindPointerFocus(ui.drawings, 'li[aria-haspopup="dialog"]', () => !modalOpen(), query);
+bindPointerFocus(ui.drawings, 'li[aria-haspopup="dialog"]', () => canHoverFocus() && !modalOpen(), query);
 
 function drawingCard(item) {
   const li = node('li');
@@ -422,7 +424,6 @@ const modalOpen = () => [...document.querySelectorAll('dialog[open], [aria-modal
 function showMine() {
   if (!finding) return;
   finding = false;
-  query.value = '';
   // Restore shelf order after promoting an exact name in the results.
   for (const { element } of cards) ui.drawings.append(element);
   update();
@@ -671,7 +672,7 @@ async function openDraft() {
     finishName();
     (continueButton.disabled ? input : continueButton).focus();
   }
-  bindPointerFocus(draft, 'button, #draft-name-input');
+  bindPointerFocus(draft, 'button, #draft-name-input', canHoverFocus);
   input.addEventListener('blur', finishName);
   input.addEventListener('click', () => { if (input.readOnly) editName(); });
   draft.addEventListener('click', event => {
