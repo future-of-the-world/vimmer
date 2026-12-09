@@ -14,7 +14,7 @@ const find = document.getElementById('find-items');
 const prompt = document.getElementById('find-prompt');
 const query = document.getElementById('find-name');
 const wide = matchMedia('(min-width: 48rem)');
-let finding = false, returnFocus;
+let finding = false, returnFocus, pager, phoneMine;
 const status = ui['shelf-status'];
 const { mode, tonModule: moduleUrl } = document.body.dataset;
 const mock = mode === 'mock';
@@ -129,10 +129,13 @@ draw.addEventListener('click', async () => {
   }
 });
 
-// A deliberate mouse move onto a result hands off focus even while Find is editing.
-bindPointerFocus(ui.drawings, 'li[aria-haspopup="dialog"]', () => !modalOpen(), query);
+function bindCards(drawings) {
+  // A deliberate mouse move onto a result hands off focus even while Find is editing.
+  bindPointerFocus(drawings, 'li[aria-haspopup="dialog"]', () => !modalOpen(), query);
+}
+bindCards(ui.drawings);
 
-function card(item) {
+function drawingCard(item) {
   const li = node('li');
   li.tabIndex = 0;
   li.setAttribute('aria-label', item.handle);
@@ -152,16 +155,33 @@ function card(item) {
     detail.showModal();
     detail.focus({ preventScroll: true });
   });
-  cards.push({ element: li, item });
-  ui.drawings.append(li);
+  return li;
 }
 
-function update() {
+function card(item) {
+  const element = drawingCard(item);
+  cards.push({ element, item });
+  ui.drawings.append(element);
+}
+
+function syncFilters() {
   all.setAttribute('aria-pressed', String(!finding && !onlyMine));
   mine.setAttribute('aria-pressed', String(!finding && onlyMine));
   find.setAttribute('aria-pressed', String(finding));
   prompt.hidden = !finding;
   mine.disabled = mode === 'live' && !reader;
+}
+
+function update() {
+  syncFilters();
+  if (pager) {
+    pager.allowSlidePrev = pager.params.allowSlidePrev = !mine.disabled;
+    renderShelf(false, ui);
+    phoneMine['shelf-tools'].hidden = ui['shelf-tools'].hidden;
+    phoneMine.contract.href = ui.contract.href;
+    renderShelf(true, phoneMine);
+    return;
+  }
   if (!finding) return renderShelf(onlyMine, ui);
 
   const prefix = query.value.toLowerCase();
@@ -182,18 +202,31 @@ function update() {
   }
 }
 
-function renderShelf(onlyMine, { drawings, 'shelf-status': status, more, refresh }) {
+function renderShelf(onlyMine, panel) {
+  const { drawings, 'shelf-status': status, more, refresh } = panel;
   const walletKey = account?.key;
   let visible = 0, hasLocalDrawings = false;
-  for (const [index, { item }] of cards.entries()) {
+  let next = drawings.firstElementChild;
+  for (const entry of cards) {
+    const { item } = entry;
     const hidden = onlyMine && !item.mockMint && (!reader || !walletKey || item.ownerKey !== walletKey);
-    drawings.children[index].hidden = hidden;
+    if (panel !== phoneMine) entry.element.hidden = hidden;
+    else if (hidden) {
+      if (entry.ownedElement && entry.ownedElement === next) next = next.nextElementSibling;
+      entry.ownedElement?.remove();
+    } else {
+      // Keep owned cards mounted in archive order across tab switches.
+      entry.ownedElement ??= drawingCard(item);
+      if (entry.ownedElement === next) next = next.nextElementSibling;
+      else drawings.insertBefore(entry.ownedElement, next);
+    }
     if (item.mockMint) hasLocalDrawings = true;
     else if (!hidden) visible++;
   }
   if (!reader) {
     if (mode !== 'live') status.textContent = onlyMine && !hasLocalDrawings
       ? 'Studio samples aren’t owned by wallets.' : '';
+    else if (panel === phoneMine) status.textContent = ui['shelf-status'].textContent;
     return;
   }
   more.hidden = done || (onlyMine && !walletKey);
@@ -219,6 +252,7 @@ async function scan(refresh = false) {
     for (let i = cards.length - 1; i >= 0; i--) {
       if (cards[i].item.mockMint) continue;
       cards[i].element.remove();
+      cards[i].ownedElement?.remove();
       cards.splice(i, 1);
     }
   }
@@ -243,8 +277,6 @@ mine.addEventListener('click', () => selectFilter(true));
 function enterFind(from, edit) {
   if (!finding) {
     returnFocus = from === find || from === document.body ? (onlyMine ? mine : all) : from;
-    swipe = null;
-    clearSlide();
     finding = true;
     update();
   }
@@ -268,11 +300,15 @@ query.addEventListener('keydown', event => {
   event.preventDefault();
   if (!event.repeat) ui.drawings.querySelector('li:not([hidden])')?.focus();
 });
-ui.more.addEventListener('click', () => { void scan(); });
-ui.refresh.addEventListener('click', () => { void scan(true); });
+function bindShelfActions(panel) {
+  panel.more.addEventListener('click', () => { void scan(); });
+  panel.refresh.addEventListener('click', () => { void scan(true); });
+}
+bindShelfActions(ui);
 
+const activeDrawings = () => pager && onlyMine ? phoneMine.drawings : ui.drawings;
 function navigateDrawings(key, active) {
-  const visible = [...ui.drawings.children].filter(card => !card.hidden);
+  const visible = [...activeDrawings().children].filter(card => !card.hidden);
   const index = visible.indexOf(active);
   const filter = finding ? query : onlyMine ? mine : all;
   if (index < 0) {
@@ -299,26 +335,11 @@ function navigateDrawings(key, active) {
 const modalOpen = () => [...document.querySelectorAll('dialog[open], [aria-modal="true"]')]
   .some(dialog => dialog.getClientRects().length > 0);
 
-const shelf = ui.drawings.closest('.vimmers-shelf');
-const content = ui.drawings.closest('.shelf-content');
-const viewport = content.parentElement;
-const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-let swipe, slide;
-const shift = x => `translateX(${x}px)`;
-const towardNext = dx => onlyMine ? dx < 0 : dx > 0 && !mine.disabled;
-
-function clearSlide() {
-  if (!slide) return;
-  for (const animation of slide.animations ?? []) animation.cancel();
-  slide.preview.remove();
-  content.style.removeProperty('transform');
-  viewport.classList.remove('is-sliding');
-  slide = null;
-}
-
 function selectFilter(next) {
-  swipe = null;
-  clearSlide();
+  if (pager) {
+    if (onlyMine !== next) pager.slideTo(next ? 0 : 1);
+    return;
+  }
   if (finding) {
     finding = false;
     query.value = '';
@@ -329,93 +350,70 @@ function selectFilter(next) {
   update();
 }
 
-function dragSlide(dx) {
-  if (reducedMotion.matches) return;
-  if (!slide) {
-    if (!towardNext(dx)) return;
-    // Use a visual copy so focus, live status and card actions stay on the
-    // selected filter until the slide lands. Reuse the rendered previews.
-    const preview = content.cloneNode(true);
-    renderShelf(!onlyMine, Object.fromEntries([...preview.querySelectorAll('[id]')]
-      .map(element => [element.id, element])));
-    for (const element of preview.querySelectorAll('[id]')) element.removeAttribute('id');
-    preview.inert = true;
-    preview.setAttribute('aria-hidden', 'true');
-    preview.classList.add('shelf-slide-preview');
-    slide = { preview, distance: viewport.clientWidth * (onlyMine ? -1 : 1) };
-    viewport.classList.add('is-sliding');
-    viewport.append(preview);
-  }
-  const { preview, distance } = slide;
-  slide.offset = towardNext(dx) ? Math.sign(distance) * Math.min(Math.abs(dx), Math.abs(distance)) : 0;
-  content.style.transform = shift(slide.offset);
-  preview.style.transform = shift(slide.offset - distance);
-}
-
-function settleSlide(commit) {
-  const next = commit ? !onlyMine : onlyMine;
-  if (!slide || reducedMotion.matches) {
-    if (commit) selectFilter(next);
-    else clearSlide();
+async function enablePhonePager() {
+  if (!document.documentElement.hasAttribute('data-phone')) return;
+  const content = ui.drawings.closest('.shelf-content');
+  const viewport = content.parentElement;
+  // Copy only the empty shelf controls, before the first cards are loaded.
+  const owned = content.cloneNode(true);
+  owned.querySelector('#find-prompt').remove();
+  const panel = Object.fromEntries([...owned.querySelectorAll('[id]')].map(element => {
+    const id = element.id;
+    element.removeAttribute('id');
+    return [id, element];
+  }));
+  let Swiper;
+  try {
+    ({ S: Swiper } = await import('./vendor/swiper/swiper-core.min.mjs'));
+  } catch {
+    // The filter buttons still work if the optional pager can't load.
     return;
   }
-  const { preview, offset, distance } = slide;
-  const end = commit ? distance : 0;
-  const options = { duration: 220, easing: 'ease-out', fill: 'forwards' };
-  const animate = (element, base) => element.animate([
-    { transform: shift(offset + base) }, { transform: shift(end + base) },
-  ], options);
-  slide.destination = next;
-  slide.animations = [animate(content, 0), animate(preview, -distance)];
-  slide.animations[0].onfinish = () => commit ? selectFilter(next) : clearSlide();
-}
 
-// Keep native vertical scrolling and pinch zoom, and don't turn a drag into
-// a card tap even when it falls short of switching filters.
-document.addEventListener('touchstart', event => {
-  if (slide?.animations && slide.destination !== onlyMine) selectFilter(slide.destination);
-  else clearSlide();
-  swipe = !finding && event.touches.length === 1 && shelf.contains(event.target) && !modalOpen()
-    ? { start: event.touches[0], horizontal: false } : null;
-}, { capture: true, passive: true });
-shelf.addEventListener('touchmove', event => {
-  if (!swipe) return;
-  const { clientX, clientY } = event.touches[0];
-  const dx = clientX - swipe.start.clientX;
-  const dy = Math.abs(clientY - swipe.start.clientY);
-  if (!swipe.horizontal) {
-    if (dy > 12 && dy >= Math.abs(dx)) swipe = null;
-    if (!swipe || Math.abs(dx) < 12 || Math.abs(dx) < 1.5 * dy) return;
-    swipe.horizontal = true;
+  phoneMine = panel;
+  bindCards(panel.drawings);
+  bindShelfActions(panel);
+  const wrapper = node('div', '', 'swiper-wrapper');
+  for (const slide of [owned, content]) slide.classList.add('swiper-slide');
+  wrapper.append(owned, content);
+  viewport.append(wrapper);
+  viewport.classList.add('has-pager');
+
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  const speed = () => reducedMotion.matches ? 0 : 200;
+  function showSelected(swiper) {
+    onlyMine = swiper.activeIndex === 0;
+    for (const [slide, inactive] of [[owned, !onlyMine], [content, onlyMine]]) {
+      slide.inert = inactive;
+    }
+    syncFilters();
   }
-  dragSlide(dx);
-}, { passive: true });
-shelf.addEventListener('touchcancel', () => {
-  if (!swipe) return;
-  swipe = null;
-  settleSlide(false);
-});
-shelf.addEventListener('touchend', event => {
-  const gesture = swipe;
-  swipe = null;
-  if (!gesture || event.touches.length || modalOpen()) return clearSlide();
-  const { start, horizontal } = gesture;
-  const end = event.changedTouches[0];
-  if (end?.identifier !== start.identifier) return clearSlide();
-  const dx = end.clientX - start.clientX;
-  const dy = end.clientY - start.clientY;
-  const deliberate = Math.abs(dx) >= 48 && Math.abs(dx) >= 1.5 * Math.abs(dy);
-  if (horizontal || deliberate) event.preventDefault();
-  if (deliberate) dragSlide(dx);
-  settleSlide(deliberate && towardNext(dx));
-}, { passive: false });
-window.addEventListener('resize', () => {
-  if (slide?.animations && slide.destination !== onlyMine) selectFilter(slide.destination);
-  else {
-    swipe = null;
-    clearSlide();
-  }
-});
+  const swipe = new Swiper(viewport, {
+    init: false,
+    initialSlide: onlyMine ? 0 : 1,
+    allowSlidePrev: !mine.disabled,
+    speed: speed(),
+    threshold: 8,
+    longSwipesRatio: .25,
+    simulateTouch: false,
+    touchStartPreventDefault: false,
+    on: {
+      init: showSelected,
+      slideChange: showSelected,
+      touchEnd(swiper, event) {
+        if (event.type !== 'touchcancel' && event.type !== 'pointercancel') return;
+        // Swiper routes cancellation through its release handler. Snap back
+        // without letting that handler interpret the cancelled drag as a flick.
+        swiper.swipeDirection = undefined;
+        swiper.slideTo(swiper.activeIndex);
+      },
+    },
+  });
+  swipe.init();
+  pager = swipe;
+  update();
+  reducedMotion.addEventListener('change', () => { pager.params.speed = speed(); });
+}
 
 // Check before the wallet's Escape handler can dismiss its modal.
 window.addEventListener('keydown', event => {
@@ -472,7 +470,7 @@ document.addEventListener('keydown', event => {
     case 'j': button = all; break;
     case 'k': button = mine; break;
     case 'Enter':
-      if (active?.parentElement === ui.drawings) {
+      if (active?.parentElement === activeDrawings()) {
         event.preventDefault();
         active.click();
         return;
@@ -484,7 +482,7 @@ document.addEventListener('keydown', event => {
       break;
     case 'Backspace':
     case 'Delete':
-      if (account && !ui.drawings.contains(active)) button = walletButton;
+      if (account && !activeDrawings().contains(active)) button = walletButton;
       break;
   }
   if (!button || button.disabled || button.hidden) return;
@@ -600,6 +598,7 @@ async function start() {
     await Promise.all([enableWallet(live, reader.network), scan()]);
   } catch {
     status.textContent = 'Vimmers could not load. Reload to try again.';
+    if (phoneMine) phoneMine['shelf-status'].textContent = status.textContent;
   }
 }
 
@@ -713,4 +712,5 @@ async function openDraft() {
 }
 
 void openDraft();
+void enablePhonePager();
 void start();

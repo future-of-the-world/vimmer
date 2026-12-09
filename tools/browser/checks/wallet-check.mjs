@@ -160,6 +160,7 @@ try {
   await desktop.setViewportSize({ width: 640, height: 800 });
   await find.waitFor({ state: 'hidden' }); // The media-query change updates the desktop rail asynchronously.
   assert.equal(await desktop.locator('html').getAttribute('data-phone'), null);
+  await find.waitFor({ state: 'hidden' });
   await expectFilterWidths(desktop.getByRole('group', { name: 'Filter drawings' }), 2);
   await expectSingleDrawingColumn(desktop);
   await move('l', 'a small diamond');
@@ -705,57 +706,71 @@ try {
       const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', {
         type, touchPoints: x === undefined ? [] : [{ x, y }],
       });
-      async function swipe(x, y, dx, dy) {
+      async function drag(x, y, dx, dy) {
         await touch('touchStart', x, y);
         for (const fraction of [.25, .5, 1]) await touch('touchMove', x + dx * fraction, y + dy * fraction);
-        await touch('touchEnd');
       }
-      const viewport = phone.locator('.shelf-viewport');
-      const content = viewport.locator('.shelf-content').first();
-      const preview = viewport.locator('.shelf-slide-preview');
+      const viewport = phone.locator('.shelf-viewport.has-pager');
+      const wrapper = viewport.locator('.swiper-wrapper');
+      const myPanel = wrapper.locator('.swiper-slide').first();
+      const allPanel = wrapper.locator('.swiper-slide').last();
+      await allPanel.locator('li').nth(2).waitFor({ state: 'attached' });
+      await phone.waitForFunction(() => {
+        const pager = document.querySelector('.shelf-viewport').swiper;
+        return !pager.animating && Math.abs(pager.getTranslate()) < 1;
+      });
       const shelf = await viewport.boundingBox();
       const startX = shelf.x + 230, startY = shelf.y + 75;
-      await touch('touchStart', startX, startY);
-      await touch('touchMove', startX - 60, startY);
+      const allCard = await allPanel.locator('li').first().elementHandle();
+      assert.equal(await allPanel.locator('li').count(), 3, 'All is rendered before the first swipe');
+      assert(await allPanel.evaluate(panel => panel.inert), 'offscreen cards are not interactive');
+      await drag(startX, startY, -60, 0);
       assert.equal(await phoneMy.getAttribute('aria-pressed'), 'true', 'dragging does not yet switch filters');
-      assert.equal(await preview.locator('li:not([hidden])').count(), 3, 'All drawings enter during the drag');
-      assert(Math.abs((await content.boundingBox()).x - (shelf.x - 60)) < 1, 'My follows the finger');
-      assert(Math.abs((await preview.boundingBox()).x - (shelf.x + shelf.width - 60)) < 1, 'All slides in beside My');
-      assert(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'the preview does not widen the page');
-      const watchRelease = () => content.evaluate(panel => {
-        document.addEventListener('touchend', () => {
-          panel.dataset.settling = String(panel.getAnimations().length > 0);
-        }, { once: true });
-      });
-      await watchRelease();
+      const offset = (await myPanel.boundingBox()).x - shelf.x;
+      assert(offset < -10 && offset >= -62, `My follows the finger (offset ${offset})`);
+      assert(Math.abs((await allPanel.boundingBox()).x - (shelf.x + shelf.width + offset)) < 2,
+        'All slides in beside My');
+      assert(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'the slides do not widen the page');
+      await touch('touchCancel');
+      await phone.waitForFunction(() => !document.querySelector('.shelf-viewport').swiper.animating);
+      assert.equal(await phoneMy.getAttribute('aria-pressed'), 'true', 'cancelling the drag leaves My selected');
+      await drag(startX, startY, -60, 0);
       await touch('touchEnd');
-      assert.equal(await content.getAttribute('data-settling'), 'true', 'release animates the rest of the slide');
       await phone.locator('#all-items[aria-pressed="true"]').waitFor();
-      await preview.waitFor({ state: 'detached' });
-      const drawing = await phone.locator('#drawings li:visible').first().boundingBox();
+      await phone.waitForFunction(() => !document.querySelector('.shelf-viewport').swiper.animating);
+      assert(await allCard.evaluate(card => card.isConnected && !card.closest('.swiper-slide').inert),
+        'the same card is interactive after the swipe');
+
+      const drawing = await allPanel.locator('li').first().boundingBox();
       const x = drawing.x + 130, y = drawing.y + 125;
-      if (phone.viewportSize().height < 500) {
-        await swipe(x, y, 15, -100);
-        await phone.waitForFunction(() => window.scrollY > 0);
-        assert.equal(await phoneAll.getAttribute('aria-pressed'), 'true', 'vertical scrolling leaves All selected');
-        await phone.evaluate(() => window.scrollTo(0, 0));
-      }
-      await watchRelease();
-      await swipe(x, y, 35, 0);
-      assert.equal(await content.getAttribute('data-settling'), 'true', 'a short drag animates back');
-      await preview.waitFor({ state: 'detached' });
-      assert.equal(await phoneAll.getAttribute('aria-pressed'), 'true', 'a short drag leaves All selected');
+      await drag(x, y, 35, 0);
+      await phone.waitForTimeout(320); // Past Swiper's short-flick window.
+      await touch('touchEnd');
+      await phone.waitForFunction(() => !document.querySelector('.shelf-viewport').swiper.animating);
+      assert.equal(await phoneAll.getAttribute('aria-pressed'), 'true', 'a short, slow drag leaves All selected');
       assert(await phone.locator('#drawing-detail').isHidden(), 'a short drag does not open the drawing');
-      await swipe(x, y, 120, 0);
+
+      await drag(x, y, 120, 0);
+      await touch('touchEnd');
       await phone.locator('#my-items[aria-pressed="true"]').waitFor();
+      await phone.waitForFunction(() => !document.querySelector('.shelf-viewport').swiper.animating);
       assert(await phone.locator('#drawing-detail').isHidden(), 'swiping a drawing does not open it');
+      assert(Math.abs((await viewport.boundingBox()).height - shelf.height) < 1,
+        'the taller inactive All shelf does not set the height of My');
 
       await phone.emulateMedia({ reducedMotion: 'reduce' });
-      await watchRelease();
-      await swipe(startX, startY, -120, 0);
+      await phone.waitForFunction(() => document.querySelector('.shelf-viewport').swiper.params.speed === 0);
+      await drag(startX, startY, -120, 0);
+      await touch('touchEnd');
       assert.equal(await phoneAll.getAttribute('aria-pressed'), 'true', 'swipe still works with reduced motion');
-      assert.equal(await content.getAttribute('data-settling'), 'false', 'reduced motion skips the slide');
+      assert.equal(await wrapper.evaluate(panel => getComputedStyle(panel).transitionDuration), '0s');
       await phone.emulateMedia({ reducedMotion: 'no-preference' });
+
+      await drag(x, y, 15, -140);
+      await touch('touchEnd');
+      await phone.waitForFunction(() => window.scrollY > 0);
+      assert.equal(await phoneAll.getAttribute('aria-pressed'), 'true', 'vertical scrolling leaves All selected');
+      await phone.evaluate(() => window.scrollTo(0, 0));
     } finally {
       await cdp.detach();
     }
