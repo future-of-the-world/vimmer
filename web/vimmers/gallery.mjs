@@ -3,7 +3,6 @@ import { bindPointerFocus } from '../pointer-focus.mjs';
 import { bindBackdropDismiss, drawingSizeLabel } from '../drawing-dialog.mjs';
 import { canvasSite, receiveDrawing, sendDrawing } from '../drawing-handoff.mjs';
 import { loadMockMints, saveMockMint } from './mock-mints.mjs';
-import { directionalTarget, isDirectionKey } from './spatial-focus.mjs';
 import { compareOfferAmounts, isOfferAmountDraft, mockOffersKey, readMockOffers, resolveMockOffer, sendMockOffer } from './mock-offers.mjs';
 
 const ui = Object.fromEntries(['mobile-address', 'desktop-address', 'wallet-button', 'wallet-note', 'my-items',
@@ -144,7 +143,7 @@ offerAmount.addEventListener('input', () => {
 function clearOfferAmount() {
   offerAmount.value = amountDraft = '';
 }
-const detailControls = () => detail.querySelectorAll('button, #offer-amount');
+const detailControls = () => [draw, offersView, offer, ...offerPanel.querySelectorAll('button, #offer-amount')];
 function selectAction(control) {
   selectedAction = control;
   for (const action of detailControls()) {
@@ -282,20 +281,9 @@ offerForm.addEventListener('submit', event => {
   }
 });
 function navigateDetail(key) {
-  const controls = [...detailControls()];
-  if (detailView === 'drawing') return directionalTarget(selectedAction, controls, key);
-  const inOfferPanel = control => offerPanel.contains(control);
-  if (inOfferPanel(selectedAction)) {
-    // Let focus scroll through the list before leaving its viewport for the footer.
-    return directionalTarget(selectedAction, controls.filter(inOfferPanel), key) ??
-      directionalTarget(selectedAction, controls.filter(control => !inOfferPanel(control)), key);
-  }
-  const { top, bottom } = offerPanel.getBoundingClientRect();
-  return directionalTarget(selectedAction, controls.filter(control => {
-    if (!inOfferPanel(control)) return true;
-    const rect = control.getBoundingClientRect();
-    return rect.top >= top && rect.bottom <= bottom;
-  }), key);
+  const controls = detailControls().filter(control => !control.disabled && !control.closest('[hidden]'));
+  const index = controls.indexOf(selectedAction);
+  if (index >= 0) controls[index + (key === 'h' ? -1 : 1)]?.focus();
 }
 bindPointerFocus(actionRow, 'button', canHoverFocus, offerAmount);
 bindPointerFocus(offerPanel, 'button, #offer-amount', canHoverFocus, offerAmount);
@@ -317,11 +305,11 @@ detail.addEventListener('keydown', event => {
       return;
     }
   } else if (event.target.matches('input, textarea, select')) return;
-  if (event.key !== 'Enter' && !isDirectionKey(event.key)) return;
+  if (!['h', 'l', 'Enter'].includes(event.key)) return;
   event.preventDefault();
   if (event.repeat || !selectedAction) return;
   if (event.key === 'Enter') selectedAction.click();
-  else navigateDetail(event.key)?.focus();
+  else navigateDetail(event.key);
 });
 bindBackdropDismiss(detail, () => detail.close(), detail.querySelector('.drawing-card'));
 detail.addEventListener('close', () => {
@@ -516,25 +504,29 @@ ui.more.addEventListener('click', () => { void scan(); });
 ui.refresh.addEventListener('click', () => { void scan(true); });
 
 const activeFilter = () => finding ? find : mine;
-function navigateGallery(key, active) {
-  if (active === document.body) {
-    // These are entry shortcuts: no control has focus to navigate from yet.
-    if (key === 'l') (ui.drawings.querySelector('li:not([hidden])') ?? activeFilter()).focus();
-    if (key === 'j') find.focus();
-    return;
-  }
-  const main = document.querySelector('main');
-  if (!main.contains(active)) return;
-  const fromCard = active.parentElement === ui.drawings;
+function navigateDrawings(key, active) {
+  const visible = [...ui.drawings.children].filter(card => !card.hidden);
+  const index = visible.indexOf(active);
   const filter = activeFilter();
-  const controls = [...main.querySelectorAll('button, a[href], select, #find-name, #drawings li')]
-    .filter(control => !(fromCard && (control === mine || control === find) && control !== filter));
-  // Enter the name field across the desktop rail; at compact widths it's below the filters.
-  const search = active === find && (key === 'l' || key === 'j')
-    ? directionalTarget(active, [query], key, true) : null;
-  const next = search ?? directionalTarget(active, controls, key) ??
-    (fromCard && key === 'h' ? directionalTarget(active, [filter], key, true) : null);
+  if (index < 0) {
+    if (key !== 'l' || (active !== document.body && active !== mine)) return false;
+    (visible[0] ?? filter).focus();
+    return true;
+  }
+
+  // Follow the rendered grid, including after a resize or an ownership filter.
+  const nextRow = visible.findIndex(card => card.offsetTop !== visible[0].offsetTop);
+  const columns = nextRow < 0 ? visible.length : nextRow;
+  const column = index % columns;
+  let next;
+  switch (key) {
+    case 'h': next = column ? visible[index - 1] : filter; break;
+    case 'l': if (column + 1 < columns) next = visible[index + 1]; break;
+    case 'j': next = visible[index + columns]; break;
+    case 'k': next = finding && index < columns ? query : visible[index - columns]; break;
+  }
   next?.focus();
+  return true;
 }
 
 const modalOpen = () => [...document.querySelectorAll('dialog[open], [aria-modal="true"]')]
@@ -583,17 +575,24 @@ document.addEventListener('keydown', event => {
   if (active?.isContentEditable || active?.closest('input, textarea, select')) return;
 
   if (modalOpen()) return;
-  if (event.key === '/' || (active === find && event.key === 'Enter')) {
+  if (event.key === '/' || (active === find && ['l', 'Enter'].includes(event.key))) {
     event.preventDefault();
     enterFind(active, true);
     return;
   }
-  if (isDirectionKey(event.key)) {
+  if ((event.key === 'j' && (active === mine || active === document.body)) ||
+      (event.key === 'k' && active === find && !mine.disabled)) {
     event.preventDefault();
-    navigateGallery(event.key, active);
+    (event.key === 'j' ? find : mine).focus();
     return;
   }
+  if (!['h', 'j', 'k', 'l', 'Enter', 'Backspace', 'Delete'].includes(event.key)) return;
   if (active === find) return;
+
+  if ('hjkl'.includes(event.key) && navigateDrawings(event.key, active)) {
+    event.preventDefault();
+    return;
+  }
 
   let button;
   switch (event.key) {
@@ -819,11 +818,14 @@ async function openDraft() {
       if (!event.repeat) editName(event.key === 'i');
       return;
     }
-    if (!isDirectionKey(event.key)) return;
+    const previous = event.key === 'k' || event.key === 'h';
+    const next = event.key === 'j' || event.key === 'l';
+    if (!previous && !next) return;
     event.preventDefault();
-    if (!event.repeat && (active === input || active === continueButton)) {
-      directionalTarget(active, [input, continueButton], event.key)?.focus();
-    }
+    if (event.repeat) return;
+    const actions = [input, continueButton].filter(control => !control.disabled);
+    const index = actions.indexOf(active);
+    if (index >= 0) actions[index + (previous ? -1 : 1)]?.focus();
   });
 
   input.addEventListener('input', () => { continueButton.disabled = !input.value.trim(); });

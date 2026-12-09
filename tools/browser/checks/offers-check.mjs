@@ -94,12 +94,13 @@ try {
         assert(await selected(send) && await requests.isHidden(), 'Escape selects Send offer without submitting or closing');
         await send.press('h');
         assert(await selected(amount));
-        await amount.press('h');
-        assert(await selected(amount), 'left does not jump from the form to the footer');
         await amount.press('j');
-        assert(await selected(draw), 'down reaches the footer');
-        await draw.press('k');
-        assert(await selected(amount), 'up reaches the form');
+        await amount.press('k');
+        assert(await selected(amount), 'j and k do not move focus in the detail dialog');
+        await amount.press('h');
+        assert(await selected(opener), 'h goes back to the Drawing toggle');
+        await opener.press('l');
+        assert(await selected(amount), 'l advances from the toggle to the amount');
         await amount.hover();
         assert(await selected(amount));
         await send.hover();
@@ -189,9 +190,10 @@ try {
       await draw.press('l');
       await offers.press('Enter');
       assert(await selected(offers), 'the owner toggle keeps focus');
-      await activeTab.focus();
+      await offers.press('l');
+      assert(await selected(activeTab), 'l advances from Drawing to the first filter');
       await activeTab.press('l');
-      assert(await selected(withdrawn), 'right reaches the Withdrawn filter');
+      assert(await selected(withdrawn), 'l advances to the Withdrawn filter');
     } else await offers.click();
     assert(await picture.isHidden() && await back.isHidden());
     assert.equal(await offers.innerText(), 'Drawing');
@@ -226,7 +228,7 @@ try {
     if (desktop) {
       await offers.hover({ force: true });
       await draw.press('l');
-      assert(await selected(draw), 'hover and directional focus skip disabled Offers');
+      assert(await selected(draw), 'hover and keyboard focus skip disabled Offers');
       assert(await offers.evaluate(button => !button.classList.contains('is-selected')));
     }
     await close();

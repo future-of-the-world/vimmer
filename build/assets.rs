@@ -185,7 +185,6 @@ pub fn prepare(root: &Path, doom: bool, ton_mode: Option<&str>) -> io::Result<Ar
         ("vimmers/gallery.css", &[][..]),
         ("vimmers/mock-mints.mjs", &[][..]),
         ("vimmers/mock-offers.mjs", &[][..]),
-        ("vimmers/spatial-focus.mjs", &[][..]),
         (
             "vimmers/gallery.mjs",
             &[
@@ -195,7 +194,6 @@ pub fn prepare(root: &Path, doom: bool, ton_mode: Option<&str>) -> io::Result<Ar
                 ("../drawing-dialog.mjs", "drawing-dialog.mjs"),
                 ("./mock-mints.mjs", "vimmers/mock-mints.mjs"),
                 ("./mock-offers.mjs", "vimmers/mock-offers.mjs"),
-                ("./spatial-focus.mjs", "vimmers/spatial-focus.mjs"),
                 ("/assets/vimmy.vms", "assets/vimmy.vms"),
             ][..],
         ),
