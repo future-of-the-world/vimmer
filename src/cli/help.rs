@@ -137,7 +137,7 @@ image references are ignored; patterns, filters, masks, and <use> are unsupporte
 
 Options:
   --text               Draw UTF-8 symbols using installed fonts and fallback.
-                        Newlines start new rows; each symbol gets its own box.
+                        Newlines start new rows; spacing follows the font.
   --fit <WIDTHxHEIGHT>  Fit without stretching, in Vimmer cells.
                         Image: whole drawing [default: 180x180].
                         Text: per symbol [1–512 cells; default: 24x24].

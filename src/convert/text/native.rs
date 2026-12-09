@@ -24,30 +24,11 @@ pub(crate) fn render(input: &[u8], (w, h): (u32, u32)) -> Result<String> {
         .replace("\r\n", "\n")
         .replace('\r', "\n");
     let (w, h) = (w * 2, h * 2);
-    let (dx, dy) = (w + w.div_ceil(8), h + h.div_ceil(6));
-    let lines: Vec<Vec<&str>> = source
-        .split('\n')
-        .map(|line| {
-            line.graphemes(true)
-                .flat_map(|symbol| {
-                    // Tabs have the same fixed advance as four spaces.
-                    if symbol == "\t" {
-                        [Some(" "); 4]
-                    } else {
-                        [Some(symbol), None, None, None]
-                    }
-                })
-                .flatten()
-                .collect()
-        })
-        .collect();
-    let cols = lines.iter().map(Vec::len).max().unwrap_or(0) as u32;
-    if cols == 0 {
-        return Err("The text has no drawable ink.".into());
-    }
-    let width = (cols - 1) * dx + w;
-    let height = (lines.len() as u32 - 1) * dy + h;
-    let mut grid = vec![0; mask_size(width, height)?];
+    let dy = h + h.div_ceil(6);
+    let height = source.bytes().filter(|&b| b == b'\n').count() as u32 * dy + h;
+    mask_size(1, height)?;
+    let mut width = 1;
+    let mut tiles = Vec::new();
     let mut fonts = FontContext::new();
     fonts.collection.register_fonts(
         parley::fontique::Blob::new(std::sync::Arc::new(
@@ -58,19 +39,28 @@ pub(crate) fn render(input: &[u8], (w, h): (u32, u32)) -> Result<String> {
     let mut layout = LayoutContext::new();
     let mut scale = ScaleContext::new();
 
-    for (row, line) in lines.into_iter().enumerate() {
-        for (col, symbol) in line.into_iter().enumerate() {
-            if symbol.chars().all(char::is_whitespace) {
-                continue;
-            }
-            if symbol.len() > 128 || symbol.chars().any(char::is_control) {
+    for (row, line) in source.split('\n').enumerate() {
+        let mut x = 0;
+        for symbol in line.graphemes(true) {
+            let whitespace = symbol.chars().all(char::is_whitespace);
+            if symbol.len() > 128 || (!whitespace && symbol.chars().any(char::is_control)) {
                 return Err(format!("Cannot draw text symbol {symbol:?}.").into());
             }
-            let mut builder = layout.ranged_builder(&mut fonts, symbol, 1.0, true);
+            // A tab advances by four ordinary spaces, each in the same font.
+            let sample = if symbol == "\t" { " " } else { symbol };
+            let mut builder = layout.ranged_builder(&mut fonts, sample, 1.0, true);
             builder.push_default(StyleProperty::FontSize(h as f32));
             builder.push_default(StyleProperty::FontFamily("sans-serif, Fira Mono".into()));
-            let mut shaped: Layout<()> = builder.build(symbol);
+            let mut shaped: Layout<()> = builder.build(sample);
             shaped.break_all_lines(None);
+            let advance = shaped.full_width();
+            if whitespace {
+                let spaces = if symbol == "\t" { 4 } else { 1 };
+                x += (advance.round() as u32).min(w) * spaces;
+                width = width.max(x);
+                mask_size(width, height)?;
+                continue;
+            }
             let mut glyphs = Vec::new();
             for run in shaped
                 .lines()
@@ -106,24 +96,37 @@ pub(crate) fn render(input: &[u8], (w, h): (u32, u32)) -> Result<String> {
                     }
                 }
             }
-            if let Some((tile, y)) = fit(glyphs, w, h)? {
-                let x = col as u32 * dx + (w - tile.width()) / 2;
-                let y = row as u32 * dy + y;
-                for (i, samples) in tile.rows().enumerate() {
-                    let start = (y as usize + i) * width as usize + x as usize;
-                    for (dst, src) in grid[start..].iter_mut().zip(samples) {
-                        *dst = src[0];
-                    }
-                }
+            if let Some(tile) = fit(glyphs, advance, w, h)? {
+                let origin = (x + tile.left, row as u32 * dy + tile.top);
+                x += tile.advance;
+                width = width.max(x);
+                mask_size(width, height)?;
+                tiles.push((origin, tile.ink));
+            }
+        }
+    }
+    let mut grid = vec![0; mask_size(width, height)?];
+    for ((x, y), tile) in tiles {
+        for (i, samples) in tile.rows().enumerate() {
+            let start = (y as usize + i) * width as usize + x as usize;
+            for (dst, src) in grid[start..].iter_mut().zip(samples) {
+                *dst = src[0];
             }
         }
     }
     render_mask(width, height, grid)
 }
 
+struct Tile {
+    ink: GrayImage,
+    left: u32,
+    top: u32,
+    advance: u32,
+}
+
 /// Keep a common em size and baseline for narrow glyphs and punctuation, and
 /// shrink oversize ink uniformly so accents and wide glyphs stay in their box.
-fn fit(glyphs: Vec<(i32, i32, Image)>, w: u32, h: u32) -> Result<Option<(GrayImage, u32)>> {
+fn fit(glyphs: Vec<(i32, i32, Image)>, advance: f32, w: u32, h: u32) -> Result<Option<Tile>> {
     let Some(left) = glyphs.iter().map(|g| g.0).min() else {
         return Ok(None);
     };
@@ -151,7 +154,12 @@ fn fit(glyphs: Vec<(i32, i32, Image)>, w: u32, h: u32) -> Result<Option<(GrayIma
             *pixel = Luma([pixel[0].max(bytes[stride - 1])]);
         }
     }
-    let scale = (w as f32 / ink_w as f32)
+    // Keep the font's side bearings. Clamp overhangs rather than letting
+    // separately fitted graphemes draw over one another.
+    let lead = left.max(0) as f32;
+    let trail = (advance - right as f32).max(0.0);
+    let natural_width = lead + ink_w as f32 + trail;
+    let scale = (w as f32 / natural_width)
         .min(h as f32 / ink_h as f32)
         .min(1.0);
     let tile = if scale < 1.0 {
@@ -165,7 +173,14 @@ fn fit(glyphs: Vec<(i32, i32, Image)>, w: u32, h: u32) -> Result<Option<(GrayIma
     } else {
         tile
     };
-    let y = (h as f32 * 0.8 + top as f32 * scale).round() as i32;
-    let y = y.clamp(0, (h - tile.height()) as i32) as u32;
-    Ok(Some((tile, y)))
+    let left = ((lead * scale).round() as u32).min(w - tile.width());
+    let top = (h as f32 * 0.8 + top as f32 * scale).round() as i32;
+    let top = top.clamp(0, (h - tile.height()) as i32) as u32;
+    let advance = ((natural_width * scale).round() as u32).max(left + tile.width());
+    Ok(Some(Tile {
+        ink: tile,
+        left,
+        top,
+        advance,
+    }))
 }

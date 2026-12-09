@@ -74,9 +74,17 @@ try {
       if (!/No available font could draw/.test(error.message)) throw error;
       cjk = null;
     }
-    return { width, height, top: occupied(0, 48), gap: occupied(48, 56), bottom: occupied(56, height), cjk };
+    const widthOf = text => textMask(text, limits).width;
+    return {
+      width, height, top: occupied(0, 48), gap: occupied(48, 56), bottom: occupied(56, height), cjk,
+      narrow: widthOf('ll'), wide: widthOf('WW'), spaced: widthOf('l l'), hello: widthOf('Hello'),
+    };
   });
-  assert.deepEqual({ ...masks, cjk: undefined }, { width: 48, height: 104, top: true, gap: false, bottom: true, cjk: undefined });
+  assert.equal(masks.height, 104);
+  assert(masks.top && !masks.gap && masks.bottom, 'multiline spacing is unchanged');
+  assert(masks.width < 48 && masks.narrow < masks.wide / 2, 'narrow glyphs use their own advances');
+  assert(masks.spaced > masks.narrow, 'explicit spaces are preserved');
+  assert(masks.hello < 180, 'Hello no longer uses five full-width slots');
   assert.notEqual(masks.cjk, false, 'Chinese characters have distinct ink masks');
   if (process.env.VIMMER_REQUIRE_CJK === '1') assert(masks.cjk, 'Chinese glyphs require a fallback font');
 

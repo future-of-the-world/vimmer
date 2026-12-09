@@ -290,8 +290,28 @@ fn convert_text_fits_each_utf8_symbol_and_preserves_lines() {
     );
     let [w, h] = bounds(&one);
     assert!(w <= 48 && h <= 48);
-    assert_eq!(bounds(&horizontal), [w + 54, h]);
+    let [two_w, two_h] = bounds(&horizontal);
+    assert_eq!(two_h, h);
+    assert!(
+        two_w > w && two_w < w + 48,
+        "adjacent letters use the font advance"
+    );
     assert_eq!(bounds(&vertical), [w, h + 56]);
+    let width_of = |text: &str| bounds(&success(run(&["convert", "--text"], text.as_bytes())))[0];
+    let narrow = width_of("ll");
+    assert!(
+        narrow < width_of("WW") * 3 / 4,
+        "narrow letters do not occupy full-width slots"
+    );
+    assert!(
+        width_of("Hello") < 180,
+        "text no longer uses full-width slots"
+    );
+    assert!(
+        width_of("l l") > narrow,
+        "explicit spaces retain a word gap"
+    );
+    assert_eq!(width_of("l\tl"), width_of("l    l"));
     let small = bounds(&success(run(
         &["convert", "--text", "--fit", "10x12"],
         glyph,

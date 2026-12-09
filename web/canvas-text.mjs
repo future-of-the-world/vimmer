@@ -6,15 +6,16 @@ export function textMask(text, [size, maxBytes, maxEdge, maxSamples]) {
   const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
   const lines = text.replace(/\r\n?/g, '\n').split('\n').map(line =>
     Array.from(segmenter.segment(line.replaceAll('\t', '    ')), part => part.segment));
-  const cols = Math.max(...lines.map(line => line.length));
-  if (!cols) throw new Error('Enter some text to draw.');
-  const box = size * 2;
-  const dx = box + Math.ceil(box / 8), dy = box + Math.ceil(box / 6);
-  const width = (cols - 1) * dx + box, height = (lines.length - 1) * dy + box;
-  if (width > maxEdge || height > maxEdge || width * height > maxSamples) {
-    throw new Error('Text drawing is too large; use fewer symbols.');
-  }
-  const alpha = new Uint8Array(width * height);
+  if (!lines.some(line => line.length)) throw new Error('Enter some text to draw.');
+  const box = size * 2, dy = box + Math.ceil(box / 6);
+  const height = (lines.length - 1) * dy + box;
+  const checkSize = width => {
+    if (width > maxEdge || height > maxEdge || width * height > maxSamples) {
+      throw new Error('Text drawing is too large; use fewer symbols.');
+    }
+  };
+  let width = 1;
+  checkSize(width);
   const scratch = document.createElement('canvas');
   scratch.width = scratch.height = box;
   const ctx = scratch.getContext('2d', { willReadFrequently: true });
@@ -25,40 +26,61 @@ export function textMask(text, [size, maxBytes, maxEdge, maxSamples]) {
   ctx.direction = 'ltr';
 
   function tile(symbol) {
-    const { actualBoundingBoxLeft: left, actualBoundingBoxRight: right,
+    const { width: advance, actualBoundingBoxLeft: left, actualBoundingBoxRight: right,
       actualBoundingBoxAscent: above, actualBoundingBoxDescent: below } = ctx.measureText(symbol);
     const w = left + right, h = above + below;
     if (!(w > 0 && h > 0)) return null;
-    const scale = Math.min(1, box / w, box / h);
+    // Use the font's per-glyph bearings, without letting independently fitted glyphs overlap.
+    const lead = Math.max(0, -left), trail = Math.max(0, advance - right);
+    const naturalWidth = lead + w + trail;
+    const scale = Math.min(1, box / naturalWidth, box / h);
+    const inkWidth = Math.min(box, Math.ceil(w * scale));
     const top = Math.max(0, Math.min(box - h * scale, box * 0.8 - above * scale));
     ctx.clearRect(0, 0, box, box);
     ctx.save();
-    ctx.translate((box - w * scale) / 2 + left * scale, top + above * scale);
+    ctx.translate(left * scale, top + above * scale);
     ctx.scale(scale, scale);
     ctx.fillText(symbol, 0, 0);
     ctx.restore();
-    return ctx.getImageData(0, 0, box, box).data;
+    const offset = Math.min(box - inkWidth, Math.round(lead * scale));
+    return { offset, advance: Math.max(offset + inkWidth, Math.round(naturalWidth * scale)), inkWidth,
+      rgba: ctx.getImageData(0, 0, inkWidth, box).data };
   }
 
   // Canvas does not expose resolved glyph IDs. Detect the common system
   // missing-glyph box by comparing it to the raster for an unassigned symbol.
-  const missing = tile('\u{10ffff}');
+  const missing = tile('\u{10ffff}')?.rgba;
+  const tiles = [];
   for (const [row, symbols] of lines.entries()) {
-    for (const [col, symbol] of symbols.entries()) {
-      if (/^\p{White_Space}+$/u.test(symbol)) continue;
+    let x = 0;
+    for (const symbol of symbols) {
+      if (/^\p{White_Space}+$/u.test(symbol)) {
+        x += Math.min(box, Math.round(ctx.measureText(symbol).width));
+        width = Math.max(width, x);
+        checkSize(width);
+        continue;
+      }
       if (/\p{Cc}/u.test(symbol) || encoder.encode(symbol).length > 128) {
         throw new Error(`Cannot draw text symbol ${JSON.stringify(symbol)}.`);
       }
-      const rgba = tile(symbol);
-      if (!rgba && /^\p{Default_Ignorable_Code_Point}+$/u.test(symbol)) continue;
-      if (!rgba || /\p{Noncharacter_Code_Point}/u.test(symbol) ||
-          (missing && rgba.every((value, i) => value === missing[i]))) {
+      const ink = tile(symbol);
+      if (!ink && /^\p{Default_Ignorable_Code_Point}+$/u.test(symbol)) continue;
+      if (!ink || /\p{Noncharacter_Code_Point}/u.test(symbol) ||
+          (missing?.length === ink.rgba.length && ink.rgba.every((value, i) => value === missing[i]))) {
         throw new Error(`No available font could draw ${JSON.stringify(symbol)}.`);
       }
-      for (let y = 0; y < box; y++) {
-        const start = (row * dy + y) * width + col * dx;
-        for (let x = 0; x < box; x++) alpha[start + x] = rgba[(y * box + x) * 4 + 3];
-      }
+      const left = x + ink.offset;
+      x += ink.advance;
+      width = Math.max(width, x);
+      checkSize(width);
+      tiles.push({ left, top: row * dy, ink });
+    }
+  }
+  const alpha = new Uint8Array(width * height);
+  for (const { left, top, ink: { inkWidth, rgba } } of tiles) {
+    for (let y = 0; y < box; y++) {
+      const start = (top + y) * width + left;
+      for (let x = 0; x < inkWidth; x++) alpha[start + x] = rgba[(y * inkWidth + x) * 4 + 3];
     }
   }
   return { width, height, alpha };
