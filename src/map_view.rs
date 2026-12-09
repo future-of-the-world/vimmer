@@ -232,11 +232,16 @@ pub fn footer_layout(size: Vec2) -> FooterLayout {
     }
 }
 
+/// Top grid edge, below the Canvas title and the horizontal coordinate ruler.
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen)]
+pub fn canvas_fullmap_grid_top(width: f32, height: f32) -> f32 {
+    40.0 * crate::scene::ui_scale(Vec2::new(width, height)) + 24.0
+}
+
 /// Reserve the scene's header and footer even when Tab hides the overlays.
 pub fn layout(size: Vec2, scene: Option<MapScene>) -> Rect {
     let top_inset = if matches!(scene, Some(MapScene::Canvas { .. })) {
-        // Canvas has only the title and mode row (down to 40 design pixels).
-        40.0 * crate::scene::ui_scale(size) + 24.0 // Includes the X ruler and its clearance.
+        canvas_fullmap_grid_top(size.x, size.y)
     } else {
         crate::scene::header_height(size) + 20.0
     };

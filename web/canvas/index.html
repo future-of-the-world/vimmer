@@ -68,7 +68,7 @@
     #drawing-export > p:has(+ footer[hidden]) { margin-block-end: 0; }
     #drawing-formats { display: flex; gap: .5em; }
     #canvas-text {
-      position: fixed; top: 52px; left: 50%; transform: translateX(-50%);
+      position: fixed; left: 50%; transform: translateX(-50%);
       box-sizing: border-box; width: min(25rem, calc(100% - 24px)); padding: .6rem .7rem;
       border: 1px solid #a8b0a3; border-radius: .4rem; background: #e6e8e1;
       font-size: .875rem; line-height: 1.35;
@@ -549,7 +549,8 @@
       // Instantiate asynchronously: browsers limit synchronous Wasm module size.
       const { default: init, start, set_startup_audio_ready, gallery_script, admit_fullmap_menu, clear_web_input, queue_paste,
         begin_image_paste, finish_image_paste, canvas_key_scope, set_playback_visibility, canvas_has_frame,
-        set_canvas_export_requested, take_canvas_export, queue_text_drawing, text_drawing_limits, set_mobile_canvas_view,
+        set_canvas_export_requested, take_canvas_export, queue_text_drawing, text_drawing_limits, canvas_fullmap_grid_top,
+        set_mobile_canvas_view,
         observe_mobile_playback_speed, speed_up_mobile_playback,
         update_mobile_fullmap, observe_mobile_fullmap } = await import(canvas.dataset.module);
       await init();
@@ -557,7 +558,7 @@
       if (!readOnly) {
         installInputDefaults(admit_fullmap_menu, clear_web_input, queue_paste, begin_image_paste, finish_image_paste, canvas_key_scope);
         installDrawingExport(set_canvas_export_requested, take_canvas_export, canvas_key_scope);
-        installTextDrawing(canvas, textHud, canvas_key_scope, text_drawing_limits(), queue_text_drawing);
+        installTextDrawing(canvas, textHud, canvas_key_scope, text_drawing_limits(), queue_text_drawing, canvas_fullmap_grid_top);
       }
       installPlaybackVisibility(set_playback_visibility);
       const script = drawing?.kind === "vma" ? gallery_script(new Uint8Array(drawing.data)) : drawing?.data;

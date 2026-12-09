@@ -5,7 +5,12 @@ const base = process.env.VIMMER_URL || 'http://127.0.0.1:8000';
 const url = new URL('/canvas?from=vimmers', base).href;
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 try {
-  const page = await browser.newPage({ viewport: { width: 960, height: 640 } });
+  const viewport = { width: 960, height: 640 };
+  const page = await browser.newPage({ viewport });
+  // Exercise the real key chords without changing the system clipboard.
+  await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', { value: {
+    writeText: async text => { window.copiedScript = text; },
+  } }));
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.goto(url);
@@ -17,13 +22,28 @@ try {
   const input = page.getByRole('textbox', { name: 'Recording text' });
   const drawingExport = page.getByRole('dialog', { name: 'Your Drawing' });
   await page.evaluate(async () => {
-    const { canvas_key_scope } = await import(document.querySelector('#vimmer').dataset.module);
+    const { canvas_key_scope, canvas_fullmap_grid_top } = await import(document.querySelector('#vimmer').dataset.module);
     window.readCanvasKeyScope = canvas_key_scope;
+    window.fullmapGridTop = () => {
+      const { top, width, height } = document.querySelector('#vimmer').getBoundingClientRect();
+      return top + canvas_fullmap_grid_top(width, height);
+    };
   });
   const scope = (flag, active = true) => page.waitForFunction(
     ([flag, active]) => Boolean(window.readCanvasKeyScope() & flag) === active, [flag, active]);
   const ready = value => scope(64, value);
   const fullmap = value => scope(2, value);
+  const belowRuler = () => page.waitForFunction(() => {
+    const top = document.querySelector('#canvas-text').getBoundingClientRect().top;
+    return Math.abs(top - window.fullmapGridTop() - 4) < 0.1;
+  });
+  const textTop = () => text.evaluate(el => el.getBoundingClientRect().top);
+  const copy = async chord => {
+    await page.evaluate(() => { window.copiedScript = null; });
+    await page.keyboard.press(chord, { delay: 80 });
+    await page.waitForFunction(() => window.copiedScript !== null);
+    return page.evaluate(() => window.copiedScript);
+  };
 
   await canvas.focus();
   await ready(true);
@@ -31,6 +51,8 @@ try {
   assert(await text.isHidden());
   await page.keyboard.press('t');
   await text.waitFor();
+  await belowRuler();
+  const normalTop = await textTop();
   assert(await input.evaluate(el => el === document.activeElement));
   assert.equal(await page.locator('dialog[open]').count(), 0, 'recording never opens a dialog');
   assert(await input.evaluate(el => {
@@ -104,6 +126,13 @@ try {
   await fullmap(true);
   await page.keyboard.press('t');
   await text.waitFor();
+  await belowRuler();
+  assert.equal(await textTop(), normalTop, 'the recorder uses the same inset in both modes');
+  await page.setViewportSize({ width: 960, height: 960 });
+  await belowRuler();
+  assert(await textTop() > normalTop, 'the recorder follows the resize of the coordinate ruler');
+  await page.setViewportSize(viewport);
+  await belowRuler();
   await input.fill('Discard this');
   await page.keyboard.down('Escape');
   await text.waitFor({ state: 'hidden' });
@@ -137,6 +166,8 @@ try {
   await ready(false);
   await ready(true);
   await fullmap(true);
+  const script = await copy('Control+c');
+  assert.equal(await copy('Meta+c'), script, 'both copy shortcuts return the generated script');
   await page.keyboard.press('e');
   const preview = drawingExport.getByRole('img', { name: 'Preview of the entire drawing' });
   await preview.waitFor();
@@ -144,14 +175,25 @@ try {
     const { width, height } = svg.viewBox.baseVal;
     return width > 10 && width <= 25 && height > 26 && height <= 52;
   }), 'export contains both lines of the generated text at the default glyph size');
+  assert(await preview.evaluate(async (svg, source) => {
+    const manifest = await (await fetch('/asset-manifest.json')).json();
+    const { compileVmsToVma, renderVmaPreview } = await import(manifest['vimmer-preview-core.mjs']);
+    const copy = document.createElementNS(svg.namespaceURI, 'svg');
+    const ink = await renderVmaPreview(copy, await compileVmsToVma(source));
+    const drawn = svg.viewBox.baseVal;
+    return Math.abs(ink.width - drawn.width) < 0.01 && Math.abs(ink.height - drawn.height) < 0.01;
+  }, script), 'the copied Vimmerscript contains both lines of the completed drawing');
   await page.keyboard.press('Escape');
   await drawingExport.waitFor({ state: 'hidden' });
   await fullmap(true);
   await page.keyboard.press('Escape');
   await fullmap(false);
   assert.equal(page.url(), canvasUrl, 'Escape closes the full map rather than leaving Canvas');
+  await page.keyboard.press('l', { delay: 80 });
+  await ready(true);
+  assert.equal(await copy('Control+c'), 'l', 'a new manual move replaces the copied text drawing');
   assert.deepEqual(errors, []);
-  console.log(`Canvas and full-map recording, append-only paste, grapheme deletion, multiline drawing, and E export verified${masks.cjk ? ' (including Chinese glyphs)' : ''}`);
+  console.log(`Canvas text placement, recording, full-script copy, and export verified${masks.cjk ? ' (including Chinese glyphs)' : ''}`);
 } finally {
   await browser.close();
 }

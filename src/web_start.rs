@@ -79,8 +79,14 @@ pub(crate) fn install(app: &mut App, startup: Option<StartupScript>) {
                 .in_set(RenderSystems::Cleanup)
                 .run_if(resource_exists::<FirstCanvasFrame>),
         );
+    // Both URL playback and an interactive text drawing launch a complete script.
+    app.add_systems(
+        Update,
+        remember_launch
+            .after(crate::game::update)
+            .in_set(crate::CanvasSystems::Play),
+    );
     if let Some(startup) = startup {
-        app.add_systems(Update, remember_launch.after(crate::game::update));
         app.insert_resource(startup).add_systems(
             Update,
             play_startup_script

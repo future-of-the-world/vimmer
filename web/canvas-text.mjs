@@ -85,14 +85,20 @@ export function textMask(text, [size, maxBytes, maxEdge, maxSamples]) {
   return { width, height, alpha };
 }
 
-export function installTextDrawing(canvas, hud, keyboardScope, limits, queue) {
+export function installTextDrawing(canvas, hud, keyboardScope, limits, queue, fullmapGridTop) {
   // Don't prevent Canvas startup in older browsers that can't segment text.
   if (typeof Intl.Segmenter !== 'function') return;
   const input = hud.querySelector('textarea');
   const status = hud.querySelector('[role=alert]');
   const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
   let composing = false, cancelHeld = false;
+  const position = () => {
+    const { top, width, height } = canvas.getBoundingClientRect();
+    hud.style.top = `${top + fullmapGridTop(width, height) + 4}px`;
+  };
+  const resize = new ResizeObserver(position);
   const close = () => {
+    resize.disconnect();
     hud.hidden = true;
     canvas.inert = false;
     canvas.focus();
@@ -159,6 +165,8 @@ export function installTextDrawing(canvas, hud, keyboardScope, limits, queue) {
     event.stopPropagation();
     composing = false;
     input.value = status.textContent = '';
+    position();
+    resize.observe(canvas);
     hud.hidden = false;
     input.focus();
     canvas.inert = true;
