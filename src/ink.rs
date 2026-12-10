@@ -147,7 +147,7 @@ impl Paths {
             // through a progress ratio or the stored half tip can drift off-grid.
             let covered = direction.map(|axis| axis * (length / 2) as i64);
             path.record(from.cell, covered);
-            if length % 2 != 0 {
+            if !length.is_multiple_of(2) {
                 path.record_tip(offset(from.cell, covered), direction, 0.5);
             }
         } else {
