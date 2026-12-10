@@ -98,7 +98,10 @@ async function openContext(options, {holdDraftChecks = false} = {}) {
             await new Promise(resolve => { window.releaseDraftQuote = resolve; });
             return {id:1n,price:50_000_000n,message:{amount:'250000000',payload:handle}};
           },
-          page: async () => ({ items, cursor: -1n, done: true, pending: 0 }),
+          page: async () => {
+            if (holdDraftChecks) await new Promise(resolve => { window.releaseArchivePage = resolve; });
+            return { items, cursor: -1n, done: true, pending: 0 };
+          },
           market: async item => ({ownerKey:item.ownerKey, owner:item.ownerKey, epoch:0n, lastSale:-1n}),
           offerPage: async () => ({offers:row ? [row] : [], cursor:-1n, done:true}),
           prepareOffer: async (_item,buyerKey,price) => ({
@@ -380,6 +383,28 @@ try {
     await test.page.close();
   }
   const slow = await openContext({viewport:{width:390,height:640}}, {holdDraftChecks:true});
+  const loadingGallery = await slow.newPage();
+  await loadingGallery.goto(gallery);
+  await loadingGallery.waitForFunction(() => typeof window.releaseDraftProtocol === 'function');
+  const myFilter = loadingGallery.getByRole('button', { name: 'My', exact: true });
+  const findFilter = loadingGallery.getByRole('button', { name: 'Find', exact: true });
+  const findName = loadingGallery.getByRole('textbox', { name: 'Find by name' });
+  await findFilter.click();
+  await findName.fill('vimmy');
+  await myFilter.click();
+  assert(await findName.isHidden(), 'My and Find work before archive verification');
+  await findFilter.click();
+  assert.equal(await findName.inputValue(), 'vimmy');
+  assert.equal(await loadingGallery.locator('#shelf-status').textContent(), 'Opening the archive…');
+  await loadingGallery.evaluate(() => window.releaseDraftProtocol());
+  await loadingGallery.waitForFunction(() => typeof window.releaseArchivePage === 'function');
+  await loadingGallery.getByText('Reading TON…', { exact: false }).waitFor();
+  await loadingGallery.evaluate(() => window.releaseArchivePage());
+  await loadingGallery.getByRole('listitem', { name: 'vimmy', exact: true }).waitFor();
+  assert.equal(await loadingGallery.getByRole('link', { name: 'Testnet contract', exact: false }).count(), 0);
+  assert.equal(await loadingGallery.getByRole('button', { name: 'Refresh', exact: true }).count(), 0);
+  await loadingGallery.close();
+
   const slowSender = await slow.newPage();
   await slowSender.goto(desktop + '/large-drawing-test');
   const delayed = await openFixtureDraft('Send diamond', slowSender);
@@ -406,6 +431,8 @@ try {
   await delayed.name.fill('Before_TON');
   assert(await delayed.mint.isDisabled(), 'a connected wallet does not bypass protocol verification');
   await delayed.page.evaluate(() => window.releaseDraftProtocol());
+  await delayed.page.waitForFunction(() => typeof window.releaseArchivePage === 'function');
+  await delayed.page.evaluate(() => window.releaseArchivePage());
   await delayed.mint.click();
   await delayed.page.waitForFunction(() => typeof window.releaseDraftQuote === 'function');
   assert(await delayed.mint.isDisabled(), 'mint waits for the quote');

@@ -12,7 +12,7 @@ if (galleryUrl.searchParams.has('offers', 'demo')) {
 }
 
 const ui = Object.fromEntries(['mobile-address', 'desktop-address', 'wallet-button', 'wallet-note', 'my-items',
-  'shelf-tools', 'contract', 'refresh', 'shelf-status', 'drawings', 'more'].map(id => [id, document.getElementById(id)]));
+  'shelf-status', 'drawings', 'more'].map(id => [id, document.getElementById(id)]));
 const walletButton = ui['wallet-button'];
 const walletNote = ui['wallet-note'];
 const mine = ui['my-items'];
@@ -345,11 +345,11 @@ function syncFilters() {
   mine.setAttribute('aria-pressed', String(!finding));
   find.setAttribute('aria-pressed', String(finding));
   prompt.hidden = !finding;
-  mine.disabled = !reader;
 }
 
 function update() {
   syncFilters();
+  if (!reader) return;
   if (!finding) return renderShelf();
 
   const nameQuery = query.value.trim();
@@ -364,17 +364,16 @@ function update() {
     if (name === prefix) exact ??= element;
   }
   if (exact && ui.drawings.firstElementChild !== exact) ui.drawings.prepend(exact);
-  status.textContent = prefix && !first ? `No names start with ${nameQuery}${reader && !done ? ' on pages scanned' : ''}` : '';
-  if (reader) {
-    ui.more.hidden = done;
-    ui.more.disabled = ui.refresh.disabled = busy;
-    ui.more.textContent = busy ? 'Scanning…' : scanError ? 'Retry page' : 'Scan next page ↓';
-    if (scanError) status.textContent = `Could not read Vimmers. ${scanError}`;
-  }
+  status.textContent = scanError ? `Could not read Vimmers. ${scanError}`
+    : busy && !first ? 'Reading TON… Each page can take a few seconds.'
+    : prefix && !first ? `No names start with ${nameQuery}${!done ? ' on pages scanned' : ''}` : '';
+  ui.more.hidden = done;
+  ui.more.disabled = busy;
+  ui.more.textContent = busy ? 'Scanning…' : scanError ? 'Retry page' : 'Scan next page ↓';
 }
 
 function renderShelf() {
-  const { more, refresh } = ui;
+  const { more } = ui;
   const walletKey = account?.key;
   let visible = 0;
   for (const entry of cards) {
@@ -382,16 +381,14 @@ function renderShelf() {
     markCard(entry, '');
     if (!entry.element.hidden) visible++;
   }
-  if (!reader) return;
   more.hidden = done || !walletKey;
   more.disabled = busy;
   more.textContent = busy ? 'Scanning…' : scanError ? 'Retry page' : 'Scan next page ↓';
-  refresh.disabled = busy;
   const count = `${visible} ${visible === 1 ? 'drawing' : 'drawings'}`;
   const skipped = pending ? ` ${pending} pending ${pending === 1 ? 'claim' : 'claims'} skipped.` : '';
   if (!walletKey) status.textContent = 'Connect to see your wallet’s drawings.';
   else if (busy) status.textContent = 'Reading TON… Each page can take a few seconds.';
-  else if (scanError) status.textContent = `Could not read Vimmers. ${scanError} Retry this page or refresh.`;
+  else if (scanError) status.textContent = `Could not read Vimmers. ${scanError}`;
   else if (!done) status.textContent = `${count} owned on pages scanned. Scan the next page to continue.${skipped}`;
   else if (!visible) status.textContent = `No drawings found for this wallet.${skipped}`;
   else status.textContent = `${count} owned by this wallet.${skipped}`;
@@ -451,7 +448,6 @@ query.addEventListener('keydown', event => {
   if (!event.repeat) ui.drawings.querySelector('li:not([hidden])')?.focus();
 });
 ui.more.addEventListener('click', () => { void scan(); });
-ui.refresh.addEventListener('click', () => { void scan(true); });
 
 const activeFilter = () => finding ? find : mine;
 function navigateDrawings(key, active) {
@@ -531,7 +527,7 @@ document.addEventListener('keydown', event => {
     return;
   }
   if ((event.key === 'j' && (active === mine || active === document.body)) ||
-      (event.key === 'k' && active === find && !mine.disabled)) {
+      (event.key === 'k' && active === find)) {
     event.preventDefault();
     (event.key === 'j' ? find : mine).focus();
     return;
@@ -661,7 +657,6 @@ async function enableWallet(backend, network) {
 async function start() {
   if (mode !== 'live') {
     walletButton.hidden = true;
-    find.disabled = true;
     status.textContent = 'TON testnet is not configured in this build.';
     return;
   }
@@ -674,14 +669,11 @@ async function start() {
       await live.reader.verifyProtocol();
       ({ reader, mintBudget } = live);
       syncDraft();
-      ui.contract.href = explorer(reader.address);
-      ui['shelf-tools'].hidden = false;
       await scan();
     };
     await Promise.all([enableWallet(live, live.reader.network), openArchive()]);
   } catch (error) {
     archiveFailed = true;
-    find.disabled = true;
     status.textContent = `Vimmers could not load. ${error.message}`;
     syncDraft();
   }
