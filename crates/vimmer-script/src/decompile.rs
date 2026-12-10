@@ -1,4 +1,6 @@
 //! Reconstruct geometry, not the original pen path. Verified against the actual motion compiler.
+use std::cmp::Reverse;
+
 use crate::{
     AXES, MAX_COUNTER, MAX_TEXT_BYTES, Point, Stroke, canonical_strokes, compile_vms,
     encode_strokes,
@@ -51,45 +53,24 @@ fn movement(out: &mut String, mut halves: i64, direction: Point) -> Result<(), &
     Ok(())
 }
 
-// Take unused strokes that meet the pen before starting a new trail. Store
-// each non-dot at both ends so the route can draw it in either direction.
-fn chained(strokes: &[Stroke]) -> impl Iterator<Item = (Stroke, bool)> + '_ {
-    let mut endpoints = Vec::new();
-    for (i, s) in strokes.iter().enumerate() {
-        endpoints.push((s.start, i));
-        if s.len != 0 {
-            endpoints.push((s.end(), i));
-        }
-    }
-    // Break ties at a shared endpoint in canonical stroke order.
-    endpoints.sort_unstable();
-
-    let mut used = vec![false; strokes.len()];
-    let mut next = 0;
-    let mut pos = None;
-    std::iter::from_fn(move || {
-        let continuation = pos.and_then(|p| {
-            let first = endpoints.partition_point(|&(point, _)| point < p);
-            endpoints[first..]
-                .iter()
-                .take_while(|&&(point, _)| point == p)
-                .find(|&&(_, i)| !used[i])
-                .map(|&(_, i)| (i, strokes[i].start != p))
-        });
-        let (i, backward) = if let Some(edge) = continuation {
-            edge
-        } else {
-            // Restart at the first remaining stroke, including isolated dots.
-            while *used.get(next)? {
-                next += 1;
-            }
-            (next, false)
-        };
-        used[i] = true;
-        let s = strokes[i];
-        pos = Some(if backward { s.start } else { s.end() });
-        Some((s, backward))
-    })
+fn top_down(strokes: &mut [Stroke]) -> impl Iterator<Item = (Stroke, bool)> + '_ {
+    // VMA y increases upwards. Alternate direction on each half-cell row
+    // from the top of the ink, like the image converter's raster scan.
+    let top = strokes
+        .iter()
+        .map(|s| s.start[1].max(s.end()[1]))
+        .max()
+        .unwrap_or(0);
+    let right_to_left = move |y| (top - y) % 2 == 1;
+    let backward = move |s: Stroke| match AXES[s.axis][1] {
+        0 => right_to_left(s.start[1]),
+        dy => dy > 0, // Start verticals and diagonals at their upper endpoint.
+    };
+    strokes.sort_unstable_by_key(|&s| {
+        let [x, y] = if backward(s) { s.end() } else { s.start };
+        (Reverse(y), if right_to_left(y) { -x } else { x }, s)
+    });
+    strokes.iter().map(move |&s| (s, backward(s)))
 }
 
 fn redraw(route: impl Iterator<Item = (Stroke, bool)>) -> Result<String, &'static str> {
@@ -129,20 +110,9 @@ fn redraw(route: impl Iterator<Item = (Stroke, bool)>) -> Result<String, &'stati
 }
 
 pub fn decompile_vma(bytes: &[u8]) -> Result<String, &'static str> {
-    let strokes = canonical_strokes(bytes, usize::MAX)?;
+    let mut strokes = canonical_strokes(bytes, usize::MAX)?;
     let target = encode_strokes(&strokes);
-    let baseline = redraw(strokes.iter().copied().map(|s| (s, false)));
-    // Chaining is greedy. Keep the canonical-order redraw if chaining costs
-    // more, makes no improvement, or doesn't compile to the same picture.
-    if let Ok(candidate) = redraw(chained(&strokes))
-        && !baseline
-            .as_ref()
-            .is_ok_and(|out| out.len() <= candidate.len())
-        && compile_vms(&candidate).is_ok_and(|bytes| bytes == target)
-    {
-        return Ok(candidate);
-    }
-    let out = baseline?;
+    let out = redraw(top_down(&mut strokes))?;
     if compile_vms(&out).map_err(|_| "generated invalid Vimmerscript")? != target {
         return Err("cannot redraw this picture exactly from the origin");
     }

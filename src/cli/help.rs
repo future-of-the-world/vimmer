@@ -188,7 +188,7 @@ Examples:
   vimmer vms fmt art.vms -  Print the formatted script without modifying it";
 
 const DECOMPILE: &str = "Convert a compiled drawing to editable Vimmerscript.
-Recompiling the result reproduces the drawing's geometry.
+Strokes start from top to bottom. Recompiling reproduces the drawing's geometry.
 
 Usage:
   vimmer vma decompile [INPUT [OUTPUT]]
