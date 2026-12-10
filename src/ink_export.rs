@@ -102,9 +102,9 @@ fn drawing_vma(
     };
 
     const RANGE: DraftError =
-        DraftError::Note("This drawing spans too far for Vimmers. You can still save it as SVG.");
+        DraftError::Note("This drawing spans too far for VMS or Vimmers. Try SVG or PNG.");
     const SIZE: DraftError = DraftError::Note(
-        "This drawing has too many strokes or bytes for Vimmers. You can still save it as SVG.",
+        "This drawing has too many strokes or bytes for VMS or Vimmers. Try SVG or PNG.",
     );
     let mut min = [i64::MAX; 2];
     let mut max = [i64::MIN; 2];
@@ -178,6 +178,7 @@ pub(crate) mod browser {
     #[wasm_bindgen]
     pub struct CanvasExport {
         svg: String,
+        vms: Option<String>,
         vma: Vec<u8>,
         draft_note: Option<String>,
     }
@@ -186,6 +187,10 @@ pub(crate) mod browser {
     impl CanvasExport {
         pub fn take_svg(&mut self) -> String {
             std::mem::take(&mut self.svg)
+        }
+
+        pub fn take_vms(&mut self) -> Option<String> {
+            self.vms.take()
         }
 
         pub fn take_vma(&mut self) -> Vec<u8> {
@@ -232,12 +237,21 @@ pub(crate) mod browser {
             if let Some(svg) = drawing_svg(&motion.ink, motion.cell, growing) {
                 drawing.svg = svg;
                 match drawing_vma(&motion.ink, motion.cell, growing) {
-                    Ok(bytes) => drawing.vma = bytes,
+                    Ok(bytes) => {
+                        match vimmer_script::decompile_vma(&bytes) {
+                            Ok(vms) => drawing.vms = Some(vms),
+                            Err(reason) => {
+                                drawing.draft_note =
+                                    Some(format!("Could not export VMS: {reason}."));
+                            }
+                        }
+                        drawing.vma = bytes;
+                    }
                     Err(DraftError::OffGrid) => {
                         let message = if growing.is_some() {
                             "Let Vimmy finish, then press E to export again."
                         } else {
-                            "Some ink is off the half-cell grid and can’t be sent to Vimmers. You can still save it as SVG."
+                            "Some ink is off the half-cell grid and can’t be exported as VMS or sent to Vimmers. Try SVG or PNG."
                         };
                         drawing.draft_note = Some(message.into());
                     }

@@ -124,6 +124,31 @@ for (const name of names) {
     assert(await page.evaluate(() => window.__vimmerProbe.gl.draws > 0), 'Async paste did not wake Canvas');
     await page.evaluate(() => { window.__vimmerProbe.phase = false; });
     assert.equal(await copied(), initial, 'scoped script round-trip');
+    await tap('e');
+    const exportCard = page.locator('#drawing-export');
+    await page.waitForFunction(() => document.activeElement?.getAttribute('download') === 'drawing.vms');
+    const formats = await page.evaluate(() =>
+      [...document.querySelector('#drawing-formats').children].map(action => action.textContent));
+    assert.deepEqual(formats, ['VMS', 'SVG', 'PNG']);
+    const script = await page.evaluate(async () => {
+      const link = document.querySelector('[download="drawing.vms"]');
+      return (await fetch(link.href)).text();
+    });
+    assert.equal(script, 'j\n', 'VMS redraws the visible vertical stroke from the top, omitting the original inkless travel');
+    if (name === 'chrome') {
+      const [download] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Enter')]);
+      assert.equal(download.suggestedFilename(), 'drawing.vms');
+      assert.equal(await readFile(await download.path(), 'utf8'), script);
+    }
+    await tap('l');
+    await page.waitForFunction(() => document.activeElement?.getAttribute('download') === 'drawing.svg');
+    await tap('l');
+    await page.waitForFunction(() => document.activeElement?.id === 'download-png');
+    await tap('h'); await tap('h');
+    await page.waitForFunction(() => document.activeElement?.getAttribute('download') === 'drawing.vms');
+    await tap('Escape');
+    assert(await exportCard.isHidden());
+    assert(await page.evaluate(() => document.activeElement?.id === 'vimmer'));
     await shot('script-world');
     for (let i = 0; i < 3; i++) await tap('=');
     await hold('=');

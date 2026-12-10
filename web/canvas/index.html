@@ -109,6 +109,7 @@
     <p role="status"></p>
     <footer hidden>
       <div id="drawing-formats">
+        <a download="drawing.vms" hidden>VMS</a>
         <a download="drawing.svg">SVG</a>
         <button id="download-png" type="button">PNG</button>
       </div>
@@ -316,12 +317,13 @@
       const status = drawingExport.querySelector("[role=status]");
       const preview = drawingExport.querySelector("#drawing-preview");
       const footer = drawingExport.querySelector("footer");
-      const download = footer.querySelector("[download]");
+      const vmsDownload = footer.querySelector('[download="drawing.vms"]');
+      const svgDownload = footer.querySelector('[download="drawing.svg"]');
       const png = footer.querySelector("#download-png");
       const draftLink = footer.querySelector("#open-vimmers-draft");
       let frame = 0;
       let svg, vma;
-      let objectUrl;
+      let svgUrl, vmsUrl;
       const showExport = () => {
         const drawing = takeExport();
         if (!drawing) {
@@ -334,8 +336,14 @@
             status.textContent = "There is no ink to export yet";
             return;
           }
-          objectUrl = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
-          download.href = objectUrl;
+          svgUrl = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
+          svgDownload.href = svgUrl;
+          const vms = drawing.take_vms();
+          if (vms) {
+            vmsUrl = URL.createObjectURL(new Blob([vms], { type: "text/plain;charset=utf-8" }));
+            vmsDownload.href = vmsUrl;
+            vmsDownload.hidden = false;
+          }
           footer.hidden = false;
           // Render the generated vector inline; a dimensionless SVG blob need not decode as an image.
           const vector = new DOMParser().parseFromString(svg, "image/svg+xml").documentElement;
@@ -350,7 +358,7 @@
           draftLink.hidden = !vma.length;
           status.textContent = [canPreview ? "" : "Could not preview this drawing.", drawing.take_draft_note()]
             .filter(Boolean).join(" ");
-          if (document.activeElement === drawingExport) download.focus();
+          if (document.activeElement === drawingExport) (vms ? vmsDownload : svgDownload).focus();
         } finally {
           drawing.free();
         }
@@ -370,13 +378,15 @@
       const dismissExport = () => {
         cancelAnimationFrame(frame);
         setRequested(false);
-        preview.hidden = footer.hidden = draftLink.hidden = true;
+        preview.hidden = footer.hidden = vmsDownload.hidden = draftLink.hidden = true;
         svg = vma = undefined;
         preview.replaceChildren();
-        download.removeAttribute("href");
+        svgDownload.removeAttribute("href");
+        vmsDownload.removeAttribute("href");
         draftLink.removeAttribute("aria-busy");
-        if (objectUrl) URL.revokeObjectURL(objectUrl);
-        objectUrl = undefined;
+        if (svgUrl) URL.revokeObjectURL(svgUrl);
+        if (vmsUrl) URL.revokeObjectURL(vmsUrl);
+        svgUrl = vmsUrl = undefined;
         drawingExport.close();
         canvas.focus();
       };
@@ -390,8 +400,8 @@
       // Some browsers don't focus buttons on click, including when there was no hover.
       drawingExport.addEventListener("click", event => event.target.closest("button, a")?.focus());
       png.addEventListener("click", async () => {
-        const snapshotUrl = objectUrl;
-        const isCurrent = () => drawingExport.open && objectUrl === snapshotUrl;
+        const snapshotUrl = svgUrl;
+        const isCurrent = () => drawingExport.open && svgUrl === snapshotUrl;
         try {
           const blob = await rasterizeDrawing(svg);
           if (!isCurrent()) return;
@@ -413,7 +423,7 @@
         if (event.key !== "h" && event.key !== "l") return;
         event.preventDefault();
         if (event.repeat || footer.hidden) return;
-        const actions = [download, png, ...(!draftLink.hidden ? [draftLink] : [])];
+        const actions = [vmsDownload, svgDownload, png, draftLink].filter(action => !action.hidden);
         const index = actions.indexOf(document.activeElement);
         if (index >= 0) actions[index + (event.key === "h" ? -1 : 1)]?.focus();
       });
