@@ -5,6 +5,7 @@
 - Read screenshots the user provides before explaining what you understand they want; no approval is needed to read those screenshots. Then explain your understanding and wait for explicit approval. Do not inspect other files, run commands, or make changes for the request until approved. If the approval also changes the scope, confirm the revised scope before proceeding.
 - A standalone request to rebuild and restart or relaunch Vimmer is explicit approval to build and relaunch the app, including taking desktop focus.
 - A standalone “Launch the web” request is explicit approval to start the local web build and open it in a browser, including taking desktop focus.
+- A standalone request to deploy to a named site (such as vimmer.dev or vimmers.dev) is explicit approval to build, deploy, and verify the release for that site only.
 - Proceed without asking again for these standalone requests. If the request includes any other work, follow the normal approval rule.
 
 ## Vimmerscript drawings
