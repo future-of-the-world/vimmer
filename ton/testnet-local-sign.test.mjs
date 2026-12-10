@@ -1,0 +1,118 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Address, beginCell, toNano } from '@ton/core';
+import { keyPairFromSeed } from '@ton/crypto';
+import { Blockchain } from '@ton/sandbox';
+import { WalletContractV5R1 } from '@ton/ton';
+import { activeSigner, checkTargets, createTestnetRpc, deploymentReview, signedDeployment, testnetAddress } from './testnet-local-sign.mjs';
+import { deploymentOptions, plan } from './testnet.mjs';
+
+const friendly = address => address.toString({testOnly:true,bounceable:false});
+
+test('local signing requires explicit confirmation flags and a testnet-only address', () => {
+  const addr = new Address(0,Buffer.alloc(32));
+  const args = ['deploy-validator','1','validator-v1'];
+  const flags = ['--local-sign','--signer',friendly(addr),'--broadcast'];
+  assert.deepEqual(deploymentOptions([...args,...flags]),{
+    command:args, options:{'local-sign':true,signer:friendly(addr),broadcast:true},
+  });
+  assert(testnetAddress(friendly(addr)).equals(addr));
+  assert.throws(()=>testnetAddress(addr.toString()),/testnet-only/);
+  assert.throws(()=>testnetAddress(addr.toRawString()),/testnet-only/);
+  assert.throws(()=>deploymentOptions([...args,...flags.slice(0,-1)]),/requires.*--broadcast/);
+  assert.throws(()=>deploymentOptions([...args,'--broadcast']),/require --local-sign/);
+  assert.throws(()=>deploymentOptions([...args,...flags,'--send']),/either/);
+  assert.throws(()=>deploymentOptions(['mint',...flags]),/only available for deployments/);
+});
+
+test('the RPC adapter queries and submits only to the fixed testnet host without redirects', async () => {
+  const calls = [];
+  const addr = new Address(0,Buffer.alloc(32));
+  const {getState,sendBoc} = createTestnetRpc({apiKey:'fixture',wait:async()=>{},fetcher:async (url,init)=>{
+    calls.push([url,init]);
+    return Response.json({ok:true,result:{state:'active'}});
+  }});
+  await getState(addr);
+  await sendBoc('unsigned-fixture');
+  assert.deepEqual(calls.map(([url,init])=>[url.host,url.pathname,init.method,init.redirect]),[
+    ['testnet.toncenter.com','/api/v2/getAddressInformation','GET','error'],
+    ['testnet.toncenter.com','/api/v2/sendBoc','POST','error'],
+  ]);
+  assert.equal(calls[0][0].searchParams.get('address'),addr.toRawString());
+  assert.deepEqual(JSON.parse(calls[1][1].body),{boc:'unsigned-fixture'});
+});
+
+test('rate limited reads retry, but a broadcast is attempted only once', async () => {
+  const calls = [], delays = [];
+  const {getState,sendBoc} = createTestnetRpc({now:()=>0,wait:async ms=>delays.push(ms),
+    fetcher:async (_url,{method})=>{
+      calls.push(method);
+      return calls.length === 2 ? Response.json({ok:true,result:{state:'active'}}) : new Response(null,{status:429});
+    },
+  });
+  await getState(new Address(0,Buffer.alloc(32)));
+  await assert.rejects(sendBoc('fixture'),/429/);
+  assert.deepEqual(calls,['GET','GET','POST']);
+  assert.deepEqual(delays,[2000,1500]);
+});
+
+test('an exact signed W5 deployment activates both contracts in Sandbox; collection-only keeps the same address', async () => {
+  const net = await Blockchain.create();
+  const alice = await net.treasury('wallet-funder');
+  const treasury = await net.treasury('treasury');
+  const args = ['deploy',treasury.address.toString(),alice.address.toString(),'1','0.05','0.02','500'];
+  const full = await plan(args);
+  const split = await plan(args,{only:'collection'});
+  await assert.rejects(plan(['deploy-validator','1'],{only:'collection'}),/only for deploy/);
+  assert.deepEqual(split.contracts,full.contracts);
+  assert.deepEqual(split.transaction.messages,full.transaction.messages.slice(1));
+  const review = deploymentReview(full);
+  const collectionOnly = deploymentReview(split);
+  assert.equal(review.action,'deploy both');
+  assert.equal(collectionOnly.action,'deploy collection');
+  assert.equal(review.terms.mintFee,toNano('0.05'));
+  assert.equal(review.terms.placementFee,toNano('0.02'));
+  assert.equal(review.terms.saleBps,500);
+  assert(review.terms.admin.equals(alice.address));
+  assert(review.terms.treasury.equals(treasury.address));
+  assert.deepEqual(review.messages.map(m=>m.amount),[toNano('0.15'),toNano('0.4')]);
+  assert.throws(()=>deploymentReview({...full,transaction:{...full.transaction,network:'-239'}}),/testnet deployment plan/);
+  const bad = structuredClone(full);
+  bad.transaction.messages[0].stateInit = bad.transaction.messages[1].stateInit;
+  assert.throws(()=>deploymentReview(bad),/StateInit does not match/);
+
+  const absent = {state:'uninitialized',last_transaction_id:{lt:'0'}};
+  const validator = review.messages[0];
+  await checkTargets(review,async()=>absent);
+  await assert.rejects(checkTargets(collectionOnly,async()=>absent),/expected validator/);
+  await checkTargets(collectionOnly,async address=>address.equals(validator.address)
+    ? {state:'active',code:validator.init.code.toBoc().toString('base64')} : absent);
+  await assert.rejects(checkTargets(review,async()=>({state:'active'})),/already has on-chain activity/);
+  await assert.rejects(checkTargets(review,async()=>({...absent,last_transaction_id:{lt:'17'}})),/already has on-chain activity/);
+
+  const keys = keyPairFromSeed(Buffer.alloc(32,7));
+  const wallet = WalletContractV5R1.create({publicKey:keys.publicKey,walletId:{networkGlobalId:-3}});
+  await alice.send({to:wallet.address,init:wallet.init,value:toNano('1')});
+  const deployed = await net.getContract(wallet.address);
+  assert.equal(deployed.accountState.type,'active');
+  const state = {state:'active',balance:deployed.balance.toString(),
+    code:deployed.accountState.state.code.toBoc().toString('base64'),
+    data:deployed.accountState.state.data.toBoc().toString('base64')};
+  const signer = activeSigner(wallet.address,state);
+  assert.equal(signer.seqno,0);
+  assert.throws(()=>activeSigner(treasury.address,state),/default W5R1/);
+  const disabled = beginCell().storeBit(0).endCell().toBoc().toString('base64');
+  assert.throws(()=>activeSigner(wallet.address,{...state,data:disabled}),/disabled/);
+  assert.throws(()=>signedDeployment(review,signer,keyPairFromSeed(Buffer.alloc(32,8)),1),/does not match/);
+  assert.throws(()=>signedDeployment(review,{...signer,balance:toNano('0.55')},keys,1),/network fees/);
+  const signed = signedDeployment(review,signer,keys,Math.floor(Date.now()/1000)+300);
+  const result = await net.sendMessage(signed);
+  assert.equal(result.transactions.length,3);
+  assert(result.transactions.every(t=>!t.description.aborted));
+  for (const {address} of review.messages) assert.equal((await net.getContract(address)).accountState.type,'active');
+  const collection = review.messages[1].address;
+  assert((await net.runGetMethod(collection,'get_validator')).stackReader.readAddress().equals(validator.address));
+  const config = (await net.runGetMethod(collection,'get_config')).stackReader;
+  config.skip(3);
+  assert.equal(config.readBigNumber(),toNano('0.05'));
+});

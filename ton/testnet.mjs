@@ -8,8 +8,8 @@ import { acceptAdminBody, acceptOfferBody, actionAllowance, cancelOfferBody, col
   mintAllowance, mintBody, nominateAdminBody, offerAllowance, packVma, placeOfferBody, reclaimBody,
   retryAckBody, setConfigBody, setItemTemplateBody, setValidatorBody, validName, nameRule } from './client.mjs';
 
-const help = `Usage: node ton/testnet.mjs COMMAND [--send]
-  deploy TREASURY ADMIN [RELEASE [MINT_TON [PLACEMENT_TON [SALE_BPS]]]]
+const help = `Usage: node ton/testnet.mjs COMMAND [OPTIONS]
+  deploy TREASURY ADMIN [RELEASE [MINT_TON [PLACEMENT_TON [SALE_BPS]]]] [--only collection]
   deploy-validator RELEASE [ENTRY]        Deploy only a validator; default entry is validator-v1
   set-validator COLLECTION VALIDATOR      Admin only; affects new on-chain mint requests
   validator COLLECTION                    Read the active validator address
@@ -35,7 +35,13 @@ Validator entries are names such as validator-v2 (without .tolk) and must preser
 An older collection without validator rotation needs a fresh deployment before using set-validator.
 Item templates must preserve the collection/item ABI; deploy a new release for breaking changes.
 Unsigned testnet plan by default. --send requests a wallet signature using your public
-HTTPS TONCONNECT_MANIFEST_URL and optional TONCONNECT_WALLET (default Tonkeeper).`;
+HTTPS TONCONNECT_MANIFEST_URL and optional TONCONNECT_WALLET (default Tonkeeper).
+For deploy and deploy-validator only:
+  --local-sign --signer TESTNET_W5_ADDRESS --broadcast
+  Review and confirm in the terminal, then enter the recovery phrase at a hidden prompt.
+  Requires an active default W5R1 wallet on testnet. Never pass a phrase as an argument.
+--only collection skips validator deployment; signing requires the expected validator to be active.
+A full deploy submits both messages together, but each contract must confirm separately.`;
 const dir = fileURLToPath(new URL('.',import.meta.url));
 const str = (address, bounceable = true) => address.toString({testOnly:true,bounceable});
 const boc = c => c.toBoc().toString('base64');
@@ -56,7 +62,8 @@ export async function code(name) {
   if (r.status !== 'ok') throw Error(r.message);
   return Cell.fromBase64(r.codeBoc64);
 }
-export async function plan([cmd,...args]) {
+export async function plan([cmd,...args],{only}={}) {
+  if (only !== undefined && (cmd !== 'deploy' || only !== 'collection')) throw Error('--only collection is supported only for deploy');
   const arity = { deploy:[2,3,4,5,6], config:[7], 'deploy-validator':[1,2], 'set-validator':[2], 'nominate-admin':[2], 'accept-admin':[1],
     'set-item-template':[1,2], mint:[5], 'reclaim-mint':[2], 'retry-ack':[2], offer:[7], accept:[2], cancel:[2] };
   if (!Object.hasOwn(arity,cmd) || !arity[cmd].includes(args.length)) throw Error(help);
@@ -114,7 +121,8 @@ export async function plan([cmd,...args]) {
     case 'accept': send(acceptOfferBody(uint(b,256))); break;
     case 'cancel': send(cancelOfferBody(uint(b,256))); break;
   }
-  return {contracts,transaction:{network:'-3',validUntil:Math.floor(Date.now()/1000)+600,messages}};
+  return {contracts,transaction:{network:'-3',validUntil:Math.floor(Date.now()/1000)+600,
+    messages:only === 'collection' ? messages.slice(1) : messages}};
 }
 
 const num = n => ['num',n.toString()];
@@ -152,6 +160,28 @@ async function sign(tx) {
     console.log('Wallet submitted; verify execution on testnet. Signed message hash:',Cell.fromBase64(receipt.boc).hash().toString('hex'));
   } finally { off?.(); if(sdk.connected) await sdk.disconnect(); }
 }
+export function deploymentOptions(args) {
+  const command = [], options = {};
+  for (let i=0;i<args.length;i++) {
+    const flag = args[i];
+    if (!flag.startsWith('--')) { command.push(flag); continue; }
+    if (!['--send','--local-sign','--signer','--broadcast','--only'].includes(flag)) throw Error('Unknown option; see --help');
+    const key = flag.slice(2);
+    if (Object.hasOwn(options,key)) throw Error('Duplicate option; see --help');
+    if (flag === '--signer' || flag === '--only') {
+      const value = args[++i];
+      if (!value || value.startsWith('--')) throw Error(`${flag} requires a value`);
+      options[key] = value;
+    } else options[key] = true;
+  }
+  if (options['local-sign']) {
+    if (options.send) throw Error('Choose either --send or --local-sign');
+    if (!['deploy','deploy-validator'].includes(command[0])) throw Error('Local signing is only available for deployments');
+    if (!options.signer || !options.broadcast) throw Error('Local signing requires --signer TESTNET_W5_ADDRESS and --broadcast');
+  } else if (options.signer || options.broadcast) throw Error('--signer and --broadcast require --local-sign');
+  return {command,options};
+}
+
 async function main(args) {
   if (!args.length || args.includes('--help')) { console.log(help); return; }
   if (args[0] === 'status' && args.length === 2) {
@@ -200,10 +230,21 @@ async function main(args) {
       priceNano:s.loadCoins(),saleBps:s.loadUint(16),ownerEpoch:s.loadUintBig(64)});
     return;
   }
-  const send = args.at(-1) === '--send';
-  const result = await plan(send ? args.slice(0,-1) : args);
+  const {command,options} = deploymentOptions(args);
+  const result = await plan(command,{only:options.only});
+  if (options['local-sign']) {
+    const {signLocally} = await import('./testnet-local-sign.mjs');
+    await signLocally(result,options.signer);
+    return;
+  }
   console.log(JSON.stringify(result,null,2));
-  if (send) await sign(result.transaction);
+  if (options.send) {
+    if (options.only === 'collection') {
+      const {checkTargets,createTestnetRpc,deploymentReview} = await import('./testnet-local-sign.mjs');
+      await checkTargets(deploymentReview(result),createTestnetRpc().getState);
+    }
+    await sign(result.transaction);
+  }
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main(process.argv.slice(2)).catch(e=>{console.error(e.message); process.exitCode=1});
