@@ -696,8 +696,7 @@ async function openDraft() {
   const note = document.getElementById('draft-note');
   const form = document.getElementById('draft-mint');
   const input = form.elements.namedItem('drawing-name');
-  const continueButton = form.querySelector('button[type=submit]');
-  const connect = document.getElementById('draft-connect');
+  const continueButton = document.getElementById('draft-action');
   const resume = document.getElementById('resume-draft');
   const bytes = new Uint8Array(drawing.data);
   const svg = drawingSvg('Preview of drawing draft');
@@ -757,7 +756,7 @@ async function openDraft() {
     if (!previous && !next) return;
     event.preventDefault();
     if (event.repeat) return;
-    const actions = [input, connect, continueButton].filter(control => !control.disabled && !control.hidden);
+    const actions = [input, continueButton].filter(control => !control.disabled);
     const index = actions.indexOf(active);
     if (index >= 0) actions[index + (previous ? -1 : 1)]?.focus();
   });
@@ -765,18 +764,17 @@ async function openDraft() {
   let previewReady = false, previewFailed = false, working = false, signing = false, submitted = false;
   let quote, draftEpoch = 0;
   const controls = () => {
-    continueButton.textContent = quote ? 'Open wallet' : 'Review mint';
-    connect.hidden = !walletReady || !!walletKey() || working || submitted || previewFailed;
-    continueButton.disabled = !previewReady || archiveFailed || !reader || !walletReady ||
-      !walletKey() || !input.value.trim() || working || submitted;
+    const connected = !!walletKey();
+    continueButton.type = connected ? 'submit' : 'button';
+    continueButton.textContent = !connected ? 'Connect' : quote ? 'Open wallet' : 'Review mint';
+    continueButton.disabled = !walletReady || working || submitted || previewFailed ||
+      (connected && (!previewReady || archiveFailed || !reader || !input.value.trim()));
     input.disabled = signing || submitted;
   };
   const showDraftReadiness = () => {
     if (working || submitted) return;
     note.textContent = previewFailed ? 'Could not open this drawing draft.'
-      : mode !== 'live' || archiveFailed ? 'Minting requires a live testnet connection.'
-      : walletReady && !walletKey() ? 'Connect a TON testnet wallet to mint this drawing.'
-      : !reader ? 'Checking TON testnet before minting…' : '';
+      : walletKey() && !reader && !archiveFailed ? 'Checking TON testnet before minting…' : '';
   };
   syncDraft = () => {
     draftEpoch++;
@@ -784,7 +782,8 @@ async function openDraft() {
     controls();
     showDraftReadiness();
   };
-  connect.addEventListener('click', () => {
+  continueButton.addEventListener('click', () => {
+    if (continueButton.type !== 'button' || walletButton.disabled) return;
     // TON Connect's modal is outside this native dialog's top layer.
     draft.close();
     resume.hidden = false;
@@ -798,7 +797,7 @@ async function openDraft() {
   input.addEventListener('input', syncDraft);
   form.addEventListener('submit', async event => {
     event.preventDefault();
-    if (continueButton.disabled || !wallet || !reader) return;
+    if (continueButton.disabled || continueButton.type !== 'submit' || !wallet || !reader) return;
     const handle = input.value, payer = walletKey(), epoch = accountEpoch;
     const sameAccount = () => accountEpoch === epoch;
     if (!quote) {

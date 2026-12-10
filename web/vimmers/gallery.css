@@ -76,7 +76,7 @@
 #drawing-draft { overscroll-behavior: contain; }
 #draft-mint { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75em; }
 #draft-note { margin: 0; overflow-wrap: anywhere; }
-#draft-mint button { min-height: 2.65rem; }
+#draft-action[type="button"] { color: #f2f3ee; background: #353b34; border-color: #353b34; }
 #draft-name-input {
   min-width: 0; padding: .35em .6em; font: inherit; color: #424940;
   background: #edf0e8; border: .0625em solid #757f71; border-radius: .3125em;

@@ -384,25 +384,26 @@ try {
   await slowSender.goto(desktop + '/large-drawing-test');
   const delayed = await openFixtureDraft('Send diamond', slowSender);
   await checkDrawingSize(delayed.dialog, 5, 5);
-  const connect = delayed.dialog.getByRole('button', {name:'Connect testnet wallet'});
-  await connect.waitFor();
+  const connect = delayed.dialog.getByRole('button', { name: 'Connect', exact: true });
+  await connect.and(delayed.dialog.locator('button:enabled')).waitFor();
   assert(await delayed.name.isEditable(), 'the draft name is editable without a verified collection');
-  await delayed.name.fill('Before_TON');
-  assert(await delayed.mint.isDisabled(), 'the mint action waits for TON');
+  assert.equal(await delayed.dialog.getByRole('button').count(), 1, 'Connect replaces the mint action');
+  assert(await delayed.dialog.locator('#draft-note').isHidden(), 'no testnet notice above Connect');
+  await delayed.name.fill('   ');
+  assert(await connect.isEnabled(), 'connecting does not require a valid draft name or verified collection');
   const layout = await delayed.dialog.evaluate(dialog => {
-    const rect = id => dialog.querySelector('#'+id).getBoundingClientRect();
-    const name = rect('draft-name-input'), status = rect('draft-note'), connect = rect('draft-connect');
-    return {left:connect.left-name.left,right:connect.right-name.right,afterName:status.top-name.bottom,
-      afterStatus:connect.top-status.bottom,visibleStatus:status.top >= dialog.getBoundingClientRect().top &&
-        status.bottom <= dialog.getBoundingClientRect().bottom};
+    const rect = id => dialog.querySelector('#' + id).getBoundingClientRect();
+    const name = rect('draft-name-input'), action = rect('draft-action');
+    return { left: action.left - name.left, right: action.right - name.right, gap: action.top - name.bottom };
   });
   assert(Math.abs(layout.left) < 1 && Math.abs(layout.right) < 1, 'Connect aligns with both edges of the name field');
-  assert(layout.afterName >= 8 && layout.afterStatus >= 8 && layout.visibleStatus, 'draft status and focus outline have space');
+  assert(layout.gap >= 8, 'there is space for the focus outline');
 
   await connect.click();
   await delayed.page.getByRole('button', {name:'Switch TON wallet account'}).waitFor();
   await delayed.page.getByRole('button', {name:'Resume drawing draft'}).click();
-  assert.equal(await delayed.name.inputValue(),'Before_TON');
+  assert.equal(await delayed.name.inputValue(), '   ');
+  await delayed.name.fill('Before_TON');
   assert(await delayed.mint.isDisabled(), 'a connected wallet does not bypass protocol verification');
   await delayed.page.evaluate(() => window.releaseDraftProtocol());
   await delayed.mint.click();
