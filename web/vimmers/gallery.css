@@ -73,7 +73,10 @@
 #offer-amount { max-width: 10em; font: inherit; }
 #trade-status, #offer-review { overflow-wrap: anywhere; }
 #detail-name { margin: 0; overflow-wrap: anywhere; }
-#draft-mint:not([hidden]) { display: grid; grid-auto-rows: 1fr; gap: .5em; }
+#drawing-draft { overscroll-behavior: contain; }
+#draft-mint { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75em; }
+#draft-note { margin: 0; overflow-wrap: anywhere; }
+#draft-mint button { min-height: 2.65rem; }
 #draft-name-input {
   min-width: 0; padding: .35em .6em; font: inherit; color: #424940;
   background: #edf0e8; border: .0625em solid #757f71; border-radius: .3125em;

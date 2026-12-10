@@ -14,7 +14,7 @@ const previewEngine = assets['vimmer_preview_engine.js'];
 const fixtureModule = '/handoff-test-backend.mjs';
 assert(handoff && previewEngine);
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
-async function openContext(options) {
+async function openContext(options, {holdDraftChecks = false} = {}) {
   const context = await browser.newContext(options);
   await context.addInitScript(() => {
     window.addEventListener('message', event => {
@@ -83,13 +83,21 @@ async function openContext(options) {
           { id: 'vimmy', handle: 'vimmy', bytes: compile_vms(vimmy), ownerKey: 'first' },
           { id: 'diamond', handle: 'a small diamond', bytes: compile_vms('a(kl)a(jl)a(hj)a(hk)'), ownerKey: 'second' },
         ];
-        let active = accounts[0];
+        const holdDraftChecks = ${holdDraftChecks};
+        let active = holdDraftChecks ? null : accounts[0];
         let row = null;
         const sends = window.offerSends = [];
         export const mintBudget = { bytes: 8192, strokes: 1024 };
         export const reader = {
           address: 'test-handoff', network: 'testnet',
-          verifyProtocol: async () => {},
+          verifyProtocol: async () => {
+            if (holdDraftChecks) await new Promise(resolve => { window.releaseDraftProtocol = resolve; });
+          },
+          prepareMint: async (_bytes,handle) => {
+            if (!holdDraftChecks) throw new Error('Unexpected mint review');
+            await new Promise(resolve => { window.releaseDraftQuote = resolve; });
+            return {id:1n,price:50_000_000n,message:{amount:'250000000',payload:handle}};
+          },
           page: async () => ({ items, cursor: -1n, done: true, pending: 0 }),
           market: async item => ({ownerKey:item.ownerKey, owner:item.ownerKey, epoch:0n, lastSale:-1n}),
           offerPage: async () => ({offers:row ? [row] : [], cursor:-1n, done:true}),
@@ -100,7 +108,7 @@ async function openContext(options) {
           getOffer: async (_item,key) => row?.key === key ? row : null,
           prepareOfferAction: (_item,_key,accept) => ({payload:accept ? 'accept' : 'cancel'}),
         };
-        export const hasWalletSession = () => true;
+        export const hasWalletSession = () => !!active;
         export const createWallet = async update => {
           update(active);
           return {
@@ -233,6 +241,7 @@ try {
   const vimmyName = vimmyDraft.getByRole('textbox', { name: 'Name' });
   await vimmyName.waitFor();
   const vimmyArtwork = vimmyDraft.getByRole('img', { name: 'Preview of drawing draft' });
+  await vimmyArtwork.locator('path').first().waitFor({ state: 'attached' });
   assert.deepEqual(await fittedSize(vimmyArtwork), exportSize, 'Vimmy fills the same space in both previews');
   assert.equal(await vimmyDraft.evaluate(() => window.opener), null);
   await canvas.close();
@@ -291,9 +300,9 @@ try {
 
   const sender = await context.newPage();
   await sender.goto(desktop + '/large-drawing-test');
-  async function openFixtureDraft(button) {
+  async function openFixtureDraft(button, source = sender) {
     const [page] = await Promise.all([
-      sender.waitForEvent('popup'), sender.getByRole('button', { name: button, exact: true }).click(),
+      source.waitForEvent('popup'), source.getByRole('button', { name: button, exact: true }).click(),
     ]);
     const dialog = page.getByRole('dialog', { name: 'Drawing draft' });
     const name = dialog.getByRole('textbox', { name: 'Name' });
@@ -370,7 +379,48 @@ try {
     }
     await test.page.close();
   }
-  console.log('Drawing handoff, same-tab wallet switching, testnet offer UI, previews and mint limits passed.');
+  const slow = await openContext({viewport:{width:390,height:640}}, {holdDraftChecks:true});
+  const slowSender = await slow.newPage();
+  await slowSender.goto(desktop + '/large-drawing-test');
+  const delayed = await openFixtureDraft('Send diamond', slowSender);
+  await checkDrawingSize(delayed.dialog, 5, 5);
+  const connect = delayed.dialog.getByRole('button', {name:'Connect testnet wallet'});
+  await connect.waitFor();
+  assert(await delayed.name.isEditable(), 'the draft name is editable without a verified collection');
+  await delayed.name.fill('Before_TON');
+  assert(await delayed.mint.isDisabled(), 'the mint action waits for TON');
+  const layout = await delayed.dialog.evaluate(dialog => {
+    const rect = id => dialog.querySelector('#'+id).getBoundingClientRect();
+    const name = rect('draft-name-input'), status = rect('draft-note'), connect = rect('draft-connect');
+    return {left:connect.left-name.left,right:connect.right-name.right,afterName:status.top-name.bottom,
+      afterStatus:connect.top-status.bottom,visibleStatus:status.top >= dialog.getBoundingClientRect().top &&
+        status.bottom <= dialog.getBoundingClientRect().bottom};
+  });
+  assert(Math.abs(layout.left) < 1 && Math.abs(layout.right) < 1, 'Connect aligns with both edges of the name field');
+  assert(layout.afterName >= 8 && layout.afterStatus >= 8 && layout.visibleStatus, 'draft status and focus outline have space');
+
+  await connect.click();
+  await delayed.page.getByRole('button', {name:'Switch TON wallet account'}).waitFor();
+  await delayed.page.getByRole('button', {name:'Resume drawing draft'}).click();
+  assert.equal(await delayed.name.inputValue(),'Before_TON');
+  assert(await delayed.mint.isDisabled(), 'a connected wallet does not bypass protocol verification');
+  await delayed.page.evaluate(() => window.releaseDraftProtocol());
+  await delayed.mint.click();
+  await delayed.page.waitForFunction(() => typeof window.releaseDraftQuote === 'function');
+  assert(await delayed.mint.isDisabled(), 'mint waits for the quote');
+  await delayed.name.click();
+  await delayed.name.fill('During_quote');
+  await delayed.page.evaluate(() => {
+    const resolve = window.releaseDraftQuote;
+    delete window.releaseDraftQuote;
+    resolve();
+  });
+  await delayed.mint.click(); // The outdated quote must not turn this into Open wallet.
+  await delayed.page.waitForFunction(() => typeof window.releaseDraftQuote === 'function');
+  await delayed.page.evaluate(() => window.releaseDraftQuote());
+  await delayed.dialog.getByRole('button', {name:'Open wallet', exact:true}).waitFor();
+  await slow.close();
+  console.log('Drawing handoff, same-tab wallet switching, testnet offer UI, responsive drafts and mint limits passed.');
 } finally {
   await browser.close();
 }

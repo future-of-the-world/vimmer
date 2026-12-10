@@ -25,7 +25,7 @@ const { mode, tonModule: moduleUrl } = document.body.dataset;
 const hoverFocus = matchMedia('(any-hover: hover) and (any-pointer: fine)');
 const canHoverFocus = () => hoverFocus.matches && !document.documentElement.hasAttribute('data-phone');
 const cards = [];
-let reader, mintBudget, wallet, account, walletReady = false, openingWallet = false;
+let reader, mintBudget, wallet, account, walletReady = false, openingWallet = false, archiveFailed = false;
 let accountEpoch = 0, hasConnected = false, syncDraft = () => {};
 const mintStatus = document.getElementById('mint-status');
 function showMintStatus(message) {
@@ -668,12 +668,19 @@ async function start() {
   status.textContent = 'Opening the archive…';
   try {
     const live = await import(moduleUrl);
-    await live.reader.verifyProtocol();
-    ({ reader, mintBudget } = live);
-    ui.contract.href = explorer(reader.address);
-    ui['shelf-tools'].hidden = false;
-    await Promise.all([enableWallet(live, reader.network), scan()]);
+    // TON Connect only needs the configured network. Archive validation guards
+    // chain actions, not the wallet connection or the local editor.
+    const openArchive = async () => {
+      await live.reader.verifyProtocol();
+      ({ reader, mintBudget } = live);
+      syncDraft();
+      ui.contract.href = explorer(reader.address);
+      ui['shelf-tools'].hidden = false;
+      await scan();
+    };
+    await Promise.all([enableWallet(live, live.reader.network), openArchive()]);
   } catch (error) {
+    archiveFailed = true;
     find.disabled = true;
     status.textContent = `Vimmers could not load. ${error.message}`;
     syncDraft();
@@ -693,25 +700,16 @@ async function openDraft() {
   const connect = document.getElementById('draft-connect');
   const resume = document.getElementById('resume-draft');
   const bytes = new Uint8Array(drawing.data);
+  const svg = drawingSvg('Preview of drawing draft');
+  picture.replaceChildren(svg);
   bindBackdropDismiss(draft, () => draft.close());
-  draft.showModal();
-  try {
-    const svg = drawingSvg('Preview of drawing draft');
-    const dimensions = await renderDraftPreview(svg, bytes);
-    if (!draft.open) return;
-    picture.replaceChildren(svg, drawingSizeLabel(dimensions));
-    picture.hidden = form.hidden = false;
-  } catch {
-    note.textContent = 'Could not open this drawing draft.';
-    return;
-  }
 
   let enteredWithI = false;
-  function editName(fromShortcut = false) {
+  function editName(fromShortcut = false, preventScroll = false) {
     if (input.disabled) return;
     enteredWithI = fromShortcut;
     input.readOnly = false;
-    input.focus();
+    input.focus({ preventScroll });
   }
   function finishName() {
     input.readOnly = true;
@@ -727,7 +725,7 @@ async function openDraft() {
   draft.addEventListener('click', event => {
     const button = event.target.closest('button');
     if (button && !button.disabled) button.focus();
-    else if (!form.hidden && !input.disabled && picture.contains(event.target)) {
+    else if (!input.disabled && picture.contains(event.target)) {
       finishNameAndFocus();
     }
   });
@@ -749,7 +747,6 @@ async function openDraft() {
       return;
     }
     if (event.repeat && (event.key === 'Enter' || event.key === 'Escape')) event.preventDefault();
-    if (form.hidden) return;
     if (!input.disabled && (event.key === 'i' || (active === input && event.key === 'Enter'))) {
       event.preventDefault();
       if (!event.repeat) editName(event.key === 'i');
@@ -760,24 +757,32 @@ async function openDraft() {
     if (!previous && !next) return;
     event.preventDefault();
     if (event.repeat) return;
-    const actions = [input, continueButton].filter(control => !control.disabled);
+    const actions = [input, connect, continueButton].filter(control => !control.disabled && !control.hidden);
     const index = actions.indexOf(active);
     if (index >= 0) actions[index + (previous ? -1 : 1)]?.focus();
   });
 
-  let working = false, submitted = false, quote;
+  let previewReady = false, previewFailed = false, working = false, signing = false, submitted = false;
+  let quote, draftEpoch = 0;
   const controls = () => {
     continueButton.textContent = quote ? 'Open wallet' : 'Review mint';
-    connect.hidden = !walletReady || !!walletKey() || working || submitted;
-    continueButton.disabled = !walletReady || !walletKey() || !input.value.trim() || working || submitted;
-    input.disabled = working || submitted;
+    connect.hidden = !walletReady || !!walletKey() || working || submitted || previewFailed;
+    continueButton.disabled = !previewReady || archiveFailed || !reader || !walletReady ||
+      !walletKey() || !input.value.trim() || working || submitted;
+    input.disabled = signing || submitted;
+  };
+  const showDraftReadiness = () => {
+    if (working || submitted) return;
+    note.textContent = previewFailed ? 'Could not open this drawing draft.'
+      : mode !== 'live' || archiveFailed ? 'Minting requires a live testnet connection.'
+      : walletReady && !walletKey() ? 'Connect a TON testnet wallet to mint this drawing.'
+      : !reader ? 'Checking TON testnet before minting…' : '';
   };
   syncDraft = () => {
+    draftEpoch++;
     quote = undefined;
     controls();
-    if (!working && !submitted) note.textContent = walletKey() ? '' : walletReady
-      ? 'Connect a TON testnet wallet to mint this drawing.'
-      : 'Minting requires a live testnet connection.';
+    showDraftReadiness();
   };
   connect.addEventListener('click', () => {
     // TON Connect's modal is outside this native dialog's top layer.
@@ -788,7 +793,7 @@ async function openDraft() {
   resume.addEventListener('click', () => {
     resume.hidden = true;
     draft.showModal();
-    editName();
+    editName(false, true);
   });
   input.addEventListener('input', syncDraft);
   form.addEventListener('submit', async event => {
@@ -797,6 +802,8 @@ async function openDraft() {
     const handle = input.value, payer = walletKey(), epoch = accountEpoch;
     const sameAccount = () => accountEpoch === epoch;
     if (!quote) {
+      const reviewEpoch = draftEpoch;
+      const sameDraft = () => sameAccount() && draftEpoch === reviewEpoch;
       working = true;
       controls();
       note.textContent = 'Checking the drawing, name and mint price on testnet…';
@@ -804,17 +811,17 @@ async function openDraft() {
         try { await validateMintVma(bytes, mintBudget); }
         catch { throw new Error('This drawing exceeds the current testnet mint limits or is not canonical.'); }
         const prepared = await reader.prepareMint(bytes, handle);
-        if (!sameAccount() || !draft.open) return;
+        if (!sameDraft() || !draft.open) return;
         quote = prepared;
         const allowance = BigInt(prepared.message.amount) - prepared.price;
         note.textContent = `Testnet treasury mint fee: ${tonAmount(prepared.price)}. Attach ${tonAmount(allowance)} for execution and storage; unused execution funding is returned. Your wallet shows the total.`;
       } catch (error) {
-        if (sameAccount()) note.textContent = error.message;
+        if (sameDraft()) note.textContent = error.message;
       } finally {
         working = false;
-        if (sameAccount()) {
+        if (sameDraft() && draft.open) {
           controls();
-          if (quote && draft.open) continueButton.focus();
+          if (quote) continueButton.focus();
         } else syncDraft();
       }
       return;
@@ -822,7 +829,7 @@ async function openDraft() {
     const { id, message } = quote;
     quote = undefined;
     let requested = false;
-    working = true;
+    working = signing = true;
     controls();
     try {
       // Open the SDK from this click and let its own confirmation/deep link take focus.
@@ -864,13 +871,22 @@ async function openDraft() {
         if (sameAccount()) note.textContent = requested ? 'Mint canceled in the wallet.' : error.message;
       }
     } finally {
-      working = false;
+      working = signing = false;
       if (!sameAccount()) syncDraft();
       else controls();
     }
   });
   syncDraft();
-  editName();
+  draft.showModal();
+  editName(false, true);
+  try {
+    const dimensions = await renderDraftPreview(svg, bytes);
+    picture.append(drawingSizeLabel(dimensions));
+    previewReady = true;
+  } catch {
+    previewFailed = true;
+  }
+  syncDraft();
 }
 
 void openDraft();
