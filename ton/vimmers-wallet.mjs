@@ -46,18 +46,15 @@ export async function connectWallet(onAccount, onError, network, loadUi = () => 
   await ui.connectionRestored;
   // Don't replace a network rejection with an ordinary disconnected notice.
   if (ui.account || !restorationFailed) sync(ui.account);
-  return {
-    open: () => ui.openModal(),
-    disconnect: () => ui.disconnect(),
-    mint(message, expectedKey) {
-      const current = walletAccount(ui.account, network);
-      if (current?.network !== 'testnet' || current.key !== expectedKey) {
-        throw new Error('The active testnet wallet changed. Review the mint again.');
-      }
-      return ui.sendTransaction({
-        network: '-3', from: current.key, validUntil: Math.floor(Date.now() / 1000) + 300,
-        messages: [message],
-      });
-    },
-  };
+  function send(message, expectedKey) {
+    const current = walletAccount(ui.account, network);
+    if (current?.network !== 'testnet' || current.key !== expectedKey) {
+      throw new Error('The active testnet wallet changed. Review the transaction again.');
+    }
+    return ui.sendTransaction({
+      network: '-3', from: current.key, validUntil: Math.floor(Date.now() / 1000) + 300,
+      messages: [message],
+    });
+  }
+  return { open: () => ui.openModal(), disconnect: () => ui.disconnect(), send };
 }

@@ -83,15 +83,36 @@ async function openContext(options) {
           { id: 'vimmy', handle: 'vimmy', bytes: compile_vms(vimmy), ownerKey: 'first' },
           { id: 'diamond', handle: 'a small diamond', bytes: compile_vms('a(kl)a(jl)a(hj)a(hk)'), ownerKey: 'second' },
         ];
+        let active = accounts[0];
+        let row = null;
+        const sends = window.offerSends = [];
         export const mintBudget = { bytes: 8192, strokes: 1024 };
         export const reader = {
           address: 'test-handoff', network: 'testnet',
+          verifyProtocol: async () => {},
           page: async () => ({ items, cursor: -1n, done: true, pending: 0 }),
+          market: async item => ({ownerKey:item.ownerKey, owner:item.ownerKey, epoch:0n, lastSale:-1n}),
+          offerPage: async () => ({offers:row ? [row] : [], cursor:-1n, done:true}),
+          prepareOffer: async (_item,buyerKey,price) => ({
+            key:1n, price, placementFee:20_000_000n, saleFee:100_000_000n, allowance:120_000_000n, storage:20_000_000n,
+            message:{payload:'place', buyerKey, price:price.toString()},
+          }),
+          getOffer: async (_item,key) => row?.key === key ? row : null,
+          prepareOfferAction: (_item,_key,accept) => ({payload:accept ? 'accept' : 'cancel'}),
         };
         export const hasWalletSession = () => true;
         export const createWallet = async update => {
-          update(accounts[0]);
-          return { disconnect: () => update(null), open: () => update(accounts[1]) };
+          update(active);
+          return {
+            disconnect: () => { active = null; update(null); },
+            open: () => { active = accounts[1]; update(active); },
+            send: async (message,payer) => {
+              if (payer !== active?.key) throw Error('Wrong wallet');
+              sends.push([message.payload,payer]);
+              row = message.payload === 'place'
+                ? {key:1n,buyerKey:payer,buyer:active.address,price:BigInt(message.price),saleFee:0n,epoch:0n} : null;
+            },
+          };
         };
       ` });
     }
@@ -150,7 +171,25 @@ try {
   assert.equal(await samples.getByRole('listitem', { name: 'vimmy', exact: true }).count(), 0);
   await samples.getByRole('button', { name: 'Find', exact: true }).click();
   await samples.getByRole('textbox', { name: 'Find by name' }).fill('vimmy');
-  await samples.getByRole('listitem', { name: 'vimmy', exact: true }).click();
+  const vimmyCard = samples.getByRole('listitem', { name: 'vimmy', exact: true });
+  await vimmyCard.click();
+  await samples.getByRole('button', { name: 'Offers', exact: true }).click();
+  await samples.getByLabel('Offer in TON').fill('2');
+  await samples.getByRole('button', { name: 'Review offer', exact: true }).click();
+  const offerReview = samples.locator('#offer-review');
+  await samples.getByText(/Active until accepted or canceled/).waitFor();
+  assert.match(await offerReview.textContent(), /Escrow 2 TON; placement fee 0.02 TON/);
+  assert.deepEqual(await samples.evaluate(() => window.offerSends), []);
+  await samples.getByRole('button', { name: 'Open wallet' }).click();
+  await samples.getByText('Offer recorded on TON testnet.').waitFor();
+  await vimmyCard.click();
+  await samples.getByRole('button', { name: 'Offers', exact: true }).click();
+  await samples.getByRole('button', { name: 'Review cancellation' }).click();
+  assert.match(await offerReview.textContent(), /placement fee is not refunded/);
+  await samples.getByRole('button', { name: 'Open wallet' }).click();
+  await samples.getByText('Cancellation confirmed on TON testnet.').waitFor();
+  assert.deepEqual(await samples.evaluate(() => window.offerSends), [['place','second'],['cancel','second']]);
+  await vimmyCard.click();
   const [canvas] = await Promise.all([
     samples.waitForEvent('popup'), samples.getByRole('button', { name: 'Draw', exact: true }).click(),
   ]);
@@ -331,7 +370,7 @@ try {
     }
     await test.page.close();
   }
-  console.log('Drawing handoff, same-tab ownership switching, previews and mint limits passed.');
+  console.log('Drawing handoff, same-tab wallet switching, testnet offer UI, previews and mint limits passed.');
 } finally {
   await browser.close();
 }

@@ -6,10 +6,13 @@ import { join } from 'node:path';
 import { Address, Cell, loadStateInit, toNano } from '@ton/core';
 import { Blockchain } from '@ton/sandbox';
 import { plan } from './testnet.mjs';
+import { offerKey } from './client.mjs';
+import { createReader } from './vimmers-reader.mjs';
 
-test('unsigned testnet plans deploy, rotate, mint and withdraw from their encoded wallet messages', async () => {
+test('offline plans replay a mint, admin rotation, and funded sale from encoded wallet messages', async t => {
   const net = await Blockchain.create();
-  const payer = await net.treasury('payer'), admin = await net.treasury('admin'), treasury = await net.treasury('treasury');
+  const [payer,admin,buyer,treasury] = await Promise.all(['payer','admin','buyer','treasury'].map(n=>net.treasury(n)));
+  const str = account => account.address.toString();
   async function replay(wallet,args) {
     const {contracts,transaction} = await plan(args);
     assert.equal(transaction.network,'-3');
@@ -18,31 +21,68 @@ test('unsigned testnet plans deploy, rotate, mint and withdraw from their encode
       const tx = await wallet.send({to:Address.parse(msg.address),value:BigInt(msg.amount),
         init:msg.stateInit ? loadStateInit(Cell.fromBase64(msg.stateInit).beginParse()) : undefined,
         body:msg.payload ? Cell.fromBase64(msg.payload) : undefined});
-      for (const t of tx.transactions) assert.equal(t.description.aborted,false);
+      for (const trx of tx.transactions) assert.equal(trx.description.aborted,false);
     }
     return contracts;
   }
-  const targets = await replay(payer,['deploy',treasury.address.toString(),admin.address.toString()]);
+  const targets = await replay(payer,['deploy',str(treasury),str(admin)]);
   const collection = targets.collection.address;
-  const v2 = await replay(payer,['validator','2']);
-  await replay(admin,['register',collection,'2',v2.validator.address]);
-  await replay(admin,['activate',collection,'2']);
-  const names = await replay(payer,['name-validator','2']);
-  await replay(admin,['register-name',collection,'2',names.nameValidator.address]);
-  await replay(admin,['activate-name',collection,'2']);
-  await replay(admin,['nominate-admin',collection,payer.address.toString()]);
+  const fresh = await plan(['deploy',str(treasury),str(admin),'2']);
+  assert.notEqual(fresh.contracts.collection.address,collection);
+  await replay(admin,['nominate-admin',collection,str(payer)]);
   await replay(payer,['accept-admin',collection]);
-  await replay(payer,['set-price',collection,'0.75']);
-  await replay(treasury,['nominate-treasury',collection,admin.address.toString()]);
-  await replay(admin,['accept-treasury',collection]);
+  await replay(payer,['config',collection,str(treasury),'0.75','0.02','500','0','0']);
   const dir = mkdtempSync(join(tmpdir(),'vimmer-testnet-'));
-  try {
-    const file = join(dir,'dot.vma'); writeFileSync(file,Buffer.from('564d4101000000','hex'));
-    const {drawingId} = await replay(payer,['mint',collection,'2','2','0.75','First_Dot',file,'1.5']);
-    const get = async (method,args=[]) => (await net.runGetMethod(Address.parse(collection),method,args)).stackReader;
-    assert.equal((await get('claim_status',[{type:'int',value:BigInt(drawingId)}])).readNumber(),2);
-    await replay(admin,['withdraw',collection,'0.75']);
-    const state = await get('get_economics'); assert.equal(state.readBigNumber(),toNano('0.75'));
-    assert(state.readAddress().equals(admin.address)); assert.equal(state.readBigNumber(),0n);
-  } finally { rmSync(dir,{recursive:true,force:true}); }
+  t.after(() => rmSync(dir,{recursive:true,force:true}));
+  const file = join(dir,'dot.vma'); writeFileSync(file,Buffer.from('564d4101000000','hex'));
+  const {drawingId} = await replay(payer,['mint',collection,'2','0.75','First_Dot',file]);
+  const get = async (target,method,args=[]) => (await net.runGetMethod(Address.parse(target),method,args)).stackReader;
+  const args = [{type:'int',value:BigInt(drawingId)}];
+  assert.equal((await get(collection,'claim_status',args)).readNumber(),2);
+  assert.equal((await get(collection,'get_protocol')).readBigNumber(),2n);
+  const item = (await get(collection,'get_nft_address_by_index',args)).readAddress();
+  const offers = (await plan(['offer',collection,drawingId,'11','0','2','1','0.02'])).transaction.messages;
+  assert.equal(offers[0].amount,toNano('1.14').toString());
+  await replay(buyer,['offer',collection,drawingId,'11','0','2','1','0.02']);
+  const key = offerKey(buyer.address,{nonce:11n,epoch:0n,price:toNano('1'),saleBps:500,treasury:treasury.address});
+  await replay(payer,['accept',item.toString(),key.toString()]);
+  const market = await get(item.toString(),'get_market');
+  assert(market.readAddress().equals(buyer.address));
+  assert.equal(market.readBigNumber(),1n);
+  assert.equal(market.readBigNumber(),0n);
+  assert.equal(market.readBigNumber(),key);
+  await assert.rejects(plan(['config',collection,str(treasury),'1','0.02','10001','0','0']), /basis points/);
+
+  // Adapt Sandbox's TVM stack to the RPC response shape. The gallery reader and
+  // wallet message codecs are real, rather than a second mock contract.
+  const reader = createReader({vimmersAddress:collection,network:'testnet',rpc:'https://rpc.invalid'}, {
+    wait:async () => {}, fetcher:async (_url,{body}) => {
+      const {address,method,stack} = JSON.parse(body);
+      const params = stack.map(([type,arg]) => type === 'num' ? {type:'int',value:BigInt(arg)} :
+        {type:'cell',cell:Cell.fromBase64(arg)});
+      const result = await net.runGetMethod(Address.parse(address),method,params);
+      return Response.json({ok:true,result:{exit_code:result.exitCode,stack:result.stack.map(x => x.type === 'int'
+        ? ['num',x.value.toString()] : [x.type,{bytes:x.cell.toBoc().toString('base64')}])}});
+    },
+  });
+  await reader.verifyProtocol();
+  const drawing = await reader.confirmedMint(BigInt(drawingId));
+  assert.equal(drawing.handle,'First_Dot');
+  assert.equal(drawing.ownerKey,buyer.address.toRawString());
+  const postSale = await reader.market(drawing);
+  assert.equal(postSale.lastSale,key);
+  const quote = await reader.prepareOffer(drawing,payer.address.toRawString(),toNano('3'));
+  assert.equal(quote.saleFee,toNano('0.15'));
+  async function sendMessage(wallet,message) {
+    const result = await wallet.send({to:Address.parse(message.address),value:BigInt(message.amount),body:Cell.fromBase64(message.payload)});
+    for (const tx of result.transactions) assert.equal(tx.description.aborted,false);
+  }
+  await sendMessage(payer,quote.message);
+  const page = await reader.offerPage(drawing);
+  assert.equal(page.done,true);
+  assert.equal(page.offers.length,1);
+  assert.equal(page.offers[0].key,quote.key);
+  assert.equal(page.offers[0].saleFee,toNano('0.15'));
+  await sendMessage(payer,reader.prepareOfferAction(drawing,quote.key,false));
+  assert.equal(await reader.getOffer(drawing,quote.key),null);
 });

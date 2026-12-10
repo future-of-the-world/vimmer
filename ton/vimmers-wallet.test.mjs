@@ -67,18 +67,19 @@ test('testnet wallet refuses stale senders and switches signing accounts in the 
   }
   const wallet = await connectWallet(a => accounts.push(a), assert.fail, 'testnet', async () => ({ TonConnectUI: StubUI }));
   const message = { address: 'testnet contract', amount: '130000000', payload: 'mint payload' };
-  assert.throws(() => wallet.mint(message, address), /active testnet wallet changed/);
+  assert.throws(() => wallet.send(message, address), /active testnet wallet changed/);
   await wallet.open();
-  await wallet.mint(message, address);
+  await wallet.send(message, address);
   await wallet.disconnect();
-  assert.throws(() => wallet.mint(message, address), /active testnet wallet changed/);
+  assert.throws(() => wallet.send(message, address), /active testnet wallet changed/);
   ui.change(second);
-  assert.throws(() => wallet.mint(message, address), /active testnet wallet changed/);
-  await wallet.mint(message, second.address);
+  assert.throws(() => wallet.send(message, address), /active testnet wallet changed/);
+  const offer = {...message, payload:'offer payload'};
+  await wallet.send(offer, second.address);
   assert.deepEqual(accounts, [{ wrongNetwork: true }, walletAccount(testnet), null, walletAccount(second)]);
   assert.deepEqual(sends.map(({ from, network, messages }) => ({ from, network, messages })), [
     { from: address, network: '-3', messages: [message] },
-    { from: second.address, network: '-3', messages: [message] },
+    { from: second.address, network: '-3', messages: [offer] },
   ]);
 });
 

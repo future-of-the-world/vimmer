@@ -1,5 +1,5 @@
 import "validator"
-import "policy"
+import "validation-messages"
 
 // Stateless service. The caller, not a field supplied in Check, receives the verdict.
 struct Ticket { issuer: address; payer: address; seq: uint64; id: uint256 }

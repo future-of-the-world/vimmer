@@ -65,7 +65,13 @@
 .detail-actions button:focus-visible {
   background: #353b34; color: #f2f3ee; border-color: #353b34;
 }
-#draw-note:empty { display: none; }
+#draw-note:empty, #offer-note:empty, #offer-review:empty, #offer-list:empty { display: none; }
+#drawing-offers { border-top: 1px solid #a8b0a3; margin-top: .75rem; padding-top: .75rem; }
+#offer-form:not([hidden]), #offer-list li { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+#offer-list { padding: 0; }
+#offer-list li { padding-block: .35rem; border-bottom: 1px solid #a8b0a3; }
+#offer-amount { max-width: 10em; font: inherit; }
+#trade-status, #offer-review { overflow-wrap: anywhere; }
 #detail-name { margin: 0; overflow-wrap: anywhere; }
 #draft-mint:not([hidden]) { display: grid; grid-auto-rows: 1fr; gap: .5em; }
 #draft-name-input {

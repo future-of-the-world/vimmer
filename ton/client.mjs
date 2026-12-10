@@ -1,12 +1,12 @@
-import { beginCell, Dictionary } from '@ton/core';
+import { beginCell } from '@ton/core';
 import { Buffer } from 'buffer';
 
 // These are sandbox policy, not VMA format limits. packVma is also used by
 // tests with nonstandard cell boundaries; IDs are over the original bytes.
 export const mintBudget = { bytes: 8192, strokes: 1024, cells: 66 };
 // The validator spends the forwarded allowance over multiple batches, and the
-// collection returns unused TON. 0.12 TON is only the entrypoint minimum.
-export const mintAllowance = byteLength => 120_000_000n + 600_000n * BigInt(byteLength);
+// collection returns unused TON. 0.20 TON is only the entrypoint minimum.
+export const mintAllowance = byteLength => 200_000_000n + 600_000n * BigInt(byteLength);
 export function packVma(bytes, chunkSize = 127) {
   if (!Number.isInteger(chunkSize) || chunkSize < 1 || chunkSize > 127 ||
       bytes.length === 0 || bytes.length > mintBudget.bytes || Math.ceil(bytes.length / chunkSize) > mintBudget.cells) {
@@ -29,41 +29,50 @@ export function giftBody(newOwner, responseDestination, queryId = 0n) {
     .storeCoins(0n).storeBit(0).endCell();
 }
 
-export function collectionData(itemCode, treasury, admin, validator, nameValidator, price = 1000000000n) {
-  if (!nameValidator || admin.equals(treasury)) throw Error('Distinct roles and a name validator are required');
-  const versions = Dictionary.empty(Dictionary.Keys.Uint(32), Dictionary.Values.Address());
-  versions.set(1,validator);
-  const names = Dictionary.empty(Dictionary.Keys.Uint(32), Dictionary.Values.Address());
-  names.set(1,nameValidator);
-  const nominees = beginCell().storeAddress(null).storeAddress(null).endCell();
-  const governance = beginCell().storeAddress(admin).storeUint(1,32).storeDict(versions)
-    .storeCoins(price).storeUint(1,32).storeDict(names).storeDict(null).storeRef(nominees).endCell();
-  return beginCell().storeRef(itemCode).storeDict(null).storeAddress(treasury)
-    .storeCoins(0n).storeCoins(0n).storeRef(governance).storeUint(0,64).storeDict(null).endCell();
+export const protocolVersion = 2n;
+export const offerAllowance = 120_000_000n;
+export const offerStorage = 20_000_000n;
+export const actionAllowance = 50_000_000n;
+export const validName = name => typeof name === 'string' && name.length >= 1 && name.length <= 64 && !/[^A-Za-z0-9_]/.test(name);
+export const nameRule = 'Use 1–64 ASCII letters, digits or underscores. Names are case-insensitive.';
+
+const op = code => beginCell().storeUint(code,32);
+function checkEconomics(treasury,saleBps) {
+  if (treasury.workChain !== 0) throw Error('Use a basechain treasury wallet');
+  if (BigInt(saleBps) < 0n || BigInt(saleBps) > 10_000n) throw Error('Expected sale fee in basis points (0–10000)');
 }
-export const registerPolicyBody = (version,validator) => beginCell().storeUint(0x504f4c2b,32).storeUint(version,32).storeAddress(validator).endCell();
-export const activatePolicyBody = version => beginCell().storeUint(0x504f4c21,32).storeUint(version,32).endCell();
-export const reclaimBody = seq => beginCell().storeUint(0x45585021,32).storeUint(seq,64).endCell();
-export const registerNameBody = (v,addr) => beginCell().storeUint(0x4e504c2b,32).storeUint(v,32).storeAddress(addr).endCell();
-export const activateNameBody = v => beginCell().storeUint(0x4e504c21,32).storeUint(v,32).endCell();
-export const setPriceBody = price => beginCell().storeUint(0x50524345,32).storeCoins(price).endCell();
-export const nominateAdminBody = addr => beginCell().storeUint(0x41444d2b,32).storeAddress(addr).endCell();
-export const nominateTreasuryBody = addr => beginCell().storeUint(0x5452532b,32).storeAddress(addr).endCell();
-export const acceptAdminBody = () => beginCell().storeUint(0x41444d21,32).endCell();
-export const acceptTreasuryBody = () => beginCell().storeUint(0x54525321,32).endCell();
-export const mintBody = (art,{version,nameVersion,price,handle}) => {
-  if (typeof handle !== 'string' || !/^[!-~]{1,64}$/.test(handle)) throw Error('Expected a printable ASCII handle');
-  return beginCell().storeUint(0x4e4d4e54,32).storeUint(version,32).storeUint(nameVersion,32)
-    .storeCoins(price).storeRef(beginCell().storeBuffer(Buffer.from(handle)).endCell()).storeRef(art).endCell();
+
+export function collectionData(itemCode, validator, admin, economics) {
+  // Config storage places the treasury before the revision; the admin message does not.
+  const { treasury, mintFee, placementFee, saleBps, mintPaused = false, offersPaused = false } = economics;
+  if (admin.workChain !== 0) throw Error('Use a basechain admin wallet');
+  checkEconomics(treasury,saleBps);
+  const config = beginCell().storeAddress(admin).storeAddress(treasury).storeUint(1,64);
+  config.storeCoins(mintFee).storeCoins(placementFee).storeUint(saleBps,16)
+    .storeBit(mintPaused).storeBit(offersPaused).storeMaybeRef(null);
+  const pending = beginCell().storeDict(null).storeDict(null).endCell();
+  return beginCell().storeAddress(validator).storeRef(itemCode).storeRef(config.endCell())
+    .storeDict(null).storeRef(pending).storeUint(0,64).storeCoins(0n).endCell();
+}
+export function setConfigBody({ treasury, mintFee, placementFee, saleBps, mintPaused = false, offersPaused = false }) {
+  checkEconomics(treasury,saleBps);
+  return op(0x43464732).storeCoins(mintFee).storeCoins(placementFee).storeUint(saleBps,16)
+    .storeAddress(treasury).storeBit(mintPaused).storeBit(offersPaused).endCell();
+}
+export const setItemTemplateBody = code => op(0x544d5032).storeRef(code).endCell();
+export const reclaimBody = seq => op(0x45585021).storeUint(seq,64).endCell();
+export const retryAckBody = id => op(0x52545232).storeUint(id,256).endCell();
+export const nominateAdminBody = addr => op(0x41444d2b).storeAddress(addr).endCell();
+export const acceptAdminBody = () => op(0x41444d21).endCell();
+export const mintBody = (art,{revision,handle}) => {
+  if (!validName(handle)) throw Error(nameRule);
+  return op(0x4d4e5432).storeUint(revision,64)
+    .storeRef(beginCell().storeStringTail(handle).endCell()).storeRef(art).endCell();
 };
-export const retryBody = (id,art) => beginCell().storeUint(0x52545259,32).storeUint(id,256).storeRef(art).endCell();
-
-export function withdrawRevenueBody(amount) {
-  return beginCell().storeUint(0x57495448,32).storeCoins(amount).endCell();
-}
-
-export function prepareSandboxMint(engine, vms, quote, chunkSize = 127) {
-  const bytes = engine.compile_vms(vms);
-  engine.validate_mint_vma(bytes, mintBudget.bytes, mintBudget.strokes);
-  return { bytes, body: mintBody(packVma(bytes,chunkSize),quote) };
-}
+export const offerKey = (buyer, { nonce, epoch, price, saleBps, treasury }) =>
+  BigInt('0x' + beginCell().storeAddress(buyer).storeUint(nonce,64).storeUint(epoch,64)
+    .storeCoins(price).storeUint(saleBps,16).storeAddress(treasury).endCell().hash().toString('hex'));
+export const placeOfferBody = ({ id, nonce, epoch, revision, price }) =>
+  op(0x4f464632).storeUint(id,256).storeUint(nonce,64).storeUint(epoch,64).storeUint(revision,64).storeCoins(price).endCell();
+export const acceptOfferBody = key => op(0x41434332).storeUint(key,256).endCell();
+export const cancelOfferBody = key => op(0x43414e32).storeUint(key,256).endCell();

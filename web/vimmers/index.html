@@ -25,6 +25,7 @@
     <p id="wallet-note" role="status"></p>
     <button class="vimmers-button" id="resume-draft" type="button" hidden>Resume drawing draft</button>
     <p id="mint-status" role="status" hidden></p>
+    <p id="trade-status" role="status" hidden></p>
     <section aria-label="Vimmer drawings" class="vimmers-shelf">
       <div class="vimmers-filters" role="group" aria-label="Filter drawings">
         <button type="button" id="my-items" aria-pressed="true" disabled>My</button>
@@ -52,8 +53,20 @@
         <div id="detail-picture"></div>
       </div>
       <p id="draw-note" role="status"></p>
+      <section id="drawing-offers" aria-label="TON offers" hidden>
+        <p id="offer-note" role="status"></p>
+        <form id="offer-form" hidden>
+          <label>Offer in TON <input id="offer-amount" type="text" inputmode="decimal" maxlength="24" autocomplete="off" required></label>
+          <button type="submit">Review offer</button>
+        </form>
+        <ul id="offer-list"></ul>
+        <button id="offer-more" type="button" hidden>Read more offers</button>
+        <p id="offer-review" role="status"></p>
+        <button id="offer-send" type="button" hidden>Open wallet</button>
+      </section>
       <footer class="detail-actions" role="group" aria-label="Drawing actions">
         <button class="vimmers-button" id="draw" type="button">Draw<span class="selection-arrow" aria-hidden="true">→</span></button>
+        <button class="vimmers-button" id="offers" type="button" aria-controls="drawing-offers" aria-expanded="false">Offers</button>
       </footer>
     </div>
   </dialog>
@@ -62,7 +75,7 @@
     <p id="draft-note" role="status"></p>
     <button class="vimmers-button" id="draft-connect" type="button" hidden>Connect testnet wallet</button>
     <form id="draft-mint" hidden>
-      <input id="draft-name-input" name="drawing-name" type="text" readonly required maxlength="32" autocomplete="off" aria-label="Name" aria-keyshortcuts="Enter I" placeholder="Name">
+      <input id="draft-name-input" name="drawing-name" type="text" readonly required maxlength="64" autocomplete="off" aria-label="Name" title="1–64 ASCII letters, digits or underscores" aria-keyshortcuts="Enter I" placeholder="Name">
       <button type="submit" disabled>Review mint</button>
     </form>
   </dialog>

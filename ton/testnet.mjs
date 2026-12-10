@@ -4,124 +4,115 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Address, beginCell, Cell, contractAddress, storeStateInit, toNano } from '@ton/core';
 import { runTolkCompiler } from '@ton/tolk-js';
-import { collectionData, registerPolicyBody, activatePolicyBody, withdrawRevenueBody, mintBody, packVma, reclaimBody, retryBody, registerNameBody, activateNameBody, setPriceBody, nominateAdminBody, nominateTreasuryBody, acceptAdminBody, acceptTreasuryBody } from './client.mjs';
+import { acceptAdminBody, acceptOfferBody, actionAllowance, cancelOfferBody, collectionData,
+  mintAllowance, mintBody, nominateAdminBody, offerAllowance, packVma, placeOfferBody, reclaimBody,
+  retryAckBody, setConfigBody, setItemTemplateBody, validName, nameRule } from './client.mjs';
 
 const help = `Usage: node ton/testnet.mjs COMMAND [--send]
-  deploy TREASURY ADMIN [RELEASE [TON]]   Deploy with distinct roles, optional new release and mint price
-  validator RELEASE [ENTRY]               Deploy a validator; ENTRY defaults to validator-v1
-  register COLLECTION VERSION VALIDATOR   Admin: register an immutable policy ID
-  activate COLLECTION VERSION             Admin: select a policy (0 pauses new mints)
-  name-validator RELEASE [ENTRY]          Deploy a name validator; default name-validator-v1
-  register-name COLLECTION VERSION ADDR   Admin: register immutable name policy
-  activate-name COLLECTION VERSION        Admin: select name policy (0 pauses)
-  set-price COLLECTION TON                Admin: price for new requests (0 allows free mints)
-  nominate-admin COLLECTION SUCCESSOR     Admin: nominate a new admin wallet
-  accept-admin COLLECTION                 Nominee: accept admin role
-  nominate-treasury COLLECTION SUCCESSOR  Treasury: nominate a new treasury wallet
-  accept-treasury COLLECTION              Nominee: accept treasury role
-  mint COLLECTION ART_VER NAME_VER PRICE_TON HANDLE FILE.vma ATTACHED_TON
-  reclaim COLLECTION REQUEST_SEQ          Original payer: reclaim expired validation
-  retry COLLECTION FILE.vma               Original payer: retry pending item deployment*
-  withdraw COLLECTION TON                 Treasury: withdraw confirmed revenue
-  status COLLECTION                       Read roles, active policy and revenue on testnet
-  claim COLLECTION DRAWING_ID             Read claim status and item address on testnet
-  resolve COLLECTION HANDLE               Find the drawing ID by case-insensitive handle
-* retry assumes the original mint used this tool's cell packing.
-Default: offline unsigned plan; --send asks a testnet wallet via TON Connect.
-Set TONCONNECT_MANIFEST_URL to your own public HTTPS manifest; optional TONCONNECT_WALLET (default Tonkeeper).
-No seed, private key or persistent wallet session. Amounts are decimal TON.`;
+  deploy TREASURY ADMIN [RELEASE [MINT_TON [PLACEMENT_TON [SALE_BPS]]]]
+  status COLLECTION
+  claim COLLECTION DRAWING_ID
+  resolve COLLECTION NAME
+  mint-request COLLECTION REQUEST_SEQ
+  market ITEM
+  next-offer ITEM [AFTER_KEY]
+  config COLLECTION TREASURY MINT_TON PLACEMENT_TON SALE_BPS MINT_PAUSED OFFERS_PAUSED
+  nominate-admin COLLECTION SUCCESSOR
+  accept-admin COLLECTION
+  set-item-template COLLECTION [CODE.boc]  Future mints only; defaults to compiling item.tolk
+  mint COLLECTION REVISION MINT_FEE_TON NAME FILE.vma
+  reclaim-mint COLLECTION REQUEST_SEQ      Reclaim a timed-out validation (not an offer)
+  retry-ack COLLECTION DRAWING_ID          Retry acknowledgment from an initialized item
+  offer COLLECTION DRAWING_ID NONCE OWNER_EPOCH REVISION PRICE_TON PLACEMENT_FEE_TON
+  accept ITEM OFFER_KEY
+  cancel ITEM OFFER_KEY
+Pause flags are 0 or 1. IDs/keys can be decimal or 0x-prefixed hex.
+Deploy defaults: release 1, mint 1 TON, placement 0.02 TON, sale fee 500 bps.
+Item templates must preserve the collection/item ABI; deploy a new release for breaking changes.
+Unsigned testnet plan by default. --send requests a wallet signature using your public
+HTTPS TONCONNECT_MANIFEST_URL and optional TONCONNECT_WALLET (default Tonkeeper).`;
 const dir = fileURLToPath(new URL('.',import.meta.url));
-const str = a => a.toString({testOnly:true});
+const str = (address, bounceable = true) => address.toString({testOnly:true,bounceable});
 const boc = c => c.toBoc().toString('base64');
-function uint(n,bits) {
-  if (!/^\d+$/.test(n) || BigInt(n) >= 1n << BigInt(bits)) throw Error(`Expected uint${bits}`);
-  return BigInt(n);
-}
-function coins(s,allowZero=false) {
-  if (!/^\d+(\.\d{1,9})?$/.test(s) || (!allowZero && toNano(s) === 0n)) throw Error('Invalid TON amount');
-  return toNano(s).toString();
-}
-async function code(name) {
-  if (!/^[a-z][a-z0-9-]*$/.test(name)) throw Error('Invalid Tolk entry point');
+const uint = (value,bits) => {
+  if (!/^(?:[0-9]+|0x[0-9a-f]+)$/i.test(value) || BigInt(value) >= 1n << BigInt(bits)) throw Error(`Expected uint${bits}`);
+  return BigInt(value);
+};
+const coins = s => {
+  if (!/^\d+(?:\.\d{1,9})?$/.test(s)) throw Error('Invalid TON amount');
+  return toNano(s);
+};
+const flag = s => {
+  if (s !== '0' && s !== '1') throw Error('Pause flags must be 0 or 1');
+  return s === '1';
+};
+export async function code(name) {
   const r = await runTolkCompiler({entrypointFileName:`contracts/nft/${name}.tolk`,fsReadCallback:f=>readFileSync(join(dir,f),'utf8')});
   if (r.status !== 'ok') throw Error(r.message);
   return Cell.fromBase64(r.codeBoc64);
 }
 export async function plan([cmd,...args]) {
-  const arity = {deploy:[2,3,4],validator:[1,2],register:[3],activate:[2],mint:[7],'set-price':[2],'register-name':[3],'activate-name':[2],'nominate-admin':[2],'accept-admin':[1],'nominate-treasury':[2],'accept-treasury':[1],'name-validator':[1,2],reclaim:[2],retry:[2],withdraw:[2]};
-  if (!arity[cmd]?.includes(args.length)) throw Error(help);
-  const [a,b,c,d] = args, messages = [], contracts = {};
+  const arity = { deploy:[2,3,4,5,6], config:[7], 'nominate-admin':[2], 'accept-admin':[1],
+    'set-item-template':[1,2], mint:[5], 'reclaim-mint':[2], 'retry-ack':[2], offer:[7], accept:[2], cancel:[2] };
+  if (!Object.hasOwn(arity,cmd) || !arity[cmd].includes(args.length)) throw Error(help);
+  const [a,b,c,d,e,f,g] = args, messages = [], contracts = {};
+  const send = (body,value=actionAllowance) => messages.push({address:str(Address.parse(a)),amount:value.toString(),payload:boc(body)});
   function deploy(name,init,value) {
     const address = contractAddress(0,init);
     contracts[name] = {address:str(address),codeHash:init.code.hash().toString('hex')};
-    messages.push({address:address.toString({testOnly:true,bounceable:false}),amount:coins(value),stateInit:boc(beginCell().store(storeStateInit(init)).endCell())});
+    messages.push({address:str(address,false),amount:coins(value).toString(),stateInit:boc(beginCell().store(storeStateInit(init)).endCell())});
     return address;
   }
-  function send(body,value) { messages.push({address:str(Address.parse(a)),amount:coins(value),payload:boc(body)}); }
-  if (cmd === 'deploy' || cmd === 'validator' || cmd === 'name-validator') {
-    const release = cmd === 'deploy' ? uint(c ?? '1',32) : uint(a,32);
-    const initData = beginCell().storeUint(release,32).endCell();
-    const isName = cmd === 'name-validator';
-    const validator = deploy(isName ? 'nameValidator' : 'validator',{code:await code(cmd === 'deploy' ? 'validator-v1' : b ?? (isName ? 'name-validator-v1' : 'validator-v1')),data:initData},'0.15');
-    if (cmd === 'deploy') {
-      const admin = Address.parse(b), treasury = Address.parse(a);
-      if (admin.equals(treasury)) throw Error('Choose distinct admin and treasury wallets');
-      const nameValidator = deploy('nameValidator',{code:await code('name-validator-v1'),data:initData},'0.15');
-      const price = BigInt(coins(d ?? '1',true));
-      deploy('collection',{code:await code('collection'),data:collectionData(await code('item'),treasury,admin,validator,nameValidator,price)},'0.25');
+  switch (cmd) {
+    case 'deploy': {
+      const [validatorCode, itemCode, collectionCode] = await Promise.all(['validator-v1','item','collection'].map(code));
+      const release = uint(c ?? '1',32);
+      const validator = deploy('validator',{code:validatorCode,data:beginCell().storeUint(release,32).endCell()}, '0.15');
+      // Bind the collection address to the release even when roles and fees stay the same.
+      const economics = {treasury:Address.parse(a), mintFee:coins(d ?? '1'), placementFee:coins(e ?? '0.02'), saleBps:uint(f ?? '500',16)};
+      deploy('collection',{code:collectionCode,data:collectionData(itemCode,validator,Address.parse(b),economics)},'0.4');
+      break;
     }
-  } else if (cmd === 'register' || cmd === 'register-name') {
-    const version = uint(b,32); if (version === 0n) throw Error('Version 0 is reserved');
-    send((cmd === 'register' ? registerPolicyBody : registerNameBody)(version,Address.parse(c)),'0.04');
-  } else if (cmd === 'activate') send(activatePolicyBody(uint(b,32)),'0.04');
-  else if (cmd === 'activate-name') send(activateNameBody(uint(b,32)),'0.04');
-  else if (cmd === 'set-price') send(setPriceBody(BigInt(coins(b,true))),'0.04');
-  else if (cmd === 'nominate-admin') send(nominateAdminBody(Address.parse(b)),'0.04');
-  else if (cmd === 'nominate-treasury') send(nominateTreasuryBody(Address.parse(b)),'0.04');
-  else if (cmd === 'accept-admin') send(acceptAdminBody(),'0.04');
-  else if (cmd === 'accept-treasury') send(acceptTreasuryBody(),'0.04');
-  else if (cmd === 'withdraw') send(withdrawRevenueBody(BigInt(coins(b))),'0.05');
-  else if (cmd === 'reclaim') send(reclaimBody(uint(b,64)),'0.05');
-  else {
-    const bytes = readFileSync(cmd === 'mint' ? args[5] : b), art = packVma(bytes);
-    const id = '0x'+createHash('sha256').update(bytes).digest('hex');
-    contracts.drawingId = id;
-    if (cmd === 'mint') {
-      const price = BigInt(coins(d,true)), attached = args[6];
-      if (BigInt(coins(attached)) < price + toNano('0.12') || !uint(b,32) || !uint(c,32)) throw Error('Need active policies and price + at least 0.12 TON allowance');
-      send(mintBody(art,{version:uint(b,32),nameVersion:uint(c,32),price,handle:args[4]}),attached);
-    } else send(retryBody(BigInt(id),art),'0.12');
+    case 'config': send(setConfigBody({treasury:Address.parse(b), mintFee:coins(c), placementFee:coins(d),
+      saleBps:uint(e,16), mintPaused:flag(f), offersPaused:flag(g)})); break;
+    case 'nominate-admin': send(nominateAdminBody(Address.parse(b))); break;
+    case 'accept-admin': send(acceptAdminBody()); break;
+    case 'set-item-template': send(setItemTemplateBody(b ? Cell.fromBase64(readFileSync(b).toString('base64')) : await code('item'))); break;
+    case 'mint': {
+      const bytes = readFileSync(e);
+      contracts.drawingId = '0x'+createHash('sha256').update(bytes).digest('hex');
+      send(mintBody(packVma(bytes),{revision:uint(b,64),handle:d}),coins(c)+mintAllowance(bytes.length));
+      break;
+    }
+    case 'reclaim-mint': send(reclaimBody(uint(b,64))); break;
+    case 'retry-ack': send(retryAckBody(uint(b,256))); break;
+    case 'offer': {
+      const price = coins(f);
+      if (price <= 0n) throw Error('Offer price must be greater than zero');
+      send(placeOfferBody({id:uint(b,256),nonce:uint(c,64),epoch:uint(d,64),revision:uint(e,64),price}),price+coins(g)+offerAllowance);
+      break;
+    }
+    case 'accept': send(acceptOfferBody(uint(b,256))); break;
+    case 'cancel': send(cancelOfferBody(uint(b,256))); break;
   }
   return {contracts,transaction:{network:'-3',validUntil:Math.floor(Date.now()/1000)+600,messages}};
 }
 
+const num = n => ['num',n.toString()];
+const asAddress = cell => str(cell.beginParse().loadAddress(),false);
+const hex = n => '0x'+n.toString(16).padStart(64,'0');
 async function getter(address,method,stack=[]) {
-  for (let attempt=0; ; attempt++) {
-    const res = await fetch('https://testnet.toncenter.com/api/v2/runGetMethod',{method:'POST',signal:AbortSignal.timeout(15000),headers:{'content-type':'application/json',...(process.env.TONCENTER_API_KEY ? {'X-API-Key':process.env.TONCENTER_API_KEY} : {})},body:JSON.stringify({address:str(Address.parse(address)),method,stack})});
-    if (res.status === 429 && attempt < 2) {
-      await new Promise(resolve=>setTimeout(resolve,1200*(attempt+1))); continue;
-    }
-    if (!res.ok) throw Error(`${method}: testnet RPC HTTP ${res.status}`);
-    const data = await res.json();
-    if (!data.ok || data.result.exit_code !== 0) throw Error(`${method}: ${data.error ?? data.result?.exit_code}`);
-    return data.result.stack.map(([type,val]) => {
-      if (type === 'num') return (val.startsWith('-') ? -BigInt(val.slice(1)) : BigInt(val)).toString();
-      const addr = Cell.fromBase64(val.bytes).beginParse().loadMaybeAddress();
-      return addr ? str(addr) : null;
-    });
-  }
+  const res = await fetch('https://testnet.toncenter.com/api/v2/runGetMethod',{
+    method:'POST',signal:AbortSignal.timeout(15000),headers:{'content-type':'application/json',
+      ...(process.env.TONCENTER_API_KEY ? {'X-API-Key':process.env.TONCENTER_API_KEY} : {})},
+    body:JSON.stringify({address:Address.parse(address).toRawString(),method,stack})
+  });
+  const reply = await res.json();
+  if (!res.ok || !reply.ok || ![0,1].includes(reply.result.exit_code)) throw Error(`Testnet getter failed: ${method}`);
+  return reply.result.stack.map(([type,v]) => type === 'num'
+    ? (v.startsWith('-') ? -BigInt(v.slice(1)) : BigInt(v))
+    : Cell.fromBase64(v.bytes));
 }
-async function status(address) {
-  const call = (method,stack) => getter(address,method,stack);
-  const [admin,activeVersion] = await call('get_policy');
-  const [mintPriceNano,treasury,unwithdrawnNano] = await call('get_economics');
-  const validator = activeVersion === '0' ? null : (await call('policy_validator',[['num',activeVersion]]))[0];
-  const [activeNameVersion] = await call('name_policy');
-  const nameValidator = activeNameVersion === '0' ? null : (await call('name_validator',[['num',activeNameVersion]]))[0];
-  const [pendingAdmin,pendingTreasury] = await call('pending_roles');
-  return {admin,activeVersion,validator,activeNameVersion,nameValidator,treasury,pendingAdmin,pendingTreasury,mintPriceNano,unwithdrawnNano};
-}
-
 async function sign(tx) {
   const manifestUrl = process.env.TONCONNECT_MANIFEST_URL;
   if (!manifestUrl || new URL(manifestUrl).protocol !== 'https:') throw Error('Set TONCONNECT_MANIFEST_URL to your public HTTPS manifest');
@@ -144,20 +135,45 @@ async function sign(tx) {
 }
 async function main(args) {
   if (!args.length || args.includes('--help')) { console.log(help); return; }
-  if (args[0] === 'status' && args.length === 2) { console.log(await status(args[1])); return; }
-  if (args[0] === 'resolve' && args.length === 3) {
-    if (!/^[!-~]{1,64}$/.test(args[2])) throw Error('Expected a printable ASCII handle');
-    const handle = beginCell().storeStringTail(args[2]).endCell();
-    const [id] = await getter(args[1],'resolve_handle',[['tvm.Cell',boc(handle)]]);
-    console.log({drawingId:id === '-1' ? null : '0x'+BigInt(id).toString(16).padStart(64,'0')}); return;
+  if (args[0] === 'status' && args.length === 2) {
+    const [protocol] = await getter(args[1],'get_protocol');
+    if (protocol !== 2n) throw Error('Unsupported collection protocol');
+    const [revision,admin,treasury,mintFeeNano,placementFeeNano,saleBps,mintPaused,offersPaused] = await getter(args[1],'get_config');
+    const [itemTemplate] = await getter(args[1],'item_template_hash');
+    console.log({protocol,revision,admin:asAddress(admin),treasury:asAddress(treasury),mintFeeNano,placementFeeNano,saleBps,
+      mintPaused:mintPaused===1n,offersPaused:offersPaused===1n,itemTemplate:hex(itemTemplate)});
+    return;
   }
   if (args[0] === 'claim' && args.length === 3) {
-    const id = BigInt(args[2]);
-    if (id < 0n || id >= 1n << 256n) throw Error('Expected uint256 drawing ID');
-    const stack = [['num',id.toString()]];
+    const stack = [num(uint(args[2],256))];
     const [state] = await getter(args[1],'claim_status',stack);
-    const item = state === '0' ? null : (await getter(args[1],'get_nft_address_by_index',stack))[0];
-    console.log({status:['absent or validating','pending item','minted'][Number(state)],item}); return;
+    const item = state === 0n ? null : asAddress((await getter(args[1],'get_nft_address_by_index',stack))[0]);
+    console.log({status:['absent or validating','pending item','minted'][Number(state)],item});
+    return;
+  }
+  if (args[0] === 'resolve' && args.length === 3) {
+    if (!validName(args[2])) throw Error(nameRule);
+    const [id] = await getter(args[1],'resolve_handle',[['tvm.Cell',boc(beginCell().storeStringTail(args[2]).endCell())]]);
+    console.log({drawingId:id === -1n ? null : hex(id)});
+    return;
+  }
+  if (args[0] === 'mint-request' && args.length === 3) {
+    const [payer,feeNano,expiry] = await getter(args[1],'get_mint_request',[num(uint(args[2],64))]);
+    console.log({payer:asAddress(payer),feeNano,reclaimAt:new Date(Number(expiry)*1000).toISOString()});
+    return;
+  }
+  if (args[0] === 'market' && args.length === 2) {
+    const [owner,epoch,escrowNano,lastSale] = await getter(args[1],'get_market');
+    console.log({owner:asAddress(owner),epoch,escrowNano,lastSale:lastSale === -1n ? null : hex(lastSale)});
+    return;
+  }
+  if (args[0] === 'next-offer' && [2,3].includes(args.length)) {
+    const [key,cell] = await getter(args[1],'next_offer',[num(args.length === 2 ? -1n : uint(args[2],256))]);
+    if (key === -1n) { console.log('No more offers.'); return; }
+    const s = cell.beginParse();
+    console.log({key:hex(key),buyer:str(s.loadAddress(),false),treasury:str(s.loadAddress(),false),
+      priceNano:s.loadCoins(),saleBps:s.loadUint(16),ownerEpoch:s.loadUintBig(64)});
+    return;
   }
   const send = args.at(-1) === '--send';
   const result = await plan(send ? args.slice(0,-1) : args);

@@ -1,7 +1,8 @@
 import { Address, beginCell, Cell, Dictionary } from '@ton/core';
 import { sha256_sync } from '@ton/crypto';
 import { Buffer } from 'buffer';
-import { mintAllowance, mintBody, packVma } from './client.mjs';
+import { acceptOfferBody, actionAllowance, cancelOfferBody, mintAllowance, mintBody, nameRule,
+  offerAllowance, offerKey, offerStorage, packVma, placeOfferBody, protocolVersion, validName } from './client.mjs';
 
 const noClaim = -1n;
 const maxId = (1n << 256n) - 1n;
@@ -54,7 +55,7 @@ function readName(content) {
     throw new Error('Invalid drawing name');
   }
   const handle = name.loadBuffer(name.remainingBits / 8).toString('utf8');
-  if (!/^[!-~]{1,64}$/.test(handle)) throw new Error('Invalid drawing handle');
+  if (!validName(handle)) throw new Error('Invalid drawing handle');
   return handle;
 }
 
@@ -88,6 +89,22 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
     }
   }
 
+  function message(address, amount, body) {
+    return { address:address.toString({testOnly,bounceable:true}), amount:amount.toString(),
+      payload:body.toBoc().toString('base64') };
+  }
+  async function verifyProtocol() {
+    if (!testOnly || stackValue(await get(vimmersContract, 'get_protocol'), 0, 'num') !== protocolVersion) {
+      throw new Error('Unsupported TON testnet collection. Check the configured deployment.');
+    }
+  }
+  async function economics() {
+    const data = await get(vimmersContract, 'get_config');
+    return { revision:stackValue(data,0,'num'), treasury:stackValue(data,2,'address'),
+      mintFee:stackValue(data,3,'num'), placementFee:stackValue(data,4,'num'),
+      saleBps:stackValue(data,5,'num'), mintPaused:stackValue(data,6,'num') === 1n,
+      offersPaused:stackValue(data,7,'num') === 1n };
+  }
   const claimStatus = async id => stackValue(await get(vimmersContract, 'claim_status', [numberArg(id)]), 0, 'num');
 
   async function readItem(id) {
@@ -107,25 +124,16 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
   }
 
   async function prepareMint(bytes, handle) {
-    if (!/^[a-z][a-z0-9_]{4,31}$/i.test(handle)) {
-      throw new Error('Use 5–32 ASCII letters, digits or underscores, starting with a letter.');
-    }
+    if (!validName(handle)) throw new Error(nameRule);
     const art = packVma(bytes);
     const id = BigInt(`0x${sha256_sync(Buffer.from(bytes)).toString('hex')}`);
     if (await claimStatus(id) !== 0n) throw new Error('This drawing already has an on-chain claim.');
     const name = beginCell().storeStringTail(handle).endCell();
     const resolved = stackValue(await get(vimmersContract, 'resolve_handle', [cellArg(name)]), 0, 'num');
     if (resolved !== noClaim) throw new Error('This name is already claimed (names are case-insensitive).');
-    const version = stackValue(await get(vimmersContract, 'get_policy'), 1, 'num');
-    const nameVersion = stackValue(await get(vimmersContract, 'name_policy'), 0, 'num');
-    if (!version || !nameVersion) throw new Error('Minting is paused on the contract.');
-    const price = stackValue(await get(vimmersContract, 'get_economics'), 0, 'num');
-    const body = mintBody(art, { version, nameVersion, price, handle });
-    return { id, price, message: {
-      address: vimmersContract.toString({ testOnly, bounceable: true }),
-      amount: (price + mintAllowance(bytes.length)).toString(),
-      payload: body.toBoc().toString('base64'),
-    } };
+    const {revision,mintFee:price,mintPaused} = await economics();
+    if (mintPaused) throw new Error('Minting is paused on the contract.');
+    return { id, price, message:message(vimmersContract, price + mintAllowance(bytes.length), mintBody(art,{revision,handle})) };
   }
 
   const confirmedMint = async id => await claimStatus(id) === 2n ? readItem(id) : null;
@@ -151,5 +159,53 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
     return { items, cursor, pending, done: false };
   }
 
-  return { page, prepareMint, confirmedMint, address: format(vimmersContract), network: config.network };
+  async function market(item) {
+    const data = await get(Address.parse(item.address),'get_market');
+    const owner = stackValue(data,0,'address');
+    return { ownerKey:owner.toRawString(), owner:format(owner), epoch:stackValue(data,1,'num'), lastSale:stackValue(data,3,'num') };
+  }
+  async function prepareOffer(item, buyerKey, price) {
+    if (price <= 0n || price >= 1n << 120n) throw Error('Enter a positive TON amount.');
+    const { ownerKey,epoch } = await market(item);
+    if (buyerKey === ownerKey) throw Error('You cannot make an offer on your own item.');
+    const {revision,treasury,placementFee,saleBps,offersPaused} = await economics();
+    if (offersPaused) throw Error('New offers are paused on the contract.');
+    const nonce = new DataView(globalThis.crypto.getRandomValues(new Uint8Array(8)).buffer).getBigUint64(0);
+    const id = BigInt('0x'+item.id);
+    const key = offerKey(Address.parse(buyerKey),{nonce,epoch,price,saleBps,treasury});
+    const body = placeOfferBody({id,nonce,epoch,revision,price});
+    return {key,price,placementFee,saleFee:price * saleBps / 10_000n,storage:offerStorage,
+      allowance:offerAllowance,message:message(vimmersContract,price+placementFee+offerAllowance,body)};
+  }
+  function parseOffer(key, cell) {
+    const s = cell.beginParse();
+    const buyer = s.loadAddress();
+    const treasury = s.loadAddress();
+    const price = s.loadCoins(), saleBps = s.loadUintBig(16), epoch = s.loadUintBig(64);
+    s.endParse();
+    return {key,buyer:format(buyer),buyerKey:buyer.toRawString(),treasury:format(treasury),
+      price,saleFee:price*saleBps/10_000n,epoch};
+  }
+  async function offerPage(item, after = noClaim) {
+    const address = Address.parse(item.address), offers = [];
+    let cursor = after;
+    for (let i=0;i<3;i++) {
+      const row = await get(address,'next_offer',[numberArg(cursor)]);
+      const key = stackValue(row,0,'num');
+      if (key === noClaim) return {offers,cursor,done:true};
+      if (key <= cursor || key > maxId) throw Error('Invalid offer cursor');
+      offers.push(parseOffer(key,stackValue(row,1,'cell')));
+      cursor = key;
+    }
+    return {offers,cursor,done:false};
+  }
+  async function getOffer(item,key) {
+    const data = await get(Address.parse(item.address),'get_offer',[numberArg(key)]);
+    return stackValue(data,0,'num') === 1n ? parseOffer(key,stackValue(data,1,'cell')) : null;
+  }
+  function prepareOfferAction(item,key,accept) {
+    return message(Address.parse(item.address),actionAllowance,accept ? acceptOfferBody(key) : cancelOfferBody(key));
+  }
+  return { page, prepareMint, confirmedMint, verifyProtocol, market, prepareOffer, offerPage, getOffer,
+    prepareOfferAction, address: format(vimmersContract), network: config.network };
 }

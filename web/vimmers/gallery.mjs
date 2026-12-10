@@ -80,6 +80,192 @@ const detailPicture = document.getElementById('detail-picture');
 const drawNote = document.getElementById('draw-note');
 const draw = document.getElementById('draw');
 let detailItem, launchToken;
+const offersButton = document.getElementById('offers');
+const offerPanel = document.getElementById('drawing-offers');
+const offerList = document.getElementById('offer-list');
+const offerNote = document.getElementById('offer-note');
+const offerReview = document.getElementById('offer-review');
+const offerForm = document.getElementById('offer-form');
+const offerAmount = document.getElementById('offer-amount');
+const offerMore = document.getElementById('offer-more');
+const offerSend = document.getElementById('offer-send');
+const tradeStatus = document.getElementById('trade-status');
+let marketView, tradeWorking = false;
+
+function showTradeStatus(text) {
+  tradeStatus.hidden = !text;
+  tradeStatus.textContent = text;
+}
+
+function offerQuote(view, quote, text = '') {
+  view.quote = quote;
+  offerReview.textContent = text;
+  offerSend.hidden = !quote;
+  offerSend.disabled = tradeWorking;
+}
+
+function isMarketView(view) {
+  return view === marketView && detail.open && !offerPanel.hidden && accountEpoch === view.accountEpoch;
+}
+
+function resetMarket() {
+  marketView = null;
+  offerPanel.hidden = true;
+  offersButton.setAttribute('aria-expanded', 'false');
+}
+
+function renderOffer(row, view) {
+  const { item, market } = view;
+  const mine = row.buyerKey === walletKey();
+  const active = row.epoch === market.epoch;
+  const owned = market.ownerKey === walletKey();
+  if (!mine && !(active && owned)) return;
+  const li = node('li');
+  li.append(node('span', `${mine ? 'Your offer' : shortWallet(row.buyer)}: ${tonAmount(row.price)}${active ? '' : ' (previous owner; refundable)'}`));
+  if (mine || (owned && active)) {
+    const button = node('button', mine ? 'Review cancellation' : 'Review acceptance');
+    button.type = 'button';
+    button.addEventListener('click', () => {
+      if (!isMarketView(view) || tradeWorking) return;
+      view.edit = {};
+      const accept = !mine;
+      const text = accept
+        ? `Sell ${item.handle} for ${tonAmount(row.price)}? You receive ${tonAmount(row.price - row.saleFee)} after the sale fee. Your wallet also attaches execution funding.`
+        : `Cancel your offer and request a refund of ${tonAmount(row.price)}? The placement fee is not refunded. Your wallet also attaches execution funding.`;
+      offerQuote(view, { type:accept ? 'accept' : 'cancel', key:row.key, epoch:row.epoch,
+        message:reader.prepareOfferAction(item,row.key,accept) }, text);
+      offerSend.focus();
+    });
+    li.append(button);
+  }
+  offerList.append(li);
+}
+
+async function moreOffers(view) {
+  if (!isMarketView(view) || view.busy || view.done) return;
+  view.busy = true;
+  offerMore.disabled = true;
+  try {
+    if (!view.market) {
+      const current = await reader.market(view.item);
+      if (!isMarketView(view)) return;
+      view.market = current;
+      Object.assign(view.item, {ownerKey:current.ownerKey, owner:current.owner});
+      update();
+      if (walletKey() && !owns(view.item)) offerForm.hidden = false;
+    }
+    const page = await reader.offerPage(view.item,view.cursor);
+    if (!isMarketView(view)) return;
+    page.offers.forEach(row => renderOffer(row,view));
+    ({cursor:view.cursor,done:view.done} = page);
+    offerNote.textContent = walletKey()
+      ? offerList.childElementCount ? '' : view.done ? 'No offers for this wallet on this drawing.' : 'No matching offers on this page.'
+      : 'Connect a testnet wallet to place or manage offers.';
+    offerMore.hidden = view.done;
+    offerMore.textContent = 'Read more offers';
+  } catch {
+    if (!isMarketView(view)) return;
+    offerNote.textContent = 'Could not read offers from testnet.';
+    offerMore.hidden = false;
+    offerMore.textContent = 'Retry offer read';
+  } finally {
+    view.busy = false;
+    if (isMarketView(view)) offerMore.disabled = false;
+  }
+}
+
+offersButton.addEventListener('click', () => {
+  if (!offerPanel.hidden) { resetMarket(); return; }
+  if (!detailItem || !reader) return;
+  const view = marketView = {item:detailItem,accountEpoch,cursor:-1n};
+  offerPanel.hidden = false;
+  offersButton.setAttribute('aria-expanded','true');
+  offerNote.textContent = 'Reading offers from testnet…';
+  offerList.replaceChildren();
+  offerAmount.value = '';
+  offerForm.hidden = offerMore.hidden = true;
+  offerQuote(view,null);
+  if (!walletKey()) {
+    offerNote.textContent = 'Connect a testnet wallet to place or manage offers.';
+    return;
+  }
+  void moreOffers(view);
+});
+offerMore.addEventListener('click', () => { if (marketView) void moreOffers(marketView); });
+offerAmount.addEventListener('input', () => {
+  if (!marketView) return;
+  marketView.edit = {};
+  offerQuote(marketView,null);
+});
+offerForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const view = marketView, payer = walletKey();
+  if (!view || !payer || tradeWorking) return;
+  const text = offerAmount.value.trim();
+  if (!/^\d+(?:\.\d{1,9})?$/.test(text)) { offerQuote(view,null,'Enter TON with up to 9 decimal places.'); return; }
+  const [whole,fraction=''] = text.split('.');
+  const price = BigInt(whole)*1_000_000_000n + BigInt(fraction.padEnd(9,'0'));
+  const edit = view.edit = {};
+  offerQuote(view,null,'Checking price and fees on testnet…');
+  const current = () => isMarketView(view) && view.edit === edit;
+  try {
+    const quote = await reader.prepareOffer(view.item,payer,price);
+    if (!current()) return;
+    offerQuote(view,{type:'place',...quote}, `Escrow ${tonAmount(price)}; placement fee ${tonAmount(quote.placementFee)}. ` +
+      `Attach ${tonAmount(quote.allowance)} for execution and storage (including ${tonAmount(quote.storage)} for item storage). ` +
+      `On sale, ${tonAmount(quote.saleFee)} is deducted from the seller’s proceeds. Unused execution funding is returned. ` +
+      'Active until accepted or canceled; an ownership change makes it refundable.');
+    offerSend.focus();
+  } catch (error) {
+    if (current()) offerQuote(view,null,error.message);
+  }
+});
+offerSend.addEventListener('click', async () => {
+  const view = marketView, quote = view?.quote, payer = walletKey();
+  if (!quote || !payer || !wallet || tradeWorking || !isMarketView(view)) return;
+  tradeWorking = true;
+  const sameAccount = () => accountEpoch === view.accountEpoch;
+  let requested = false;
+  try {
+    detail.close();
+    const response = wallet.send(quote.message,payer);
+    requested = true;
+    showTradeStatus('Review the offer transaction in your wallet.');
+    await response;
+    if (!sameAccount()) return;
+    showTradeStatus('Wallet submitted the offer transaction. Waiting for testnet…');
+    const until = Date.now() + 120_000;
+    while (sameAccount() && Date.now() < until) {
+      try {
+        const offer = await reader.getOffer(view.item,quote.key);
+        if (!sameAccount()) return;
+        if (quote.type === 'place' && offer?.buyerKey === payer) {
+          showTradeStatus('Offer recorded on TON testnet.');
+          return;
+        }
+        if (quote.type !== 'place' && !offer) {
+          const market = await reader.market(view.item);
+          if (!sameAccount()) return;
+          const accepted = market.lastSale === quote.key;
+          showTradeStatus(accepted ? 'Sale confirmed on TON testnet.'
+            : quote.type === 'cancel' && market.epoch === quote.epoch ? 'Cancellation confirmed on TON testnet.'
+            : 'Offer no longer open. Check wallet history for settlement.');
+          Object.assign(view.item,{ownerKey:market.ownerKey,owner:market.owner});
+          update();
+          return;
+        }
+      } catch { /* RPC failure does not establish a transaction result. */ }
+      await new Promise(resolve => setTimeout(resolve,3000));
+    }
+    if (sameAccount()) showTradeStatus('Offer transaction not confirmed yet. Check wallet history before trying again.');
+  } catch (error) {
+    if (sameAccount()) showTradeStatus(error?.name === 'UserRejectsError' ? 'Offer transaction canceled in the wallet.'
+      : requested ? 'Could not verify offer submission. Check wallet history before trying again.' : error.message);
+  } finally {
+    tradeWorking = false;
+    if (marketView) offerSend.disabled = false;
+  }
+});
 
 bindPointerFocus(draw.parentElement, 'button', canHoverFocus);
 detail.addEventListener('keydown', event => {
@@ -91,6 +277,7 @@ detail.addEventListener('keydown', event => {
 bindBackdropDismiss(detail, () => detail.close(), detail.querySelector('.drawing-card'));
 detail.addEventListener('close', () => {
   launchToken = detailItem = null;
+  resetMarket();
   detailPicture.replaceChildren();
 });
 
@@ -397,6 +584,7 @@ function setAccount(next, network) {
   if (changed) {
     accountEpoch++;
     showMintStatus('');
+    showTradeStatus('');
     if (detail.open) detail.close();
   }
   account = next;
@@ -480,12 +668,14 @@ async function start() {
   status.textContent = 'Opening the archive…';
   try {
     const live = await import(moduleUrl);
+    await live.reader.verifyProtocol();
     ({ reader, mintBudget } = live);
     ui.contract.href = explorer(reader.address);
     ui['shelf-tools'].hidden = false;
     await Promise.all([enableWallet(live, reader.network), scan()]);
-  } catch {
-    status.textContent = 'Vimmers could not load. Reload to try again.';
+  } catch (error) {
+    find.disabled = true;
+    status.textContent = `Vimmers could not load. ${error.message}`;
     syncDraft();
   }
 }
@@ -604,7 +794,7 @@ async function openDraft() {
   form.addEventListener('submit', async event => {
     event.preventDefault();
     if (continueButton.disabled || !wallet || !reader) return;
-    const handle = input.value.trim(), payer = walletKey(), epoch = accountEpoch;
+    const handle = input.value, payer = walletKey(), epoch = accountEpoch;
     const sameAccount = () => accountEpoch === epoch;
     if (!quote) {
       working = true;
@@ -617,7 +807,7 @@ async function openDraft() {
         if (!sameAccount() || !draft.open) return;
         quote = prepared;
         const allowance = BigInt(prepared.message.amount) - prepared.price;
-        note.textContent = `Testnet mint price: ${tonAmount(prepared.price)}. Attach ${tonAmount(allowance)} for contract execution; unused TON is returned. Your wallet shows the total.`;
+        note.textContent = `Testnet treasury mint fee: ${tonAmount(prepared.price)}. Attach ${tonAmount(allowance)} for execution and storage; unused execution funding is returned. Your wallet shows the total.`;
       } catch (error) {
         if (sameAccount()) note.textContent = error.message;
       } finally {
@@ -637,7 +827,7 @@ async function openDraft() {
     try {
       // Open the SDK from this click and let its own confirmation/deep link take focus.
       draft.close();
-      const response = wallet.mint(message, payer);
+      const response = wallet.send(message, payer);
       requested = true;
       showMintStatus('Review the mint and amount in your wallet.');
       await response;
@@ -653,7 +843,7 @@ async function openDraft() {
         if (item) {
           card(item);
           update();
-          if (item.ownerKey === payer && item.handle.toLowerCase() === handle.toLowerCase()) {
+          if (item.ownerKey === payer && item.handle === handle) {
             showMintStatus('Mint confirmed on TON testnet. ');
             const itemLink = node('a', 'View NFT ↗');
             itemLink.href = explorer(item.address);

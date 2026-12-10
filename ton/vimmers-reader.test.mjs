@@ -35,6 +35,14 @@ test('rate limits retry without resetting the hash cursor; backwards cursors fai
   assert.deepEqual(delays, [1500, 3000]);
 });
 
+test('rejects a gallery configured for the pre-market protocol', async () => {
+  const reader = createReader(config, {fetcher:async (_url,{body}) => {
+    assert.equal(JSON.parse(body).method,'get_protocol');
+    return result(1);
+  }});
+  await assert.rejects(reader.verifyProtocol(),/Unsupported TON testnet collection/);
+});
+
 test('drawing chains preserve byte order and reject branching or unaligned cells', () => {
   const bytes = Uint8Array.from({ length: 8192 }, (_, i) => i & 255);
   let chain;
