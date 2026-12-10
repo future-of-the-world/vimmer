@@ -230,6 +230,8 @@ Drawing:
   g            Open a cycle; a counter or ' before g opens a nested cycle
                Unprefixed g closes; closing the outer cycle plays it
   c            Interrupt movement, playback, or recording
+  Shift        Increase Canvas playback speed (up to 10×)
+  Enter        Finish Canvas playback without the animation
   Cmd/Ctrl+C   Copy the last movement as command text
   Cmd/Ctrl+V   Execute clipboard command text or draw a copied still image
   Backspace/Delete (hold for one second)

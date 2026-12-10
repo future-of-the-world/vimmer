@@ -1109,6 +1109,30 @@ fn drive(
             text_buffer.speed_up();
         }
     }
+    if timed_canvas
+        && input_allowed
+        && !interrupt
+        && !capture.smoke
+        && focused
+        && input::plain_key(&keys)
+        && !text_buffer.finishing()
+        && (key_pressed(KeyCode::Enter) || key_pressed(KeyCode::NumpadEnter))
+    {
+        #[cfg(target_arch = "wasm32")]
+        let work = web_playback::take_finish_work();
+        #[cfg(not(target_arch = "wasm32"))]
+        let work: Option<Motion> = None;
+        if let Some(work) = work.or_else(|| text_buffer.playing(&motion).then(|| motion.clone())) {
+            text_buffer.begin_finish(work);
+        }
+    }
+    if text_buffer.finishing() {
+        pointer.captured = None;
+        chords.clear();
+        text_buffer.advance_finish(&mut motion, prefs.motion, frame, bias, focused);
+        arrival.0 = false;
+        return;
+    }
     #[cfg(target_arch = "wasm32")]
     if web_playback::prepare(
         &text_buffer,

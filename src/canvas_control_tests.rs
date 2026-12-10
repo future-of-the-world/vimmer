@@ -32,6 +32,17 @@ fn shift_steps_through_canvas_speed_presets_and_resets_after_completion() {
         let shift = [KeyCode::ShiftLeft, KeyCode::ShiftRight][tap % 2];
         press(&mut app, shift);
         assert_eq!(playback_rate(&app), rate);
+        let world = app.world();
+        assert_eq!(
+            world
+                .resource::<TextBuffer>()
+                .speed_hint(world.resource::<Motion>(), MotionMode::Full),
+            Some(if rate == 10 {
+                "enter / finish".into()
+            } else {
+                format!("shift / speed {rate}")
+            })
+        );
         advance(&mut app, 0.0);
         assert_eq!(playback_rate(&app), rate, "a hold cannot repeat");
         release(&mut app, shift);
@@ -103,6 +114,74 @@ fn shift_does_not_speed_playback_in_levels_or_with_no_motion() {
         app.world_mut().resource_mut::<TextBuffer>().paste("ll");
         press(&mut app, KeyCode::ShiftLeft);
         assert_eq!(playback_rate(&app), 1);
+    }
+}
+
+#[test]
+fn enter_finishes_canvas_playback_with_the_same_ink_and_endpoint() {
+    let mut skipped = mode_app(Mode::Canvas);
+    let mut played = mode_app(Mode::Canvas);
+    for app in [&mut skipped, &mut played] {
+        app.world_mut()
+            .resource_mut::<TextBuffer>()
+            .paste("llagjkgl'lfj");
+        advance(app, 0.0);
+        advance(app, 0.06);
+    }
+
+    window_mut(&mut skipped).focused = false;
+    press(&mut skipped, KeyCode::Enter);
+    assert!(skipped.world().resource::<Motion>().moving());
+    release(&mut skipped, KeyCode::Enter);
+    window_mut(&mut skipped).focused = true;
+    press(&mut skipped, KeyCode::Enter);
+    assert!(!skipped.world().resource::<crate::Arrival>().0);
+
+    for _ in 0..100 {
+        advance(&mut played, 0.06);
+    }
+    let finished = skipped.world().resource::<Motion>();
+    let normal = played.world().resource::<Motion>();
+    assert!(!finished.moving() && !finished.replaying());
+    assert!(!normal.moving() && !normal.replaying());
+    assert!(
+        !skipped
+            .world()
+            .resource::<TextBuffer>()
+            .owns_movement(finished)
+    );
+    assert_eq!(playback_rate(&skipped), 1);
+    assert_eq!(finished.position(), normal.position());
+    assert_eq!(finished.moves(), normal.moves());
+    assert_eq!(
+        finished.ink.segments([0, 0], [-10, 10, -10, 10]),
+        normal.ink.segments([0, 0], [-10, 10, -10, 10])
+    );
+}
+
+#[test]
+fn long_finish_keeps_ink_private_and_can_be_interrupted() {
+    for cancel in [false, true] {
+        let mut app = mode_app(Mode::Canvas);
+        app.world_mut()
+            .resource_mut::<TextBuffer>()
+            .paste(&"l".repeat(512));
+        advance(&mut app, 0.0);
+        let revision = app.world().resource::<Motion>().ink.revision();
+        press(&mut app, KeyCode::NumpadEnter);
+        assert!(app.world().resource::<TextBuffer>().finishing());
+        let motion = app.world().resource::<Motion>();
+        assert_eq!(motion.cell, [0, 0]);
+        assert_eq!(motion.ink.revision(), revision);
+        if cancel {
+            press(&mut app, KeyCode::KeyC);
+        }
+        for _ in 0..16 {
+            advance(&mut app, 0.0);
+        }
+        let motion = app.world().resource::<Motion>();
+        assert!(!app.world().resource::<TextBuffer>().owns_movement(motion));
+        assert_eq!(motion.cell, [if cancel { 0 } else { 512 }, 0]);
     }
 }
 

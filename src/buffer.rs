@@ -44,6 +44,7 @@ pub struct TextBuffer {
     pending: VecDeque<Command>,
     launch_source: Option<String>,
     playback_rate_index: usize,
+    finish_work: Option<Motion>,
     #[cfg(feature = "doom")]
     pub(crate) open_doom: bool,
     #[cfg(any(test, not(target_arch = "wasm32")))]
@@ -55,6 +56,7 @@ impl TextBuffer {
         // An interrupted script may have reserved space for a million commands.
         self.pending = VecDeque::new();
         self.launch_source = None;
+        self.finish_work = None;
         self.reset_playback_rate();
         #[cfg(feature = "doom")]
         {
@@ -81,7 +83,7 @@ impl TextBuffer {
     }
 
     pub(crate) fn owns_movement(&self, motion: &Motion) -> bool {
-        self.pending() || self.playing(motion)
+        self.pending() || self.playing(motion) || self.finishing()
     }
 
     pub(crate) fn playback_rate(&self) -> u8 {
@@ -97,8 +99,48 @@ impl TextBuffer {
     }
 
     pub(crate) fn speed_hint(&self, motion: &Motion, mode: MotionMode) -> Option<String> {
-        (mode != MotionMode::None && self.playing(motion))
-            .then(|| format!("shift / speed {}", self.playback_rate()))
+        (mode != MotionMode::None && self.playing(motion) && !self.finishing()).then(|| {
+            if self.playback_rate_index == PLAYBACK_RATES.len() - 1 {
+                "enter / finish".into()
+            } else {
+                format!("shift / speed {}", self.playback_rate())
+            }
+        })
+    }
+
+    pub(crate) fn finishing(&self) -> bool {
+        self.finish_work.is_some()
+    }
+
+    pub(crate) fn begin_finish(&mut self, motion: Motion) {
+        self.finish_work = Some(motion);
+    }
+
+    pub(crate) fn advance_finish(
+        &mut self,
+        motion: &mut Motion,
+        mode: MotionMode,
+        viewport: Vec2,
+        bias: Vec2,
+        focused: bool,
+    ) {
+        let Some(mut work) = self.finish_work.take() else {
+            return;
+        };
+        // Use the normal playback path for ink and endpoints. Unlimited time
+        // credit still yields after a bounded number of slices per frame.
+        // Keep those slices private and silent until the whole drawing is ready.
+        work.set_camera_bias(bias);
+        let mut credit = f64::INFINITY;
+        self.advance_playback(&mut work, &mut credit, false, mode, viewport, |_, _| false);
+        motion.focused = focused;
+        if self.playing(&work) {
+            self.finish_work = Some(work);
+        } else {
+            work.focused = focused;
+            *motion = work;
+            self.reset_playback_rate();
+        }
     }
 
     pub(crate) fn advance_fast(
@@ -151,7 +193,7 @@ impl TextBuffer {
     }
 
     fn clipboard_paste(&mut self, paste: ClipboardCommands) {
-        if self.pending() {
+        if self.pending() || self.finishing() {
             return;
         }
         match paste {
@@ -201,6 +243,7 @@ impl TextBuffer {
     pub fn paste(&mut self, text: &str) {
         // Never partially apply a valid prefix, nor overwrite in-flight input.
         if self.pending.is_empty()
+            && !self.finishing()
             && let Some(commands) = command::parse(text)
         {
             self.pending = commands.into();
@@ -311,6 +354,7 @@ pub fn shortcuts(
         && keys.just_pressed(KeyCode::KeyV)
         && !motion.replaying()
         && !buffer.pending()
+        && !buffer.finishing()
         && buffer.clipboard_read.is_none()
     {
         buffer.clipboard_read = Some(clipboard.read_text());
@@ -326,7 +370,7 @@ pub fn shortcuts(
         .and_then(ClipboardRead::poll_result)
     {
         buffer.clipboard_read = None;
-        if buffer.pending() {
+        if buffer.pending() || buffer.finishing() {
             return;
         }
         if let Some(paste) = result.as_deref().ok().and_then(ClipboardCommands::parse) {
@@ -371,7 +415,7 @@ pub fn input(
             }
         }
         use crate::web_input::{self, Paste};
-        if motion.replaying() || buffer.pending() {
+        if motion.replaying() || buffer.pending() || buffer.finishing() {
             web_input::clear_paste();
         } else {
             match web_input::take_paste() {

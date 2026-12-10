@@ -53,6 +53,7 @@ fn help_separates_desktop_controls_and_developer_flags() {
     let controls = String::from_utf8(success(run(&["help", "controls"], &[]))).unwrap();
     assert!(controls.contains("h j k l") && controls.contains("Cmd/Ctrl+V"));
     assert!(controls.contains("clear Canvas ink"));
+    assert!(controls.contains("Finish Canvas playback without the animation"));
     let smoke = String::from_utf8(success(run(&["help", "smoke"], &[]))).unwrap();
     assert!(smoke.contains("--smoke-test") && smoke.contains("--smoke-ink-offscreen"));
     assert!(smoke.contains("--smoke-canvas") && smoke.contains("Check Canvas drawing"));

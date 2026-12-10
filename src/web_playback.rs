@@ -51,6 +51,14 @@ impl PlaybackClock {
         buffer.playing(self.work.as_ref().unwrap_or(motion))
     }
 
+    fn take_finish_work(&mut self) -> Option<Motion> {
+        // The buffer has already consumed the commands represented by the
+        // private catch-up pose. Hand it over instead of starting from the canvas.
+        let work = self.work.take();
+        self.arm(false);
+        work
+    }
+
     fn advance_game(
         &mut self,
         game: &mut Game,
@@ -141,7 +149,8 @@ pub(crate) struct PlaybackFrame {
 pub(crate) use browser::pause;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use browser::{
-    arm, elapsed_delta, finish_frame, frame_delta, prepare, take_mobile_speedups, tick,
+    arm, elapsed_delta, finish_frame, frame_delta, prepare, take_finish_work, take_mobile_speedups,
+    tick,
 };
 
 #[cfg(target_arch = "wasm32")]
@@ -255,6 +264,10 @@ mod browser {
         CLOCK.with_borrow_mut(|clock| clock.arm(false));
     }
 
+    pub(crate) fn take_finish_work() -> Option<Motion> {
+        CLOCK.with_borrow_mut(PlaybackClock::take_finish_work)
+    }
+
     pub(crate) fn arm(
         game: Res<Game>,
         prefs: Res<Preferences>,
@@ -263,6 +276,7 @@ mod browser {
     ) {
         let active = CLOCK.with_borrow_mut(|clock| {
             let active = prefs.motion != MotionMode::None
+                && !buffer.finishing()
                 && !game.transitioning()
                 && clock.eligible(&buffer, &motion);
             // An explicit game action can preempt a prepared seek.
@@ -399,6 +413,32 @@ mod tests {
         assert!(state.frame(0.15));
         assert_eq!(state.motion.cell, [4, 0]);
         assert_eq!(state.buffer.playback_rate(), 1);
+    }
+
+    #[test]
+    fn finish_keeps_commands_already_consumed_by_hidden_time_catch_up() {
+        let mut state = Playback::new(&"l".repeat(LONG_SCRIPT));
+        state.frame(0.0);
+        state.clock.visibility(false);
+        state.clock.visibility(true);
+        assert!(state.frame(100.0));
+        assert_eq!(state.motion.cell, [0, 0], "catch-up is still private");
+
+        state
+            .buffer
+            .begin_finish(state.clock.take_finish_work().unwrap());
+        assert!(!state.clock.active);
+        for _ in 0..8 {
+            state.buffer.advance_finish(
+                &mut state.motion,
+                FRAME.mode,
+                FRAME.viewport,
+                FRAME.bias,
+                FRAME.focused,
+            );
+        }
+        assert!(!state.buffer.finishing());
+        assert_eq!(state.motion.cell, [LONG_SCRIPT as i64, 0]);
     }
 
     #[test]

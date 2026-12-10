@@ -50,7 +50,7 @@ pub(super) fn schedule(
     let idle = game.mode == Mode::Canvas
         && !game.transitioning()
         && !motion.needs_frames()
-        && !buffer.pending()
+        && !buffer.owns_movement(&motion)
         && !chords.pending()
         && !chords.typed.queued()
         && keys.get_pressed().next().is_none()

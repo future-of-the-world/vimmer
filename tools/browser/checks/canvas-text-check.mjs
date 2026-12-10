@@ -192,8 +192,19 @@ try {
   await page.keyboard.press('l', { delay: 80 });
   await ready(true);
   assert.equal(await copy('Control+c'), 'l', 'a new manual move replaces the copied text drawing');
+  // Keep ordinary playback active long enough that only Enter can finish
+  // within the deadline, even at the fastest preset.
+  assert(await canvas.evaluate(async el => {
+    const { queue_paste } = await import(el.dataset.module);
+    return queue_paste('ljhk'.repeat(512));
+  }));
+  await ready(false);
+  for (let i = 0; i < 4; i++) await page.keyboard.press('Shift', { delay: 60 });
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => Boolean(window.readCanvasKeyScope() & 64), undefined, { timeout: 5000 });
+
   assert.deepEqual(errors, []);
-  console.log(`Canvas text placement, recording, full-script copy, and export verified${masks.cjk ? ' (including Chinese glyphs)' : ''}`);
+  console.log(`Canvas text placement, recording, full-script copy, export, and Enter to finish verified${masks.cjk ? ' (including Chinese glyphs)' : ''}`);
 } finally {
   await browser.close();
 }
