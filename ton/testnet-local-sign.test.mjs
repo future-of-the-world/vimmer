@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { PassThrough } from 'node:stream';
 import { Address, beginCell, toNano } from '@ton/core';
 import { keyPairFromSeed } from '@ton/crypto';
 import { Blockchain } from '@ton/sandbox';
 import { WalletContractV5R1 } from '@ton/ton';
-import { activeSigner, checkTargets, createTestnetRpc, deploymentReview, signedDeployment, testnetAddress } from './testnet-local-sign.mjs';
+import { activeSigner, checkTargets, createTestnetRpc, deploymentReview, readRecoveryWords,
+  signedDeployment, testnetAddress } from './testnet-local-sign.mjs';
 import { deploymentOptions, plan } from './testnet.mjs';
 
 const friendly = address => address.toString({testOnly:true,bounceable:false});
@@ -23,6 +25,35 @@ test('local signing requires explicit confirmation flags and a testnet-only addr
   assert.throws(()=>deploymentOptions([...args,'--broadcast']),/require --local-sign/);
   assert.throws(()=>deploymentOptions([...args,...flags,'--send']),/either/);
   assert.throws(()=>deploymentOptions(['mint',...flags]),/only available for deployments/);
+});
+
+test('recovery words are collected individually, with editing and no echo', async () => {
+  const input = new PassThrough(), prompts = new PassThrough();
+  let output = '';
+  prompts.on('data',chunk=>{ output += chunk; });
+  const result = readRecoveryWords({input,prompts});
+  const fixture = Array.from({length:24},(_,i)=>`hiddenfixture${String.fromCharCode(97+i)}`);
+  input.write('\r');
+  input.write('invalid multiline\r');
+  input.write(`${fixture[0].toUpperCase()}x\x7f\r`);
+  assert.match(output,/Word  2 of 24:/);
+  input.write(fixture.slice(1).join('\r')+'\r');
+  assert.deepEqual(await result,fixture);
+  assert.equal((output.match(/Word  1 of 24:/g) ?? []).length,3);
+  assert.match(output,/Word 24 of 24:/);
+  assert.doesNotMatch(output,/hiddenfixture|invalid multiline/i);
+});
+
+test('canceling partway through the recovery prompt rejects without echoing words', async () => {
+  const input = new PassThrough(), prompts = new PassThrough();
+  let output = '';
+  prompts.on('data',chunk=>{ output += chunk; });
+  const result = readRecoveryWords({input,prompts});
+  const canceled = assert.rejects(result,/Canceled before broadcast/);
+  input.write('hiddenfixturea\r\x03');
+  await canceled;
+  assert.match(output,/Word  2 of 24:/);
+  assert.doesNotMatch(output,/hiddenfixturea/i);
 });
 
 test('the RPC adapter queries and submits only to the fixed testnet host without redirects', async () => {

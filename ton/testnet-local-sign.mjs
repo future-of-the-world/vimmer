@@ -123,15 +123,43 @@ export function signedDeployment(review, signer, keys, timeout) {
   return beginCell().store(storeMessage(external({to:signer.wallet.address,body}))).endCell();
 }
 
-function prompt(label,{hidden=false}={}) {
-  const output = hidden ? new Writable({write(_chunk,_encoding,done) { done(); }}) : process.stderr;
-  const rl = createInterface({input:process.stdin,output,terminal:true,historySize:0});
+function prompt(label) {
+  const rl = createInterface({input:process.stdin,output:process.stderr,terminal:true,historySize:0});
   return new Promise((resolve,reject)=>{
     rl.once('close',()=>reject(Error('Canceled before broadcast')));
     rl.once('SIGINT',()=>rl.close());
-    if (hidden) process.stderr.write(label);
-    rl.question(hidden ? '' : label,answer=>{ resolve(answer); rl.close(); });
-  }).finally(()=>{ if (hidden) process.stderr.write('\n'); });
+    rl.question(label,answer=>{ resolve(answer); rl.close(); });
+  });
+}
+
+export function readRecoveryWords({input=process.stdin, prompts=process.stderr}={}) {
+  const count = 24, words = [];
+  // Keep readline's editing keys but discard all input echo, including redraws.
+  const muted = new Writable({write(_chunk,_encoding,done) { done(); }});
+  const rl = createInterface({input,output:muted,terminal:true,historySize:0});
+  const next = () => prompts.write(`Word ${String(words.length+1).padStart(2)} of ${count}: `);
+  return new Promise((resolve,reject)=>{
+    rl.once('close',()=>{
+      if (words.length === count) resolve(words);
+      else {
+        words.fill('');
+        prompts.write('\n');
+        reject(Error('Canceled before broadcast'));
+      }
+    });
+    rl.once('SIGINT',()=>rl.close());
+    rl.on('line',line=>{
+      if (words.length === count) return;
+      prompts.write('\n');
+      const word = line.trim().toLowerCase();
+      if (!/^[a-z]+$/.test(word)) prompts.write('Enter one word and press Enter.\n');
+      else words.push(word);
+      if (words.length === count) rl.close();
+      else next();
+    });
+    prompts.write('Recovery phrase — input is hidden. Press Ctrl+C to cancel.\n');
+    next();
+  });
 }
 
 export async function signLocally(plan, signerAddress) {
@@ -154,10 +182,10 @@ export async function signLocally(plan, signerAddress) {
   console.error(`Total: ${fromNano(total)} testnet Gram + wallet network fees`);
   if (await prompt(`Type "${review.action}" to continue: `) !== review.action) throw Error('Canceled before broadcast');
 
-  const words = (await prompt('Recovery phrase (hidden): ',{hidden:true})).trim().toLowerCase().split(/\s+/);
+  const words = await readRecoveryWords();
   let keys, message;
   try {
-    if (words.length !== 24 || words.some(word=>!/^[a-z]+$/.test(word)) || !await mnemonicValidate(words)) {
+    if (!await mnemonicValidate(words)) {
       throw Error('Expected a valid 24-word TON recovery phrase');
     }
     keys = await mnemonicToPrivateKey(words);

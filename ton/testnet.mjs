@@ -38,7 +38,7 @@ Unsigned testnet plan by default. --send requests a wallet signature using your 
 HTTPS TONCONNECT_MANIFEST_URL and optional TONCONNECT_WALLET (default Tonkeeper).
 For deploy and deploy-validator only:
   --local-sign --signer TESTNET_W5_ADDRESS --broadcast
-  Review and confirm in the terminal, then enter the recovery phrase at a hidden prompt.
+  Review and confirm in the terminal, then enter the 24 recovery words one at a time (hidden).
   Requires an active default W5R1 wallet on testnet. Never pass a phrase as an argument.
 --only collection skips validator deployment; signing requires the expected validator to be active.
 A full deploy submits both messages together, but each contract must confirm separately.`;
