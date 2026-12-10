@@ -8,6 +8,7 @@ import { WalletContractV5R1 } from '@ton/ton';
 import { activeSigner, checkTargets, createTestnetRpc, deploymentReview, readRecoveryWords,
   signedDeployment, testnetAddress } from './testnet-local-sign.mjs';
 import { deploymentOptions, plan } from './testnet.mjs';
+import { verifyDeployment } from './testnet-deploy-verify.mjs';
 
 const friendly = address => address.toString({testOnly:true,bounceable:false});
 
@@ -25,6 +26,10 @@ test('local signing requires explicit confirmation flags and a testnet-only addr
   assert.throws(()=>deploymentOptions([...args,'--broadcast']),/require --local-sign/);
   assert.throws(()=>deploymentOptions([...args,...flags,'--send']),/either/);
   assert.throws(()=>deploymentOptions(['mint',...flags]),/only available for deployments/);
+  assert.deepEqual(deploymentOptions([...args,'--verify']),{command:args,options:{verify:true}});
+  assert.throws(()=>deploymentOptions([...args,'--verify',...flags]),/without signing options/);
+  assert.throws(()=>deploymentOptions([...args,'--verify','--send']),/without signing options/);
+  assert.throws(()=>deploymentOptions(['mint','--verify']),/requires a deployment command/);
 });
 
 test('recovery words are collected individually, with editing and no echo', async () => {
@@ -146,4 +151,40 @@ test('an exact signed W5 deployment activates both contracts in Sandbox; collect
   const config = (await net.runGetMethod(collection,'get_config')).stackReader;
   config.skip(3);
   assert.equal(config.readBigNumber(),toNano('0.05'));
+
+  // Exercise verification against the exact contracts signed and deployed above.
+  let clock = 0;
+  const timebox = {now:()=>clock,wait:async ms=>{clock+=ms;},timeoutMs:6000};
+  const rpc = {
+    async getState(address) {
+      const state = (await net.getContract(address)).accountState;
+      return state.type === 'active' ? {state:'active',code:state.state.code.toBoc().toString('base64')} : absent;
+    },
+    async getMethod(address,method) {
+      const {stack} = await net.runGetMethod(address,method);
+      return stack.map(x=>x.type === 'int' ? ['num',x.value.toString()] : [x.type,{bytes:x.cell.toBoc().toString('base64')}]);
+    },
+  };
+  const verified = await verifyDeployment(full,{rpc,...timebox});
+  assert.deepEqual(verified.map(row=>row.status),['verified','verified']);
+  assert.deepEqual((await verifyDeployment(split,{rpc,...timebox})).map(row=>row.status),['verified','verified']);
+  const partial = await verifyDeployment(full,{...timebox,rpc:{...rpc,
+    getState:async address=>address.equals(collection) ? absent : rpc.getState(address),
+  }});
+  assert.deepEqual(partial.map(row=>row.status),['verified','pending']);
+  assert.equal(clock,timebox.timeoutMs);
+  const drift = await verifyDeployment(full,{...timebox,rpc:{...rpc,
+    async getMethod(address,method) {
+      const stack = await rpc.getMethod(address,method);
+      if (method === 'get_config') { stack[3] = ['num',toNano('0.06').toString()]; stack[7] = ['num','1']; }
+      return stack;
+    },
+  }});
+  assert.equal(drift[1].status,'mismatch');
+  assert.match(drift[1].detail,/mint fee, offers pause flag/);
+  const changed = await verifyDeployment(full,{...timebox,rpc:{...rpc,
+    getState:async address=>address.equals(validator.address) ? rpc.getState(collection) : rpc.getState(address),
+  }});
+  assert.deepEqual(changed.map(row=>row.status),['mismatch','verified']);
+  assert.match(changed[0].detail,/unexpected code hash/);
 });

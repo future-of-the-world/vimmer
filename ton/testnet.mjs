@@ -9,7 +9,7 @@ import { acceptAdminBody, acceptOfferBody, actionAllowance, cancelOfferBody, col
   retryAckBody, setConfigBody, setItemTemplateBody, setValidatorBody, validName, nameRule } from './client.mjs';
 
 const help = `Usage: node ton/testnet.mjs COMMAND [OPTIONS]
-  deploy TREASURY ADMIN [RELEASE [MINT_TON [PLACEMENT_TON [SALE_BPS]]]] [--only collection]
+  deploy TREASURY ADMIN [VALIDATOR_RELEASE [MINT_TON [PLACEMENT_TON [SALE_BPS]]]] [--only collection]
   deploy-validator RELEASE [ENTRY]        Deploy only a validator; default entry is validator-v1
   set-validator COLLECTION VALIDATOR      Admin only; affects new on-chain mint requests
   validator COLLECTION                    Read the active validator address
@@ -30,7 +30,9 @@ const help = `Usage: node ton/testnet.mjs COMMAND [OPTIONS]
   accept ITEM OFFER_KEY
   cancel ITEM OFFER_KEY
 Pause flags are 0 or 1. IDs/keys can be decimal or 0x-prefixed hex.
-Deploy defaults: release 1, mint 1 TON, placement 0.02 TON, sale fee 500 bps.
+Deploy defaults: validator release 1, mint fee 1 TON, placement fee 0.02 TON, sale fee 500 bps.
+The release selects the validator deployment address, not the collection protocol version.
+The sale fee goes to the treasury (500 bps = 5% of a sale); it is not an NFT royalty.
 Validator entries are names such as validator-v2 (without .tolk) and must preserve Check/Verdict.
 An older collection without validator rotation needs a fresh deployment before using set-validator.
 Item templates must preserve the collection/item ABI; deploy a new release for breaking changes.
@@ -41,7 +43,8 @@ For deploy and deploy-validator only:
   Review and confirm in the terminal, then enter the 24 recovery words one at a time (hidden).
   Requires an active default W5R1 wallet on testnet. Never pass a phrase as an argument.
 --only collection skips validator deployment; signing requires the expected validator to be active.
-A full deploy submits both messages together, but each contract must confirm separately.`;
+A full deploy submits both messages together, then checks each contract separately for up to 60 seconds.
+Use --verify with the same deploy arguments (and no signing options) to check again without sending.`;
 const dir = fileURLToPath(new URL('.',import.meta.url));
 const str = (address, bounceable = true) => address.toString({testOnly:true,bounceable});
 const boc = c => c.toBoc().toString('base64');
@@ -165,7 +168,7 @@ export function deploymentOptions(args) {
   for (let i=0;i<args.length;i++) {
     const flag = args[i];
     if (!flag.startsWith('--')) { command.push(flag); continue; }
-    if (!['--send','--local-sign','--signer','--broadcast','--only'].includes(flag)) throw Error('Unknown option; see --help');
+    if (!['--send','--local-sign','--signer','--broadcast','--only','--verify'].includes(flag)) throw Error('Unknown option; see --help');
     const key = flag.slice(2);
     if (Object.hasOwn(options,key)) throw Error('Duplicate option; see --help');
     if (flag === '--signer' || flag === '--only') {
@@ -174,12 +177,21 @@ export function deploymentOptions(args) {
       options[key] = value;
     } else options[key] = true;
   }
+  const isDeployment = ['deploy','deploy-validator'].includes(command[0]);
+  if (options.verify && (!isDeployment || options.send || options['local-sign'] || options.signer || options.broadcast)) {
+    throw Error('--verify requires a deployment command without signing options');
+  }
   if (options['local-sign']) {
     if (options.send) throw Error('Choose either --send or --local-sign');
-    if (!['deploy','deploy-validator'].includes(command[0])) throw Error('Local signing is only available for deployments');
+    if (!isDeployment) throw Error('Local signing is only available for deployments');
     if (!options.signer || !options.broadcast) throw Error('Local signing requires --signer TESTNET_W5_ADDRESS and --broadcast');
   } else if (options.signer || options.broadcast) throw Error('--signer and --broadcast require --local-sign');
   return {command,options};
+}
+
+async function verify(plan) {
+  const {printDeploymentVerification} = await import('./testnet-deploy-verify.mjs');
+  if (!await printDeploymentVerification(plan)) process.exitCode = 1;
 }
 
 async function main(args) {
@@ -232,9 +244,11 @@ async function main(args) {
   }
   const {command,options} = deploymentOptions(args);
   const result = await plan(command,{only:options.only});
+  if (options.verify) { await verify(result); return; }
   if (options['local-sign']) {
     const {signLocally} = await import('./testnet-local-sign.mjs');
     await signLocally(result,options.signer);
+    await verify(result);
     return;
   }
   console.log(JSON.stringify(result,null,2));
@@ -244,6 +258,7 @@ async function main(args) {
       await checkTargets(deploymentReview(result),createTestnetRpc().getState);
     }
     await sign(result.transaction);
+    if (['deploy','deploy-validator'].includes(command[0])) await verify(result);
   }
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

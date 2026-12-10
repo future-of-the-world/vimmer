@@ -1,0 +1,83 @@
+import { Cell } from '@ton/core';
+import { protocolVersion } from './client.mjs';
+import { createTestnetRpc, deploymentReview } from './testnet-local-sign.mjs';
+
+const display = address => address.toString({testOnly:true,bounceable:false});
+const sleep = ms => new Promise(resolve=>setTimeout(resolve,ms));
+
+function integer(entry) {
+  if (entry?.[0] !== 'num' || typeof entry[1] !== 'string') throw Error('Invalid number from collection getter');
+  const value = entry[1];
+  return value.startsWith('-') ? -BigInt(value.slice(1)) : BigInt(value);
+}
+function address(entry) {
+  if (!['cell','slice'].includes(entry?.[0]) || typeof entry[1]?.bytes !== 'string') throw Error('Invalid address from collection getter');
+  return Cell.fromBase64(entry[1].bytes).beginParse().loadAddress();
+}
+
+async function compareCollection(review,target,rpc,deadline) {
+  const collection = target.address;
+  const protocol = integer((await rpc.getMethod(collection,'get_protocol',deadline))[0]);
+  if (protocol !== protocolVersion) return ['protocol version'];
+  const validator = address((await rpc.getMethod(collection,'get_validator',deadline))[0]);
+  const data = await rpc.getMethod(collection,'get_config',deadline);
+  const t = review.terms;
+  const checks = [
+    ['validator',validator.equals(review.validator.address)],
+    ['configuration revision',integer(data[0]) === t.revision],
+    ['admin',address(data[1]).equals(t.admin)],
+    ['treasury',address(data[2]).equals(t.treasury)],
+    ['mint fee',integer(data[3]) === t.mintFee],
+    ['placement fee',integer(data[4]) === t.placementFee],
+    ['sale fee',integer(data[5]) === BigInt(t.saleBps)],
+    ['mint pause flag',integer(data[6]) === BigInt(t.mintPaused)],
+    ['offers pause flag',integer(data[7]) === BigInt(t.offersPaused)],
+  ];
+  return checks.filter(([,matches])=>!matches).map(([field])=>field);
+}
+
+export async function verifyDeployment(plan,{now=Date.now, wait=sleep, timeoutMs=60_000, rpc=createTestnetRpc({now,wait})}={}) {
+  const review = deploymentReview(plan);
+  const deadline = now()+timeoutMs;
+  // With --only collection, the validator is not a message destination, but it still must match.
+  const targets = [review.validator,...review.messages.filter(m=>m.name === 'collection')];
+  const results = targets.map(({name,address})=>({name,address:display(address),status:'pending',detail:'not yet observed'}));
+  while (now() < deadline && results.some(row=>row.status === 'pending')) {
+    for (const [i,target] of targets.entries()) {
+      const row = results[i];
+      if (row.status !== 'pending' || now() >= deadline) continue;
+      try {
+        const state = await rpc.getState(target.address,deadline);
+        if (state.state === 'frozen') {
+          Object.assign(row,{status:'mismatch',detail:'account is frozen'});
+          continue;
+        }
+        if (state.state !== 'active') { row.detail = 'not active yet'; continue; }
+        if (!state.code) { row.detail = 'active, but RPC did not return code'; continue; }
+        if (Cell.fromBase64(state.code).hash().toString('hex') !== target.codeHash) {
+          Object.assign(row,{status:'mismatch',detail:'active with an unexpected code hash'});
+          continue;
+        }
+        const mismatches = target.name === 'collection' ? await compareCollection(review,target,rpc,deadline) : [];
+        if (mismatches.length) Object.assign(row,{status:'mismatch',detail:`active, but differs from plan: ${mismatches.join(', ')}`});
+        else Object.assign(row,{status:'verified',detail:target.name === 'collection'
+          ? `active; code hash, protocol ${protocolVersion}, validator and initial configuration match`
+          : 'active; code hash matches'});
+      } catch {
+        row.detail = 'could not complete the on-chain reads';
+      }
+    }
+    if (results.some(row=>row.status === 'pending') && now() < deadline) await wait(Math.min(3000,deadline-now()));
+  }
+  return results;
+}
+
+export async function printDeploymentVerification(plan) {
+  console.log('Checking TON testnet for up to 60 seconds…');
+  const rows = await verifyDeployment(plan);
+  const labels = {verified:'Verified',mismatch:'Unexpected state',pending:'Not confirmed yet'};
+  for (const {name,address,status,detail} of rows) console.log(`${labels[status]} — ${name} ${address}: ${detail}`);
+  const verified = rows.every(row=>row.status === 'verified');
+  if (!verified) console.error('Do not resend based on this result. Recheck the same plan with --verify (omit signing flags).');
+  return verified;
+}

@@ -40,8 +40,9 @@ export function deploymentReview({contracts,transaction}) {
     data.loadRef(); // item template
     const config = data.loadRef().beginParse();
     const admin = config.loadAddress(), treasury = config.loadAddress();
-    config.skip(64); // configuration revision
-    terms = {admin,treasury,mintFee:config.loadCoins(),placementFee:config.loadCoins(),saleBps:config.loadUint(16)};
+    const revision = config.loadUintBig(64);
+    terms = {admin,treasury,revision,mintFee:config.loadCoins(),placementFee:config.loadCoins(),saleBps:config.loadUint(16),
+      mintPaused:config.loadBit(),offersPaused:config.loadBit()};
   }
   return {messages,terms,validator,action:messages.length === 2 ? 'deploy both' : `deploy ${messages[0].name}`};
 }
@@ -64,20 +65,23 @@ export async function checkTargets(review, getState) {
 export function createTestnetRpc({fetcher=fetch, apiKey=process.env.TONCENTER_API_KEY,
   now=Date.now, wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))}={}) {
   let next = 0;
-  async function request(path, {address,body}={}) {
+  async function request(path, {address,body,deadline=Infinity,broadcast=false}={}) {
     const url = new URL(path,rpc);
     if (address) url.searchParams.set('address',address.toRawString());
     for (let attempt=0; ; attempt++) {
-      const delay = next - now();
+      const delay = Math.max(0,next - now());
+      if (delay >= deadline - now()) throw Error('Testnet verification deadline reached');
       if (delay > 0) await wait(delay);
+      const remaining = deadline - now();
+      if (remaining <= 0) throw Error('Testnet verification deadline reached');
       next = now() + 1500;
       const res = await fetcher(url,{
-        method:body ? 'POST' : 'GET', redirect:'error', signal:AbortSignal.timeout(15000),
+        method:body ? 'POST' : 'GET', redirect:'error', signal:AbortSignal.timeout(Math.min(15000,Math.ceil(remaining))),
         headers:{...(apiKey ? {'X-API-Key':apiKey} : {}),...(body ? {'Content-Type':'application/json'} : {})},
         ...(body ? {body:JSON.stringify(body)} : {}),
       });
       // The public tier is shared by clients on the same route. Retry reads, never a broadcast.
-      if (!body && res.status === 429 && attempt < 3) {
+      if (!broadcast && res.status === 429 && attempt < 3) {
         const retryAfter = Number(res.headers.get('Retry-After')) * 1000;
         next = now() + Math.max(2000 * 2 ** attempt, Math.min(15000, retryAfter || 0));
         continue;
@@ -88,7 +92,15 @@ export function createTestnetRpc({fetcher=fetch, apiKey=process.env.TONCENTER_AP
       return data.result;
     }
   }
-  return {getState:address=>request('getAddressInformation',{address}),sendBoc:boc=>request('sendBoc',{body:{boc}})};
+  return {
+    getState:(address,deadline)=>request('getAddressInformation',{address,deadline}),
+    async getMethod(address,method,deadline) {
+      const result = await request('runGetMethod',{body:{address:address.toRawString(),method,stack:[]},deadline});
+      if (![0,1].includes(result.exit_code) || !Array.isArray(result.stack)) throw Error(`Testnet getter did not succeed: ${method}`);
+      return result.stack;
+    },
+    sendBoc:boc=>request('sendBoc',{body:{boc},broadcast:true}),
+  };
 }
 
 function makeWallet(publicKey) {
@@ -206,5 +218,5 @@ export async function signLocally(plan, signerAddress) {
   } catch {
     throw Error(`Broadcast result uncertain; do not resend before checking the testnet destinations. Signed message hash: ${hash}`);
   }
-  console.log(`Submitted to TON testnet; verify each destination is active. Signed message hash: ${hash}`);
+  console.log(`Submitted to TON testnet. Signed message hash: ${hash}`);
 }
