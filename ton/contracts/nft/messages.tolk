@@ -1,6 +1,7 @@
 struct (0x4d4e5432) Mint { revision: uint64; handle: cell; art: cell }
 struct (0x43464732) SetConfig { mintFee: coins; placementFee: coins; saleBps: uint16; treasury: address; mintPaused: bool; offersPaused: bool }
 struct (0x544d5032) SetItemTemplate { code: cell }
+struct (0x56414c32) SetValidator { validator: address }
 struct (0x41444d2b) NominateAdmin { successor: address }
 struct (0x41444d21) AcceptAdmin {}
 struct (0x52545232) RetryAck { id: uint256 }

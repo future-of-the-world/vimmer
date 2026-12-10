@@ -32,7 +32,16 @@ struct Registry {
     seq: uint64
     escrow: coins
 }
-struct Request { payer: address; treasury: address; fee: coins; expires: uint32; name: cell; art: cell; template: cell }
+struct Request {
+    payer: address
+    treasury: address
+    validator: address
+    fee: coins
+    expires: uint32
+    name: cell
+    art: cell
+    template: cell
+}
 struct Claim { owner: address; item: address; treasury: address; fee: coins; minted: bool; name: cell }
 struct (0x52454a32) Rejected { code: uint32 }
 
@@ -68,7 +77,6 @@ fun onBouncedMessage(in: InMessageBounced) {
     var r = Registry.fromCell(contract.getData());
     var p = r.pending.load();
     if (op == 0x43484b21) {
-        assert (in.senderAddress == r.validator) throw 413;
         // RichBounceOnlyRootCell drops refs, including the drawing.
         body.skipBits(32);
         val seq = body.loadUint(64);
@@ -76,7 +84,7 @@ fun onBouncedMessage(in: InMessageBounced) {
         val e = p.requests.get(seq);
         if (e.isFound) {
             val req = e.loadValue().load();
-            assert (req.payer == payer) throw 413;
+            assert (in.senderAddress == req.validator && req.payer == payer) throw 413;
             reject(mutate r, mutate p, seq, req, 415, in.valueCoins);
         } else {
             returnMessageFunds(payer);
@@ -98,6 +106,15 @@ fun onInternalMessage(in: InMessage) {
     var r = Registry.fromCell(contract.getData());
     var g = r.config.load();
     val op = in.body.preloadUint(32);
+    if (op == 0x56414c32) {
+        assert (in.senderAddress == g.admin) throw 413;
+        val next = SetValidator.fromSlice(in.body).validator;
+        assert (next.getWorkchain() == BASECHAIN && next != contract.getAddress()) throw 416;
+        // New on-chain requests take the new validator. Fees and quotes are unchanged.
+        r.validator = next;
+        contract.setData(r.toCell());
+        return;
+    }
     if (op == 0x43464732 || op == 0x544d5032 || op == 0x41444d2b || op == 0x41444d21) {
         if (op == 0x41444d21) {
             assert (g.nominee != null && g.nominee!.load().successor == in.senderAddress) throw 413;
@@ -172,7 +189,7 @@ fun onInternalMessage(in: InMessage) {
         val (_, bits, _, fits) = msg.art.calculateSize(MAX_CELLS);
         assert (fits && bits! <= MAX_BYTES * 8) throw BAD_VMA;
         r.seq += 1;
-        p.requests.set(r.seq, Request {payer:in.senderAddress, treasury:g.treasury, fee:g.mintFee,
+        p.requests.set(r.seq, Request {payer:in.senderAddress, treasury:g.treasury, validator:r.validator, fee:g.mintFee,
             expires:blockchain.now()+3600, name:msg.handle, art:msg.art, template:r.template}.toCell());
         r.pending = p.toCell(); r.escrow += g.mintFee;
         contract.setData(r.toCell());
@@ -185,12 +202,13 @@ fun onInternalMessage(in: InMessage) {
         assert (req.payer == in.senderAddress && blockchain.now() >= req.expires && in.valueCoins >= ACTION_ALLOWANCE) throw 413;
         reject(mutate r, mutate p, seq, req, 417, in.valueCoins);
     } else {
-        assert (op == 0x444f4e45 && in.senderAddress == r.validator) throw 413;
+        assert (op == 0x444f4e45) throw 413;
         val msg = Verdict.fromSlice(in.body);
         val e = p.requests.get(msg.seq);
+        // A late reply can only return its own allowance, not a held mint fee.
         if (!e.isFound) { returnMessageFunds(msg.payer); return; }
         val req = e.loadValue().load();
-        assert (req.payer == msg.payer) throw 413;
+        assert (in.senderAddress == req.validator && req.payer == msg.payer) throw 413;
         val name = canonicalHandle(req.name).hash();
         val error: int = blockchain.now() >= req.expires ? 417 : msg.code != 0 ? msg.code :
             (r.claims.exists(msg.id) || p.names.exists(name)) ? 411 : in.valueCoins < grams("0.09") ? 412 : 0;
@@ -219,9 +237,10 @@ get fun get_config(): (int, address, address, coins, coins, int, int, int) {
     val g = Registry.fromCell(contract.getData()).config.load();
     return (g.revision, g.admin, g.treasury, g.mintFee, g.placementFee, g.saleBps, g.mintPaused ? 1 : 0, g.offersPaused ? 1 : 0);
 }
-get fun get_mint_request(seq: uint64): (address, coins, int) {
+get fun get_validator(): address { return Registry.fromCell(contract.getData()).validator; }
+get fun get_mint_request(seq: uint64): (address, coins, int, address) {
     val req = Registry.fromCell(contract.getData()).pending.load().requests.mustGet(seq,417).load();
-    return (req.payer, req.fee, req.expires);
+    return (req.payer, req.fee, req.expires, req.validator);
 }
 get fun item_template_hash(): uint256 { return Registry.fromCell(contract.getData()).template.hash(); }
 get fun resolve_handle(handle: cell): int {

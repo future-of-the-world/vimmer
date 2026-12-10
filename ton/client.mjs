@@ -60,6 +60,10 @@ export function setConfigBody({ treasury, mintFee, placementFee, saleBps, mintPa
     .storeAddress(treasury).storeBit(mintPaused).storeBit(offersPaused).endCell();
 }
 export const setItemTemplateBody = code => op(0x544d5032).storeRef(code).endCell();
+export function setValidatorBody(address) {
+  if (address.workChain !== 0) throw Error('Use a basechain validator address');
+  return op(0x56414c32).storeAddress(address).endCell();
+}
 export const reclaimBody = seq => op(0x45585021).storeUint(seq,64).endCell();
 export const retryAckBody = id => op(0x52545232).storeUint(id,256).endCell();
 export const nominateAdminBody = addr => op(0x41444d2b).storeAddress(addr).endCell();

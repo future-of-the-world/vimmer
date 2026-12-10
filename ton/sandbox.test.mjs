@@ -1,6 +1,6 @@
 import { acceptAdminBody, acceptOfferBody, actionAllowance, cancelOfferBody, collectionData,
   giftBody, mintAllowance, mintBody, mintBudget, nominateAdminBody, offerAllowance, offerKey, packVma,
-  placeOfferBody, reclaimBody, retryAckBody, setConfigBody, setItemTemplateBody } from './client.mjs';
+  placeOfferBody, reclaimBody, retryAckBody, setConfigBody, setItemTemplateBody, setValidatorBody } from './client.mjs';
 import { code } from './testnet.mjs';
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
@@ -156,6 +156,76 @@ test('a late validator response after a mint timeout cannot resurrect its claim 
   for await (const tx of pending) { exit(tx); processed++; }
   assert(processed >= 2);
   assert.equal(await status(fingerprint(dot)),0);
+});
+
+test('only admin can rotate the validator; in-flight requests authenticate their original validator', async () => {
+  await chain.loadFrom(initial);
+  const nextInit = {...validatorInit,data:beginCell().storeUint(43,32).endCell()};
+  const next = contractAddress(0,nextInit);
+  await admin.send({to:next,value:n('0.15'),init:nextInit});
+  const active = async () => (await reader(collection,'get_validator')).readAddress();
+  const assigned = async seq => {
+    const s = await reader(collection,'get_mint_request',arg(seq));
+    s.skip(3);
+    return s.readAddress();
+  };
+  async function queue(wallet,bytes,handle,expected) {
+    const msg = internal({from:wallet.address,to:collection,value:n('0.7'),body:rawMint(art(bytes),handle)});
+    const stream = await chain.sendMessageIter(msg,{allowParallel:true});
+    const {value} = await stream.next();
+    exit(value);
+    const check = value.outMessages.values().find(m =>
+      m.info.type === 'internal' && m.info.dest.equals(expected));
+    assert.equal(check?.body.beginParse().preloadUint(32),0x43484b21);
+    return stream;
+  }
+  async function rejectWrongValidator(from,payer,seq,bytes) {
+    const verdict = beginCell().storeUint(0x444f4e45,32).storeUint(seq,64)
+      .storeAddress(payer.address).storeUint(fingerprint(bytes),256).storeUint(0,32).endCell();
+    const tx = await chain.sendMessage(internal({from,to:collection,value:n('0.25'),body:verdict}));
+    exit(txAt(tx,collection),413);
+    assert.equal(await status(fingerprint(bytes)),0);
+  }
+
+  assert((await active()).equals(validator));
+  const old = await queue(alice,dot,'Old',validator);
+  exit(txAt(await send(bob,setValidatorBody(next)),collection),413);
+  exit(txAt(await send(admin,setValidatorBody(collection)),collection),416);
+  assert((await active()).equals(validator));
+  exit(txAt(await send(admin,setValidatorBody(next)),collection));
+  assert((await active()).equals(next));
+  assert((await assigned(1n)).equals(validator));
+  const bytes = engine.compile_vms('kljh');
+  const current = await queue(bob,bytes,'New',next);
+  assert((await assigned(2n)).equals(next));
+  await rejectWrongValidator(next,alice,1n,dot);
+  await rejectWrongValidator(validator,bob,2n,bytes);
+
+  exit(txAt(await send(admin,setValidatorBody(validator)),collection));
+  assert((await active()).equals(validator));
+  for await (const tx of current) exit(tx);
+  for await (const tx of old) exit(tx);
+  assert.equal(await status(fingerprint(dot)),2);
+  assert.equal(await status(fingerprint(bytes)),2);
+  const afterRollback = await mint(cara,engine.compile_vms('kl'.repeat(8)),'Rollback');
+  exit(txAt(afterRollback,validator,0x43484b21));
+});
+
+test('a Check bounced by the original validator still refunds after rotation', async () => {
+  await chain.loadFrom(initial);
+  const missing = contractAddress(0,{...validatorInit,data:beginCell().storeUint(44,32).endCell()});
+  exit(txAt(await send(admin,setValidatorBody(missing)),collection));
+  const msg = internal({from:alice.address,to:collection,value:n('0.7'),body:rawMint(art(dot))});
+  const stream = await chain.sendMessageIter(msg,{allowParallel:true});
+  exit((await stream.next()).value);
+  exit(txAt(await send(admin,setValidatorBody(validator)),collection));
+  const transactions = [];
+  for await (const tx of stream) transactions.push(tx);
+  assert.equal(rejected({transactions},415),economics.mintFee);
+  assert.equal(await status(fingerprint(dot)),0);
+  assert(!sent({transactions},collection,treasury.address,economics.mintFee));
+  await mint(alice);
+  assert.equal(await status(fingerprint(dot)),2);
 });
 
 test('offers have no deadline; only the owner can accept and fees/treasury are locked at placement', async () => {

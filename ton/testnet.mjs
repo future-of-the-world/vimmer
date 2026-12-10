@@ -6,10 +6,13 @@ import { Address, beginCell, Cell, contractAddress, storeStateInit, toNano } fro
 import { runTolkCompiler } from '@ton/tolk-js';
 import { acceptAdminBody, acceptOfferBody, actionAllowance, cancelOfferBody, collectionData,
   mintAllowance, mintBody, nominateAdminBody, offerAllowance, packVma, placeOfferBody, reclaimBody,
-  retryAckBody, setConfigBody, setItemTemplateBody, validName, nameRule } from './client.mjs';
+  retryAckBody, setConfigBody, setItemTemplateBody, setValidatorBody, validName, nameRule } from './client.mjs';
 
 const help = `Usage: node ton/testnet.mjs COMMAND [--send]
   deploy TREASURY ADMIN [RELEASE [MINT_TON [PLACEMENT_TON [SALE_BPS]]]]
+  deploy-validator RELEASE [ENTRY]        Deploy only a validator; default entry is validator-v1
+  set-validator COLLECTION VALIDATOR      Admin only; affects new on-chain mint requests
+  validator COLLECTION                    Read the active validator address
   status COLLECTION
   claim COLLECTION DRAWING_ID
   resolve COLLECTION NAME
@@ -28,6 +31,8 @@ const help = `Usage: node ton/testnet.mjs COMMAND [--send]
   cancel ITEM OFFER_KEY
 Pause flags are 0 or 1. IDs/keys can be decimal or 0x-prefixed hex.
 Deploy defaults: release 1, mint 1 TON, placement 0.02 TON, sale fee 500 bps.
+Validator entries are names such as validator-v2 (without .tolk) and must preserve Check/Verdict.
+An older collection without validator rotation needs a fresh deployment before using set-validator.
 Item templates must preserve the collection/item ABI; deploy a new release for breaking changes.
 Unsigned testnet plan by default. --send requests a wallet signature using your public
 HTTPS TONCONNECT_MANIFEST_URL and optional TONCONNECT_WALLET (default Tonkeeper).`;
@@ -52,7 +57,7 @@ export async function code(name) {
   return Cell.fromBase64(r.codeBoc64);
 }
 export async function plan([cmd,...args]) {
-  const arity = { deploy:[2,3,4,5,6], config:[7], 'nominate-admin':[2], 'accept-admin':[1],
+  const arity = { deploy:[2,3,4,5,6], config:[7], 'deploy-validator':[1,2], 'set-validator':[2], 'nominate-admin':[2], 'accept-admin':[1],
     'set-item-template':[1,2], mint:[5], 'reclaim-mint':[2], 'retry-ack':[2], offer:[7], accept:[2], cancel:[2] };
   if (!Object.hasOwn(arity,cmd) || !arity[cmd].includes(args.length)) throw Error(help);
   const [a,b,c,d,e,f,g] = args, messages = [], contracts = {};
@@ -63,14 +68,28 @@ export async function plan([cmd,...args]) {
     messages.push({address:str(address,false),amount:coins(value).toString(),stateInit:boc(beginCell().store(storeStateInit(init)).endCell())});
     return address;
   }
+  const deployValidator = (validatorCode,release) =>
+    deploy('validator',{code:validatorCode,data:beginCell().storeUint(release,32).endCell()}, '0.15');
   switch (cmd) {
     case 'deploy': {
       const [validatorCode, itemCode, collectionCode] = await Promise.all(['validator-v1','item','collection'].map(code));
       const release = uint(c ?? '1',32);
-      const validator = deploy('validator',{code:validatorCode,data:beginCell().storeUint(release,32).endCell()}, '0.15');
+      const validator = deployValidator(validatorCode,release);
       // Bind the collection address to the release even when roles and fees stay the same.
       const economics = {treasury:Address.parse(a), mintFee:coins(d ?? '1'), placementFee:coins(e ?? '0.02'), saleBps:uint(f ?? '500',16)};
       deploy('collection',{code:collectionCode,data:collectionData(itemCode,validator,Address.parse(b),economics)},'0.4');
+      break;
+    }
+    case 'deploy-validator': {
+      const entry = b ?? 'validator-v1';
+      if (!/^validator-[a-z0-9]+(?:-[a-z0-9]+)*$/.test(entry)) throw Error('Expected a validator entry name such as validator-v2');
+      deployValidator(await code(entry),uint(a,32));
+      break;
+    }
+    case 'set-validator': {
+      const next = Address.parse(b);
+      if (next.equals(Address.parse(a))) throw Error('Validator must be separate from the collection');
+      send(setValidatorBody(next));
       break;
     }
     case 'config': send(setConfigBody({treasury:Address.parse(b), mintFee:coins(c), placementFee:coins(d),
@@ -144,6 +163,11 @@ async function main(args) {
       mintPaused:mintPaused===1n,offersPaused:offersPaused===1n,itemTemplate:hex(itemTemplate)});
     return;
   }
+  if (args[0] === 'validator' && args.length === 2) {
+    const [active] = await getter(args[1],'get_validator');
+    console.log({validator:asAddress(active)});
+    return;
+  }
   if (args[0] === 'claim' && args.length === 3) {
     const stack = [num(uint(args[2],256))];
     const [state] = await getter(args[1],'claim_status',stack);
@@ -158,8 +182,9 @@ async function main(args) {
     return;
   }
   if (args[0] === 'mint-request' && args.length === 3) {
-    const [payer,feeNano,expiry] = await getter(args[1],'get_mint_request',[num(uint(args[2],64))]);
-    console.log({payer:asAddress(payer),feeNano,reclaimAt:new Date(Number(expiry)*1000).toISOString()});
+    const [payer,feeNano,expiry,validator] = await getter(args[1],'get_mint_request',[num(uint(args[2],64))]);
+    console.log({payer:asAddress(payer),feeNano,reclaimAt:new Date(Number(expiry)*1000).toISOString(),
+      ...(validator ? {validator:asAddress(validator)} : {})});
     return;
   }
   if (args[0] === 'market' && args.length === 2) {

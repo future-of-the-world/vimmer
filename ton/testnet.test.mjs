@@ -9,7 +9,7 @@ import { plan } from './testnet.mjs';
 import { offerKey } from './client.mjs';
 import { createReader } from './vimmers-reader.mjs';
 
-test('offline plans replay a mint, admin rotation, and funded sale from encoded wallet messages', async t => {
+test('offline plans replay a mint, admin and validator rotation, and a funded sale', async t => {
   const net = await Blockchain.create();
   const [payer,admin,buyer,treasury] = await Promise.all(['payer','admin','buyer','treasury'].map(n=>net.treasury(n)));
   const str = account => account.address.toString();
@@ -32,6 +32,11 @@ test('offline plans replay a mint, admin rotation, and funded sale from encoded 
   await replay(admin,['nominate-admin',collection,str(payer)]);
   await replay(payer,['accept-admin',collection]);
   await replay(payer,['config',collection,str(treasury),'0.75','0.02','500','0','0']);
+  await assert.rejects(plan(['deploy-validator','2','../validator-v1']),/validator entry name/);
+  const replacement = await replay(buyer,['deploy-validator','2','validator-v1']);
+  assert.deepEqual(Object.keys(replacement),['validator']);
+  assert.equal(replacement.validator.address,fresh.contracts.validator.address);
+  await replay(payer,['set-validator',collection,replacement.validator.address]);
   const dir = mkdtempSync(join(tmpdir(),'vimmer-testnet-'));
   t.after(() => rmSync(dir,{recursive:true,force:true}));
   const file = join(dir,'dot.vma'); writeFileSync(file,Buffer.from('564d4101000000','hex'));
@@ -40,10 +45,12 @@ test('offline plans replay a mint, admin rotation, and funded sale from encoded 
   const args = [{type:'int',value:BigInt(drawingId)}];
   assert.equal((await get(collection,'claim_status',args)).readNumber(),2);
   assert.equal((await get(collection,'get_protocol')).readBigNumber(),2n);
+  assert((await get(collection,'get_validator')).readAddress().equals(Address.parse(replacement.validator.address)));
   const item = (await get(collection,'get_nft_address_by_index',args)).readAddress();
   const offers = (await plan(['offer',collection,drawingId,'11','0','2','1','0.02'])).transaction.messages;
   assert.equal(offers[0].amount,toNano('1.14').toString());
   await replay(buyer,['offer',collection,drawingId,'11','0','2','1','0.02']);
+  await replay(payer,['set-validator',collection,targets.validator.address]);
   const key = offerKey(buyer.address,{nonce:11n,epoch:0n,price:toNano('1'),saleBps:500,treasury:treasury.address});
   await replay(payer,['accept',item.toString(),key.toString()]);
   const market = await get(item.toString(),'get_market');
