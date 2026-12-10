@@ -177,7 +177,13 @@ try {
   assert.equal(samples.url(), `${gallery}/?keep=ok&offers=other#anchor`);
   assert.equal(await samples.locator('#drawings li[aria-label="Legacy_local_drawing"]').count(), 0);
   assert.deepEqual(await samples.evaluate(() => window.legacyMintAccess), [], 'never open or delete old local mints');
-  await samples.getByRole('button', { name: 'Switch TON wallet account' }).click();
+  const reset = samples.getByRole('button', { name: 'Reset wallet connection' });
+  assert.equal(await reset.textContent(), 'Reset');
+  await reset.click();
+  const reconnect = samples.getByRole('button', { name: 'Connect', exact: true });
+  await reconnect.waitFor();
+  await samples.locator('body:not([data-wallet-connected]) #wallet-button:enabled').waitFor();
+  await reconnect.click();
   await samples.getByRole('listitem', { name: 'a small diamond', exact: true }).waitFor();
   assert.equal(await samples.getByRole('listitem', { name: 'vimmy', exact: true }).count(), 0);
   await samples.getByRole('button', { name: 'Find', exact: true }).click();
@@ -425,7 +431,7 @@ try {
   assert(layout.gap >= 8, 'there is space for the focus outline');
 
   await connect.click();
-  await delayed.page.getByRole('button', {name:'Switch TON wallet account'}).waitFor();
+  await delayed.page.getByRole('button', {name:'Reset wallet connection'}).waitFor();
   await delayed.page.getByRole('button', {name:'Resume drawing draft'}).click();
   assert.equal(await delayed.name.inputValue(), '   ');
   await delayed.name.fill('Before_TON');

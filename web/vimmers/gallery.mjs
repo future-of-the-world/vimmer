@@ -567,12 +567,12 @@ const wrongNetwork = network => `Wrong network. Select a ${networkName(network)}
 
 function updateWalletButton(network) {
   const opening = openingWallet && !account;
-  walletButton.textContent = account ? 'Switch wallet' : opening ? 'Opening…' : 'Connect';
-  if (account) walletButton.setAttribute('aria-label', 'Switch TON wallet account');
+  walletButton.textContent = account ? 'Reset' : opening ? 'Opening…' : 'Connect';
+  if (account) walletButton.setAttribute('aria-label', 'Reset wallet connection');
   else walletButton.removeAttribute('aria-label');
   if (opening) walletButton.setAttribute('aria-busy', 'true');
   else walletButton.removeAttribute('aria-busy');
-  walletButton.title = account ? 'Disconnect and choose another account' : opening ? '' : `Connect TON ${networkName(network)} wallet`;
+  walletButton.title = account ? 'Disconnect wallet' : opening ? '' : `Connect TON ${networkName(network)} wallet`;
 }
 
 function setAccount(next, network) {
@@ -643,7 +643,7 @@ async function enableWallet(backend, network) {
         if (account) return;
       }
       if (account) await wallet.disconnect();
-      await wallet.open();
+      else await wallet.open();
     } catch (error) {
       failed(error);
     } finally {
