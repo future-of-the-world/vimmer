@@ -597,6 +597,7 @@ try {
   assert(await delayed.dialog.isVisible(), 'connecting keeps the draft open');
   assert.equal(await delayed.name.inputValue(), 'Before_TON');
   assert(await delayed.mint.isDisabled(), 'a connected wallet does not bypass protocol verification');
+  assert(await delayed.dialog.locator('#draft-note').isHidden(), 'draft verification runs without a note');
   await delayed.name.press('Escape');
   assert(await isFocused(delayedDiscard), 'Escape skips the disabled primary action');
   assert.equal(await background(delayedDiscard), 'rgb(121, 63, 56)');

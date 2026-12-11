@@ -890,7 +890,6 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard) {
   const showDraftReadiness = () => {
     if (working || submitted) return;
     note.textContent = previewFailed ? 'Could not open this drawing draft.'
-      : walletKey() && !reader && !archiveFailed ? 'Checking TON testnet before minting…'
       : !walletKey() ? walletNote.textContent : '';
   };
   function sync() {
