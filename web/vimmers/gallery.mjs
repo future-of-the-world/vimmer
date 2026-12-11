@@ -2,7 +2,7 @@ import { renderVmaPreview, renderDraftPreview, validateMintVma } from '../vimmer
 import { bindPointerFocus } from '../pointer-focus.mjs';
 import { bindBackdropDismiss, drawingSizeLabel } from '../drawing-dialog.mjs';
 import { canvasSite, receiveDrawing, sendDrawing } from '../drawing-handoff.mjs';
-import { deleteDraft, loadDrafts, saveDraft } from './draft-store.mjs';
+import { deleteDraft, loadDrafts, renameDraft, saveDraft } from './draft-store.mjs';
 
 // Old mock links carried an optional build marker. Leave other gallery URLs alone.
 const galleryUrl = new URL(location.href);
@@ -731,18 +731,27 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard) {
   const form = draft.querySelector('#draft-mint');
   const input = form.elements.namedItem('drawing-name');
   const continueButton = draft.querySelector('#draft-action');
+  const discardButton = draft.querySelector('#discard-draft');
   const { bytes } = record;
   const svg = drawingSvg('Preview of drawing draft');
   picture.replaceChildren(svg);
   input.value = record.handle;
 
-  async function persist() {
-    try {
-      await saveDraft(record);
-      storageNote.textContent = '';
-    } catch {
-      storageNote.textContent = 'Could not save this draft in this browser.';
-    }
+  let saved = !fresh, saving = Promise.resolve(), discarding = false;
+  function persist() {
+    if (discarding) return;
+    saving = saving.then(async () => {
+      try {
+        if (saved) await renameDraft(record.id, record.handle);
+        else {
+          await saveDraft(record);
+          saved = true;
+        }
+        storageNote.textContent = '';
+      } catch {
+        storageNote.textContent = 'Could not save this draft in this browser.';
+      }
+    });
   }
 
   const walletPicker = () => walletWidget.querySelector('[aria-modal="true"]:not([inert], [inert] *)');
@@ -755,7 +764,8 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard) {
     draft.append(walletWidget);
     walletObserver.observe(walletWidget, { childList: true, subtree: true, attributes: true, attributeFilter: ['inert'] });
     draft.showModal();
-    editName(false, true);
+    if (input.disabled) draft.focus({ preventScroll: true });
+    else editName(false, true);
     if (!previewStarted) {
       previewStarted = true;
       void preparePreview();
@@ -769,6 +779,7 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard) {
     draft.remove();
   }
   function dismissDraft() {
+    if (discarding) return;
     closeDraft();
     shelveDraft(true);
   }
@@ -848,7 +859,7 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard) {
     if (!previous && !next) return;
     event.preventDefault();
     if (event.repeat) return;
-    const actions = [input, continueButton].filter(control => !control.disabled);
+    const actions = [input, continueButton, discardButton].filter(control => !control.disabled);
     const index = actions.indexOf(active);
     if (index >= 0) actions[index + (previous ? -1 : 1)]?.focus();
   });
@@ -860,9 +871,10 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard) {
     const connected = !!walletKey();
     continueButton.type = connected ? 'submit' : 'button';
     continueButton.textContent = !connected ? 'Connect' : quote ? 'Open wallet' : 'Review mint';
-    continueButton.disabled = !walletReady || openingWallet || working || submitted || previewFailed ||
+    continueButton.disabled = discarding || !walletReady || openingWallet || working || submitted || previewFailed ||
       (connected && (!previewReady || archiveFailed || !reader || !input.value.trim()));
-    input.disabled = signing || submitted;
+    discardButton.disabled = discarding;
+    input.disabled = discarding || signing;
   };
   const showDraftReadiness = () => {
     if (working || submitted) return;
@@ -880,10 +892,29 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard) {
     if (continueButton.type !== 'button' || walletButton.disabled) return;
     walletButton.click();
   });
+  discardButton.addEventListener('click', async () => {
+    if (discarding) return;
+    discarding = true;
+    controls();
+    // Complete queued name and preview saves before deleting the record.
+    await saving;
+    try {
+      if (saved) await deleteDraft(record.id);
+    } catch {
+      storageNote.textContent = 'Could not discard this draft. Try again.';
+      discarding = false;
+      controls();
+      discardButton.focus();
+      return;
+    }
+    closeDraft();
+    removeDraftCard();
+    mine.focus();
+  });
   input.addEventListener('input', () => {
     record.handle = input.value;
     sync();
-    if (previewReady) void persist();
+    if (previewReady) persist();
   });
   form.addEventListener('submit', async event => {
     event.preventDefault();
@@ -919,16 +950,19 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard) {
     quote = undefined;
     let requested = false;
     working = signing = true;
+    note.textContent = '';
     controls();
     try {
       // Open the SDK from this click and let its own confirmation/deep link take focus.
       closeDraft();
-      removeDraftCard();
+      shelveDraft();
       const response = wallet.send(message, payer);
       requested = true;
       showMintStatus('Review the mint and amount in your wallet.');
       await response;
       submitted = true;
+      signing = false;
+      controls();
       if (!sameAccount()) return;
       showMintStatus('Wallet submitted the mint. Waiting for testnet confirmation…');
       const stopAt = Date.now() + 300_000;
@@ -941,9 +975,6 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard) {
           card(item);
           update();
           if (item.ownerKey === payer && item.handle === handle) {
-            try { await deleteDraft(record.id); }
-            catch { /* Local storage failure does not invalidate the verified mint. */ }
-            if (!sameAccount()) return;
             showMintStatus('Mint confirmed on TON testnet. ');
             const itemLink = node('a', 'View NFT ↗');
             itemLink.href = explorer(item.address);
@@ -960,7 +991,7 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard) {
         if (sameAccount()) showMintStatus('Could not verify submission. Check your wallet history and refresh before trying again.');
       } else {
         if (requested && sameAccount()) showMintStatus('');
-        shelveDraft(true);
+        if (!discarding) shelveDraft(true);
         if (sameAccount()) note.textContent = requested ? 'Mint canceled in the wallet.' : error.message;
       }
     } finally {
@@ -974,7 +1005,7 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard) {
       const dimensions = await renderDraftPreview(svg, bytes);
       picture.append(drawingSizeLabel(dimensions));
       previewReady = true;
-      if (fresh) void persist();
+      if (fresh) persist();
     } catch {
       previewFailed = true;
     }

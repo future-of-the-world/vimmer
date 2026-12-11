@@ -438,7 +438,8 @@ try {
   await secondStored.page.reload();
   const savedCard = secondStored.page.getByRole('listitem', {name:'Saved_Diamond', exact:true});
   await savedCard.getByText('DRAFT', {exact:true}).waitFor();
-  await secondStored.page.getByRole('listitem', {name:'Saved_Scaled', exact:true}).waitFor();
+  const scaledCard = secondStored.page.getByRole('listitem', {name:'Saved_Scaled', exact:true});
+  await scaledCard.waitFor();
   assert(await secondStored.dialog.isHidden(), 'stored drafts return as My cards, not an open dialog');
   const columns = await secondStored.page.locator('#drawings').evaluate(grid => getComputedStyle(grid).gridTemplateColumns.split(' '));
   assert.equal(columns.length, 3, 'restore the mock gallery desktop grid with three tracks');
@@ -454,6 +455,35 @@ try {
   await savedCard.press('Enter');
   assert.equal(await secondStored.name.inputValue(), 'Saved_Diamond');
   await checkDrawingSize(secondStored.dialog, 5, 5);
+  const discard = secondStored.dialog.getByRole('button', {name:'Discard', exact:true});
+  await discard.click();
+  await secondStored.dialog.waitFor({state:'hidden'});
+  await savedCard.waitFor({state:'detached'});
+  await scaledCard.waitFor();
+  // A stale editor from before deletion cannot recreate the discarded draft by renaming it.
+  await firstStored.name.fill('Stale_name');
+  const savedNames = async page => page.evaluate(async url =>
+    (await (await import(url)).loadDrafts()).map(record => record.handle), draftStore);
+  assert.deepEqual(await savedNames(firstStored.page), ['Saved_Scaled']);
+
+  await scaledCard.press('Enter');
+  await secondStored.mint.and(secondStored.dialog.locator('button:enabled')).waitFor();
+  await secondStored.name.press('Enter');
+  const keyboard = secondStored.page.keyboard;
+  const isFocused = locator => locator.evaluate(element => document.activeElement === element);
+  assert(await isFocused(secondStored.mint), 'finishing name entry focuses the non-destructive action');
+  await keyboard.press('j');
+  assert(await isFocused(discard), 'j reaches Discard');
+  assert.equal(await discard.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(121, 63, 56)');
+  await keyboard.press('k');
+  assert(await isFocused(secondStored.mint), 'k moves away from Discard');
+  await keyboard.press('j');
+  await keyboard.press('Enter');
+  await secondStored.dialog.waitFor({state:'hidden'});
+  await secondStored.page.reload();
+  await walletCard.waitFor();
+  assert.deepEqual(await savedNames(secondStored.page), [], 'click and keyboard deletions survive a reload');
+  assert(await scaledCard.isHidden());
   await storedContext.close();
 
   const slow = await openContext({viewport:{width:390,height:640}}, {holdDraftChecks:true});
@@ -500,7 +530,7 @@ try {
   const connect = delayed.dialog.getByRole('button', { name: 'Connect', exact: true });
   await connect.and(delayed.dialog.locator('button:enabled')).waitFor();
   assert(await delayed.name.isEditable(), 'the draft name is editable without a verified collection');
-  assert.equal(await delayed.dialog.getByRole('button').count(), 1, 'Connect replaces the mint action');
+  assert.equal(await delayed.dialog.getByRole('button').count(), 2, 'Connect is shown alongside Discard');
   assert(await delayed.dialog.locator('#draft-note').isHidden(), 'no testnet notice above Connect');
   await delayed.name.fill('   ');
   assert(await connect.isEnabled(), 'connecting does not require a valid draft name or verified collection');
@@ -556,8 +586,9 @@ try {
   await waitForSavedName(delayed.page, 'During_quote');
   await openWallet.click();
   await delayed.page.getByText('Mint confirmed on TON testnet.', {exact:false}).waitFor();
-  assert.deepEqual(await delayed.page.evaluate(async url => (await import(url)).loadDrafts(), draftStore), [],
-    'a verified mint removes its saved draft');
+  await delayed.page.getByRole('listitem', {name:'During_quote', exact:true})
+    .filter({hasText:'DRAFT'}).waitFor();
+  assert.deepEqual(await savedNames(delayed.page), ['During_quote'], 'a verified mint leaves its saved draft intact');
   await slow.close();
   console.log('Drawing handoff, same-tab wallet switching, testnet offer UI, responsive drafts and mint limits passed.');
 } finally {

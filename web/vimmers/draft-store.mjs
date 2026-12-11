@@ -21,4 +21,12 @@ function run(mode, operation) {
 
 export const loadDrafts = () => run('readonly', store => store.getAll());
 export const saveDraft = drawing => run('readwrite', store => store.put(drawing));
+export const renameDraft = (id, handle) => run('readwrite', store => {
+  const request = store.get(id);
+  request.onsuccess = () => {
+    // A name edit in another tab must not recreate a discarded drawing.
+    if (request.result) store.put({ ...request.result, handle });
+  };
+  return request;
+});
 export const deleteDraft = id => run('readwrite', store => store.delete(id));
