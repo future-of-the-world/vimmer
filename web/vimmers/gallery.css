@@ -69,7 +69,7 @@
 #offer-amount { max-width: 10em; font: inherit; }
 #trade-status, #offer-review { overflow-wrap: anywhere; }
 #detail-name { margin: 0; overflow-wrap: anywhere; }
-#drawing-draft { overscroll-behavior: contain; }
+#drawing-draft { overscroll-behavior: contain; outline: none; }
 #draft-mint { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75em; }
 #draft-note, #draft-storage-note { margin: 0; overflow-wrap: anywhere; }
 #discard-draft:enabled:focus {

@@ -837,8 +837,7 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard) {
     const active = document.activeElement;
     if (event.key === 'Escape' && active === input) {
       event.preventDefault();
-      // Never land on the destructive action when the primary one is unavailable.
-      finishNameAndFocus(draft);
+      finishNameAndFocus(discardButton.disabled ? draft : discardButton);
       return;
     }
     if (active === input && !input.readOnly) {
