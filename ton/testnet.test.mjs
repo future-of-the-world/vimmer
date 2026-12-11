@@ -39,7 +39,7 @@ test('offline plans replay a mint, admin and validator rotation, and a funded sa
   await replay(payer,['set-validator',collection,replacement.validator.address]);
   const dir = mkdtempSync(join(tmpdir(),'vimmer-testnet-'));
   t.after(() => rmSync(dir,{recursive:true,force:true}));
-  const file = join(dir,'dot.vma'); writeFileSync(file,Buffer.from('564d4101000000','hex'));
+  const file = join(dir,'dot.vma'); writeFileSync(file,Buffer.from('564d410100000000','hex'));
   const {drawingId} = await replay(payer,['mint',collection,'2','0.75','First_Dot',file]);
   const get = async (target,method,args=[]) => (await net.runGetMethod(Address.parse(target),method,args)).stackReader;
   const args = [{type:'int',value:BigInt(drawingId)}];

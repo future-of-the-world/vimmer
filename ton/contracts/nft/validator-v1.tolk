@@ -31,8 +31,9 @@ fun onInternalMessage(in: InMessage) {
         val msg = Check.fromSlice(in.body);
         var ticket = Ticket {issuer:in.senderAddress, payer:msg.payer, seq:msg.seq, id:0};
         try {
-            ticket.id = checkChain(msg.art);
-            var scan = startScan(msg.art);
+            val (id, size) = checkChain(msg.art);
+            ticket.id = id;
+            var scan = startScan(msg.art,size);
             batch(ticket,mutate scan,in.valueCoins);
         } catch (code) { answer(ticket,code); }
     }

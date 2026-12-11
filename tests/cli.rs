@@ -476,11 +476,24 @@ fn decompile_round_trip_through_pipes() {
         assert_eq!(success(run(&["vms", "compile"], &redraw)), pic);
     }
     // Dump remains literal; recompiling the decompiled isolated dot anchors it.
-    let dot = b"VMA\x01\x02\x02\x00";
+    let dot = b"VMA\x01\x02\x02\x00\x00";
     assert_eq!(success(run(&["vma", "dump"], dot)), b"1 1 1 1\n");
     let redraw = success(run(&["vma", "decompile"], dot));
-    assert_eq!(success(run(&["vms", "compile"], &redraw)), b"VMA\x01\0\0\0");
+    assert_eq!(
+        success(run(&["vms", "compile"], &redraw)),
+        b"VMA\x01\0\0\0\0"
+    );
 }
+#[test]
+fn dump_supports_off_axis_strokes_but_decompile_explains_the_vms_limit() {
+    let line = b"VMA\x01\0\x04\x02\x03";
+    assert_eq!(success(run(&["vma", "dump"], line)), b"0 2 1 0\n");
+    let result = run(&["vma", "decompile"], line);
+    assert!(!result.status.success());
+    assert!(result.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("off-axis stroke"));
+}
+
 #[test]
 fn decompile_draws_rows_from_the_top_and_alternates_direction() {
     // Two disjoint spans per row, originally drawn from the bottom up.

@@ -1,17 +1,19 @@
 pub type Point = [i64; 2];
-pub const AXES: [Point; 4] = [[1, 0], [0, 1], [1, 1], [1, -1]];
 pub const MAGIC: &[u8] = b"VMA\x01";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Stroke {
     pub start: Point,
-    pub axis: usize,
-    pub len: i64,
+    pub delta: Point,
 }
 
 impl Stroke {
     pub fn end(self) -> Point {
-        std::array::from_fn(|i| self.start[i] + AXES[self.axis][i] * self.len)
+        std::array::from_fn(|i| self.start[i] + self.delta[i])
+    }
+
+    pub fn is_dot(self) -> bool {
+        self.delta == [0, 0]
     }
 }
 
@@ -34,6 +36,12 @@ fn get(bytes: &mut &[u8]) -> Result<u64, &'static str> {
     }
     Err("varint overflow")
 }
+
+fn get_signed(bytes: &mut &[u8]) -> Result<i64, &'static str> {
+    let u = get(bytes)?;
+    Ok((u >> 1) as i64 ^ -((u & 1) as i64))
+}
+
 pub fn decode_vma(bytes: &[u8], limit: usize) -> Result<Vec<Stroke>, &'static str> {
     let mut bytes = bytes.strip_prefix(MAGIC).ok_or("not VMA version 1")?;
     let mut prev = [0i64; 2];
@@ -43,26 +51,20 @@ pub fn decode_vma(bytes: &[u8], limit: usize) -> Result<Vec<Stroke>, &'static st
             return Err("too many strokes");
         }
         for x in &mut prev {
-            let u = get(&mut bytes)?;
-            let d = (u >> 1) as i64 ^ -((u & 1) as i64);
-            *x = x.checked_add(d).ok_or("coordinate overflow")?;
-            i32::try_from(*x).map_err(|_| "coordinate outside VMA range")?;
+            *x = add_coordinate(*x, get_signed(&mut bytes)?)?;
         }
-        let op = get(&mut bytes)?;
-        let (axis, len) = if op == 0 {
-            (0, 0)
-        } else {
-            (((op - 1) % 4) as usize, ((op - 1) / 4 + 1) as i64)
-        };
-        let s = Stroke {
-            start: prev,
-            axis,
-            len,
-        };
-        if s.end().iter().any(|&x| i32::try_from(x).is_err()) {
-            return Err("endpoint outside VMA range");
+        let delta = [get_signed(&mut bytes)?, get_signed(&mut bytes)?];
+        for (x, d) in prev.into_iter().zip(delta) {
+            add_coordinate(x, d)?;
         }
-        out.push(s);
+        out.push(Stroke { start: prev, delta });
     }
     Ok(out)
+}
+
+fn add_coordinate(x: i64, delta: i64) -> Result<i64, &'static str> {
+    x.checked_add(delta)
+        .and_then(|n| i32::try_from(n).ok())
+        .map(i64::from)
+        .ok_or("coordinate outside VMA range")
 }

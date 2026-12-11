@@ -532,8 +532,8 @@ for (const name of names) {
     await input.evaluate(element => element.remove());
 
     const fixture = new URL('/preview-fixture.vma', base);
-    // One 4-half-cell horizontal stroke: header, origin delta, then length and axis.
-    await page.route(fixture.href, route => route.fulfill({ body: Buffer.from([86, 77, 65, 1, 0, 0, 13]) }));
+    // One 4-half-cell horizontal stroke: header, start deltas, then stroke deltas.
+    await page.route(fixture.href, route => route.fulfill({ body: Buffer.from([86, 77, 65, 1, 0, 0, 8, 0]) }));
     await page.route(new URL('/preview-fixture.vms', base).href, route => route.fulfill({ body: 'kl' }));
     for (const extension of ['vma', 'vms']) {
       await page.evaluate(extension => {
@@ -548,7 +548,10 @@ for (const name of names) {
     }
 
     const standalone = await page.evaluate(async core => {
-      const { createVmsPreview, createVmaPreview } = await import(core);
+      const { createVmsPreview, createVmaPreview, renderVmaPreview } = await import(core);
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      const offAxis = await renderVmaPreview(svg, Uint8Array.of(86, 77, 65, 1, 0, 4, 2, 3));
+      const offAxisPath = svg.lastElementChild.getAttribute('d');
       const canvas = document.createElement('canvas');
       const opaqueColor = () => {
         const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
@@ -566,7 +569,7 @@ for (const name of names) {
       const inheritedColor = opaqueColor();
       (await createVmsPreview(canvas, 'ljlk', { ink: '#123456', pen: '#765432' })).render(0, true);
       const customPen = opaqueColor();
-      const drawing = await createVmaPreview(canvas, Uint8Array.of(86, 77, 65, 1, 0, 0, 13));
+      const drawing = await createVmaPreview(canvas, Uint8Array.of(86, 77, 65, 1, 0, 0, 8, 0));
       const drawingDuration = drawing.duration;
       drawing.render();
       canvas.width = 100;
@@ -599,11 +602,13 @@ for (const name of names) {
       const { data } = canvas.getContext('2d').getImageData(canvas.width / 2, 100, 1, 340);
       let scanlineAlpha = 255;
       for (let i = 3; i < data.length; i += 4) scanlineAlpha = Math.min(scanlineAlpha, data[i]);
-      return { sourceDuration: source.duration, drawingDuration, changed, ink,
+      return { sourceDuration: source.duration, drawingDuration, changed, ink, offAxis, offAxisPath,
         traceColor, penColor, inheritedColor, customPen, shortLineWidth, longLineWidth, doubledLineWidth, scanlineAlpha };
     }, previewCore);
     assert(standalone.sourceDuration > 0 && standalone.drawingDuration === 0);
     assert(standalone.changed && standalone.ink);
+    assert.equal(standalone.offAxis.offAxis, true);
+    assert.equal(standalone.offAxisPath, 'M0 -2L1 0');
     assert.deepEqual(standalone.traceColor, [66, 73, 64]);
     assert.deepEqual(standalone.penColor, standalone.traceColor);
     assert.deepEqual(standalone.inheritedColor, [18, 52, 86]);

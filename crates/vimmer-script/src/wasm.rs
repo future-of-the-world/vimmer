@@ -50,7 +50,7 @@ pub fn preview_vma(bytes: &[u8]) -> Result<Vec<f64>, String> {
     let strokes = decode_vma(bytes, BROWSER_VMA_STROKES)?;
     let mut out = Vec::with_capacity(strokes.len() * 5);
     for s in strokes {
-        push(&mut out, s.start, s.end(), if s.len == 0 { 2 } else { 1 });
+        push(&mut out, s.start, s.end(), if s.is_dot() { 2 } else { 1 });
     }
     Ok(out)
 }

@@ -2,49 +2,48 @@
 use crate::{Diagnostic, MAGIC, Point, Stroke, decode_vma, trace};
 use std::collections::{BTreeMap, BTreeSet};
 
-// (axis, intercept) identifies a line. t is its increasing x (or y for verticals).
-fn project([x, y]: Point, axis: usize) -> (i64, i64) {
-    match axis {
-        0 => (y, x),
-        1 => (x, y),
-        2 => (y - x, x),
-        _ => (y + x, x),
+const AXES: [Point; 4] = [[0, 1], [1, -1], [1, 0], [1, 1]];
+type Line = (Point, i128);
+type Span = (Point, Point);
+
+fn direction(a: Point, b: Point) -> Point {
+    let [dx, dy] = std::array::from_fn(|i| b[i] - a[i]);
+    let (mut n, mut m) = (dx, dy.abs());
+    while m != 0 {
+        (n, m) = (m, n % m);
     }
+    [dx / n, dy / n]
 }
-fn unproject(b: i64, t: i64, axis: usize) -> Point {
-    match axis {
-        0 => [t, b],
-        1 => [b, t],
-        2 => [t, b + t],
-        _ => [t, b - t],
-    }
+
+fn line(p: Point, dir: Point) -> Line {
+    let [x, y] = p.map(i128::from);
+    let [u, v] = dir.map(i128::from);
+    (dir, u * y - v * x)
 }
+
 #[derive(Default)]
 struct Picture {
-    lines: BTreeMap<(usize, i64), Vec<(i64, i64)>>,
+    lines: BTreeMap<Line, Vec<Span>>,
     dots: BTreeSet<Point>,
 }
+
 impl Picture {
-    fn line(&mut self, a: Point, b: Point) {
-        let axis = if a[0] == b[0] {
-            1
-        } else if a[1] == b[1] {
-            0
-        } else if (a[0] < b[0]) == (a[1] < b[1]) {
-            2
+    fn segment(&mut self, a: Point, b: Point) {
+        if a == b {
+            self.dots.insert(a);
         } else {
-            3
-        };
-        let (key, t) = project(a, axis);
-        let (_, u) = project(b, axis);
-        self.lines
-            .entry((axis, key))
-            .or_default()
-            .push((t.min(u), t.max(u)));
+            let (a, b) = (a.min(b), a.max(b));
+            self.lines
+                .entry(line(a, direction(a, b)))
+                .or_default()
+                .push((a, b));
+        }
     }
-    fn finish(mut self) -> Result<Vec<Stroke>, &'static str> {
+
+    fn finish(mut self, mut dot_work: Option<usize>) -> Result<Vec<Stroke>, &'static str> {
         let mut out = Vec::new();
-        for (&(axis, b), spans) in &mut self.lines {
+        let mut first_by_dir = BTreeMap::<Point, Point>::new();
+        for (&(dir, _), spans) in &mut self.lines {
             spans.sort_unstable();
             let mut n = 0;
             for i in 0..spans.len() {
@@ -57,26 +56,43 @@ impl Picture {
                 }
             }
             spans.truncate(n);
-            out.extend(spans.iter().map(|&(lo, hi)| Stroke {
-                start: unproject(b, lo, axis),
-                axis,
-                len: hi - lo,
+            out.extend(spans.iter().map(|&(start, end)| Stroke {
+                start,
+                delta: std::array::from_fn(|i| end[i] - start[i]),
             }));
+            if !self.dots.is_empty() && !AXES.contains(&dir) {
+                let first = spans[0].0;
+                first_by_dir
+                    .entry(dir)
+                    .and_modify(|p| *p = (*p).min(first))
+                    .or_insert(first);
+            }
         }
+        let mut firsts: Vec<_> = first_by_dir.into_iter().map(|(d, p)| (p, d)).collect();
+        firsts.sort_unstable();
+        let mut firsts = firsts.into_iter().peekable();
+        let mut active = Vec::new();
         for p in self.dots {
-            let covered = (0..4).any(|axis| {
-                let (b, t) = project(p, axis);
-                self.lines.get(&(axis, b)).is_some_and(|spans| {
+            while firsts.peek().is_some_and(|&(start, _)| start <= p) {
+                active.push(firsts.next().unwrap().1);
+            }
+            // The on-chain scan only checks off-axis directions already seen at this point.
+            if let Some(left) = &mut dot_work {
+                *left = left
+                    .checked_sub(active.len())
+                    .ok_or("mint VMA dot work exceeds limit")?;
+            }
+            let covered = AXES.iter().chain(&active).any(|&dir| {
+                self.lines.get(&line(p, dir)).is_some_and(|spans| {
                     spans
-                        .get(spans.partition_point(|&(_, hi)| hi < t))
-                        .is_some_and(|&(lo, _)| lo <= t)
+                        .get(spans.partition_point(|&(_, hi)| hi < p))
+                        .is_some_and(|&(lo, _)| lo <= p)
                 })
             });
             if !covered {
                 out.push(Stroke {
                     start: p,
-                    axis: 0,
-                    len: 0,
+                    delta: [0, 0],
                 });
             }
         }
@@ -111,7 +127,7 @@ pub fn compile_with_budget(source: &str, budget: usize) -> Result<Vec<u8>, Diagn
     let mut picture = Picture::default();
     trace(source, budget, |step| {
         if step.ink & 1 != 0 {
-            picture.line(step.from, step.to);
+            picture.segment(step.from, step.to);
         }
         if step.ink & 2 != 0 {
             picture.dots.insert(step.from);
@@ -121,14 +137,15 @@ pub fn compile_with_budget(source: &str, budget: usize) -> Result<Vec<u8>, Diagn
         }
     })?;
     let strokes = picture
-        .finish()
+        .finish(None)
         .map_err(|message| Diagnostic::new(message, 0..0, None))?;
     Ok(encode_strokes(&strokes))
 }
 
-// Header, then records until EOF. Each contains two zigzag delta varints from
-// the previous start and one unsigned varint: 0 = dot, else 1 + (len-1)*4 + axis.
-fn put(mut n: u64, out: &mut Vec<u8>) {
+// Header, then four zigzag varints per record: delta from the previous start,
+// followed by the delta from this start to its end. A zero stroke delta is a dot.
+fn put_signed(n: i64, out: &mut Vec<u8>) {
+    let mut n = ((n << 1) ^ (n >> 63)) as u64;
     while n >= 128 {
         out.push(n as u8 | 128);
         n >>= 7;
@@ -140,35 +157,31 @@ pub fn encode_strokes(strokes: &[Stroke]) -> Vec<u8> {
     let mut prev = [0; 2];
     for s in strokes {
         for (x, p) in s.start.into_iter().zip(prev) {
-            let d = x - p;
-            put(((d << 1) ^ (d >> 63)) as u64, &mut out);
+            put_signed(x - p, &mut out);
         }
-        put(
-            if s.len == 0 {
-                0
-            } else {
-                1 + (s.len as u64 - 1) * 4 + s.axis as u64
-            },
-            &mut out,
-        );
+        for d in s.delta {
+            put_signed(d, &mut out);
+        }
         prev = s.start;
     }
     out
 }
 
-pub fn canonical_strokes(bytes: &[u8], limit: usize) -> Result<Vec<Stroke>, &'static str> {
+fn read_picture(bytes: &[u8], limit: usize) -> Result<Picture, &'static str> {
     let mut picture = Picture::default();
     for stroke in decode_vma(bytes, limit)? {
-        if stroke.len == 0 {
-            picture.dots.insert(stroke.start);
-        } else {
-            picture.line(stroke.start, stroke.end());
-        }
+        picture.segment(stroke.start, stroke.end());
     }
-    picture.finish()
+    Ok(picture)
+}
+
+pub fn canonical_strokes(bytes: &[u8], limit: usize) -> Result<Vec<Stroke>, &'static str> {
+    read_picture(bytes, limit)?.finish(None)
 }
 
 // Bounds are policy supplied by the caller, not limits of the file format.
+// The dot work limit mirrors the TON validator's budget of one off-axis
+// direction check per payload byte, keeping mint work bounded by its funding.
 pub fn validate_mint_vma(
     bytes: &[u8],
     max_bytes: usize,
@@ -177,7 +190,7 @@ pub fn validate_mint_vma(
     if bytes.len() > max_bytes {
         return Err("mint VMA too large");
     }
-    let strokes = canonical_strokes(bytes, max_strokes)?;
+    let strokes = read_picture(bytes, max_strokes)?.finish(Some(bytes.len()))?;
     if strokes.is_empty() {
         return Err("empty scratch");
     }

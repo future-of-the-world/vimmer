@@ -19,7 +19,7 @@ const n = toNano;
 const arg = value => ({type:'int',value});
 const fingerprint = bytes => BigInt('0x'+createHash('sha256').update(bytes).digest('hex'));
 const art = bytes => beginCell().storeBuffer(Buffer.from(bytes)).endCell();
-const dot = Buffer.from('564d4101000000','hex');
+const dot = Buffer.from('564d410100000000','hex');
 let chain, admin, alice, bob, cara, treasury, validator, validatorInit, collection, collectionInit, economics, engine, tmp, initial, itemCode;
 const reader = async (target,method,...args) => (await chain.runGetMethod(target,method,args)).stackReader;
 const txAt = (receipt,address,op) => receipt.transactions.find(t => t.inMessage?.info.dest?.equals(address) &&
@@ -306,21 +306,37 @@ test('two-step admin rotation; stale fee revision is rejected', async () => {
   assert.equal(await status(fingerprint(dot)),2);
 });
 
-// Identical record positions and varint widths in all three fixtures. Only the
-// opcode changes: 0 = isolated dot; 1 = horizontal line one half-cell long.
-function boundaryScratch(kind, wideYs = 1) {
-  const op = index => Number(kind === 'lines' || (kind === 'mixed' && index % 2 === 0));
-  const bytes = [0x56,0x4d,0x41,1,0,0,op(0)];
-  for (let i = 0; i < 1023; i++) {
-    bytes.push(128,128,128,2);
-    bytes.push(...(i < wideYs ? [128,128,128,2] : [128,128,1]), op(i+1));
+// Identical start positions and varint widths in all three fixtures.
+const header = [0x56,0x4d,0x41,1];
+function boundaryScratch(kind, wide = false) {
+  const dx = i => kind === 'lines' || (kind === 'mixed' && i % 2 === 0) ? 2 : 0;
+  const bytes = [...header,0,0,dx(0),0];
+  for (let i = 1; i < 1024; i++) {
+    bytes.push(128,128,2,...(wide && i === 1 ? [128,128,128,2] : [128,128,2]),dx(i),0);
+  }
+  return Uint8Array.from(bytes);
+}
+
+function strokeBytes(strokes) {
+  const bytes = [...header];
+  let px = 0, py = 0;
+  for (const [x,y,dx,dy] of strokes) {
+    for (const value of [x-px,y-py,dx,dy]) {
+      let zig = value < 0 ? -2*value-1 : 2*value;
+      while (zig >= 128) {
+        bytes.push(128 + zig%128);
+        zig = Math.floor(zig/128);
+      }
+      bytes.push(zig);
+    }
+    [px,py] = [x,y];
   }
   return Uint8Array.from(bytes);
 }
 
 test('max-size mint fits the reviewed budget at 8192 bytes, 66 cells and 1024 records', async () => {
   await chain.loadFrom(initial);
-  for (const [bytes,width] of [[boundaryScratch('dots',2),127],[boundaryScratch('dots'),124]]) {
+  for (const [bytes,width] of [[boundaryScratch('dots',true),127],[boundaryScratch('dots'),124]]) {
     let chain;
     for (let i = (Math.ceil(bytes.length/width)-1)*width; i >= 0; i -= width) {
       const chunk = beginCell().storeBuffer(Buffer.from(bytes.subarray(i,i+width)));
@@ -342,6 +358,25 @@ test('max-size mint fits the reviewed budget at 8192 bytes, 66 cells and 1024 re
   }
 });
 
+test('off-axis mint checkpoints cover dots and enforce the byte-scaled work limit', async () => {
+  await chain.loadFrom(initial);
+  const lines = Array.from({length:1000}, (_, i) => [0,0,1,i+2]);
+  const dots = Array.from({length:6}, (_, i) => [2,i,0,0]);
+  const bytes = strokeBytes([...lines,...dots.slice(0,4)]);
+  engine.validate_mint_vma(bytes,mintBudget.bytes,mintBudget.strokes);
+  const result = await mint(alice,bytes,'ManySlopes');
+  assert.equal(await status(fingerprint(bytes)),2);
+  assert(sent(result,collection,treasury.address,economics.mintFee));
+
+  const tooMuchWork = strokeBytes([...lines,...dots]);
+  assert.throws(() => engine.validate_mint_vma(tooMuchWork,mintBudget.bytes,mintBudget.strokes), /dot work/);
+  rejected(await mint(bob,tooMuchWork,'TooMuchWork'),410);
+
+  // The dot lies on the last slope, so the scan must remember it across a batch.
+  const covered = strokeBytes([...lines,[1,1001,0,0]]);
+  rejected(await mint(bob,covered,'Covered'),410);
+});
+
 test('seeded differential fuzz: WASM reference vs TVM, including fragmented varints', async t => {
   const seed = 0x564d4101;
   let state = seed, accepted = 0, rejected = 0;
@@ -355,7 +390,8 @@ test('seeded differential fuzz: WASM reference vs TVM, including fragmented vari
     const payload = packVma(bytes,width);
     let actual;
     try {
-      const r = await chain.runGetMethod(validator,'scratch_id',[{type:'cell',cell:payload}],{gasLimit:10000000n});
+      // This synchronous oracle does not have the live service's per-message gas checkpoints.
+      const r = await chain.runGetMethod(validator,'scratch_id',[{type:'cell',cell:payload}],{gasLimit:30000000n});
       actual = r.stackReader.readBigNumber();
     } catch (e) { if (e.exitCode !== 410) throw e; actual = null; }
     assert.equal(actual,ok ? fingerprint(bytes) : null, `seed=${seed} case=${label} width=${width} bytes=${Buffer.from(bytes).toString('hex')}`);
@@ -373,7 +409,7 @@ test('seeded differential fuzz: WASM reference vs TVM, including fragmented vari
       case 0: mut.splice(at,0,128,0); break;
       case 1: mut[at] ^= 1 << random(8); break;
       case 2: mut = mut.slice(0,at); break;
-      case 3: mut.push(0,0,0); break;
+      case 3: mut.push(0,0,0,0); break;
       case 4: mut.splice(at,1); break;
       case 5: mut.push(...mut.slice(4)); break;
     }
@@ -404,12 +440,27 @@ test('independent TVM check agrees with Rust normalize/reencode oracle', async t
   };
   for (const source of ["'glhg",'f(jl)','ag(kl)g',"l'lf(kl)f(hj)",'kl'.repeat(8)]) await check(engine.compile_vms(source),true);
   await check(engine.compile_vms('kl'.repeat(9)),true);
-  const header = [0x56,0x4d,0x41,1];
-  for (const tail of [[],[0,0],[0,0,128,0],[2,0,1],[1,0,1],[0,0,1,2,0,1],
-    [0,0,0,0,0,1],[0,0,1,2,0,0],[2,0,0,1,0,0],
-    [0,0,7,0,0,2,2,2,3], // overlapping diagonal separated by another record (also unsorted)
-    [0,0,7,0,2,1,2,0,3], // sorted, nonadjacent overlapping diagonal
-    [0,0,0xff,0xff,0xff,0xff,0xff,0x01]]) await check(Uint8Array.from([...header,...tail]),false);
+  for (const tail of [[],[0,0],[0,0,0],[0,0,128,0,0],[0,0,0xff,0xff,0xff,0xff,0xff,0x01]]) {
+    await check(Uint8Array.from([...header,...tail]),false);
+  }
+  for (const strokes of [
+    [[1,0,1,0]], // unanchored
+    [[0,0,-1,0]], // backwards
+    [[0,0,1,0],[1,0,1,0]], // touching
+    [[0,0,0,0],[0,0,1,0]], // dot at the start
+    [[0,0,1,0],[1,0,0,0]], // dot at the end
+    [[0,0,3,6],[0,1,1,0],[1,2,1,2]], // nonadjacent, same supporting line
+    [[0,0,2,4],[1,2,0,0]], // dot on an arbitrary slope
+    [[0,4,2,-4],[2,0,0,0]], // dot on a falling stroke
+    [[0,0,2147483647,0],[2147483647,0,1,0]], // out-of-range endpoint
+  ]) await check(strokeBytes(strokes),false);
+  for (const strokes of [
+    [[0,2,1,-2]], // the proposed half-left, full-up stroke, sorted by start
+    [[0,0,2,4],[1,3,0,0]], // nearby but uncovered dot
+    [[0,0,2,4],[0,4,2,-4]], // crossing strokes, not collinear
+    [[0,0,0,2],[0,0,2,0],[0,0,2,4]], // shared start, signed delta ordering
+    [[0,2147483647,2147483647,-2147483647]], // full anchored range
+  ]) await check(strokeBytes(strokes),true);
   const square = art(engine.compile_vms('kljh'));
   const exotic = beginCell().storeUint(2,8).storeUint(0,256).endCell({exotic:true});
   for (const malformed of [exotic, beginCell().storeSlice(square.beginParse()).storeBit(0).endCell(),beginCell().storeSlice(square.beginParse()).storeRef(square).endCell()]) {

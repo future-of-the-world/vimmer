@@ -62,7 +62,7 @@ function drawingSvg(label) {
   return svg;
 }
 
-function preview(item) {
+function preview(item, ready = () => {}) {
   const stage = node('div', '', 'vimmers-stage');
   const picture = drawingSvg(`Preview of ${item.handle}`);
   stage.append(picture);
@@ -70,9 +70,11 @@ function preview(item) {
     try {
       const dimensions = await renderVmaPreview(picture, item.bytes);
       stage.append(drawingSizeLabel(dimensions));
+      ready(dimensions);
     } catch {
       picture.setAttribute('hidden', '');
       stage.append(node('span', 'Preview unavailable'));
+      ready(null);
     }
   })();
   return stage;
@@ -325,8 +327,14 @@ function drawingCard(item, activate = () => openDetail(item)) {
 function openDetail(item) {
   detailItem = item;
   drawNote.textContent = '';
+  draw.disabled = true;
   document.getElementById('detail-name').textContent = item.handle;
-  detailPicture.replaceChildren(preview(item));
+  const stage = preview(item, dimensions => {
+    if (detailPicture.firstChild !== stage) return;
+    draw.disabled = !dimensions || dimensions.offAxis;
+    if (dimensions?.offAxis) drawNote.textContent = 'Still preview only: current Vimmerscript cannot replay these slopes.';
+  });
+  detailPicture.replaceChildren(stage);
   detail.showModal();
   detail.focus({ preventScroll: true });
 }

@@ -112,8 +112,7 @@ mod tests {
     fn decompile_normalizes_unordered_overlapping_strokes_and_splits_long_moves() {
         let s = |x, len| Stroke {
             start: [x, 0],
-            axis: 0,
-            len,
+            delta: [len, 0],
         };
         let input = encode(&[s(1999, 2), s(2000, 0), s(0, 2000)]);
         let script = decompile(&input).unwrap();
@@ -126,10 +125,10 @@ mod tests {
         for source in ["glkhjg", "gjhklg", "k ljh", "gkljhkljhg"] {
             assert_eq!(compile(source).unwrap(), bytes);
         }
-        // Half-cell side length 2. Record order is start, then axis.
+        // Half-cell side length 2. Record order is start, then stroke delta.
         assert_eq!(
             &bytes,
-            b"VMA\x01\x00\x00\x05\x00\x00\x06\x00\x04\x05\x04\x03\x06"
+            b"VMA\x01\x00\x00\x00\x04\x00\x00\x04\x00\x00\x04\x04\x00\x04\x03\x00\x04"
         );
         let strokes = decode(&bytes).unwrap();
         assert_eq!(encode(&strokes), bytes);
@@ -148,8 +147,10 @@ mod tests {
         }
         let dots = decode(&compile("'glkg").unwrap()).unwrap();
         assert_eq!(
-            dots.iter().map(|s| (s.start, s.len)).collect::<Vec<_>>(),
-            vec![([0, 0], 0), ([2, 2], 0)]
+            dots.iter()
+                .map(|s| (s.start, s.is_dot()))
+                .collect::<Vec<_>>(),
+            vec![([0, 0], true), ([2, 2], true)]
         );
         assert_ne!(compile("'l"), compile("l"));
         assert!(compile("gkl").is_err());
@@ -166,13 +167,11 @@ mod tests {
             vec![
                 Stroke {
                     start: [0, 0],
-                    axis: 0,
-                    len: 2002
+                    delta: [2002, 0]
                 },
                 Stroke {
                     start: [0, 2],
-                    axis: 0,
-                    len: 0
+                    delta: [0, 0]
                 },
             ]
         );
@@ -207,7 +206,7 @@ mod tests {
         assert_eq!(dump_text(&diagonal).unwrap(), b"0 2 2 0\n");
         assert_eq!(compile(&decompile(&diagonal).unwrap()).unwrap(), diagonal);
         assert_eq!(compile("").unwrap(), MAGIC);
-        assert_eq!(compile("'glhg").unwrap(), b"VMA\x01\0\0\0");
+        assert_eq!(compile("'glhg").unwrap(), b"VMA\x01\0\0\0\0");
         assert_eq!(compile("'l").unwrap(), compile("'h").unwrap());
         for (a, b) in [("(jl)", "(kl)"), ("l", "k"), ("'l", "'al"), ("'l", "l")] {
             assert_ne!(compile(a).unwrap(), compile(b).unwrap(), "{a} vs {b}");
@@ -225,12 +224,11 @@ mod tests {
                 hi[axis] = -1 + extra;
                 let input = encode(&[Stroke {
                     start: lo,
-                    axis,
-                    len: hi[axis] - lo[axis],
+                    delta: std::array::from_fn(|i| hi[i] - lo[i]),
                 }]);
                 if extra == 0 {
                     let strokes = canonical_strokes(&input, 1).unwrap();
-                    assert_eq!(strokes[0].len, i64::from(i32::MAX));
+                    assert_eq!(strokes[0].delta[axis], i64::from(i32::MAX));
                     assert_eq!(decode(&encode(&strokes)).unwrap(), strokes);
                 } else {
                     assert_eq!(

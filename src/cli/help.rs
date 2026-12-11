@@ -189,6 +189,8 @@ Examples:
 
 const DECOMPILE: &str = "Convert a compiled drawing to editable Vimmerscript.
 Strokes start from top to bottom. Recompiling reproduces the drawing's geometry.
+Strokes at angles unsupported by Vimmerscript cannot be decompiled; use vma dump
+for their endpoints.
 
 Usage:
   vimmer vma decompile [INPUT [OUTPUT]]

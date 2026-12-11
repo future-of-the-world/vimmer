@@ -98,7 +98,7 @@ fn drawing_vma(
     growing: Option<(Vec2, Vec2)>,
 ) -> Result<Vec<u8>, DraftError> {
     use vimmer_script::{
-        AXES, BROWSER_VMA_BYTES, BROWSER_VMA_STROKES, Stroke, canonical_strokes, encode_strokes,
+        BROWSER_VMA_BYTES, BROWSER_VMA_STROKES, Stroke, canonical_strokes, encode_strokes,
     };
 
     const RANGE: DraftError =
@@ -135,11 +135,7 @@ fn drawing_vma(
         points.sort_unstable();
         let [start, end] = points;
         let delta: [i64; 2] = std::array::from_fn(|i| end[i] - start[i]);
-        let len = delta[0].abs().max(delta[1].abs());
-        match AXES.iter().position(|axis| axis.map(|v| v * len) == delta) {
-            Some(axis) => strokes.push(Stroke { start, axis, len }),
-            None => error = Some(DraftError::OffGrid),
-        }
+        strokes.push(Stroke { start, delta });
     });
     if let Some(error) = error {
         return Err(error);
@@ -299,12 +295,26 @@ mod tests {
                 let bytes = drawing_vma(&ink, [0, 0], None).unwrap();
                 let strokes = vimmer_script::decode_vma(&bytes, 1).unwrap();
                 assert_eq!(
-                    strokes[0].len,
-                    delta[0].abs().max(delta[1].abs()),
+                    strokes[0].delta,
+                    if delta < [0, 0] {
+                        delta.map(|d| -d)
+                    } else {
+                        delta
+                    },
                     "phase {phase:?}, step {delta:?}"
                 );
             }
         }
+    }
+
+    #[test]
+    fn exports_a_half_grid_stroke_at_an_arbitrary_slope() {
+        let ink = Paths::without_spawn();
+        let bytes = drawing_vma(&ink, [0, 0], Some((Vec2::ZERO, Vec2::new(-0.5, 1.0)))).unwrap();
+        let strokes = vimmer_script::decode_vma(&bytes, 1).unwrap();
+        assert_eq!(strokes[0].start, [0, 2]);
+        assert_eq!(strokes[0].end(), [1, 0]);
+        assert!(vimmer_script::decompile_vma(&bytes).is_err());
     }
 
     #[test]

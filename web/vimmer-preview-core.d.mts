@@ -1,12 +1,17 @@
 export function validateMintVma(bytes: Uint8Array, budget: { bytes: number; strokes: number }): Promise<void>;
 export function compileVmsToVma(source: string): Promise<Uint8Array>;
-export function renderVmaPreview(svg: SVGSVGElement, bytes: Uint8Array): Promise<InkSize>;
-export function renderDraftPreview(svg: SVGSVGElement, bytes: Uint8Array): Promise<InkSize>;
+export function renderVmaPreview(svg: SVGSVGElement, bytes: Uint8Array): Promise<VmaInkSize>;
+export function renderDraftPreview(svg: SVGSVGElement, bytes: Uint8Array): Promise<VmaInkSize>;
 
 /** Tight ink bounds, including stroke width, in Vimmer cells. */
 export interface InkSize {
   width: number;
   height: number;
+}
+
+export interface VmaInkSize extends InkSize {
+  /** Contains a straight stroke current Vimmerscript cannot replay. */
+  offAxis: boolean;
 }
 
 export interface PreviewOptions {

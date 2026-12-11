@@ -47,10 +47,13 @@ export async function renderVmaPreview(svg, bytes) {
   const { left, top, width, height } = bounds;
   const radius = worldInkWidth / 2;
   const lines = [], dots = [];
+  let offAxis = false;
   for (let i = 0; i < records.length; i += 5) {
     const [x, y, u, v, flags] = records.subarray(i, i + 5);
-    if (flags & 1) lines.push(`M${x} ${-y}L${u} ${-v}`);
-    else dots.push(`M${x - radius} ${-y}a${radius} ${radius} 0 1 0 ${worldInkWidth} 0a${radius} ${radius} 0 1 0 ${-worldInkWidth} 0Z`);
+    if (flags & 1) {
+      lines.push(`M${x} ${-y}L${u} ${-v}`);
+      if (x !== u && y !== v && Math.abs(u - x) !== Math.abs(v - y)) offAxis = true;
+    } else dots.push(`M${x - radius} ${-y}a${radius} ${radius} 0 1 0 ${worldInkWidth} 0a${radius} ${radius} 0 1 0 ${-worldInkWidth} 0Z`);
   }
   svg.setAttribute('viewBox', [left, top, width, height].join(' '));
   const color = '#303532';
@@ -65,7 +68,7 @@ export async function renderVmaPreview(svg, bytes) {
   linePath.setAttribute('d', lines.join(''));
   svg.replaceChildren(dotPath, linePath);
   // Return the same ink bounds in cells, independent of the fitted preview.
-  return { width: width / 2, height: height / 2 };
+  return { width: width / 2, height: height / 2, offAxis };
 }
 
 export async function renderDraftPreview(svg, bytes) {

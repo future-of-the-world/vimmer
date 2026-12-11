@@ -2,8 +2,7 @@
 use std::cmp::Reverse;
 
 use crate::{
-    AXES, MAX_COUNTER, MAX_TEXT_BYTES, Point, Stroke, canonical_strokes, compile_vms,
-    encode_strokes,
+    MAX_COUNTER, MAX_TEXT_BYTES, Point, Stroke, canonical_strokes, compile_vms, encode_strokes,
 };
 
 pub fn write_charge(text: &mut String, charge: u32) {
@@ -62,7 +61,7 @@ fn top_down(strokes: &mut [Stroke]) -> impl Iterator<Item = (Stroke, bool)> + '_
         .max()
         .unwrap_or(0);
     let right_to_left = move |y| (top - y) % 2 == 1;
-    let backward = move |s: Stroke| match AXES[s.axis][1] {
+    let backward = move |s: Stroke| match s.delta[1] {
         0 => right_to_left(s.start[1]),
         dy => dy > 0, // Start verticals and diagonals at their upper endpoint.
     };
@@ -97,8 +96,12 @@ fn redraw(route: impl Iterator<Item = (Stroke, bool)>) -> Result<String, &'stati
             }
             out.push('g');
         }
-        let direction = AXES[s.axis].map(|d| if backward { -d } else { d });
-        movement(&mut out, s.len, direction)?;
+        let [dx, dy] = s.delta.map(i64::abs);
+        let len = dx.max(dy);
+        let direction = s
+            .delta
+            .map(|d| if backward { -d.signum() } else { d.signum() });
+        movement(&mut out, len, direction)?;
         pos = Some(end);
     }
     // When the origin is the only dot there was neither travel nor drawing.
@@ -111,6 +114,12 @@ fn redraw(route: impl Iterator<Item = (Stroke, bool)>) -> Result<String, &'stati
 
 pub fn decompile_vma(bytes: &[u8]) -> Result<String, &'static str> {
     let mut strokes = canonical_strokes(bytes, usize::MAX)?;
+    if strokes.iter().any(|s| {
+        let [dx, dy] = s.delta.map(i64::abs);
+        dx != 0 && dy != 0 && dx != dy
+    }) {
+        return Err("off-axis stroke cannot be represented in current Vimmerscript");
+    }
     let target = encode_strokes(&strokes);
     let out = redraw(top_down(&mut strokes))?;
     if compile_vms(&out).map_err(|_| "generated invalid Vimmerscript")? != target {
