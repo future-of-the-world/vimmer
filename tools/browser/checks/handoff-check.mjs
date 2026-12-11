@@ -508,7 +508,7 @@ try {
   assert(await findName.isHidden(), 'My and Find work before archive verification');
   await findFilter.click();
   assert.equal(await findName.inputValue(), 'vimmy');
-  assert.equal(await loadingGallery.locator('#shelf-status').textContent(), 'Opening the archive…');
+  await loadingGallery.getByText('Opening the archive…', {exact:true}).waitFor();
   await loadingGallery.evaluate(() => window.releaseDraftProtocol());
   await loadingGallery.waitForFunction(() => typeof window.releaseArchivePage === 'function');
   const archiveStatus = loadingGallery.locator('#shelf-status');
@@ -534,6 +534,9 @@ try {
   const slowSender = await slow.newPage();
   await slowSender.goto(desktop + '/large-drawing-test');
   const delayed = await openFixtureDraft('Send diamond', slowSender);
+  await delayed.page.waitForFunction(() => typeof window.releaseDraftProtocol === 'function');
+  const openingNote = delayed.page.getByText('Opening the archive…', {exact:true});
+  assert(await openingNote.isHidden(), 'the startup note stays hidden behind an open draft');
   await checkDrawingSize(delayed.dialog, 5, 5);
   const connect = delayed.dialog.getByRole('button', { name: 'Connect', exact: true });
   await connect.and(delayed.dialog.locator('button:enabled')).waitFor();
@@ -568,6 +571,7 @@ try {
   assert.equal(await delayed.page.getByRole('button', { name: 'My', exact: true }).getAttribute('aria-pressed'), 'true');
   const draftCard = delayed.page.getByRole('listitem', { name: 'Before_TON', exact: true });
   assert.equal(await draftCard.locator('.drawing-mark').textContent(), 'DRAFT');
+  assert(await openingNote.isHidden(), 'a visible draft card takes precedence over the startup note');
   assert(await draftCard.evaluate(element => document.activeElement === element), 'Esc focuses the draft card in My');
   await delayed.page.keyboard.press('Enter');
   await delayed.name.waitFor();

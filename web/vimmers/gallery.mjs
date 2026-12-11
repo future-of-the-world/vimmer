@@ -675,6 +675,7 @@ async function start() {
     status.textContent = 'TON testnet is not configured in this build.';
     return;
   }
+  status.toggleAttribute('data-opening', true);
   status.textContent = 'Opening the archive…';
   try {
     const live = await import(moduleUrl);
@@ -683,12 +684,14 @@ async function start() {
     const openArchive = async () => {
       await live.reader.verifyProtocol();
       ({ reader, mintBudget } = live);
+      status.removeAttribute('data-opening');
       syncDraft();
       await scan();
     };
     await Promise.all([enableWallet(live, live.reader.network), openArchive()]);
   } catch (error) {
     archiveFailed = true;
+    status.removeAttribute('data-opening');
     status.textContent = `Vimmers could not load. ${error.message}`;
     syncDraft();
   }
