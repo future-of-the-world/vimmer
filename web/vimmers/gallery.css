@@ -72,8 +72,7 @@
 #drawing-draft { overscroll-behavior: contain; }
 #draft-mint { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75em; }
 #draft-note, #draft-storage-note { margin: 0; overflow-wrap: anywhere; }
-#draft-action[type="button"] { color: #f2f3ee; background: #353b34; border-color: #353b34; }
-#discard-draft:enabled:is(:hover, :focus) {
+#discard-draft:enabled:focus {
   color: #f2f3ee; background: #793f38; border-color: #793f38; outline-color: #793f38;
 }
 #draft-name-input {

@@ -811,9 +811,9 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard) {
     input.readOnly = true;
     enteredWithI = false;
   }
-  function finishNameAndFocus() {
+  function finishNameAndFocus(fallback = input) {
     finishName();
-    (continueButton.disabled ? input : continueButton).focus();
+    (continueButton.disabled ? fallback : continueButton).focus();
   }
   bindPointerFocus(form, 'button, #draft-name-input', canHoverFocus);
   input.addEventListener('blur', finishName);
@@ -835,6 +835,12 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard) {
     if (event.defaultPrevented || event.isComposing || event.shiftKey ||
         event.metaKey || event.ctrlKey || event.altKey) return;
     const active = document.activeElement;
+    if (event.key === 'Escape' && active === input) {
+      event.preventDefault();
+      // Never land on the destructive action when the primary one is unavailable.
+      finishNameAndFocus(draft);
+      return;
+    }
     if (active === input && !input.readOnly) {
       if (event.key === 'i') {
         // A held shortcut must not spill its repeats into the newly focused field.

@@ -543,7 +543,19 @@ try {
   assert(layout.gap >= 8, 'there is space for the focus outline');
 
   await delayed.name.fill('Before_TON');
+  const delayedDiscard = delayed.dialog.getByRole('button', {name:'Discard', exact:true});
+  const background = locator => locator.evaluate(element => getComputedStyle(element).backgroundColor);
+  const transparent = 'rgba(0, 0, 0, 0)';
+  await delayedDiscard.hover(); // Park the pointer here while the name field still owns focus.
+  assert(await isFocused(delayed.name));
+  assert.equal(await background(connect), transparent, 'Connect has no permanent highlight');
+  assert.equal(await background(delayedDiscard), transparent, 'hover alone does not highlight Discard');
   await delayed.name.press('Escape');
+  assert(await delayed.dialog.isVisible(), 'the first Escape leaves the name field, not the dialog');
+  assert(await isFocused(connect));
+  assert.equal(await background(connect), 'rgb(53, 59, 52)');
+  assert.equal(await background(delayedDiscard), transparent, 'only the focused button is highlighted');
+  await delayed.page.keyboard.press('Escape');
   await delayed.dialog.waitFor({ state: 'hidden' });
   assert.equal(await delayed.page.getByRole('button', { name: 'My', exact: true }).getAttribute('aria-pressed'), 'true');
   const draftCard = delayed.page.getByRole('listitem', { name: 'Before_TON', exact: true });
@@ -566,6 +578,9 @@ try {
   assert(await delayed.dialog.isVisible(), 'connecting keeps the draft open');
   assert.equal(await delayed.name.inputValue(), 'Before_TON');
   assert(await delayed.mint.isDisabled(), 'a connected wallet does not bypass protocol verification');
+  await delayed.name.press('Escape');
+  assert(await isFocused(delayed.dialog), 'if the primary action is disabled, Escape focuses the dialog');
+  assert.equal(await background(delayedDiscard), transparent, 'Escape does not select Discard');
   await delayed.page.evaluate(() => window.releaseDraftProtocol());
   await delayed.page.waitForFunction(() => typeof window.releaseArchivePage === 'function');
   await delayed.page.evaluate(() => window.releaseArchivePage());
