@@ -119,7 +119,25 @@ async function openContext(options, {holdDraftChecks = false} = {}) {
           update(active);
           return {
             disconnect: () => { active = null; update(null); },
-            open: () => { active = accounts[1]; update(active); },
+            open: () => {
+              const connect = () => { active = accounts[1]; update(active); };
+              if (!holdDraftChecks) return connect();
+              const picker = document.createElement('div');
+              picker.setAttribute('role', 'dialog');
+              picker.setAttribute('aria-modal', 'true');
+              picker.setAttribute('aria-label', 'TON wallet picker');
+              const choose = document.createElement('button');
+              choose.textContent = 'Choose test wallet';
+              picker.append(choose);
+              const close = () => {
+                document.body.removeEventListener('keydown', onKey);
+                picker.remove();
+              };
+              const onKey = event => { if (event.key === 'Escape') close(); };
+              document.body.addEventListener('keydown', onKey);
+              choose.onclick = () => { close(); connect(); };
+              document.getElementById('tc-widget-root').append(picker);
+            },
             send: async (message,payer) => {
               if (payer !== active?.key) throw Error('Wrong wallet');
               sends.push([message.payload,payer]);
@@ -387,6 +405,10 @@ try {
       assert(await scaled.name.isEditable());
       await scaled.page.mouse.click(2, 2);
       await scaled.dialog.waitFor({ state: 'hidden' });
+      const unnamed = scaled.page.getByRole('listitem', { name: 'Untitled draft' });
+      await unnamed.getByText('DRAFT', { exact: true }).waitFor();
+      await unnamed.click();
+      await scaled.dialog.waitFor();
       await scaled.page.close();
     }
     await test.page.close();
@@ -447,11 +469,29 @@ try {
   assert(Math.abs(layout.left) < 1 && Math.abs(layout.right) < 1, 'Connect aligns with both edges of the name field');
   assert(layout.gap >= 8, 'there is space for the focus outline');
 
-  await connect.click();
-  await delayed.page.getByRole('button', {name:'Reset wallet connection'}).waitFor();
-  await delayed.page.getByRole('button', {name:'Resume drawing draft'}).click();
-  assert.equal(await delayed.name.inputValue(), '   ');
   await delayed.name.fill('Before_TON');
+  await delayed.name.press('Escape');
+  await delayed.dialog.waitFor({ state: 'hidden' });
+  assert.equal(await delayed.page.getByRole('button', { name: 'My', exact: true }).getAttribute('aria-pressed'), 'true');
+  const draftCard = delayed.page.getByRole('listitem', { name: 'Before_TON', exact: true });
+  assert.equal(await draftCard.locator('.drawing-mark').textContent(), 'DRAFT');
+  assert(await draftCard.evaluate(element => document.activeElement === element), 'Esc focuses the draft card in My');
+  await delayed.page.keyboard.press('Enter');
+  await delayed.name.waitFor();
+  assert.equal(await delayed.name.inputValue(), 'Before_TON');
+
+  const picker = delayed.dialog.getByRole('dialog', { name: 'TON wallet picker' });
+  await connect.click();
+  await picker.waitFor();
+  await delayed.page.keyboard.press('Escape');
+  await picker.waitFor({ state: 'hidden' });
+  assert(await delayed.dialog.isVisible(), 'Esc dismisses only the wallet picker');
+  assert.equal(await delayed.name.inputValue(), 'Before_TON');
+  await connect.click();
+  await picker.getByRole('button', { name: 'Choose test wallet' }).click();
+  await picker.waitFor({ state: 'hidden' });
+  assert(await delayed.dialog.isVisible(), 'connecting keeps the draft open');
+  assert.equal(await delayed.name.inputValue(), 'Before_TON');
   assert(await delayed.mint.isDisabled(), 'a connected wallet does not bypass protocol verification');
   await delayed.page.evaluate(() => window.releaseDraftProtocol());
   await delayed.page.waitForFunction(() => typeof window.releaseArchivePage === 'function');

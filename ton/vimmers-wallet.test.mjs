@@ -56,6 +56,7 @@ test('testnet wallet refuses stale senders and switches signing accounts in the 
     constructor(options) {
       assert.equal(options.manifestUrl, 'https://vimmers.dev/tonconnect-manifest.json');
       assert.equal(options.analytics.mode, 'off');
+      assert.equal(options.widgetRootId, 'tc-widget-root');
       ui = this;
     }
     setConnectionNetwork(chain) { assert.equal(chain, '-3'); }

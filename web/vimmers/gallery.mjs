@@ -15,6 +15,7 @@ const ui = Object.fromEntries(['mobile-address', 'desktop-address', 'wallet-butt
   'shelf-status', 'drawings', 'more'].map(id => [id, document.getElementById(id)]));
 const walletButton = ui['wallet-button'];
 const walletNote = ui['wallet-note'];
+const walletWidget = document.getElementById('tc-widget-root');
 const mine = ui['my-items'];
 const find = document.getElementById('find-items');
 const prompt = document.getElementById('find-prompt');
@@ -25,6 +26,7 @@ const { mode, tonModule: moduleUrl } = document.body.dataset;
 const hoverFocus = matchMedia('(any-hover: hover) and (any-pointer: fine)');
 const canHoverFocus = () => hoverFocus.matches && !document.documentElement.hasAttribute('data-phone');
 const cards = [];
+let draftCard;
 let reader, mintBudget, wallet, account, walletReady = false, openingWallet = false, archiveFailed = false;
 let accountEpoch = 0, hasConnected = false, syncDraft = () => {};
 const mintStatus = document.getElementById('mint-status');
@@ -300,7 +302,7 @@ draw.addEventListener('click', async () => {
 // A deliberate mouse move onto a result hands off focus even while Find is editing.
 bindPointerFocus(ui.drawings, 'li[aria-haspopup="dialog"]', () => canHoverFocus() && !modalOpen(), query);
 
-function drawingCard(item) {
+function drawingCard(item, activate = () => openDetail(item)) {
   const li = node('li');
   li.tabIndex = 0;
   li.setAttribute('aria-label', item.handle);
@@ -308,19 +310,24 @@ function drawingCard(item) {
   const info = node('div', '', 'vimmers-info');
   const mark = node('span', '', 'drawing-mark');
   mark.hidden = true;
-  info.append(node('h3', item.handle), mark);
+  const heading = node('h3', item.handle);
+  info.append(heading, mark);
   li.append(preview(item), info);
   li.addEventListener('click', () => {
-    if (detail.open) return;
+    if (modalOpen()) return;
     li.focus({ preventScroll: true }); // Native dialog restores this card on close.
-    detailItem = item;
-    drawNote.textContent = '';
-    document.getElementById('detail-name').textContent = item.handle;
-    detailPicture.replaceChildren(preview(item));
-    detail.showModal();
-    detail.focus({ preventScroll: true });
+    activate();
   });
-  return { element: li, item, mark };
+  return { element: li, item, mark, heading };
+}
+
+function openDetail(item) {
+  detailItem = item;
+  drawNote.textContent = '';
+  document.getElementById('detail-name').textContent = item.handle;
+  detailPicture.replaceChildren(preview(item));
+  detail.showModal();
+  detail.focus({ preventScroll: true });
 }
 
 function card(item) {
@@ -349,6 +356,7 @@ function syncFilters() {
 
 function update() {
   syncFilters();
+  if (draftCard) draftCard.element.hidden = finding;
   if (!reader) return;
   if (!finding) return renderShelf();
 
@@ -383,7 +391,7 @@ function renderShelf() {
   more.textContent = scanError ? 'Retry page' : 'Scan next page ↓';
   const count = `${visible} ${visible === 1 ? 'drawing' : 'drawings'}`;
   const skipped = pending ? ` ${pending} pending ${pending === 1 ? 'claim' : 'claims'} skipped.` : '';
-  if (!walletKey) status.textContent = 'Connect to see your wallet’s drawings.';
+  if (!walletKey) status.textContent = draftCard ? '' : 'Connect to see your wallet’s drawings.';
   else if (busy) status.textContent = '';
   else if (scanError) status.textContent = `Could not read Vimmers. ${scanError}`;
   else if (!done) status.textContent = `${count} owned on pages scanned. Scan the next page to continue.${skipped}`;
@@ -581,7 +589,6 @@ function setAccount(next, network) {
     if (detail.open) detail.close();
   }
   account = next;
-  syncDraft();
   const address = account?.key ? shortWallet(account.address) : '';
   document.body.toggleAttribute('data-wallet-connected', !!address);
   for (const element of [ui['mobile-address'], ui['desktop-address']]) {
@@ -592,6 +599,7 @@ function setAccount(next, network) {
   updateWalletButton(network);
   walletNote.textContent = account?.wrongNetwork ? wrongNetwork(network)
     : account?.invalid ? 'Wallet address or network unavailable.' : '';
+  syncDraft();
   if (changed && walletKey() && hasConnected) void scan(true);
   else update();
   hasConnected ||= !!walletKey();
@@ -617,6 +625,7 @@ async function enableWallet(backend, network) {
       default:
         walletNote.textContent = 'Could not update the wallet connection. Try again.';
     }
+    syncDraft();
   };
   const initialize = async () => {
     wallet = await backend.createWallet(next => setAccount(next, network), failed);
@@ -632,7 +641,10 @@ async function enableWallet(backend, network) {
   walletButton.addEventListener('click', async () => {
     walletButton.disabled = true;
     openingWallet = !account;
-    if (openingWallet) walletNote.textContent = '';
+    if (openingWallet) {
+      walletNote.textContent = '';
+      syncDraft();
+    }
     updateWalletButton(network);
     try {
       if (!wallet) {
@@ -644,7 +656,10 @@ async function enableWallet(backend, network) {
     } catch (error) {
       failed(error);
     } finally {
-      openingWallet = false;
+      if (openingWallet) {
+        openingWallet = false;
+        syncDraft();
+      }
       updateWalletButton(network);
       walletButton.disabled = false;
     }
@@ -686,11 +701,60 @@ async function openDraft() {
   const form = document.getElementById('draft-mint');
   const input = form.elements.namedItem('drawing-name');
   const continueButton = document.getElementById('draft-action');
-  const resume = document.getElementById('resume-draft');
   const bytes = new Uint8Array(drawing.data);
   const svg = drawingSvg('Preview of drawing draft');
   picture.replaceChildren(svg);
-  bindBackdropDismiss(draft, () => draft.close());
+
+  const walletPicker = () => walletWidget.querySelector('[aria-modal="true"]:not([inert], [inert] *)');
+  function showDraft() {
+    // The wallet picker must be inside the native dialog's top layer to be interactive.
+    draft.append(walletWidget);
+    draft.showModal();
+    editName(false, true);
+  }
+  function closeDraft() {
+    document.body.append(walletWidget);
+    draft.close();
+  }
+  function shelveDraft() {
+    const handle = input.value.trim() || 'Untitled draft';
+    if (!draftCard) {
+      draftCard = drawingCard({ handle, bytes }, showDraft);
+      markCard(draftCard, 'DRAFT');
+      ui.drawings.prepend(draftCard.element);
+    }
+    draftCard.heading.textContent = handle;
+    draftCard.element.setAttribute('aria-label', handle);
+    showMine();
+    update();
+    draftCard.element.focus();
+  }
+  function removeDraftCard() {
+    draftCard?.element.remove();
+    draftCard = undefined;
+    update();
+  }
+  function dismissDraft() {
+    closeDraft();
+    shelveDraft();
+  }
+  bindBackdropDismiss(draft, () => { if (!walletPicker()) dismissDraft(); });
+  draft.addEventListener('cancel', event => {
+    event.preventDefault();
+    if (!walletPicker()) dismissDraft();
+  });
+
+  // Keep the draft controls out of the tab order while the SDK's picker is up.
+  new MutationObserver(() => {
+    if (!draft.open) return;
+    const picker = walletPicker();
+    if (form.inert === !!picker) return;
+    form.inert = !!picker;
+    if (picker) {
+      picker.tabIndex = -1;
+      if (!picker.contains(document.activeElement)) picker.focus();
+    } else editName(false, true);
+  }).observe(walletWidget, { childList: true, subtree: true, attributes: true, attributeFilter: ['inert'] });
 
   let enteredWithI = false;
   function editName(fromShortcut = false, preventScroll = false) {
@@ -707,17 +771,23 @@ async function openDraft() {
     finishName();
     (continueButton.disabled ? input : continueButton).focus();
   }
-  bindPointerFocus(draft, 'button, #draft-name-input', canHoverFocus);
+  bindPointerFocus(form, 'button, #draft-name-input', canHoverFocus);
   input.addEventListener('blur', finishName);
   input.addEventListener('click', () => { if (input.readOnly) editName(); });
   draft.addEventListener('click', event => {
     const button = event.target.closest('button');
-    if (button && !button.disabled) button.focus();
+    if (button && form.contains(button) && !button.disabled) button.focus();
     else if (!input.disabled && picture.contains(event.target)) {
       finishNameAndFocus();
     }
   });
   draft.addEventListener('keydown', event => {
+    if (walletPicker()) {
+      // Let the SDK handle Escape, but don't also trigger the native dialog's cancel.
+      if (event.key === 'Escape') event.preventDefault();
+      return;
+    }
+    if (event.key === 'Escape' && event.repeat) event.preventDefault();
     if (event.defaultPrevented || event.isComposing || event.shiftKey ||
         event.metaKey || event.ctrlKey || event.altKey) return;
     const active = document.activeElement;
@@ -728,13 +798,13 @@ async function openDraft() {
         else enteredWithI = false;
       }
       // Finishing name entry is separate from minting or closing the draft.
-      if (event.key === 'Escape' || event.key === 'Enter') {
+      if (event.key === 'Enter') {
         event.preventDefault();
         if (!event.repeat) finishNameAndFocus();
       }
       return;
     }
-    if (event.repeat && (event.key === 'Enter' || event.key === 'Escape')) event.preventDefault();
+    if (event.repeat && event.key === 'Enter') event.preventDefault();
     if (!input.disabled && (event.key === 'i' || (active === input && event.key === 'Enter'))) {
       event.preventDefault();
       if (!event.repeat) editName(event.key === 'i');
@@ -756,14 +826,15 @@ async function openDraft() {
     const connected = !!walletKey();
     continueButton.type = connected ? 'submit' : 'button';
     continueButton.textContent = !connected ? 'Connect' : quote ? 'Open wallet' : 'Review mint';
-    continueButton.disabled = !walletReady || working || submitted || previewFailed ||
+    continueButton.disabled = !walletReady || openingWallet || working || submitted || previewFailed ||
       (connected && (!previewReady || archiveFailed || !reader || !input.value.trim()));
     input.disabled = signing || submitted;
   };
   const showDraftReadiness = () => {
     if (working || submitted) return;
     note.textContent = previewFailed ? 'Could not open this drawing draft.'
-      : walletKey() && !reader && !archiveFailed ? 'Checking TON testnet before minting…' : '';
+      : walletKey() && !reader && !archiveFailed ? 'Checking TON testnet before minting…'
+      : !walletKey() ? walletNote.textContent : '';
   };
   syncDraft = () => {
     draftEpoch++;
@@ -773,15 +844,7 @@ async function openDraft() {
   };
   continueButton.addEventListener('click', () => {
     if (continueButton.type !== 'button' || walletButton.disabled) return;
-    // TON Connect's modal is outside this native dialog's top layer.
-    draft.close();
-    resume.hidden = false;
     walletButton.click();
-  });
-  resume.addEventListener('click', () => {
-    resume.hidden = true;
-    draft.showModal();
-    editName(false, true);
   });
   input.addEventListener('input', syncDraft);
   form.addEventListener('submit', async event => {
@@ -821,7 +884,8 @@ async function openDraft() {
     controls();
     try {
       // Open the SDK from this click and let its own confirmation/deep link take focus.
-      draft.close();
+      closeDraft();
+      removeDraftCard();
       const response = wallet.send(message, payer);
       requested = true;
       showMintStatus('Review the mint and amount in your wallet.');
@@ -855,7 +919,7 @@ async function openDraft() {
         if (sameAccount()) showMintStatus('Could not verify submission. Check your wallet history and refresh before trying again.');
       } else {
         if (requested && sameAccount()) showMintStatus('');
-        if (!draft.open) resume.hidden = false;
+        shelveDraft();
         if (sameAccount()) note.textContent = requested ? 'Mint canceled in the wallet.' : error.message;
       }
     } finally {
@@ -865,8 +929,7 @@ async function openDraft() {
     }
   });
   syncDraft();
-  draft.showModal();
-  editName(false, true);
+  showDraft();
   try {
     const dimensions = await renderDraftPreview(svg, bytes);
     picture.append(drawingSizeLabel(dimensions));

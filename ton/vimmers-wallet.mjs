@@ -35,6 +35,7 @@ export async function connectWallet(onAccount, onError, network, loadUi = () => 
   const ui = new TonConnectUI({
     manifestUrl: new URL('/tonconnect-manifest.json', location.origin).href,
     analytics: { mode: 'off' },
+    widgetRootId: 'tc-widget-root',
   });
   if (network) ui.setConnectionNetwork(network === 'testnet' ? '-3' : '-239');
   const sync = account => onAccount(walletAccount(account, network));
