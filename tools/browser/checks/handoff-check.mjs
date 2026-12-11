@@ -638,7 +638,7 @@ try {
       Math.abs(row.left - amounts[0].left) < 1 && Math.abs(units[i].right - units[0].right) < 1 &&
       row.right < units[i].left && (!i || row.top > amounts[i - 1].top));
   }), 'quote numbers and TON units align independently');
-  await delayed.dialog.getByText('Unused execution funds returned.', {exact:true}).waitFor();
+  assert.equal(await delayed.dialog.locator('#draft-note > *').count(), 1, 'the fee breakdown has no trailing note');
   await waitForSavedName(delayed.page, 'During_quote');
   await openWallet.click();
   await delayed.page.getByText('Mint confirmed on TON testnet.', {exact:false}).waitFor();

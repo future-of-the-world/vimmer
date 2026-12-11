@@ -955,7 +955,7 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard) {
           value.append(node('span', tonNumber(amount)), ' ', node('span', 'TON'));
           breakdown.append(node('dt', label), value);
         }
-        note.replaceChildren(breakdown, node('p', 'Unused execution funds returned.'));
+        note.replaceChildren(breakdown);
       } catch (error) {
         if (sameDraft()) note.textContent = error.message;
       } finally {
