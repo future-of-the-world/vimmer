@@ -2,6 +2,7 @@ import { renderVmaPreview, renderDraftPreview, validateMintVma } from '../vimmer
 import { bindPointerFocus } from '../pointer-focus.mjs';
 import { bindBackdropDismiss, drawingSizeLabel } from '../drawing-dialog.mjs';
 import { canvasSite, receiveDrawing, sendDrawing } from '../drawing-handoff.mjs';
+import { deleteDraft, loadDrafts, saveDraft } from './draft-store.mjs';
 
 // Old mock links carried an optional build marker. Leave other gallery URLs alone.
 const galleryUrl = new URL(location.href);
@@ -26,7 +27,7 @@ const { mode, tonModule: moduleUrl } = document.body.dataset;
 const hoverFocus = matchMedia('(any-hover: hover) and (any-pointer: fine)');
 const canHoverFocus = () => hoverFocus.matches && !document.documentElement.hasAttribute('data-phone');
 const cards = [];
-let draftCard;
+const draftCards = new Set();
 let reader, mintBudget, wallet, account, walletReady = false, openingWallet = false, archiveFailed = false;
 let accountEpoch = 0, hasConnected = false, syncDraft = () => {};
 const mintStatus = document.getElementById('mint-status');
@@ -356,7 +357,7 @@ function syncFilters() {
 
 function update() {
   syncFilters();
-  if (draftCard) draftCard.element.hidden = finding;
+  for (const { element } of draftCards) element.hidden = finding;
   if (!reader) return;
   if (!finding) return renderShelf();
 
@@ -391,7 +392,7 @@ function renderShelf() {
   more.textContent = scanError ? 'Retry page' : 'Scan next page ↓';
   const count = `${visible} ${visible === 1 ? 'drawing' : 'drawings'}`;
   const skipped = pending ? ` ${pending} pending ${pending === 1 ? 'claim' : 'claims'} skipped.` : '';
-  if (!walletKey) status.textContent = draftCard ? '' : 'Connect to see your wallet’s drawings.';
+  if (!walletKey) status.textContent = draftCards.size ? '' : 'Connect to see your wallet’s drawings.';
   else if (busy) status.textContent = '';
   else if (scanError) status.textContent = `Could not read Vimmers. ${scanError}`;
   else if (!done) status.textContent = `${count} owned on pages scanned. Scan the next page to continue.${skipped}`;
@@ -691,52 +692,85 @@ async function start() {
   }
 }
 
-const incoming = receiveDrawing(canvasSite, ['vma']);
-async function openDraft() {
-  const drawing = await incoming;
-  if (!drawing) return;
-  const draft = document.getElementById('drawing-draft');
-  const picture = document.getElementById('draft-picture');
-  const note = document.getElementById('draft-note');
-  const form = document.getElementById('draft-mint');
+function addDraft(record, fresh = false) {
+  let editor, card;
+  const open = () => (editor ??= createDraftEditor(record, fresh, shelve, unshelve)).show();
+  function shelve(focus = false) {
+    const handle = record.handle.trim() || 'Untitled draft';
+    if (!card) {
+      card = drawingCard({ handle, bytes: record.bytes }, open);
+      markCard(card, 'DRAFT');
+      draftCards.add(card);
+      ui.drawings.prepend(card.element);
+    }
+    card.heading.textContent = handle;
+    card.element.setAttribute('aria-label', handle);
+    card.element.querySelector('svg').setAttribute('aria-label', `Preview of ${handle}`);
+    if (focus && !modalOpen()) {
+      if (finding) showMine();
+      else update();
+      card.element.focus();
+    } else update();
+  }
+  function unshelve() {
+    if (!card) return;
+    card.element.remove();
+    draftCards.delete(card);
+    card = undefined;
+    update();
+  }
+  if (fresh) open();
+  else shelve();
+}
+
+function createDraftEditor(record, fresh, shelveDraft, removeDraftCard) {
+  const draft = document.getElementById('draft-editor').content.firstElementChild.cloneNode(true);
+  const picture = draft.querySelector('#draft-picture');
+  const note = draft.querySelector('#draft-note');
+  const storageNote = draft.querySelector('#draft-storage-note');
+  const form = draft.querySelector('#draft-mint');
   const input = form.elements.namedItem('drawing-name');
-  const continueButton = document.getElementById('draft-action');
-  const bytes = new Uint8Array(drawing.data);
+  const continueButton = draft.querySelector('#draft-action');
+  const { bytes } = record;
   const svg = drawingSvg('Preview of drawing draft');
   picture.replaceChildren(svg);
+  input.value = record.handle;
+
+  async function persist() {
+    try {
+      await saveDraft(record);
+      storageNote.textContent = '';
+    } catch {
+      storageNote.textContent = 'Could not save this draft in this browser.';
+    }
+  }
 
   const walletPicker = () => walletWidget.querySelector('[aria-modal="true"]:not([inert], [inert] *)');
   function showDraft() {
+    // Only the active editor is in the document and receives wallet updates.
+    document.body.append(draft);
+    syncDraft = sync;
+    sync();
     // The wallet picker must be inside the native dialog's top layer to be interactive.
     draft.append(walletWidget);
+    walletObserver.observe(walletWidget, { childList: true, subtree: true, attributes: true, attributeFilter: ['inert'] });
     draft.showModal();
     editName(false, true);
+    if (!previewStarted) {
+      previewStarted = true;
+      void preparePreview();
+    }
   }
   function closeDraft() {
+    walletObserver.disconnect();
+    syncDraft = () => {};
     document.body.append(walletWidget);
     draft.close();
-  }
-  function shelveDraft() {
-    const handle = input.value.trim() || 'Untitled draft';
-    if (!draftCard) {
-      draftCard = drawingCard({ handle, bytes }, showDraft);
-      markCard(draftCard, 'DRAFT');
-      ui.drawings.prepend(draftCard.element);
-    }
-    draftCard.heading.textContent = handle;
-    draftCard.element.setAttribute('aria-label', handle);
-    showMine();
-    update();
-    draftCard.element.focus();
-  }
-  function removeDraftCard() {
-    draftCard?.element.remove();
-    draftCard = undefined;
-    update();
+    draft.remove();
   }
   function dismissDraft() {
     closeDraft();
-    shelveDraft();
+    shelveDraft(true);
   }
   bindBackdropDismiss(draft, () => { if (!walletPicker()) dismissDraft(); });
   draft.addEventListener('cancel', event => {
@@ -745,8 +779,7 @@ async function openDraft() {
   });
 
   // Keep the draft controls out of the tab order while the SDK's picker is up.
-  new MutationObserver(() => {
-    if (!draft.open) return;
+  const walletObserver = new MutationObserver(() => {
     const picker = walletPicker();
     if (form.inert === !!picker) return;
     form.inert = !!picker;
@@ -754,7 +787,7 @@ async function openDraft() {
       picker.tabIndex = -1;
       if (!picker.contains(document.activeElement)) picker.focus();
     } else editName(false, true);
-  }).observe(walletWidget, { childList: true, subtree: true, attributes: true, attributeFilter: ['inert'] });
+  });
 
   let enteredWithI = false;
   function editName(fromShortcut = false, preventScroll = false) {
@@ -820,7 +853,8 @@ async function openDraft() {
     if (index >= 0) actions[index + (previous ? -1 : 1)]?.focus();
   });
 
-  let previewReady = false, previewFailed = false, working = false, signing = false, submitted = false;
+  let previewStarted = false, previewReady = false, previewFailed = false;
+  let working = false, signing = false, submitted = false;
   let quote, draftEpoch = 0;
   const controls = () => {
     const connected = !!walletKey();
@@ -836,17 +870,21 @@ async function openDraft() {
       : walletKey() && !reader && !archiveFailed ? 'Checking TON testnet before minting…'
       : !walletKey() ? walletNote.textContent : '';
   };
-  syncDraft = () => {
+  function sync() {
     draftEpoch++;
     quote = undefined;
     controls();
     showDraftReadiness();
-  };
+  }
   continueButton.addEventListener('click', () => {
     if (continueButton.type !== 'button' || walletButton.disabled) return;
     walletButton.click();
   });
-  input.addEventListener('input', syncDraft);
+  input.addEventListener('input', () => {
+    record.handle = input.value;
+    sync();
+    if (previewReady) void persist();
+  });
   form.addEventListener('submit', async event => {
     event.preventDefault();
     if (continueButton.disabled || continueButton.type !== 'submit' || !wallet || !reader) return;
@@ -873,7 +911,7 @@ async function openDraft() {
         if (sameDraft() && draft.open) {
           controls();
           if (quote) continueButton.focus();
-        } else syncDraft();
+        } else sync();
       }
       return;
     }
@@ -903,6 +941,9 @@ async function openDraft() {
           card(item);
           update();
           if (item.ownerKey === payer && item.handle === handle) {
+            try { await deleteDraft(record.id); }
+            catch { /* Local storage failure does not invalidate the verified mint. */ }
+            if (!sameAccount()) return;
             showMintStatus('Mint confirmed on TON testnet. ');
             const itemLink = node('a', 'View NFT ↗');
             itemLink.href = explorer(item.address);
@@ -919,26 +960,34 @@ async function openDraft() {
         if (sameAccount()) showMintStatus('Could not verify submission. Check your wallet history and refresh before trying again.');
       } else {
         if (requested && sameAccount()) showMintStatus('');
-        shelveDraft();
+        shelveDraft(true);
         if (sameAccount()) note.textContent = requested ? 'Mint canceled in the wallet.' : error.message;
       }
     } finally {
       working = signing = false;
-      if (!sameAccount()) syncDraft();
+      if (!sameAccount()) sync();
       else controls();
     }
   });
-  syncDraft();
-  showDraft();
-  try {
-    const dimensions = await renderDraftPreview(svg, bytes);
-    picture.append(drawingSizeLabel(dimensions));
-    previewReady = true;
-  } catch {
-    previewFailed = true;
+  async function preparePreview() {
+    try {
+      const dimensions = await renderDraftPreview(svg, bytes);
+      picture.append(drawingSizeLabel(dimensions));
+      previewReady = true;
+      if (fresh) void persist();
+    } catch {
+      previewFailed = true;
+    }
+    sync();
   }
-  syncDraft();
+  return { show: showDraft };
 }
 
-void openDraft();
+// A stored draft is a My card, not a received handoff that opens an editor.
+void loadDrafts().then(records => {
+  for (const record of records) addDraft(record);
+}, () => { /* Storage can be disabled; fresh handoffs still work in memory. */ });
+void receiveDrawing(canvasSite, ['vma']).then(drawing => {
+  if (drawing) addDraft({ id: crypto.randomUUID(), handle: '', bytes: new Uint8Array(drawing.data) }, true);
+});
 void start();

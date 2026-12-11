@@ -12,7 +12,8 @@ const assets = await manifestResponse.json();
 const handoff = assets['drawing-handoff.mjs'];
 const previewEngine = assets['vimmer_preview_engine.js'];
 const fixtureModule = '/handoff-test-backend.mjs';
-assert(handoff && previewEngine);
+const draftStore = assets['vimmers/draft-store.mjs'];
+assert(handoff && previewEngine && draftStore);
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 async function openContext(options, {holdDraftChecks = false} = {}) {
   const context = await browser.newContext(options);
@@ -85,7 +86,7 @@ async function openContext(options, {holdDraftChecks = false} = {}) {
         ];
         const holdDraftChecks = ${holdDraftChecks};
         let active = holdDraftChecks ? null : accounts[0];
-        let row = null;
+        let row = null, minted = null;
         const sends = window.offerSends = [];
         export const mintBudget = { bytes: 8192, strokes: 1024 };
         export const reader = {
@@ -105,6 +106,7 @@ async function openContext(options, {holdDraftChecks = false} = {}) {
             }
             return { items, cursor: -1n, done: true, pending: 0 };
           },
+          confirmedMint: async () => minted,
           market: async item => ({ownerKey:item.ownerKey, owner:item.ownerKey, epoch:0n, lastSale:-1n}),
           offerPage: async () => ({offers:row ? [row] : [], cursor:-1n, done:true}),
           prepareOffer: async (_item,buyerKey,price) => ({
@@ -140,6 +142,10 @@ async function openContext(options, {holdDraftChecks = false} = {}) {
             },
             send: async (message,payer) => {
               if (payer !== active?.key) throw Error('Wrong wallet');
+              if (holdDraftChecks) {
+                minted = { id: 'minted', handle: message.payload, bytes: items[1].bytes, ownerKey: payer, address: 'test-mint' };
+                return;
+              }
               sends.push([message.payload,payer]);
               row = message.payload === 'place'
                 ? {key:1n,buyerKey:payer,buyer:active.address,price:BigInt(message.price),saleFee:0n,epoch:0n} : null;
@@ -403,16 +409,53 @@ try {
         'the badge distinguishes diamonds that fit at the same displayed size');
       await scaled.name.click();
       assert(await scaled.name.isEditable());
+      await scaled.name.fill('Backdrop_draft');
       await scaled.page.mouse.click(2, 2);
       await scaled.dialog.waitFor({ state: 'hidden' });
-      const unnamed = scaled.page.getByRole('listitem', { name: 'Untitled draft' });
-      await unnamed.getByText('DRAFT', { exact: true }).waitFor();
-      await unnamed.click();
+      const shelved = scaled.page.getByRole('listitem', { name: 'Backdrop_draft', exact: true });
+      await shelved.getByText('DRAFT', { exact: true }).waitFor();
+      await shelved.click();
       await scaled.dialog.waitFor();
       await scaled.page.close();
     }
     await test.page.close();
   }
+  const storedContext = await openContext({viewport:{width:1440,height:900}});
+  const storedSender = await storedContext.newPage();
+  await storedSender.goto(desktop + '/large-drawing-test');
+  async function waitForSavedName(page, name) {
+    await page.waitForFunction(async ([url, name]) => {
+      const { loadDrafts } = await import(url);
+      return (await loadDrafts()).some(record => record.handle === name);
+    }, [draftStore, name]);
+  }
+  const firstStored = await openFixtureDraft('Send diamond', storedSender);
+  await firstStored.name.fill('Saved_Diamond');
+  await waitForSavedName(firstStored.page, 'Saved_Diamond');
+  const secondStored = await openFixtureDraft('Send scaled diamond', storedSender);
+  await secondStored.name.fill('Saved_Scaled');
+  await waitForSavedName(secondStored.page, 'Saved_Scaled');
+  await secondStored.page.reload();
+  const savedCard = secondStored.page.getByRole('listitem', {name:'Saved_Diamond', exact:true});
+  await savedCard.getByText('DRAFT', {exact:true}).waitFor();
+  await secondStored.page.getByRole('listitem', {name:'Saved_Scaled', exact:true}).waitFor();
+  assert(await secondStored.dialog.isHidden(), 'stored drafts return as My cards, not an open dialog');
+  const columns = await secondStored.page.locator('#drawings').evaluate(grid => getComputedStyle(grid).gridTemplateColumns.split(' '));
+  assert.equal(columns.length, 3, 'restore the mock gallery desktop grid with three tracks');
+  const walletCard = secondStored.page.getByRole('listitem', {name:'vimmy', exact:true});
+  await walletCard.waitFor();
+  const draftWidth = (await savedCard.boundingBox()).width;
+  assert(Math.abs(draftWidth - (await walletCard.boundingBox()).width) < 1);
+  await secondStored.page.getByRole('button', {name:'Find', exact:true}).click();
+  await secondStored.page.getByRole('textbox', {name:'Find by name'}).fill('vimmy');
+  assert(await savedCard.isHidden(), 'local drafts do not appear in Find');
+  assert(Math.abs(draftWidth - (await walletCard.boundingBox()).width) < 1, 'a lone search result keeps the old card width');
+  await secondStored.page.getByRole('button', {name:'My', exact:true}).click();
+  await savedCard.press('Enter');
+  assert.equal(await secondStored.name.inputValue(), 'Saved_Diamond');
+  await checkDrawingSize(secondStored.dialog, 5, 5);
+  await storedContext.close();
+
   const slow = await openContext({viewport:{width:390,height:640}}, {holdDraftChecks:true});
   const loadingGallery = await slow.newPage();
   await loadingGallery.addInitScript(() => { window.paginateArchive = true; });
@@ -509,7 +552,12 @@ try {
   await delayed.mint.click(); // The outdated quote must not turn this into Open wallet.
   await delayed.page.waitForFunction(() => typeof window.releaseDraftQuote === 'function');
   await delayed.page.evaluate(() => window.releaseDraftQuote());
-  await delayed.dialog.getByRole('button', {name:'Open wallet', exact:true}).waitFor();
+  const openWallet = delayed.dialog.getByRole('button', {name:'Open wallet', exact:true});
+  await waitForSavedName(delayed.page, 'During_quote');
+  await openWallet.click();
+  await delayed.page.getByText('Mint confirmed on TON testnet.', {exact:false}).waitFor();
+  assert.deepEqual(await delayed.page.evaluate(async url => (await import(url)).loadDrafts(), draftStore), [],
+    'a verified mint removes its saved draft');
   await slow.close();
   console.log('Drawing handoff, same-tab wallet switching, testnet offer UI, responsive drafts and mint limits passed.');
 } finally {

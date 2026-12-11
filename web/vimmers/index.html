@@ -65,14 +65,17 @@
       </footer>
     </div>
   </dialog>
-  <dialog id="drawing-draft" class="drawing-dialog" aria-label="Drawing draft" autofocus>
-    <div id="draft-picture" class="drawing-dialog-preview"></div>
-    <form id="draft-mint">
-      <input id="draft-name-input" name="drawing-name" type="text" readonly required maxlength="64" autocomplete="off" aria-label="Name" title="1–64 ASCII letters, digits or underscores" aria-keyshortcuts="Enter I" placeholder="Name">
-      <p id="draft-note" role="status"></p>
-      <button class="vimmers-button" id="draft-action" type="button" disabled>Connect</button>
-    </form>
-  </dialog>
+  <template id="draft-editor">
+    <dialog id="drawing-draft" class="drawing-dialog" aria-label="Drawing draft" autofocus>
+      <div id="draft-picture" class="drawing-dialog-preview"></div>
+      <form id="draft-mint">
+        <input id="draft-name-input" name="drawing-name" type="text" readonly required maxlength="64" autocomplete="off" aria-label="Name" title="1–64 ASCII letters, digits or underscores" aria-keyshortcuts="Enter I" placeholder="Name">
+        <p id="draft-note" role="status"></p>
+        <p id="draft-storage-note" role="status"></p>
+        <button class="vimmers-button" id="draft-action" type="button" disabled>Connect</button>
+      </form>
+    </dialog>
+  </template>
   <div id="tc-widget-root"></div>
 </body>
 </html>

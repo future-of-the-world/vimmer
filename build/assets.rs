@@ -183,6 +183,7 @@ pub fn prepare(root: &Path, doom: bool, ton_mode: Option<&str>) -> io::Result<Ar
             &[("./vimmer-preview-core.mjs", "vimmer-preview-core.mjs")][..],
         ),
         ("vimmers/gallery.css", &[][..]),
+        ("vimmers/draft-store.mjs", &[][..]),
         (
             "vimmers/gallery.mjs",
             &[
@@ -190,6 +191,7 @@ pub fn prepare(root: &Path, doom: bool, ton_mode: Option<&str>) -> io::Result<Ar
                 ("../pointer-focus.mjs", "pointer-focus.mjs"),
                 ("../drawing-handoff.mjs", "drawing-handoff.mjs"),
                 ("../drawing-dialog.mjs", "drawing-dialog.mjs"),
+                ("./draft-store.mjs", "vimmers/draft-store.mjs"),
             ][..],
         ),
         (

@@ -71,7 +71,7 @@
 #detail-name { margin: 0; overflow-wrap: anywhere; }
 #drawing-draft { overscroll-behavior: contain; }
 #draft-mint { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75em; }
-#draft-note { margin: 0; overflow-wrap: anywhere; }
+#draft-note, #draft-storage-note { margin: 0; overflow-wrap: anywhere; }
 #draft-action[type="button"] { color: #f2f3ee; background: #353b34; border-color: #353b34; }
 #draft-name-input {
   min-width: 0; padding: .35em .6em; font: inherit; color: #424940;
@@ -114,7 +114,8 @@
   html:not([data-phone]) .vimmers-filters [aria-pressed="true"] { border-color: #353b34; background: #e1e3dd; }
   html:not([data-phone]) .vimmers-grid {
     --column-gap: .85rem;
-    --column-min: 12.5rem;
+    /* Keep at most three cards per row, retaining empty tracks on sparse shelves. */
+    --column-min: max(12.5rem, calc((100% - 2 * var(--column-gap)) / 3));
     grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--column-min)), 1fr));
     gap: var(--column-gap); margin-top: .85rem;
   }
