@@ -104,6 +104,7 @@ async function openContext(options, {holdDraftChecks = false} = {}) {
             if (window.paginateArchive && cursor === -1n) {
               return { items: [], cursor: 1n, done: false, pending: 0 };
             }
+            if (window.emptyWalletShelf) return { items: [], cursor: -1n, done: true, pending: 1 };
             return { items, cursor: -1n, done: true, pending: 0 };
           },
           confirmedMint: async () => minted,
@@ -460,6 +461,11 @@ try {
   await secondStored.dialog.waitFor({state:'hidden'});
   await savedCard.waitFor({state:'detached'});
   await scaledCard.waitFor();
+  const draftsOnly = await storedContext.newPage();
+  await draftsOnly.addInitScript(() => { window.emptyWalletShelf = true; });
+  await draftsOnly.goto(gallery);
+  await draftsOnly.getByRole('listitem', {name:'Saved_Scaled', exact:true}).waitFor();
+  await draftsOnly.getByText('1 pending claim skipped.', {exact:true}).waitFor();
   // A stale editor from before deletion cannot recreate the discarded draft by renaming it.
   await firstStored.name.fill('Stale_name');
   const savedNames = async page => page.evaluate(async url =>
@@ -484,6 +490,8 @@ try {
   await walletCard.waitFor();
   assert.deepEqual(await savedNames(secondStored.page), [], 'click and keyboard deletions survive a reload');
   assert(await scaledCard.isHidden());
+  await draftsOnly.reload();
+  await draftsOnly.getByText('No drawings found for this wallet. 1 pending claim skipped.', {exact:true}).waitFor();
   await storedContext.close();
 
   const slow = await openContext({viewport:{width:390,height:640}}, {holdDraftChecks:true});

@@ -28,6 +28,7 @@ const hoverFocus = matchMedia('(any-hover: hover) and (any-pointer: fine)');
 const canHoverFocus = () => hoverFocus.matches && !document.documentElement.hasAttribute('data-phone');
 const cards = [];
 const draftCards = new Set();
+let draftsLoading = true;
 let reader, mintBudget, wallet, account, walletReady = false, openingWallet = false, archiveFailed = false;
 let accountEpoch = 0, hasConnected = false, syncDraft = () => {};
 const mintStatus = document.getElementById('mint-status');
@@ -396,7 +397,8 @@ function renderShelf() {
   else if (busy) status.textContent = '';
   else if (scanError) status.textContent = `Could not read Vimmers. ${scanError}`;
   else if (!done) status.textContent = `${count} owned on pages scanned. Scan the next page to continue.${skipped}`;
-  else if (!visible) status.textContent = `No drawings found for this wallet.${skipped}`;
+  else if (!visible) status.textContent = draftsLoading || draftCards.size
+    ? skipped.trimStart() : `No drawings found for this wallet.${skipped}`;
   else status.textContent = `${count} owned by this wallet.${skipped}`;
 }
 
@@ -1022,7 +1024,10 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard) {
 // A stored draft is a My card, not a received handoff that opens an editor.
 void loadDrafts().then(records => {
   for (const record of records) addDraft(record);
-}, () => { /* Storage can be disabled; fresh handoffs still work in memory. */ });
+}, () => { /* Storage can be disabled; fresh handoffs still work in memory. */ }).finally(() => {
+  draftsLoading = false;
+  update();
+});
 void receiveDrawing(canvasSite, ['vma']).then(drawing => {
   if (drawing) addDraft({ id: crypto.randomUUID(), handle: '', bytes: new Uint8Array(drawing.data) }, true);
 });
