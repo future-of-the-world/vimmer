@@ -875,7 +875,7 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard) {
   const controls = () => {
     const connected = !!walletKey();
     continueButton.type = connected ? 'submit' : 'button';
-    continueButton.textContent = !connected ? 'Connect' : quote ? 'Open wallet' : 'Review mint';
+    continueButton.textContent = !connected ? 'Connect' : quote ? 'Open wallet' : 'Mint';
     continueButton.disabled = discarding || !walletReady || openingWallet || working || submitted || previewFailed ||
       (connected && (!previewReady || archiveFailed || !reader || !input.value.trim()));
     discardButton.disabled = discarding;

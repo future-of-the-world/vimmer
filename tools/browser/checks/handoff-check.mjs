@@ -343,7 +343,7 @@ try {
     const dialog = page.getByRole('dialog', { name: 'Drawing draft' });
     const name = dialog.getByRole('textbox', { name: 'Name' });
     await name.waitFor();
-    return { page, dialog, name, mint: dialog.getByRole('button', { name: 'Review mint', exact: true }) };
+    return { page, dialog, name, mint: dialog.getByRole('button', { name: 'Mint', exact: true }) };
   }
   async function artGeometry(svg) {
     await svg.locator('path').first().waitFor({ state: 'attached' });
@@ -598,7 +598,7 @@ try {
   await delayed.name.click();
   await delayed.name.fill('Before_TON');
   await delayed.name.press('Escape');
-  assert(await isFocused(delayed.mint), 'Escape prefers Review mint once enabled');
+  assert(await isFocused(delayed.mint), 'Escape prefers Mint once enabled');
   await delayed.mint.click();
   await delayed.page.waitForFunction(() => typeof window.releaseDraftQuote === 'function');
   assert(await delayed.mint.isDisabled(), 'mint waits for the quote');
@@ -613,6 +613,7 @@ try {
   await delayed.page.waitForFunction(() => typeof window.releaseDraftQuote === 'function');
   await delayed.page.evaluate(() => window.releaseDraftQuote());
   const openWallet = delayed.dialog.getByRole('button', {name:'Open wallet', exact:true});
+  await delayed.dialog.getByText('Testnet treasury mint fee: 0.05 TON.', {exact:false}).waitFor();
   await waitForSavedName(delayed.page, 'During_quote');
   await openWallet.click();
   await delayed.page.getByText('Mint confirmed on TON testnet.', {exact:false}).waitFor();
