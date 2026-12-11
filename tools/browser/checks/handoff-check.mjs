@@ -109,7 +109,10 @@ async function openContext(options, {holdDraftChecks = false} = {}) {
           },
           confirmedMint: async () => minted,
           market: async item => ({ownerKey:item.ownerKey, owner:item.ownerKey, epoch:0n, lastSale:-1n}),
-          offerPage: async () => ({offers:row ? [row] : [], cursor:-1n, done:true}),
+          offerPage: async () => {
+            if (window.holdOfferPage) await new Promise(resolve => { window.releaseOfferPage = resolve; });
+            return {offers:row ? [row] : [], cursor:-1n, done:true};
+          },
           prepareOffer: async (_item,buyerKey,price) => ({
             key:1n, price, placementFee:20_000_000n, saleFee:100_000_000n, allowance:120_000_000n, storage:20_000_000n,
             message:{payload:'place', buyerKey, price:price.toString()},
@@ -212,14 +215,24 @@ try {
   const reconnect = samples.getByRole('button', { name: 'Connect', exact: true });
   await reconnect.waitFor();
   await samples.locator('body:not([data-wallet-connected]) #wallet-button:enabled').waitFor();
+  assert.equal(await samples.locator('#shelf-status').textContent(), '', 'Connect needs no duplicate note in My');
   await reconnect.click();
   await samples.getByRole('listitem', { name: 'a small diamond', exact: true }).waitFor();
   assert.equal(await samples.getByRole('listitem', { name: 'vimmy', exact: true }).count(), 0);
+  assert.equal(await samples.locator('#shelf-status').textContent(), '', 'owned cards need no count in My');
   await samples.getByRole('button', { name: 'Find', exact: true }).click();
   await samples.getByRole('textbox', { name: 'Find by name' }).fill('vimmy');
   const vimmyCard = samples.getByRole('listitem', { name: 'vimmy', exact: true });
   await vimmyCard.click();
+  await samples.evaluate(() => { window.holdOfferPage = true; });
   await samples.getByRole('button', { name: 'Offers', exact: true }).click();
+  await samples.waitForFunction(() => typeof window.releaseOfferPage === 'function');
+  assert(await samples.locator('#offer-note').isHidden(), 'offers load without a note');
+  await samples.evaluate(() => {
+    window.holdOfferPage = false;
+    window.releaseOfferPage();
+  });
+  await samples.getByText('No offers for this wallet on this drawing.', {exact:true}).waitFor();
   await samples.getByLabel('Offer in TON').fill('2');
   await samples.getByRole('button', { name: 'Review offer', exact: true }).click();
   const offerReview = samples.locator('#offer-review');
@@ -503,20 +516,18 @@ try {
   const myFilter = loadingGallery.getByRole('button', { name: 'My', exact: true });
   const findFilter = loadingGallery.getByRole('button', { name: 'Find', exact: true });
   const findName = loadingGallery.getByRole('textbox', { name: 'Find by name' });
-  const startupNote = loadingGallery.getByText('Opening the archive…', {exact:true});
-  await startupNote.waitFor();
+  const archiveStatus = loadingGallery.locator('#shelf-status');
+  assert.equal(await archiveStatus.textContent(), '', 'My starts without a loading note');
   await findFilter.click();
   await findName.fill('vimmy');
-  assert(await startupNote.isHidden(), 'Find stays quiet before archive verification');
+  assert.equal(await archiveStatus.textContent(), '', 'Find stays quiet before archive verification');
   await myFilter.click();
   assert(await findName.isHidden(), 'My and Find work before archive verification');
-  await startupNote.waitFor();
+  assert.equal(await archiveStatus.textContent(), '');
   await findFilter.click();
   assert.equal(await findName.inputValue(), 'vimmy');
-  assert(await startupNote.isHidden());
   await loadingGallery.evaluate(() => window.releaseDraftProtocol());
   await loadingGallery.waitForFunction(() => typeof window.releaseArchivePage === 'function');
-  const archiveStatus = loadingGallery.locator('#shelf-status');
   const more = loadingGallery.locator('#more');
   assert.equal(await archiveStatus.textContent(), '', 'no loading note or premature empty result in Find');
   assert(await more.isHidden(), 'no scan button while the first page loads');
@@ -542,8 +553,6 @@ try {
   await slowSender.goto(desktop + '/large-drawing-test');
   const delayed = await openFixtureDraft('Send diamond', slowSender);
   await delayed.page.waitForFunction(() => typeof window.releaseDraftProtocol === 'function');
-  const openingNote = delayed.page.getByText('Opening the archive…', {exact:true});
-  assert(await openingNote.isHidden(), 'the startup note stays hidden behind an open draft');
   await checkDrawingSize(delayed.dialog, 5, 5);
   const connect = delayed.dialog.getByRole('button', { name: 'Connect', exact: true });
   await connect.and(delayed.dialog.locator('button:enabled')).waitFor();
@@ -578,7 +587,6 @@ try {
   assert.equal(await delayed.page.getByRole('button', { name: 'My', exact: true }).getAttribute('aria-pressed'), 'true');
   const draftCard = delayed.page.getByRole('listitem', { name: 'Before_TON', exact: true });
   assert.equal(await draftCard.locator('.drawing-mark').textContent(), 'DRAFT');
-  assert(await openingNote.isHidden(), 'a visible draft card takes precedence over the startup note');
   assert(await draftCard.evaluate(element => document.activeElement === element), 'Esc focuses the draft card in My');
   await delayed.page.keyboard.press('Enter');
   await delayed.name.waitFor();

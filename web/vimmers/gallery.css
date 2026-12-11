@@ -21,11 +21,6 @@
 #wallet-note, .shelf-status { font-size: var(--text-small); color: #50594d; overflow-wrap: anywhere; }
 #wallet-note { margin: .55rem 0 0; }
 #wallet-note:empty, .shelf-status:empty { margin: 0; }
-/* Find and already available content don't need the startup note. */
-.vimmers-page:has(
-  #find-items[aria-pressed="true"], #drawings > li:not([hidden]),
-  dialog[open], [aria-modal="true"]:not([inert], [inert] *)
-) #shelf-status[data-opening] { display: none; }
 .vimmers-shelf { margin-top: .8rem; }
 .shelf-content { display: flow-root; }
 .vimmers-filters {

@@ -65,16 +65,14 @@ function drawingSvg(label) {
 function preview(item) {
   const stage = node('div', '', 'vimmers-stage');
   const picture = drawingSvg(`Preview of ${item.handle}`);
-  const fallback = node('span', 'Rendering…');
-  stage.append(picture, fallback);
+  stage.append(picture);
   (async () => {
     try {
       const dimensions = await renderVmaPreview(picture, item.bytes);
-      fallback.remove();
       stage.append(drawingSizeLabel(dimensions));
     } catch {
       picture.setAttribute('hidden', '');
-      fallback.textContent = 'Preview unavailable';
+      stage.append(node('span', 'Preview unavailable'));
     }
   })();
   return stage;
@@ -185,7 +183,7 @@ offersButton.addEventListener('click', () => {
   const view = marketView = {item:detailItem,accountEpoch,cursor:-1n};
   offerPanel.hidden = false;
   offersButton.setAttribute('aria-expanded','true');
-  offerNote.textContent = 'Reading offers from testnet…';
+  offerNote.textContent = '';
   offerList.replaceChildren();
   offerAmount.value = '';
   offerForm.hidden = offerMore.hidden = true;
@@ -384,23 +382,20 @@ function update() {
 function renderShelf() {
   const { more } = ui;
   const walletKey = account?.key;
-  let visible = 0;
+  let hasOwnedDrawing = false;
   for (const entry of cards) {
     entry.element.hidden = !owns(entry.item);
     markCard(entry, '');
-    if (!entry.element.hidden) visible++;
+    if (!entry.element.hidden) hasOwnedDrawing = true;
   }
   more.hidden = busy || done || !walletKey;
   more.textContent = scanError ? 'Retry page' : 'Scan next page ↓';
-  const count = `${visible} ${visible === 1 ? 'drawing' : 'drawings'}`;
   const skipped = pending ? ` ${pending} pending ${pending === 1 ? 'claim' : 'claims'} skipped.` : '';
-  if (!walletKey) status.textContent = draftCards.size ? '' : 'Connect to see your wallet’s drawings.';
-  else if (busy) status.textContent = '';
+  if (!walletKey || busy) status.textContent = '';
   else if (scanError) status.textContent = `Could not read Vimmers. ${scanError}`;
-  else if (!done) status.textContent = `${count} owned on pages scanned. Scan the next page to continue.${skipped}`;
-  else if (!visible) status.textContent = draftsLoading || draftCards.size
-    ? skipped.trimStart() : `No drawings found for this wallet.${skipped}`;
-  else status.textContent = `${count} owned by this wallet.${skipped}`;
+  else if (done && !hasOwnedDrawing && !draftsLoading && !draftCards.size) {
+    status.textContent = `No drawings found for this wallet.${skipped}`;
+  } else status.textContent = skipped.trimStart();
 }
 
 async function scan(refresh = false) {
@@ -676,8 +671,6 @@ async function start() {
     status.textContent = 'TON testnet is not configured in this build.';
     return;
   }
-  status.toggleAttribute('data-opening', true);
-  status.textContent = 'Opening the archive…';
   try {
     const live = await import(moduleUrl);
     // TON Connect only needs the configured network. Archive validation guards
@@ -685,14 +678,12 @@ async function start() {
     const openArchive = async () => {
       await live.reader.verifyProtocol();
       ({ reader, mintBudget } = live);
-      status.removeAttribute('data-opening');
       syncDraft();
       await scan();
     };
     await Promise.all([enableWallet(live, live.reader.network), openArchive()]);
   } catch (error) {
     archiveFailed = true;
-    status.removeAttribute('data-opening');
     status.textContent = `Vimmers could not load. ${error.message}`;
     syncDraft();
   }
