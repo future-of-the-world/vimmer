@@ -1009,7 +1009,7 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard) {
     } catch (error) {
       if (requested && error?.name !== 'UserRejectsError') {
         submitted = true;
-        if (sameAccount()) showMintStatus('Could not verify submission. Check your wallet history and refresh before trying again.');
+        if (sameAccount()) showMintStatus('');
       } else {
         if (requested && sameAccount()) showMintStatus('');
         if (!discarding) shelveDraft(true);

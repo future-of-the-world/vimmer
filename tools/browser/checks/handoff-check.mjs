@@ -144,6 +144,7 @@ async function openContext(options, {holdDraftChecks = false} = {}) {
             send: async (message,payer) => {
               if (payer !== active?.key) throw Error('Wrong wallet');
               if (holdDraftChecks) {
+                if (window.rejectMintSubmission) throw new Error('Wallet balance request failed: HTTP 403');
                 minted = { id: 'minted', handle: message.payload, bytes: items[1].bytes, ownerKey: payer, address: 'test-mint' };
                 return;
               }
@@ -651,6 +652,28 @@ try {
   await delayed.page.getByRole('listitem', {name:'During_quote', exact:true})
     .filter({hasText:'DRAFT'}).waitFor();
   assert.deepEqual(await savedNames(delayed.page), ['During_quote'], 'a verified mint leaves its saved draft intact');
+
+  const failed = await openFixtureDraft('Send scaled diamond', slowSender);
+  await failed.name.fill('Unverified_mint');
+  await waitForSavedName(failed.page, 'Unverified_mint');
+  await failed.dialog.getByRole('button', {name:'Connect', exact:true}).click();
+  await failed.dialog.getByRole('button', {name:'Choose test wallet'}).click();
+  await failed.page.evaluate(() => {
+    window.rejectMintSubmission = true;
+    window.releaseDraftProtocol();
+  });
+  await failed.page.waitForFunction(() => typeof window.releaseArchivePage === 'function');
+  await failed.page.evaluate(() => window.releaseArchivePage());
+  await failed.mint.click();
+  await failed.page.waitForFunction(() => typeof window.releaseDraftQuote === 'function');
+  await failed.page.evaluate(() => window.releaseDraftQuote());
+  await failed.dialog.getByRole('button', {name:'Open wallet', exact:true}).click();
+  await failed.page.locator('#mint-status').waitFor({state:'hidden'});
+  const unverifiedDraft = failed.page.getByRole('listitem', {name:'Unverified_mint', exact:true});
+  await unverifiedDraft.getByText('DRAFT', {exact:true}).waitFor();
+  await unverifiedDraft.click();
+  assert(await failed.mint.isDisabled(), 'an unverified submission does not enable another attempt in this editor');
+  assert((await savedNames(failed.page)).includes('Unverified_mint'), 'the failure preserves the saved draft');
   await slow.close();
   console.log('Drawing handoff, same-tab wallet switching, testnet offer UI, responsive drafts and mint limits passed.');
 } finally {
