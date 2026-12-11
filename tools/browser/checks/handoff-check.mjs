@@ -631,9 +631,13 @@ try {
     'Attached (testnet)', '0.25 TON', 'Mint fee', '0.05 TON', 'Execution + storage', '0.2 TON',
   ]);
   assert(await breakdown.evaluate(list => {
-    const amounts = [...list.querySelectorAll('dd')].map(row => row.getBoundingClientRect());
-    return amounts.every((row, i) => row.right === amounts[0].right && (!i || row.top >= amounts[i - 1].bottom));
-  }), 'quote amounts are right-aligned on separate rows');
+    const amounts = [...list.querySelectorAll('dd')].map(row => {
+      const text = document.createRange();
+      text.selectNodeContents(row);
+      return text.getBoundingClientRect();
+    });
+    return amounts.every((row, i) => Math.abs(row.left - amounts[0].left) < 1 && (!i || row.top > amounts[i - 1].top));
+  }), 'quote numbers start in the same column on separate rows');
   await delayed.dialog.getByText('Unused execution funds returned.', {exact:true}).waitFor();
   await waitForSavedName(delayed.page, 'During_quote');
   await openWallet.click();

@@ -79,7 +79,7 @@
   display: grid; grid-template-columns: minmax(0, 1fr) max-content;
   gap: .3em .75em; margin: 0 0 .5em;
 }
-#draft-note dd { margin: 0; text-align: end; }
+#draft-note dd { margin: 0; text-align: start; }
 #draft-note dl > :nth-child(-n+2) { font-weight: bold; }
 #draft-note p { margin: 0; }
 #discard-draft:enabled:focus {
