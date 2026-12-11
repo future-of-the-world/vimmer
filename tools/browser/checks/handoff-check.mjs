@@ -144,10 +144,16 @@ async function openContext(options, {holdDraftChecks = false} = {}) {
               choose.onclick = () => { close(); connect(); };
               document.getElementById('tc-widget-root').append(picker);
             },
-            send: async (message,payer) => {
+            send: async (message,payer,options) => {
               if (payer !== active?.key) throw Error('Wrong wallet');
               if (holdDraftChecks) {
-                if (window.rejectMintSubmission) throw new Error('Wallet balance request failed: HTTP 403');
+                if (window.testMintFailure) {
+                  await Promise.resolve();
+                  options.onWalletLink(() => { window.reopenedMintWallet = true; });
+                  const result = await new Promise(resolve => { window.finishMintWallet = resolve; });
+                  if (result === 'cancel') throw Object.assign(new Error('Declined'), {name:'UserRejectsError'});
+                  throw new Error('Wallet balance request failed: HTTP 403');
+                }
                 minted = { id: 'minted', handle: message.payload, bytes: items[1].bytes, ownerKey: payer, address: 'test-mint' };
                 return;
               }
@@ -668,19 +674,33 @@ try {
   await failed.dialog.getByRole('button', {name:'Connect', exact:true}).click();
   await failed.dialog.getByRole('button', {name:'Choose test wallet'}).click();
   await failed.page.evaluate(() => {
-    window.rejectMintSubmission = true;
+    window.testMintFailure = true;
     window.releaseDraftProtocol();
   });
   await failed.page.waitForFunction(() => typeof window.releaseArchivePage === 'function');
   await failed.page.evaluate(() => window.releaseArchivePage());
-  await failed.mint.click();
-  await failed.page.waitForFunction(() => typeof window.releaseDraftQuote === 'function');
-  await failed.page.evaluate(() => window.releaseDraftQuote());
-  await failed.dialog.getByRole('button', {name:'Open wallet', exact:true}).click();
-  await failed.page.locator('#mint-status').waitFor({state:'hidden'});
   const unverifiedDraft = failed.page.getByRole('listitem', {name:'Unverified_mint', exact:true});
-  await unverifiedDraft.getByText('DRAFT', {exact:true}).waitFor();
-  await unverifiedDraft.click();
+  const failedStatus = failed.page.locator('#mint-status');
+  async function sendFailedMint(result) {
+    await failed.mint.click();
+    await failed.page.waitForFunction(() => typeof window.releaseDraftQuote === 'function');
+    await failed.page.evaluate(() => {
+      const resolve = window.releaseDraftQuote;
+      delete window.releaseDraftQuote;
+      resolve();
+    });
+    await failed.dialog.getByRole('button', {name:'Open wallet', exact:true}).click();
+    await failedStatus.getByRole('button', {name:'Open wallet', exact:true}).click();
+    assert(await failed.page.evaluate(() => window.reopenedMintWallet));
+    await failed.page.evaluate(result => window.finishMintWallet(result), result);
+    await failedStatus.waitFor({state:'hidden'});
+    await unverifiedDraft.getByText('DRAFT', {exact:true}).waitFor();
+    await unverifiedDraft.click();
+  }
+  await sendFailedMint('cancel');
+  assert(await failed.mint.isEnabled(), 'an explicit wallet cancellation makes the draft mintable again');
+  assert.equal(await failed.name.inputValue(), 'Unverified_mint');
+  await sendFailedMint('unknown');
   assert(await failed.mint.isDisabled(), 'an unverified submission does not enable another attempt in this editor');
   assert((await savedNames(failed.page)).includes('Unverified_mint'), 'the failure preserves the saved draft');
   await slow.close();
