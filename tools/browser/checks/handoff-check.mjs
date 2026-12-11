@@ -98,8 +98,11 @@ async function openContext(options, {holdDraftChecks = false} = {}) {
             await new Promise(resolve => { window.releaseDraftQuote = resolve; });
             return {id:1n,price:50_000_000n,message:{amount:'250000000',payload:handle}};
           },
-          page: async () => {
+          page: async cursor => {
             if (holdDraftChecks) await new Promise(resolve => { window.releaseArchivePage = resolve; });
+            if (window.paginateArchive && cursor === -1n) {
+              return { items: [], cursor: 1n, done: false, pending: 0 };
+            }
             return { items, cursor: -1n, done: true, pending: 0 };
           },
           market: async item => ({ownerKey:item.ownerKey, owner:item.ownerKey, epoch:0n, lastSale:-1n}),
@@ -390,6 +393,7 @@ try {
   }
   const slow = await openContext({viewport:{width:390,height:640}}, {holdDraftChecks:true});
   const loadingGallery = await slow.newPage();
+  await loadingGallery.addInitScript(() => { window.paginateArchive = true; });
   await loadingGallery.goto(gallery);
   await loadingGallery.waitForFunction(() => typeof window.releaseDraftProtocol === 'function');
   const myFilter = loadingGallery.getByRole('button', { name: 'My', exact: true });
@@ -404,7 +408,20 @@ try {
   assert.equal(await loadingGallery.locator('#shelf-status').textContent(), 'Opening the archive…');
   await loadingGallery.evaluate(() => window.releaseDraftProtocol());
   await loadingGallery.waitForFunction(() => typeof window.releaseArchivePage === 'function');
-  await loadingGallery.getByText('Reading TON…', { exact: false }).waitFor();
+  const archiveStatus = loadingGallery.locator('#shelf-status');
+  const more = loadingGallery.locator('#more');
+  assert.equal(await archiveStatus.textContent(), '', 'no loading note or premature empty result in Find');
+  assert(await more.isHidden(), 'no scan button while the first page loads');
+  await loadingGallery.evaluate(() => {
+    const resolve = window.releaseArchivePage;
+    delete window.releaseArchivePage;
+    resolve();
+  });
+  assert(await findName.isEditable(), 'Find stays usable while pages load');
+  await more.click();
+  await loadingGallery.waitForFunction(() => typeof window.releaseArchivePage === 'function');
+  assert.equal(await archiveStatus.textContent(), '', 'no note while the next page loads');
+  assert(await more.isHidden(), 'the scan button hides again while the next page loads');
   await loadingGallery.evaluate(() => window.releaseArchivePage());
   await loadingGallery.getByRole('listitem', { name: 'vimmy', exact: true }).waitFor();
   assert.equal(await loadingGallery.getByRole('link', { name: 'Testnet contract', exact: false }).count(), 0);

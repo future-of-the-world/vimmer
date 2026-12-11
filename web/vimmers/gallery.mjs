@@ -365,11 +365,9 @@ function update() {
   }
   if (exact && ui.drawings.firstElementChild !== exact) ui.drawings.prepend(exact);
   status.textContent = scanError ? `Could not read Vimmers. ${scanError}`
-    : busy && !first ? 'Reading TON… Each page can take a few seconds.'
-    : prefix && !first ? `No names start with ${nameQuery}${!done ? ' on pages scanned' : ''}` : '';
-  ui.more.hidden = done;
-  ui.more.disabled = busy;
-  ui.more.textContent = busy ? 'Scanning…' : scanError ? 'Retry page' : 'Scan next page ↓';
+    : !busy && prefix && !first ? `No names start with ${nameQuery}${!done ? ' on pages scanned' : ''}` : '';
+  ui.more.hidden = busy || done;
+  ui.more.textContent = scanError ? 'Retry page' : 'Scan next page ↓';
 }
 
 function renderShelf() {
@@ -381,13 +379,12 @@ function renderShelf() {
     markCard(entry, '');
     if (!entry.element.hidden) visible++;
   }
-  more.hidden = done || !walletKey;
-  more.disabled = busy;
-  more.textContent = busy ? 'Scanning…' : scanError ? 'Retry page' : 'Scan next page ↓';
+  more.hidden = busy || done || !walletKey;
+  more.textContent = scanError ? 'Retry page' : 'Scan next page ↓';
   const count = `${visible} ${visible === 1 ? 'drawing' : 'drawings'}`;
   const skipped = pending ? ` ${pending} pending ${pending === 1 ? 'claim' : 'claims'} skipped.` : '';
   if (!walletKey) status.textContent = 'Connect to see your wallet’s drawings.';
-  else if (busy) status.textContent = 'Reading TON… Each page can take a few seconds.';
+  else if (busy) status.textContent = '';
   else if (scanError) status.textContent = `Could not read Vimmers. ${scanError}`;
   else if (!done) status.textContent = `${count} owned on pages scanned. Scan the next page to continue.${skipped}`;
   else if (!visible) status.textContent = `No drawings found for this wallet.${skipped}`;
