@@ -41,10 +41,11 @@ const networkName = network => network === 'testnet' ? 'Testnet' : 'Mainnet';
 const explorer = address => `https://${reader.network === 'testnet' ? 'testnet.' : ''}tonviewer.com/${encodeURIComponent(address)}`;
 const shortWallet = address => `${address.slice(0, 4)}...${address.slice(-4)}`;
 const walletKey = () => account?.key;
-const tonAmount = nano => {
+const tonNumber = nano => {
   const fraction = (nano % 1_000_000_000n).toString().padStart(9, '0').replace(/0+$/, '');
-  return `${nano / 1_000_000_000n}${fraction ? `.${fraction}` : ''} TON`;
+  return `${nano / 1_000_000_000n}${fraction ? `.${fraction}` : ''}`;
 };
+const tonAmount = nano => `${tonNumber(nano)} TON`;
 const owns = item => !!walletKey() && item.ownerKey === walletKey();
 
 function node(tag, text, cls) {
@@ -950,7 +951,9 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard) {
           ['Mint fee', prepared.price],
           ['Execution + storage', total - prepared.price],
         ]) {
-          breakdown.append(node('dt', label), node('dd', tonAmount(amount)));
+          const value = node('dd');
+          value.append(node('span', tonNumber(amount)), ' ', node('span', 'TON'));
+          breakdown.append(node('dt', label), value);
         }
         note.replaceChildren(breakdown, node('p', 'Unused execution funds returned.'));
       } catch (error) {
