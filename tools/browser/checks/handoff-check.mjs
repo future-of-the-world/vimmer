@@ -502,13 +502,17 @@ try {
   const myFilter = loadingGallery.getByRole('button', { name: 'My', exact: true });
   const findFilter = loadingGallery.getByRole('button', { name: 'Find', exact: true });
   const findName = loadingGallery.getByRole('textbox', { name: 'Find by name' });
+  const startupNote = loadingGallery.getByText('Opening the archive…', {exact:true});
+  await startupNote.waitFor();
   await findFilter.click();
   await findName.fill('vimmy');
+  assert(await startupNote.isHidden(), 'Find stays quiet before archive verification');
   await myFilter.click();
   assert(await findName.isHidden(), 'My and Find work before archive verification');
+  await startupNote.waitFor();
   await findFilter.click();
   assert.equal(await findName.inputValue(), 'vimmy');
-  await loadingGallery.getByText('Opening the archive…', {exact:true}).waitFor();
+  assert(await startupNote.isHidden());
   await loadingGallery.evaluate(() => window.releaseDraftProtocol());
   await loadingGallery.waitForFunction(() => typeof window.releaseArchivePage === 'function');
   const archiveStatus = loadingGallery.locator('#shelf-status');
@@ -527,6 +531,8 @@ try {
   assert(await more.isHidden(), 'the scan button hides again while the next page loads');
   await loadingGallery.evaluate(() => window.releaseArchivePage());
   await loadingGallery.getByRole('listitem', { name: 'vimmy', exact: true }).waitFor();
+  await findName.fill('missing');
+  await loadingGallery.getByText('No names start with missing', {exact:true}).waitFor();
   assert.equal(await loadingGallery.getByRole('link', { name: 'Testnet contract', exact: false }).count(), 0);
   assert.equal(await loadingGallery.getByRole('button', { name: 'Refresh', exact: true }).count(), 0);
   await loadingGallery.close();
