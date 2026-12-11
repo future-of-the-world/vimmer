@@ -49,8 +49,7 @@ test('testnet wallet refuses stale senders and switches signing accounts in the 
   t.after(() => delete globalThis.location);
   const accounts = [], sends = [];
   const second = { ...testnet, address: `0:${'b'.repeat(64)}` };
-  const reopen = () => {};
-  let ui, actionOptions, walletLink;
+  let ui;
   class StubUI {
     account = mainnet;
     connectionRestored = Promise.resolve();
@@ -65,27 +64,19 @@ test('testnet wallet refuses stale senders and switches signing accounts in the 
     change(account) { this.account = account; this.status(account && { account }); }
     openModal() { this.change(testnet); }
     disconnect() { this.change(null); }
-    sendTransaction(tx, options) {
-      sends.push(tx);
-      actionOptions = options;
-      options?.onRequestSent?.(reopen);
-    }
+    sendTransaction(tx) { sends.push(tx); }
   }
   const wallet = await connectWallet(a => accounts.push(a), assert.fail, 'testnet', async () => ({ TonConnectUI: StubUI }));
   const message = { address: 'testnet contract', amount: '130000000', payload: 'mint payload' };
   assert.throws(() => wallet.send(message, address), /active testnet wallet changed/);
   await wallet.open();
-  ui.wallet = { universalLink: 'https://example.test/wallet', openMethod: 'universal-link' };
-  await wallet.send(message, address, { onWalletLink: link => { walletLink = link; } });
-  assert.deepEqual(actionOptions.modals, [], 'mint keeps listening without a dismissible waiting modal');
-  assert.equal(walletLink, reopen, 'a mobile wallet can still be reopened');
+  await wallet.send(message, address);
   await wallet.disconnect();
   assert.throws(() => wallet.send(message, address), /active testnet wallet changed/);
   ui.change(second);
   assert.throws(() => wallet.send(message, address), /active testnet wallet changed/);
   const offer = {...message, payload:'offer payload'};
   await wallet.send(offer, second.address);
-  assert.equal(actionOptions, undefined, 'offers keep the default wallet UI');
   assert.deepEqual(accounts, [{ wrongNetwork: true }, walletAccount(testnet), null, walletAccount(second)]);
   assert.deepEqual(sends.map(({ from, network, messages }) => ({ from, network, messages })), [
     { from: address, network: '-3', messages: [message] },

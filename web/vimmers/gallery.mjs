@@ -32,15 +32,9 @@ let draftsLoading = true;
 let reader, mintBudget, wallet, account, walletReady = false, openingWallet = false, archiveFailed = false;
 let accountEpoch = 0, hasConnected = false, syncDraft = () => {};
 const mintStatus = document.getElementById('mint-status');
-function showMintStatus(message, reopenWallet) {
+function showMintStatus(message) {
   mintStatus.hidden = !message;
   mintStatus.textContent = message;
-  if (reopenWallet) {
-    const open = node('button', 'Open wallet', 'vimmers-button');
-    open.type = 'button';
-    open.addEventListener('click', reopenWallet);
-    mintStatus.append(' ', open);
-  }
 }
 let cursor = -1n, pending = 0, done = false, busy = false, refreshQueued = false, scanError;
 const networkName = network => network === 'testnet' ? 'Testnet' : 'Mainnet';
@@ -973,12 +967,9 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard) {
       // Open the SDK from this click and let its own confirmation/deep link take focus.
       closeDraft();
       shelveDraft();
-      const prompt = 'Review the mint and amount in your wallet.';
-      const response = wallet.send(message, payer, {
-        onWalletLink: reopen => { if (sameAccount() && signing) showMintStatus(prompt, reopen); },
-      });
+      const response = wallet.send(message, payer);
       requested = true;
-      showMintStatus(prompt);
+      showMintStatus('Review the mint and amount in your wallet.');
       await response;
       submitted = true;
       signing = false;
