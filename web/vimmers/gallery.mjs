@@ -943,8 +943,16 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard) {
         const prepared = await reader.prepareMint(bytes, handle);
         if (!sameDraft() || !draft.open) return;
         quote = prepared;
-        const allowance = BigInt(prepared.message.amount) - prepared.price;
-        note.textContent = `Testnet treasury mint fee: ${tonAmount(prepared.price)}. Attach ${tonAmount(allowance)} for execution and storage; unused execution funding is returned. Your wallet shows the total.`;
+        const total = BigInt(prepared.message.amount);
+        const breakdown = node('dl');
+        for (const [label, amount] of [
+          ['Attached (testnet)', total],
+          ['Mint fee', prepared.price],
+          ['Execution + storage', total - prepared.price],
+        ]) {
+          breakdown.append(node('dt', label), node('dd', tonAmount(amount)));
+        }
+        note.replaceChildren(breakdown, node('p', 'Unused execution funds returned.'));
       } catch (error) {
         if (sameDraft()) note.textContent = error.message;
       } finally {

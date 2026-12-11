@@ -625,7 +625,16 @@ try {
   await delayed.page.waitForFunction(() => typeof window.releaseDraftQuote === 'function');
   await delayed.page.evaluate(() => window.releaseDraftQuote());
   const openWallet = delayed.dialog.getByRole('button', {name:'Open wallet', exact:true});
-  await delayed.dialog.getByText('Testnet treasury mint fee: 0.05 TON.', {exact:false}).waitFor();
+  const breakdown = delayed.dialog.locator('#draft-note dl');
+  await breakdown.waitFor();
+  assert.deepEqual(await breakdown.locator('dt, dd').allTextContents(), [
+    'Attached (testnet)', '0.25 TON', 'Mint fee', '0.05 TON', 'Execution + storage', '0.2 TON',
+  ]);
+  assert(await breakdown.evaluate(list => {
+    const amounts = [...list.querySelectorAll('dd')].map(row => row.getBoundingClientRect());
+    return amounts.every((row, i) => row.right === amounts[0].right && (!i || row.top >= amounts[i - 1].bottom));
+  }), 'quote amounts are right-aligned on separate rows');
+  await delayed.dialog.getByText('Unused execution funds returned.', {exact:true}).waitFor();
   await waitForSavedName(delayed.page, 'During_quote');
   await openWallet.click();
   await delayed.page.getByText('Mint confirmed on TON testnet.', {exact:false}).waitFor();

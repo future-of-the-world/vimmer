@@ -75,6 +75,13 @@
 #drawing-draft { overscroll-behavior: contain; outline: none; }
 #draft-mint { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75em; }
 #draft-note, #draft-storage-note { margin: 0; overflow-wrap: anywhere; }
+#draft-note dl {
+  display: grid; grid-template-columns: minmax(0, 1fr) max-content;
+  gap: .3em .75em; margin: 0 0 .5em;
+}
+#draft-note dd { margin: 0; text-align: end; }
+#draft-note dl > :nth-child(-n+2) { font-weight: bold; }
+#draft-note p { margin: 0; }
 #discard-draft:enabled:focus {
   color: #f2f3ee; background: #793f38; border-color: #793f38; outline-color: #793f38;
 }
