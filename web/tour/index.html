@@ -19,14 +19,14 @@
     </div>
     <ol class="guides" role="list">
       <li>
-        <article class="guide" data-task="Draw a step: right, down, right, then up.">
+        <article class="guide" data-task="Draw a square: right, down, left, then up.">
           <div class="guide-stage">
             <div class="guide-demo"><vimmer-preview aria-hidden="true"></vimmer-preview></div>
           </div>
           <div class="guide-copy">
             <h2>First steps</h2>
-            <p>Use <code>h</code>, <code>j</code>, <code>k</code>, and <code>l</code> to move left, down, up, and right. Each letter takes one step.</p>
-            <code class="guide-script">ljlk</code>
+            <p>Each key moves one cell. Press <code>l</code> for right, <code>j</code> for down, <code>h</code> for left, and <code>k</code> for up to close the square.</p>
+            <code class="guide-script">ljhk</code>
             <div class="guide-actions">
               <button type="button" class="guide-play">Play on canvas →</button>
             </div>
@@ -169,14 +169,14 @@
         </article>
       </li>
       <li>
-        <article class="guide" data-task="Draw a leaning peak. Wait for the last semicolon to see the second line.">
+        <article class="guide" data-task="Record one sawtooth, then close the cycle to draw four in a row.">
           <div class="guide-stage">
             <div class="guide-demo"><vimmer-preview aria-hidden="true"></vimmer-preview></div>
           </div>
           <div class="guide-copy">
             <h2>Combine links and cycles</h2>
-            <p><code>;fhak;</code> goes half a cell left and two up. Inside the next link, <code>f;hsj;</code> halves a nested link and <code>aglg</code> moves right twice. The last <code>;</code> draws one line: one and a half right and two down.</p>
-            <code class="guide-script">;fhak; ;f;hsj;aglg;</code>
+            <p><code>;kal;</code> draws a slope one cell up and two to the right. Then <code>j</code> drops straight down, ready to start the next tooth. Wrap both strokes in <code>sg … g</code> to repeat them four times.</p>
+            <code class="guide-script">sg ;kal; j g</code>
             <div class="guide-actions">
               <button type="button" class="guide-play">Play on canvas →</button>
             </div>

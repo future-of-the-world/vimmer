@@ -416,7 +416,7 @@ for (const name of names) {
     assert.match(await practice.getByRole('status').textContent(), /^Step 2/);
     const firstMove = await practiceCanvas.evaluate(canvas => canvas.toDataURL());
     assert.notEqual(firstMove, starting);
-    await page.keyboard.type('jlk');
+    await page.keyboard.type('jhk');
     assert.equal(await practice.getByRole('status').textContent(), 'Lesson complete.');
     await page.keyboard.press('Delete');
     assert.match(await practice.getByRole('status').textContent(), /^Step 4/);
@@ -456,17 +456,16 @@ for (const name of names) {
     await page.keyboard.press('Escape');
     assert(await shortcutCanvas.isHidden(), 'Escape also closes practice after focus moves off the panel');
 
-    const peak = cards.nth(10);
-    await peak.getByRole('button', { name: 'Try the keys' }).click();
-    const peakCanvas = peak.locator('.guide-practice-canvas');
-    await page.waitForFunction(hasInk, await peakCanvas.elementHandle());
-    await page.keyboard.type(';fhak;');
-    const firstSlope = await peakCanvas.evaluate(canvas => canvas.toDataURL());
-    await page.keyboard.type(';f;hsj;aglg');
-    assert.equal(await peakCanvas.evaluate(canvas => canvas.toDataURL()), firstSlope);
-    await page.keyboard.press(';');
-    assert.equal(await peak.getByRole('status').textContent(), 'Lesson complete.');
-    assert.notEqual(await peakCanvas.evaluate(canvas => canvas.toDataURL()), firstSlope);
+    const teeth = cards.nth(10);
+    await teeth.getByRole('button', { name: 'Try the keys' }).click();
+    const teethCanvas = teeth.locator('.guide-practice-canvas');
+    await page.waitForFunction(hasInk, await teethCanvas.elementHandle());
+    const beforeTeeth = await teethCanvas.evaluate(canvas => canvas.toDataURL());
+    await page.keyboard.type('sg;kal;j');
+    assert.equal(await teethCanvas.evaluate(canvas => canvas.toDataURL()), beforeTeeth);
+    await page.keyboard.press('g');
+    assert.equal(await teeth.getByRole('status').textContent(), 'Lesson complete.');
+    assert.notEqual(await teethCanvas.evaluate(canvas => canvas.toDataURL()), beforeTeeth);
     await page.keyboard.press('Escape');
 
     // Undoing the final g returns to the state before the outer cycle played.
