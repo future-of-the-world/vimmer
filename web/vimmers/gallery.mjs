@@ -1,4 +1,4 @@
-import { renderVmaPreview, renderDraftPreview, validateMintVma } from '../vimmer-preview-core.mjs';
+import { renderVmaPreview, renderDraftPreview, restoreLocalDraft, validateMintVma } from '../vimmer-preview-core.mjs';
 import { bindPointerFocus } from '../pointer-focus.mjs';
 import { bindBackdropDismiss, drawingSizeLabel } from '../drawing-dialog.mjs';
 import { canvasSite, receiveDrawing, sendDrawing } from '../drawing-handoff.mjs';
@@ -1033,13 +1033,24 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard) {
 }
 
 // A stored draft is a My card, not a received handoff that opens an editor.
-void loadDrafts().then(records => {
-  for (const record of records) addDraft(record);
+void loadDrafts().then(async records => {
+  for (const record of records) {
+    // Restore in memory only. Renaming still edits just the handle in IndexedDB.
+    if (record.format === undefined) {
+      try {
+        record.bytes = await restoreLocalDraft(record.bytes);
+      } catch {
+        // Keep unreadable drafts available for explicit discard.
+        record.bytes = new Uint8Array();
+      }
+    }
+    addDraft(record);
+  }
 }, () => { /* Storage can be disabled; fresh handoffs still work in memory. */ }).finally(() => {
   draftsLoading = false;
   update();
 });
 void receiveDrawing(canvasSite, ['vma']).then(drawing => {
-  if (drawing) addDraft({ id: crypto.randomUUID(), handle: '', bytes: new Uint8Array(drawing.data) }, true);
+  if (drawing) addDraft({ id: crypto.randomUUID(), handle: '', format: 'delta', bytes: new Uint8Array(drawing.data) }, true);
 });
 void start();

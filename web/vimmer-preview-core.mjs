@@ -71,6 +71,10 @@ export async function renderVmaPreview(svg, bytes) {
   return { width: width / 2, height: height / 2, offAxis };
 }
 
+export async function restoreLocalDraft(bytes) {
+  return (await loadEngine()).restore_local_draft(bytes);
+}
+
 export async function renderDraftPreview(svg, bytes) {
   (await loadEngine()).validate_draft_vma(bytes);
   return renderVmaPreview(svg, bytes);

@@ -506,6 +506,21 @@ try {
   assert(await scaledCard.isHidden());
   await draftsOnly.reload();
   await draftsOnly.getByText('No drawings found for this wallet. 1 pending claim skipped.', {exact:true}).waitFor();
+  // Before independent deltas, a one-cell vertical used one packed opcode.
+  await draftsOnly.evaluate(async url => {
+    const { saveDraft } = await import(url);
+    await saveDraft({ id: 'packed', handle: 'j', bytes: Uint8Array.of(86, 77, 65, 1, 0, 0, 6) });
+  }, draftStore);
+  await draftsOnly.reload();
+  const packed = draftsOnly.getByRole('listitem', {name:'j', exact:true});
+  await packed.locator('svg path[stroke]').waitFor({state:'attached'});
+  assert.equal(await packed.locator('svg path[stroke]').getAttribute('d'), 'M0 0L0 -2');
+  await packed.click();
+  const restored = draftsOnly.locator('#draft-picture svg path[stroke]');
+  await restored.waitFor({state:'attached'});
+  assert.equal(await restored.getAttribute('d'), 'M0 0L0 -2');
+  assert.deepEqual(await draftsOnly.evaluate(async url =>
+    [...(await (await import(url)).loadDrafts())[0].bytes], draftStore), [86, 77, 65, 1, 0, 0, 6]);
   await storedContext.close();
 
   const slow = await openContext({viewport:{width:390,height:640}}, {holdDraftChecks:true});
