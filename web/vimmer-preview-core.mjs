@@ -92,7 +92,18 @@ function layout(records, stride, width, height, exactInk) {
   const strokeExtent = exactInk ? worldInkWidth : 0;
   const scale = Math.min((width - 76 * unit) / Math.max(1, maxX - minX + strokeExtent),
     (height - 76 * unit) / Math.max(1, maxY - minY + strokeExtent), 56 * unit);
-  const duration = Math.max(1300, Math.min(7200, total * 210));
+  const previewDuration = Math.max(1300, Math.min(7200, total * 210));
+  let shift = 0;
+  for (let i = 0; i < times.length; i++) {
+    const end = times[i] / total * previewDuration;
+    const moveMs = stride === 7 && records[i * stride + 6];
+    if (moveMs) {
+      times[i] = (times[i - 1] ?? 0) + moveMs;
+      shift = times[i] - end;
+    } else {
+      times[i] = end + shift;
+    }
+  }
   const xToPixel = x => width / 2 + (x - (minX + maxX) / 2) * scale;
   const yToPixel = y => height / 2 - (y - (minY + maxY) / 2) * scale;
   const points = records.slice();
@@ -104,7 +115,7 @@ function layout(records, stride, width, height, exactInk) {
   }
   // Thumbnails cap pen width unless exact proportions were requested.
   const inkWidth = exactInk ? worldInkWidth * scale : Math.min(worldInkWidth * scale, 5 * unit);
-  return { points, times: times.map(t => t / total * duration), duration, inkWidth };
+  return { points, times, duration: times.at(-1), inkWidth };
 }
 
 function addDot(path, x, y, r) {
@@ -128,7 +139,9 @@ function paint(ctx, { points, times, inkWidth }, stride, width, height, elapsed,
   for (let i = 0, t = 0; i < points.length; i += stride, t++) {
     const [x, y, u, v, flags] = points.subarray(i, i + stride);
     const start = times[t - 1] ?? 0;
-    const p = Math.min(1, (elapsed - start) / (times[t] - start));
+    const uTime = Math.min(1, (elapsed - start) / (times[t] - start));
+    // Match Canvas smoothstep for individual moves, not cycle playback.
+    const p = stride === 7 && points[i + 6] ? uTime * uTime * (3 - 2 * uTime) : uTime;
     tip = [x + p * (u - x), y + p * (v - y)];
     if (flags & 1) {
       lines.moveTo(x, y);
@@ -174,7 +187,7 @@ function createRenderer(canvas, records, still, { ink = '#424940', pen = ink, ex
       paint(ctx, picture, stride, width, height, still ? Infinity : Math.max(0, elapsedMs), !still && showPen, ink, pen);
     },
   };
-  if (stride === 6) {
+  if (stride === 7) {
     renderer.timeAtOffset = offset => {
       measure();
       let i = 0;
@@ -191,10 +204,10 @@ export async function createVmsPreview(canvas, source, options) {
   return createRenderer(canvas, preview_vms(source, false), false, options);
 }
 
-// For guided input: the sixth field is the source offset that releases each move.
+// Practice adds the release offset and Canvas duration (zero for recorded moves).
 export async function createVmsPractice(canvas, source) {
   const { preview_vms } = await loadEngine();
-  return createRenderer(canvas, preview_vms(source, true), false, undefined, 6);
+  return createRenderer(canvas, preview_vms(source, true), false, undefined, 7);
 }
 
 /** Render a compiled still picture; VMA does not store movement order or timing. */

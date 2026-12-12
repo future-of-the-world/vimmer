@@ -76,25 +76,23 @@ function addPractice(guide, source, index) {
     if (!picture) return;
     const to = picture.timeAtOffset(entered);
     if (to === target) return;
-    cancelAnimationFrame(frame);
-    const from = shown;
+    const playing = shown < target;
     const undoing = to < target;
     target = to;
     if (undoing || reducedMotion.matches) {
+      cancelAnimationFrame(frame);
       picture.render(shown = to, true);
       return;
     }
-    // A closing g releases the whole recording at preview speed. Keep
-    // individual moves and links responsive even when keys arrive quickly.
-    const duration = source[entered - 1] === 'g'
-      ? to - from : Math.max(100, Math.min(180, (to - from) / 3));
+    // Extend the running timeline instead of compressing queued moves.
+    if (playing) return;
+    const from = shown;
     let start;
     const tick = now => {
       start ??= now;
-      const fraction = reducedMotion.matches ? 1 : Math.min(1, (now - start) / duration);
-      shown = fraction === 1 ? to : from + (to - from) * fraction;
+      shown = reducedMotion.matches ? target : Math.min(target, from + (now - start));
       picture.render(shown, true);
-      if (fraction < 1) frame = requestAnimationFrame(tick);
+      if (shown < target) frame = requestAnimationFrame(tick);
       else if (entered === source.length) updateStatus();
     };
     frame = requestAnimationFrame(tick);

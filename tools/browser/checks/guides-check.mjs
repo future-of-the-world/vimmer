@@ -79,6 +79,20 @@ async function checkPlaybackOptions(browser) {
     });
     assert(hold, 'the first preview holds for 1500 ms before restarting');
     const cards = page.locator('.guide');
+    const motion = await page.evaluate(async core => {
+      const { createVmsPreview, createVmsPractice } = await import(core);
+      const canvas = document.createElement('canvas');
+      const practice = await createVmsPractice(canvas, 'l');
+      const preview = await createVmsPreview(canvas, 'l');
+      practice.render(35, true);
+      const quarter = canvas.toDataURL();
+      // Canvas smoothstep at one quarter of the travel time is 5/32.
+      preview.render(preview.duration * 5 / 32, true);
+      const eased = quarter === canvas.toDataURL();
+      const link = await createVmsPractice(canvas, ';akl;');
+      return [practice.duration, link.duration, eased];
+    }, previewCore);
+    assert.deepEqual(motion, [140, 140, true]);
     const cycleMs = await cards.last().evaluate(async (card, core) => {
       const { createVmsPreview } = await import(core);
       const source = card.querySelector('.guide-script').textContent;
@@ -92,19 +106,22 @@ async function checkPlaybackOptions(browser) {
       }, [now, now + ms]);
       now += ms;
     };
-    for (const [card, min, max] of [[cards.first(), 100, 180], [cards.last(), cycleMs, Math.ceil(cycleMs)]]) {
+    // Four rapid moves still take four Canvas steps. After undo only the last step replays.
+    for (const [card, fullMs, retryMs] of [[cards.first(), 4 * 140, 140], [cards.last(), cycleMs, cycleMs]]) {
       await card.locator('.guide-try').evaluate(button => button.click());
       await page.waitForFunction(canvas => canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data.some(Boolean),
         await card.locator('.guide-practice-canvas').elementHandle(), { polling: 30 });
       const keys = (await card.locator('.guide-script').textContent()).replaceAll(' ', '');
       const status = card.getByRole('status');
       await page.keyboard.type(keys);
-      await advance(min - 1);
+      await advance(fullMs - 1);
       assert.equal(await status.textContent(), 'Drawing…');
       await page.keyboard.press('Backspace');
       assert.match(await status.textContent(), /^Step /);
       await page.keyboard.press(keys.at(-1));
-      await advance(max + 1);
+      await advance(retryMs - 1);
+      assert.equal(await status.textContent(), 'Drawing…');
+      await advance(2);
       assert.equal(await status.textContent(), 'Lesson complete.');
       await page.keyboard.press('Escape');
     }

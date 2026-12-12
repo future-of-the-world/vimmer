@@ -35,7 +35,15 @@ pub fn preview_vms(source: &str, with_offsets: bool) -> Result<Vec<f64>, String>
     trace_with_offsets(source, MAX_PREVIEW_STROKES, |s, offset| {
         push(&mut out, s.from, s.to, s.ink);
         if with_offsets {
-            out.push(offset as f64);
+            // A closing g releases a recording on the preview timeline.
+            let millis = if source.as_bytes()[offset - 1] == b'g' {
+                0.0
+            } else {
+                let dx = s.to[0].abs_diff(s.from[0]);
+                let dy = s.to[1].abs_diff(s.from[1]);
+                crate::timing::travel_duration(dx.max(dy) as f32 * 0.5) * 1000.0
+            };
+            out.extend([offset as f64, f64::from(millis)]);
         }
     })
     .map_err(|diagnostic| diagnostic.message)?;
