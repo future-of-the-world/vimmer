@@ -485,13 +485,11 @@ fn decompile_round_trip_through_pipes() {
     );
 }
 #[test]
-fn dump_supports_off_axis_strokes_but_decompile_explains_the_vms_limit() {
+fn off_axis_strokes_round_trip_through_vms() {
     let line = b"VMA\x01\0\x04\x02\x03";
     assert_eq!(success(run(&["vma", "dump"], line)), b"0 2 1 0\n");
-    let result = run(&["vma", "decompile"], line);
-    assert!(!result.status.success());
-    assert!(result.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&result.stderr).contains("off-axis stroke"));
+    let script = success(run(&["vma", "decompile"], line));
+    assert_eq!(success(run(&["vms", "compile"], &script)), line);
 }
 
 #[test]
@@ -550,11 +548,11 @@ fn offline_cycles_are_exact_or_fail_the_execution_budget() {
 fn compile_explains_bad_syntax_with_a_source_excerpt() {
     for (source, message, location, snippet, help) in [
         (
-            "l\r\n  (kj)\r\n",
-            "diagonal directions must be perpendicular",
+            "l\r\n  (k;)\r\n",
+            "unknown command ';'",
             "<stdin>:2:5",
-            "2  |   (kj)",
-            "pair a horizontal direction",
+            "2  |   (k;)",
+            "use a straight apostrophe",
         ),
         (
             "l\n 'g\n kl",
@@ -572,10 +570,10 @@ fn compile_explains_bad_syntax_with_a_source_excerpt() {
         ),
         (
             "(kl",
-            "unclosed diagonal",
+            "unclosed movement",
             "<stdin>:1:1",
             "1  | (kl",
-            "close the pair",
+            "close the movement",
         ),
     ] {
         let output = run(&["vms", "compile"], source.as_bytes());
@@ -620,11 +618,11 @@ fn fmt_uses_stdio_or_formats_one_named_file_in_place() {
     assert!(success(run(&["vms", "fmt", name], b"")).is_empty());
     assert_eq!(std::fs::read(&file).unwrap(), formatted);
 
-    std::fs::write(&file, b"l\n(kj)").unwrap();
+    std::fs::write(&file, b"l\n(k!)").unwrap();
     let output = run(&["vms", "fmt", name], b"");
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains(&format!("{name}:2:3")));
-    assert_eq!(std::fs::read(&file).unwrap(), b"l\n(kj)");
+    assert_eq!(std::fs::read(&file).unwrap(), b"l\n(k!)");
 }
 
 #[test]

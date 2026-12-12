@@ -21,10 +21,6 @@ impl Direction {
         })
     }
 
-    fn horizontal(self) -> bool {
-        matches!(self, Self::Left | Self::Right)
-    }
-
     pub(crate) fn delta(self) -> [i64; 2] {
         match self {
             Self::Left => [-1, 0],
@@ -42,6 +38,7 @@ pub enum Action {
     ReverseInk,
     Cycle,
     Move(Direction, Option<Direction>),
+    Vector([i64; 2]),
 }
 
 pub struct Token {
@@ -130,6 +127,26 @@ fn ignored(c: char) -> bool {
 /// Lex the entire text before handing any command to the live interpreter.
 /// Structural validation is separate: live input can leave a cycle open.
 pub fn parse(text: &str) -> Result<Vec<Token>, Diagnostic> {
+    let tokens = parse_mode(text, true)?;
+    // A paste may leave a cycle open, but must reject a fractional endpoint
+    // before any valid prefix reaches the live interpreter.
+    let mut charge = 2;
+    for token in &tokens {
+        match token.action {
+            Action::Charge(n) => charge = (charge + 2 * n).min(2 * crate::MAX_COUNTER),
+            Action::MinusHalf => charge = (charge - 1).max(1),
+            Action::ReverseInk => {}
+            Action::Vector(base) => {
+                crate::program::scaled_move(base, charge, token)?;
+                charge = 2;
+            }
+            _ => charge = 2,
+        }
+    }
+    Ok(tokens)
+}
+
+pub(crate) fn parse_mode(text: &str, live: bool) -> Result<Vec<Token>, Diagnostic> {
     if text.len() > MAX_TEXT_BYTES {
         return Err(Diagnostic::new(
             "Vimmerscript exceeds the 1 MiB limit",
@@ -137,10 +154,11 @@ pub fn parse(text: &str) -> Result<Vec<Token>, Diagnostic> {
             None,
         ));
     }
-    let mut chars = text.char_indices().filter(|&(_, c)| !ignored(c));
+    let chars = text.char_indices().filter(|&(_, c)| !ignored(c));
     let mut tokens = Vec::new();
-    while let Some((start, c)) = chars.next() {
-        let mut end = start + c.len_utf8();
+    let mut groups = Vec::new();
+    for (start, c) in chars {
+        let end = start + c.len_utf8();
         let action = match c {
             'a' => Action::Charge(1),
             's' => Action::Charge(3),
@@ -149,62 +167,44 @@ pub fn parse(text: &str) -> Result<Vec<Token>, Diagnostic> {
             '\'' => Action::ReverseInk,
             'g' => Action::Cycle,
             '(' => {
-                let mut pair = [None, None];
-                let mut count = 0;
-                loop {
-                    let (offset, d) = chars.next().ok_or_else(|| {
-                        Diagnostic::new(
-                            "unclosed diagonal",
-                            start..end,
-                            Some("close the pair with `)`, for example `(kl)`"),
-                        )
-                    })?;
-                    if d == ')' {
-                        end = offset + 1;
-                        if count != 2 {
-                            return Err(Diagnostic::new(
-                                "a diagonal needs exactly two directions",
-                                start..end,
-                                Some("use perpendicular directions, for example `(kl)`"),
-                            ));
-                        }
-                        break;
-                    }
-                    let span = offset..offset + d.len_utf8();
-                    let dir = Direction::read(d).ok_or_else(|| {
-                        Diagnostic::new(
-                            "expected a direction inside the diagonal",
-                            span.clone(),
-                            Some("use only `h`, `j`, `k`, or `l` inside parentheses"),
-                        )
-                    })?;
-                    if count == 2 {
-                        return Err(Diagnostic::new(
-                            "a diagonal can only contain two directions",
-                            span,
-                            Some("close the pair with `)` before the next move"),
-                        ));
-                    }
-                    if pair[0]
-                        .is_some_and(|first: Direction| first.horizontal() == dir.horizontal())
-                    {
-                        return Err(Diagnostic::new(
-                            "diagonal directions must be perpendicular",
-                            span,
-                            Some("pair a horizontal direction with a vertical direction"),
-                        ));
-                    }
-                    pair[count] = Some(dir);
-                    count += 1;
-                }
-                Action::Move(pair[0].unwrap(), pair[1])
+                groups.push((start, tokens.len()));
+                continue;
             }
             ')' => {
-                return Err(Diagnostic::new(
-                    "unexpected `)`",
-                    start..end,
-                    Some("a diagonal starts with `(`, for example `(kl)`"),
-                ));
+                let Some((open, first)) = groups.pop() else {
+                    return Err(Diagnostic::new(
+                        "unexpected `)`",
+                        start..end,
+                        Some("start a movement with `(`"),
+                    ));
+                };
+                if first == tokens.len() {
+                    return Err(Diagnostic::new(
+                        "empty movement",
+                        open..end,
+                        Some("put Vimmerscript inside the parentheses"),
+                    ));
+                }
+                let body = tokens.split_off(first);
+                // Keep physical direction pairs on the original chord path.
+                let action = match body.as_slice() {
+                    [
+                        Token {
+                            action: Action::Move(a, None),
+                            ..
+                        },
+                        Token {
+                            action: Action::Move(b, None),
+                            ..
+                        },
+                    ] if a.delta()[0].abs() != b.delta()[0].abs() => Action::Move(*a, Some(*b)),
+                    _ => Action::Vector(crate::program::endpoint(body, live)?),
+                };
+                tokens.push(Token {
+                    action,
+                    span: open..end,
+                });
+                continue;
             }
             _ => Action::Move(
                 Direction::read(c).ok_or_else(|| {
@@ -229,6 +229,13 @@ pub fn parse(text: &str) -> Result<Vec<Token>, Diagnostic> {
             action,
             span: start..end,
         });
+    }
+    if let Some((open, _)) = groups.pop() {
+        return Err(Diagnostic::new(
+            "unclosed movement",
+            open..open + 1,
+            Some("close the movement with `)`"),
+        ));
     }
     Ok(tokens)
 }

@@ -7,11 +7,13 @@ mod vma;
 #[cfg(feature = "preview-wasm")]
 mod wasm;
 
-pub use decompile::{decompile_vma, write_charge, write_direction};
+pub use decompile::{decompile_vma, write_charge, write_direction, write_vector};
 pub use picture::{
     canonical_strokes, compile_vms, compile_with_budget, encode_strokes, validate_mint_vma,
 };
-pub use program::{DEFAULT_COMPILE_MOVES, MAX_BATCH_MOVES, MAX_COUNTER, Step, format, trace};
+pub use program::{
+    DEFAULT_COMPILE_MOVES, MAX_BATCH_MOVES, MAX_COUNTER, Step, format, scale_vector, trace,
+};
 pub use syntax::{Action, Diagnostic, Direction, MAX_TEXT_BYTES, parse};
 pub use vma::{MAGIC, Point, Stroke, decode_vma};
 

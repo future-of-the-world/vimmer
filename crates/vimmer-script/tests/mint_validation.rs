@@ -31,7 +31,7 @@ fn stroke(start: [i64; 2], delta: [i64; 2]) -> Stroke {
 }
 
 #[test]
-fn arbitrary_stroke_round_trips_as_geometry_but_not_current_vms() {
+fn arbitrary_stroke_round_trips_as_geometry_and_vms() {
     // The encoder orients strokes left-to-right after normalization.
     let up_left = stroke([1, 0], [-1, 2]);
     assert_eq!(
@@ -46,10 +46,8 @@ fn arbitrary_stroke_round_trips_as_geometry_but_not_current_vms() {
     );
     assert_eq!(encode_strokes(&normalized), bytes);
     assert!(validate_mint_vma(bytes, 8, 1).is_ok());
-    assert_eq!(
-        decompile_vma(bytes),
-        Err("off-axis stroke cannot be represented in current Vimmerscript")
-    );
+    let script = decompile_vma(bytes).unwrap();
+    assert_eq!(vimmer_script::compile_vms(&script).unwrap(), bytes);
 }
 
 #[test]

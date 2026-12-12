@@ -52,6 +52,33 @@ fn movement(out: &mut String, mut halves: i64, direction: Point) -> Result<(), &
     Ok(())
 }
 
+// A folded cycle multiplies its endpoint without expanding the pen path.
+// Bound copy cost even for a short source that expresses a very long vector.
+fn component(out: &mut String, halves: i64, direction: Point) -> Result<(), &'static str> {
+    if halves <= 2 * i64::from(MAX_COUNTER) {
+        return movement(out, halves, direction);
+    }
+    write_charge(out, 100);
+    out.push('g');
+    component(out, halves / 100, direction)?;
+    out.push('g');
+    movement(out, halves % 100, direction)
+}
+
+/// Emit a single move even when the axes require different charges.
+pub fn write_vector(out: &mut String, delta: Point) -> Result<(), &'static str> {
+    let [x, y] = delta.map(i64::abs);
+    let direction = delta.map(i64::signum);
+    if (x == 0 || y == 0 || x == y) && x.max(y) <= 2 * i64::from(MAX_COUNTER) {
+        return movement(out, x.max(y), direction);
+    }
+    out.push('(');
+    component(out, x, [direction[0], 0])?;
+    component(out, y, [0, direction[1]])?;
+    out.push(')');
+    Ok(())
+}
+
 fn top_down(strokes: &mut [Stroke]) -> impl Iterator<Item = (Stroke, bool)> + '_ {
     // VMA y increases upwards. Alternate direction on each half-cell row
     // from the top of the ink, like the image converter's raster scan.
@@ -96,12 +123,7 @@ fn redraw(route: impl Iterator<Item = (Stroke, bool)>) -> Result<String, &'stati
             }
             out.push('g');
         }
-        let [dx, dy] = s.delta.map(i64::abs);
-        let len = dx.max(dy);
-        let direction = s
-            .delta
-            .map(|d| if backward { -d.signum() } else { d.signum() });
-        movement(&mut out, len, direction)?;
+        write_vector(&mut out, std::array::from_fn(|i| end[i] - start[i]))?;
         pos = Some(end);
     }
     // When the origin is the only dot there was neither travel nor drawing.
@@ -114,12 +136,6 @@ fn redraw(route: impl Iterator<Item = (Stroke, bool)>) -> Result<String, &'stati
 
 pub fn decompile_vma(bytes: &[u8]) -> Result<String, &'static str> {
     let mut strokes = canonical_strokes(bytes, usize::MAX)?;
-    if strokes.iter().any(|s| {
-        let [dx, dy] = s.delta.map(i64::abs);
-        dx != 0 && dy != 0 && dx != dy
-    }) {
-        return Err("off-axis stroke cannot be represented in current Vimmerscript");
-    }
     let target = encode_strokes(&strokes);
     let out = redraw(top_down(&mut strokes))?;
     if compile_vms(&out).map_err(|_| "generated invalid Vimmerscript")? != target {

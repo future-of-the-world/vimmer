@@ -1,4 +1,4 @@
-use crate::{Action, Diagnostic, MAX_TEXT_BYTES, Point, parse, syntax::Token};
+use crate::{Action, Diagnostic, MAX_TEXT_BYTES, Point, syntax::Token};
 
 pub const MAX_COUNTER: u32 = 999;
 pub const MAX_BATCH_MOVES: usize = 1024;
@@ -39,7 +39,13 @@ struct Program {
 
 impl Program {
     fn read(source: &str, mode: Mode) -> Result<Self, Diagnostic> {
-        let tokens = parse(source)?;
+        Self::lower(
+            crate::syntax::parse_mode(source, mode == Mode::Preview)?,
+            mode,
+        )
+    }
+
+    fn lower(tokens: Vec<Token>, mode: Mode) -> Result<Self, Diagnostic> {
         let mut instructions: Vec<Instruction> = Vec::new();
         let mut stack = Vec::new();
         // Source is bounded to 1 MiB; each token adds at most ten half-cells.
@@ -106,14 +112,20 @@ impl Program {
                     *has_moves = move_count != before;
                     Op::Close { start }
                 }
-                Action::Move(first, second) => {
+                Action::Move(..) | Action::Vector(_) => {
                     if !stack.is_empty() {
                         authored += 1;
                     }
-                    move_count += 1;
-                    let a = first.delta();
-                    let b = second.map_or([0, 0], |d| d.delta());
-                    let delta = std::array::from_fn(|i| (a[i] + b[i]) * i64::from(distance));
+                    let delta = match t.action {
+                        Action::Move(first, second) => {
+                            let a = first.delta();
+                            let b = second.map_or([0, 0], |d| d.delta());
+                            std::array::from_fn(|i| (a[i] + b[i]) * i64::from(distance))
+                        }
+                        Action::Vector(base) => scaled_move(base, distance, t)?,
+                        _ => unreachable!(),
+                    };
+                    move_count += usize::from(delta != [0, 0]);
                     Op::Move { delta, reverse }
                 }
                 _ => unreachable!(),
@@ -143,6 +155,60 @@ impl Program {
             instructions,
         })
     }
+}
+
+/// Both the input vector and the multiplier are in half units.
+pub fn scale_vector(base: Point, distance: u32) -> Option<Point> {
+    let scaled = base.map(|v| v * i64::from(distance));
+    scaled
+        .iter()
+        .all(|n| n % 2 == 0)
+        .then(|| scaled.map(|n| n / 2))
+}
+
+pub(crate) fn scaled_move(base: Point, distance: u32, token: &Token) -> Result<Point, Diagnostic> {
+    scale_vector(base, distance).ok_or_else(|| {
+        Diagnostic::new(
+            "movement ends between half-cells",
+            token.span.clone(),
+            Some("use a whole multiplier or adjust the enclosed movement"),
+        )
+    })
+}
+
+// Groups are reduced inside out by the lexer. Reuse normal cycle resolution,
+// but sum displacements rather than rendering or expanding repeated steps.
+pub(crate) fn endpoint(tokens: Vec<Token>, live: bool) -> Result<Point, Diagnostic> {
+    let program = Program::lower(tokens, if live { Mode::Preview } else { Mode::Offline })?;
+    let mut total = [0i64; 2];
+    let mut stack = Vec::new();
+    for instruction in program.instructions {
+        let delta = match instruction.op {
+            Op::Move { delta, .. } => delta,
+            Op::Open { count, .. } => {
+                stack.push((total, count));
+                total = [0; 2];
+                continue;
+            }
+            Op::Close { .. } => {
+                let (parent, count) = stack.pop().unwrap();
+                let delta = total.map(|v| v * i64::from(count));
+                total = parent;
+                delta
+            }
+        };
+        for i in 0..2 {
+            total[i] += delta[i];
+            if i32::try_from(total[i]).is_err() {
+                return Err(Diagnostic::new(
+                    "endpoint outside VMA range",
+                    program.tokens[instruction.token].span.clone(),
+                    None,
+                ));
+            }
+        }
+    }
+    Ok(total)
 }
 
 /// One move or delimiter per line, with its modifiers attached. Whitespace is
@@ -247,6 +313,9 @@ fn walk(
         pc += 1;
         match instruction.op {
             Op::Move { delta, reverse } => {
+                if delta == [0, 0] {
+                    continue;
+                }
                 totals += 1;
                 if totals > max_steps {
                     return Err(Diagnostic::new(
@@ -333,6 +402,45 @@ mod tests {
     use super::*;
 
     #[test]
+    fn groups_resolve_to_one_move_without_inner_ink() {
+        for (source, to, ink) in [
+            ("(fhak)", [-1, 4], 1),
+            ("(agklgl)", [6, 4], 1),
+            ("a((akl)l)", [8, 8], 1),
+            ("f(akl)", [1, 2], 1),
+            ("('akl)", [2, 4], 1),
+            ("'(akl)", [2, 4], 6),
+            ("(hl)(kk)", [0, 4], 1),
+            ("a(kl)", [4, 4], 1),
+            ("(fgjg)", [0, -2], 1),
+        ] {
+            let mut steps = Vec::new();
+            trace(source, 1, |s| steps.push(s)).unwrap();
+            assert_eq!(
+                steps,
+                [Step {
+                    from: [0, 0],
+                    to,
+                    ink
+                }],
+                "{source}"
+            );
+        }
+        for source in [
+            "()",
+            "(l2)",
+            "(gl)",
+            "f(fkl)",
+            "(dgdgdgdgdgdgdgdgdgdgdgdglgggggggggggg)",
+        ] {
+            assert!(trace(source, 1, |_| {}).is_err(), "{source}");
+        }
+        let mut offsets = Vec::new();
+        trace_with_offsets("(akl)g(hh)g", 2, |_, i| offsets.push(i)).unwrap();
+        assert_eq!(offsets, [5, 11]);
+    }
+
+    #[test]
     fn formatter_preserves_tokens_and_is_idempotent() {
         for (source, expected) in [
             ("ljl k", "l\nj\nl\nk\n"),
@@ -347,7 +455,7 @@ mod tests {
             assert_eq!(formatted, expected);
             assert_eq!(format(&formatted).unwrap(), formatted);
             let actions = |text| {
-                parse(text)
+                crate::parse(text)
                     .unwrap()
                     .into_iter()
                     .map(|t| t.action)
