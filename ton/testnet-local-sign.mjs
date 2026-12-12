@@ -2,7 +2,11 @@ import { Writable } from 'node:stream';
 import { createInterface } from 'node:readline';
 import { Address, beginCell, Cell, contractAddress, external, fromNano, internal, loadStateInit, SendMode, storeMessage } from '@ton/core';
 import { mnemonicToPrivateKey, mnemonicValidate } from '@ton/crypto';
-import { WalletContractV5R1 } from '@ton/ton';
+import { WalletContractV4, WalletContractV5R1 } from '@ton/ton';
+import { acceptAdminBody, actionAllowance, nominateAdminBody, setValidatorBody } from './client.mjs';
+
+export const walletVersions = ['w5r1','v4r2'];
+export const adminCommands = ['nominate-admin','accept-admin','set-validator'];
 
 const testnet = -3;
 const rpc = 'https://testnet.toncenter.com/api/v2/';
@@ -103,36 +107,113 @@ export function createTestnetRpc({fetcher=fetch, apiKey=process.env.TONCENTER_AP
   };
 }
 
-function makeWallet(publicKey) {
-  return WalletContractV5R1.create({publicKey,walletId:{networkGlobalId:testnet}});
-}
+const walletCode = {
+  w5r1: WalletContractV5R1.create({publicKey:Buffer.alloc(32)}).init.code,
+  v4r2: WalletContractV4.create({workchain:0,publicKey:Buffer.alloc(32)}).init.code,
+};
 
-// Inspect only public account data. An active default W5R1 testnet wallet is required.
-export function activeSigner(address,state) {
-  if (state.state !== 'active' || !state.code || !state.data) throw Error('The signer must be an active W5 wallet on testnet');
+// Inspect only public account data. Never attach wallet StateInit to a signed message.
+export function activeSigner(address,state,version='w5r1') {
+  if (!walletVersions.includes(version)) throw Error('Expected wallet version w5r1 or v4r2');
+  if (state.state !== 'active' || !state.code || !state.data) throw Error('The signer must already be an active wallet on testnet');
+  const code = Cell.fromBase64(state.code);
+  if (!walletCode[version].equals(code)) {
+    const actual = walletVersions.find(v=>walletCode[v].equals(code));
+    throw Error(actual ? `Signer uses ${actual}; select --wallet-version ${actual}` : `Signer code does not match ${version}`);
+  }
   const data = Cell.fromBase64(state.data).beginParse();
-  if (!data.loadBit()) throw Error('The wallet has disabled key-based signatures');
+  if (version === 'w5r1' && !data.loadBit()) throw Error('The wallet has disabled key-based signatures');
   const seqno = data.loadUint(32);
   const id = data.loadUint(32);
-  const wallet = makeWallet(data.loadBuffer(32));
-  const expected = wallet.init.data.beginParse().skip(33).loadUint(32);
-  if (!wallet.address.equals(address) || id !== expected || !Cell.fromBase64(state.code).equals(wallet.init.code)) {
-    throw Error('Signer must use the default W5R1 testnet wallet configuration');
+  const publicKey = data.loadBuffer(32);
+  const wallet = version === 'w5r1'
+    ? WalletContractV5R1.create({publicKey,walletId:{networkGlobalId:testnet}})
+    : WalletContractV4.create({workchain:0,publicKey,walletId:id});
+  if (!wallet.address.equals(address) || (version === 'w5r1' && id !== wallet.init.data.beginParse().skip(33).loadUint(32))) {
+    throw Error(version === 'w5r1' ? 'Signer must use the default W5R1 testnet wallet configuration' : 'Signer does not match the V4R2 wallet address');
   }
   if (typeof state.balance !== 'string' || !/^\d+$/.test(state.balance)) throw Error('Could not read the signer balance');
   return {wallet,seqno,balance:BigInt(state.balance)};
 }
 
-export function signedDeployment(review, signer, keys, timeout) {
+export function signedPlan(review, signer, keys, timeout) {
   if (!signer.wallet.publicKey.equals(keys.publicKey)) throw Error('The recovery phrase does not match the expected signer');
   const total = review.messages.reduce((sum,m)=>sum+m.amount,0n);
-  if (signer.balance <= total) throw Error('The wallet needs enough testnet Gram for deployment plus network fees');
+  if (signer.balance <= total) throw Error('The wallet needs enough testnet Gram for the messages plus network fees');
   const body = signer.wallet.createTransfer({
     seqno:signer.seqno,secretKey:keys.secretKey,timeout,
     sendMode:SendMode.PAY_GAS_SEPARATELY | SendMode.IGNORE_ERRORS,
-    messages:review.messages.map(m=>internal({to:m.address,value:m.amount,bounce:false,init:m.init})),
+    messages:review.messages.map(m=>internal({to:m.address,value:m.amount,bounce:!m.init,init:m.init,body:m.body})),
   });
   return beginCell().store(storeMessage(external({to:signer.wallet.address,body}))).endCell();
+}
+
+export function adminReview({transaction}, [action,destination,target], codeHash) {
+  if (!adminCommands.includes(action) || !/^[0-9a-f]{64}$/.test(codeHash) ||
+      transaction.network !== String(testnet) || transaction.messages.length !== 1) throw Error('Expected a testnet collection admin plan');
+  const address = testnetAddress(destination);
+  const next = target === undefined ? null : testnetAddress(target);
+  if ((action === 'accept-admin') !== (next === null) || next?.equals(address)) throw Error('Invalid collection admin target');
+  const body = action === 'set-validator' ? setValidatorBody(next)
+    : action === 'nominate-admin' ? nominateAdminBody(next) : acceptAdminBody();
+  const msg = transaction.messages[0];
+  if (!address.equals(testnetAddress(msg.address)) || msg.stateInit ||
+      msg.amount !== actionAllowance.toString() || !body.equals(Cell.fromBase64(msg.payload))) {
+    throw Error('Collection admin message does not match the command');
+  }
+  return {action,next,codeHash,messages:[{address,name:'collection',body,amount:actionAllowance}]};
+}
+
+async function collectionRoles(review,rpc,deadline) {
+  const state = await rpc.getState(review.messages[0].address,deadline);
+  if (state.state !== 'active' || !state.code || !state.data ||
+      Cell.fromBase64(state.code).hash().toString('hex') !== review.codeHash) {
+    throw Error('Collection is not active with the expected code hash');
+  }
+  // The nominee has no getter. Only read this storage layout after checking its code.
+  const registry = Cell.fromBase64(state.data).beginParse();
+  const validator = registry.loadAddress();
+  registry.loadRef(); // item template
+  const config = registry.loadRef().beginParse();
+  const admin = config.loadAddress();
+  config.loadAddress(); // treasury
+  config.skip(64); // revision
+  config.loadCoins();
+  config.loadCoins();
+  config.skip(18); // sale bps and pause flags
+  const nominee = config.loadMaybeRef()?.beginParse().loadAddress() ?? null;
+  config.endParse();
+  return {admin,validator,nominee};
+}
+
+export async function checkAdminTarget(review,signer,rpc) {
+  const roles = await collectionRoles(review,rpc);
+  if (review.action === 'accept-admin') {
+    if (!roles.nominee?.equals(signer)) throw Error('Signer is not the collection’s pending admin nominee');
+  } else if (!roles.admin.equals(signer)) throw Error('Signer is not the current collection admin');
+  let validatorCode;
+  if (review.action === 'set-validator') {
+    if (roles.validator.equals(review.next)) throw Error('This validator is already selected');
+    const next = await rpc.getState(review.next);
+    if (next.state !== 'active' || !next.code) throw Error('Replacement validator is not active');
+    validatorCode = Cell.fromBase64(next.code).hash().toString('hex');
+  } else if (review.action === 'nominate-admin' && (roles.admin.equals(review.next) || roles.nominee?.equals(review.next))) {
+    throw Error('This address is already the admin or pending nominee');
+  }
+  return {...roles,validatorCode};
+}
+
+export async function verifyAdmin(review,signer,rpc,{now=Date.now,wait=ms=>new Promise(r=>setTimeout(r,ms)),timeoutMs=60000}={}) {
+  const deadline = now()+timeoutMs;
+  while (now() < deadline) {
+    try {
+      const {admin,nominee,validator} = await collectionRoles(review,rpc,deadline);
+      if (review.action === 'set-validator' ? validator.equals(review.next)
+          : review.action === 'nominate-admin' ? nominee?.equals(review.next) : admin.equals(signer) && !nominee) return true;
+    } catch { /* An RPC error does not establish a transaction result. */ }
+    if (now() < deadline) await wait(Math.min(3000,deadline-now()));
+  }
+  return false;
 }
 
 function prompt(label) {
@@ -174,17 +255,25 @@ export function readRecoveryWords({input=process.stdin, prompts=process.stderr}=
   });
 }
 
-export async function signLocally(plan, signerAddress) {
+export async function signLocally(plan, signerAddress, {version='w5r1',command,collectionCodeHash}={}) {
   if (!process.stdin.isTTY || !process.stderr.isTTY) throw Error('Local signing requires an interactive terminal; do not pipe a recovery phrase');
   const address = testnetAddress(signerAddress);
-  const review = deploymentReview(plan);
-  const {getState,sendBoc} = createTestnetRpc();
-  await checkTargets(review,getState);
+  const admin = adminCommands.includes(command?.[0]);
+  const review = admin ? adminReview(plan,command,collectionCodeHash) : deploymentReview(plan);
+  const rpc = createTestnetRpc();
+  const preflight = () => admin ? checkAdminTarget(review,address,rpc) : checkTargets(review,rpc.getState);
+  const before = await preflight();
   // Reject incompatible or unfunded wallets before prompting for secrets.
-  const first = activeSigner(address,await getState(address));
+  const first = activeSigner(address,await rpc.getState(address),version);
   const total = review.messages.reduce((sum,m)=>sum+m.amount,0n);
-  if (first.balance <= total) throw Error('The wallet needs enough testnet Gram for deployment plus network fees');
-  console.error(`Network: TON testnet\nSigner:  ${display(address)} (W5)\nAction:  ${review.action}`);
+  if (first.balance <= total) throw Error('The wallet needs enough testnet Gram for the messages plus network fees');
+  console.error(`Network: TON testnet\nSigner:  ${display(address)} (${version.toUpperCase()})\nAction:  ${review.action}`);
+  if (version === 'v4r2') console.error('Use a dedicated testnet wallet: V4R2 signatures are not network-bound.');
+  if (admin) {
+    console.error(`Current admin: ${display(before.admin)}`);
+    if (review.action === 'set-validator') console.error(`Current validator: ${display(before.validator)}\nNew validator: ${display(review.next)}\nNew code hash: ${before.validatorCode}`);
+    else console.error(`Current nominee: ${before.nominee ? display(before.nominee) : 'none'}${review.next ? `\nNew nominee: ${display(review.next)}` : ''}`);
+  }
   for (const m of review.messages) console.error(`  ${m.name}: ${display(m.address)} — ${fromNano(m.amount)} Gram`);
   if (review.terms) {
     const {admin,treasury,mintFee,placementFee,saleBps} = review.terms;
@@ -203,20 +292,27 @@ export async function signLocally(plan, signerAddress) {
     keys = await mnemonicToPrivateKey(words);
     if (!first.wallet.publicKey.equals(keys.publicKey)) throw Error('The recovery phrase does not match the expected signer');
     words.fill('');
-    // The user may have paused at either prompt. Do not reuse a stale deployment or wallet state.
-    await checkTargets(review,getState);
-    const current = activeSigner(address,await getState(address));
-    if (current.seqno !== first.seqno) throw Error('The wallet sequence number changed; review a fresh deployment before signing');
-    message = signedDeployment(review,current,keys,Math.floor(Date.now()/1000)+300);
+    // The user may have paused at either prompt. Do not reuse a stale plan or wallet state.
+    const after = await preflight();
+    if (admin && !['admin','validator','nominee','validatorCode'].every(k=>String(before[k]) === String(after[k]))) {
+      throw Error('Collection or validator changed; review a fresh plan before signing');
+    }
+    const current = activeSigner(address,await rpc.getState(address),version);
+    if (current.seqno !== first.seqno) throw Error('The wallet sequence number changed; review a fresh plan before signing');
+    message = signedPlan(review,current,keys,Math.floor(Date.now()/1000)+300);
   } finally {
     words.fill('');
     keys?.secretKey.fill(0);
   }
   const hash = message.hash().toString('hex');
   try {
-    await sendBoc(message.toBoc().toString('base64'));
+    await rpc.sendBoc(message.toBoc().toString('base64'));
   } catch {
     throw Error(`Broadcast result uncertain; do not resend before checking the testnet destinations. Signed message hash: ${hash}`);
   }
   console.log(`Submitted to TON testnet. Signed message hash: ${hash}`);
+  if (admin) {
+    if (!await verifyAdmin(review,address,rpc)) throw Error('Collection change not confirmed yet; check testnet before retrying');
+    console.log(`Verified on TON testnet: ${review.action}`);
+  }
 }

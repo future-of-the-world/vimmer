@@ -4,9 +4,9 @@ import { PassThrough } from 'node:stream';
 import { Address, beginCell, toNano } from '@ton/core';
 import { keyPairFromSeed } from '@ton/crypto';
 import { Blockchain } from '@ton/sandbox';
-import { WalletContractV5R1 } from '@ton/ton';
-import { activeSigner, checkTargets, createTestnetRpc, deploymentReview, readRecoveryWords,
-  signedDeployment, testnetAddress } from './testnet-local-sign.mjs';
+import { WalletContractV4, WalletContractV5R1 } from '@ton/ton';
+import { activeSigner, adminReview, checkAdminTarget, checkTargets, createTestnetRpc, deploymentReview,
+  readRecoveryWords, signedPlan, testnetAddress, verifyAdmin } from './testnet-local-sign.mjs';
 import { deploymentOptions, plan } from './testnet.mjs';
 import { verifyDeployment } from './testnet-deploy-verify.mjs';
 
@@ -30,6 +30,12 @@ test('local signing requires explicit confirmation flags and a testnet-only addr
   assert.throws(()=>deploymentOptions([...args,'--verify',...flags]),/without signing options/);
   assert.throws(()=>deploymentOptions([...args,'--verify','--send']),/without signing options/);
   assert.throws(()=>deploymentOptions(['mint','--verify']),/requires a deployment command/);
+  const rotate = ['set-validator',friendly(addr),friendly(new Address(0,Buffer.alloc(32,1)))];
+  assert.deepEqual(deploymentOptions([...rotate,...flags,'--wallet-version','v4r2']),{
+    command:rotate, options:{'local-sign':true,signer:friendly(addr),broadcast:true,'wallet-version':'v4r2'},
+  });
+  assert.throws(()=>deploymentOptions([...rotate,...flags,'--wallet-version','v3r2']),/w5r1 or v4r2/);
+  assert.throws(()=>deploymentOptions([...rotate,'--wallet-version','v4r2']),/require --local-sign/);
 });
 
 test('recovery words are collected individually, with editing and no echo', async () => {
@@ -139,9 +145,9 @@ test('an exact signed W5 deployment activates both contracts in Sandbox; collect
   assert.throws(()=>activeSigner(treasury.address,state),/default W5R1/);
   const disabled = beginCell().storeBit(0).endCell().toBoc().toString('base64');
   assert.throws(()=>activeSigner(wallet.address,{...state,data:disabled}),/disabled/);
-  assert.throws(()=>signedDeployment(review,signer,keyPairFromSeed(Buffer.alloc(32,8)),1),/does not match/);
-  assert.throws(()=>signedDeployment(review,{...signer,balance:toNano('0.55')},keys,1),/network fees/);
-  const signed = signedDeployment(review,signer,keys,Math.floor(Date.now()/1000)+300);
+  assert.throws(()=>signedPlan(review,signer,keyPairFromSeed(Buffer.alloc(32,8)),1),/does not match/);
+  assert.throws(()=>signedPlan(review,{...signer,balance:toNano('0.55')},keys,1),/network fees/);
+  const signed = signedPlan(review,signer,keys,Math.floor(Date.now()/1000)+300);
   const result = await net.sendMessage(signed);
   assert.equal(result.transactions.length,3);
   assert(result.transactions.every(t=>!t.description.aborted));
@@ -187,4 +193,63 @@ test('an exact signed W5 deployment activates both contracts in Sandbox; collect
   }});
   assert.deepEqual(changed.map(row=>row.status),['mismatch','verified']);
   assert.match(changed[0].detail,/unexpected code hash/);
+});
+
+test('V4R2 can deploy and nominate, then W5R1 can accept and switch validators in Sandbox', async () => {
+  const net = await Blockchain.create();
+  const funder = await net.treasury('funder');
+  const oldKeys = keyPairFromSeed(Buffer.alloc(32,9)), newKeys = keyPairFromSeed(Buffer.alloc(32,10));
+  const old = WalletContractV4.create({workchain:0,publicKey:oldKeys.publicKey,walletId:123});
+  const next = WalletContractV5R1.create({publicKey:newKeys.publicKey,walletId:{networkGlobalId:-3}});
+  const rpc = {
+    async getState(address) {
+      const account = await net.getContract(address);
+      return account.accountState?.type === 'active' ? {state:'active',balance:account.balance.toString(),
+        code:account.accountState.state.code.toBoc().toString('base64'),
+        data:account.accountState.state.data.toBoc().toString('base64')} : {state:'uninitialized'};
+    },
+  };
+  assert.throws(()=>activeSigner(old.address,{state:'uninitialized'},'v4r2'),/already be an active wallet/);
+  for (const wallet of [old,next]) await funder.send({to:wallet.address,init:wallet.init,value:toNano('2')});
+  assert.throws(()=>activeSigner(old.address,{state:'active'}),/already be an active wallet/);
+  const oldState = await rpc.getState(old.address);
+  assert.throws(()=>activeSigner(old.address,oldState),/select --wallet-version v4r2/);
+  assert.throws(()=>activeSigner(next.address,oldState,'v4r2'),/does not match the V4R2 wallet address/);
+
+  async function send(review,wallet,version,keys) {
+    const signer = activeSigner(wallet.address,await rpc.getState(wallet.address),version);
+    const msg = signedPlan(review,signer,keys,Math.floor(Date.now()/1000)+300);
+    const result = await net.sendMessage(msg);
+    assert(result.transactions.every(t=>!t.description.aborted));
+  }
+  const deployment = await plan(['deploy',friendly(funder.address),friendly(old.address)]);
+  await send(deploymentReview(deployment),old,'v4r2',oldKeys);
+  const collection = deployment.contracts.collection;
+  const make = async (action,target) => {
+    const command = [action,collection.address,...(target ? [target] : [])];
+    return adminReview(await plan(command),command,collection.codeHash);
+  };
+  const nominate = await make('nominate-admin',friendly(next.address));
+  const accept = await make('accept-admin');
+  const undeployed = await plan(['deploy-validator','2']);
+  const rotate = await make('set-validator',undeployed.contracts.validator.address);
+  await assert.rejects(checkAdminTarget(nominate,next.address,rpc),/not the current collection admin/);
+  await assert.rejects(checkAdminTarget(accept,next.address,rpc),/not .* pending admin nominee/);
+  await assert.rejects(checkAdminTarget(rotate,old.address,rpc),/not active/);
+  await assert.rejects(checkAdminTarget({...nominate,codeHash:'0'.repeat(64)},old.address,rpc),/expected code hash/);
+
+  await checkAdminTarget(nominate,old.address,rpc);
+  await send(nominate,old,'v4r2',oldKeys);
+  assert(await verifyAdmin(nominate,old.address,rpc));
+  await checkAdminTarget(accept,next.address,rpc);
+  await send(accept,next,'w5r1',newKeys);
+  assert(await verifyAdmin(accept,next.address,rpc));
+  await assert.rejects(checkAdminTarget(rotate,old.address,rpc),/not the current collection admin/);
+
+  await send(deploymentReview(undeployed),next,'w5r1',newKeys);
+  const before = await checkAdminTarget(rotate,next.address,rpc);
+  assert.equal(before.validatorCode,undeployed.contracts.validator.codeHash);
+  await send(rotate,next,'w5r1',newKeys);
+  assert(await verifyAdmin(rotate,next.address,rpc));
+  await assert.rejects(checkAdminTarget(rotate,next.address,rpc),/already selected/);
 });

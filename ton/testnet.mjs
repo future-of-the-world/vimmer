@@ -7,6 +7,7 @@ import { runTolkCompiler } from '@ton/tolk-js';
 import { acceptAdminBody, acceptOfferBody, actionAllowance, cancelOfferBody, collectionData,
   mintAllowance, mintBody, nominateAdminBody, offerAllowance, packVma, placeOfferBody, reclaimBody,
   retryAckBody, setConfigBody, setItemTemplateBody, setValidatorBody, validName, nameRule } from './client.mjs';
+import { adminCommands, walletVersions } from './testnet-local-sign.mjs';
 
 const help = `Usage: node ton/testnet.mjs COMMAND [OPTIONS]
   deploy TREASURY ADMIN [VALIDATOR_RELEASE [MINT_TON [PLACEMENT_TON [SALE_BPS]]]] [--only collection]
@@ -38,10 +39,13 @@ An older collection without validator rotation needs a fresh deployment before u
 Item templates must preserve the collection/item ABI; deploy a new release for breaking changes.
 Unsigned testnet plan by default. --send requests a wallet signature using your public
 HTTPS TONCONNECT_MANIFEST_URL and optional TONCONNECT_WALLET (default Tonkeeper).
-For deploy and deploy-validator only:
-  --local-sign --signer TESTNET_W5_ADDRESS --broadcast
+For deploy, deploy-validator, nominate-admin, accept-admin and set-validator:
+  --local-sign --signer TESTNET_ADDRESS [--wallet-version w5r1|v4r2] --broadcast
+  Use testnet-only friendly addresses for signing and for collection admin commands.
   Review and confirm in the terminal, then enter the 24 recovery words one at a time (hidden).
-  Requires an active default W5R1 wallet on testnet. Never pass a phrase as an argument.
+  Requires an already active wallet. Default: w5r1 (default testnet wallet configuration).
+  V4R2 signatures are not network-bound; use a dedicated testnet wallet.
+  Never pass a phrase as an argument.
 --only collection skips validator deployment; signing requires the expected validator to be active.
 A full deploy submits both messages together, then checks each contract separately for up to 60 seconds.
 Use --verify with the same deploy arguments (and no signing options) to check again without sending.`;
@@ -168,24 +172,25 @@ export function deploymentOptions(args) {
   for (let i=0;i<args.length;i++) {
     const flag = args[i];
     if (!flag.startsWith('--')) { command.push(flag); continue; }
-    if (!['--send','--local-sign','--signer','--broadcast','--only','--verify'].includes(flag)) throw Error('Unknown option; see --help');
+    if (!['--send','--local-sign','--signer','--wallet-version','--broadcast','--only','--verify'].includes(flag)) throw Error('Unknown option; see --help');
     const key = flag.slice(2);
     if (Object.hasOwn(options,key)) throw Error('Duplicate option; see --help');
-    if (flag === '--signer' || flag === '--only') {
+    if (['--signer','--only','--wallet-version'].includes(flag)) {
       const value = args[++i];
       if (!value || value.startsWith('--')) throw Error(`${flag} requires a value`);
       options[key] = value;
     } else options[key] = true;
   }
   const isDeployment = ['deploy','deploy-validator'].includes(command[0]);
-  if (options.verify && (!isDeployment || options.send || options['local-sign'] || options.signer || options.broadcast)) {
+  if (options.verify && (!isDeployment || options.send || options['local-sign'] || options.signer || options.broadcast || options['wallet-version'])) {
     throw Error('--verify requires a deployment command without signing options');
   }
   if (options['local-sign']) {
     if (options.send) throw Error('Choose either --send or --local-sign');
-    if (!isDeployment) throw Error('Local signing is only available for deployments');
-    if (!options.signer || !options.broadcast) throw Error('Local signing requires --signer TESTNET_W5_ADDRESS and --broadcast');
-  } else if (options.signer || options.broadcast) throw Error('--signer and --broadcast require --local-sign');
+    if (!isDeployment && !adminCommands.includes(command[0])) throw Error('Local signing is only available for deployments and collection admin rotation commands');
+    if (!options.signer || !options.broadcast) throw Error('Local signing requires --signer TESTNET_ADDRESS and --broadcast');
+    if (options['wallet-version'] && !walletVersions.includes(options['wallet-version'])) throw Error('Expected --wallet-version w5r1 or v4r2');
+  } else if (options.signer || options.broadcast || options['wallet-version']) throw Error('--signer, --broadcast and --wallet-version require --local-sign');
   return {command,options};
 }
 
@@ -247,8 +252,10 @@ async function main(args) {
   if (options.verify) { await verify(result); return; }
   if (options['local-sign']) {
     const {signLocally} = await import('./testnet-local-sign.mjs');
-    await signLocally(result,options.signer);
-    await verify(result);
+    const admin = adminCommands.includes(command[0]);
+    const collectionCodeHash = admin ? (await code('collection')).hash().toString('hex') : undefined;
+    await signLocally(result,options.signer,{command,collectionCodeHash,version:options['wallet-version']});
+    if (!admin) await verify(result);
     return;
   }
   console.log(JSON.stringify(result,null,2));
