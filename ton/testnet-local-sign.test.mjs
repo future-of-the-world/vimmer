@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PassThrough } from 'node:stream';
 import { Address, beginCell, Cell, toNano } from '@ton/core';
-import { keyPairFromSeed } from '@ton/crypto';
+import { keyPairFromSeed, mnemonicWordList } from '@ton/crypto';
 import { Blockchain } from '@ton/sandbox';
 import { WalletContractV4, WalletContractV5R1 } from '@ton/ton';
 import { activeSigner, adminReview, checkAdminTarget, checkTargets, checkValidatorRollout, createTestnetRpc, deploymentReview,
@@ -47,16 +47,21 @@ test('recovery words are collected individually, with editing and no echo', asyn
   let output = '';
   prompts.on('data',chunk=>{ output += chunk; });
   const result = readRecoveryWords({input,prompts});
-  const fixture = Array.from({length:24},(_,i)=>`hiddenfixture${String.fromCharCode(97+i)}`);
+  const fixture = mnemonicWordList.slice(0,24); // Parser fixture, not a recovery phrase.
   input.write('\r');
   input.write('invalid multiline\r');
   input.write(`${fixture[0].toUpperCase()}x\x7f\r`);
   assert.match(output,/Word  2 of 24:/);
+  input.write('hiddenfixtureword\r');
+  assert.match(output,/Word 2 is not on the TON recovery word list\. Try that position again\./);
+  assert.equal((output.match(/Word  2 of 24:/g) ?? []).length,2);
+  assert.doesNotMatch(output,/Word  3 of 24:/);
   input.write(fixture.slice(1).join('\r')+'\r');
   assert.deepEqual(await result,fixture);
   assert.equal((output.match(/Word  1 of 24:/g) ?? []).length,3);
   assert.match(output,/Word 24 of 24:/);
   assert.doesNotMatch(output,/hiddenfixture|invalid multiline/i);
+  assert(fixture.every(word=>!output.includes(word)));
 });
 
 test('canceling partway through the recovery prompt rejects without echoing words', async () => {
@@ -65,10 +70,11 @@ test('canceling partway through the recovery prompt rejects without echoing word
   prompts.on('data',chunk=>{ output += chunk; });
   const result = readRecoveryWords({input,prompts});
   const canceled = assert.rejects(result,/Canceled before broadcast/);
-  input.write('hiddenfixturea\r\x03');
+  const word = mnemonicWordList[0];
+  input.write(`${word}\r\x03`);
   await canceled;
   assert.match(output,/Word  2 of 24:/);
-  assert.doesNotMatch(output,/hiddenfixturea/i);
+  assert(!output.includes(word));
 });
 
 test('the RPC adapter queries and submits only to the fixed testnet host without redirects', async () => {

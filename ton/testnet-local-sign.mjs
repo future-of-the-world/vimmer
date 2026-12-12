@@ -1,7 +1,7 @@
 import { Writable } from 'node:stream';
 import { createInterface } from 'node:readline';
 import { Address, beginCell, Cell, contractAddress, external, fromNano, internal, loadStateInit, SendMode, storeMessage } from '@ton/core';
-import { mnemonicToPrivateKey, mnemonicValidate } from '@ton/crypto';
+import { mnemonicToPrivateKey, mnemonicValidate, mnemonicWordList } from '@ton/crypto';
 import { WalletContractV4, WalletContractV5R1 } from '@ton/ton';
 import { acceptAdminBody, actionAllowance, nominateAdminBody, setValidatorBody } from './client.mjs';
 
@@ -12,6 +12,7 @@ export const validatorRolloutCommand = 'deploy-and-set-validator';
 const testnet = -3;
 const rpc = 'https://testnet.toncenter.com/api/v2/';
 const display = address => address.toString({testOnly:true,bounceable:false});
+const recoveryWordList = new Set(mnemonicWordList);
 
 export function testnetAddress(value) {
   if (typeof value !== 'string' || !Address.isFriendly(value)) throw Error('Use a testnet-only friendly address');
@@ -247,7 +248,9 @@ export function readRecoveryWords({input=process.stdin, prompts=process.stderr}=
       prompts.write('\n');
       const word = line.trim().toLowerCase();
       if (!/^[a-z]+$/.test(word)) prompts.write('Enter one word and press Enter.\n');
-      else words.push(word);
+      else if (!recoveryWordList.has(word)) {
+        prompts.write(`Word ${words.length+1} is not on the TON recovery word list. Try that position again.\n`);
+      } else words.push(word);
       if (words.length === count) rl.close();
       else next();
     });
