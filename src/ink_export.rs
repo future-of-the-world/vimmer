@@ -49,6 +49,14 @@ fn visit_segments(
         let spawn = origin.map(|n| n.wrapping_neg() as f64);
         segment(spawn, spawn);
     }
+    for &(from, to) in &ink.vectors {
+        let local = |p: crate::world::Position| {
+            std::array::from_fn(|i| {
+                p.cell[i].wrapping_sub(origin[i]) as f64 + f64::from(p.half[i]) * 0.5
+            })
+        };
+        segment(local(from), local(to));
+    }
     for (phase, path) in std::iter::once(([0, 0], ink)).chain(
         ink.shifted
             .iter()
@@ -314,7 +322,15 @@ mod tests {
         let strokes = vimmer_script::decode_vma(&bytes, 1).unwrap();
         assert_eq!(strokes[0].start, [0, 2]);
         assert_eq!(strokes[0].end(), [1, 0]);
-        assert!(vimmer_script::decompile_vma(&bytes).is_err());
+        let source = vimmer_script::decompile_vma(&bytes).unwrap();
+        assert_eq!(vimmer_script::compile_vms(&source).unwrap(), bytes);
+        let mut settled = Paths::without_spawn();
+        settled.record_exact(crate::world::Position::default(), [-1, 2], 1.0);
+        assert_eq!(drawing_vma(&settled, [0, 0], None).unwrap(), bytes);
+        assert_eq!(
+            settled.segments([0, 0], [-2, 2, -2, 2]),
+            [(Vec2::new(-0.5, 1.0), Vec2::ZERO)]
+        );
     }
 
     #[test]

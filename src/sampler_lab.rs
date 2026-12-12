@@ -96,7 +96,7 @@ const STAMPED_HISTORY: Fault = "explicit pen-on dots require reference sampler";
 fn order(ink: &Paths) -> Result<[u8; 4], Fault> {
     // The opt-in experiment has fixed lattice-only output/storage caps. Reject
     // newer off-grid stamps instead of silently omitting them or growing caps.
-    if phases(ink).any(|(_, path)| !path.dots.is_empty()) {
+    if phases(ink).any(|(_, path)| !path.dots.is_empty() || !path.vectors.is_empty()) {
         return Err(STAMPED_HISTORY);
     }
     let mut order = [255; 4];

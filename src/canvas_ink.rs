@@ -59,7 +59,7 @@ impl CanvasSampler {
             .zip(origin[0].checked_add(r))
             .zip(origin[1].checked_add(b).zip(origin[1].checked_add(t)));
         let Some(((left, right), (bottom, top))) =
-            world.filter(|_| l <= r && b <= t && area > 11_000)
+            world.filter(|_| l <= r && b <= t && area > 11_000 && ink.vectors.is_empty())
         else {
             *self = Self::default();
             return ink.segments(origin, bounds);

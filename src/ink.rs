@@ -35,6 +35,8 @@ const DIRECTIONS: [Cell; 4] = [[1, 0], [0, 1], [1, 1], [1, -1]];
 
 #[derive(Clone, Debug, Default)]
 pub struct Paths {
+    // Slopes outside the unit edge lattice must retain both exact endpoints.
+    vectors: HashSet<(Position, Position)>,
     edges: HashSet<(Cell, Cell)>,
     // Ink extending from either end of an unfinished edge. Keep these short tips
     // when interruption snaps the face backward, so already-drawn ink never shrinks.
@@ -132,6 +134,19 @@ impl Paths {
     pub fn record_exact(&mut self, from: Position, halves: Cell, travel: f32) {
         let length = halves[0].unsigned_abs().max(halves[1].unsigned_abs());
         if length == 0 {
+            return;
+        }
+        let [x, y] = halves.map(i64::abs);
+        if (x != 0 && y != 0 && x != y) || length > 2 * u64::from(crate::motion::MAX_COUNTER) {
+            let end = from.advance(halves);
+            let edge = if halves < [0, 0] {
+                (end, from)
+            } else {
+                (from, end)
+            };
+            if self.vectors.insert(edge) {
+                self.revision = self.revision.wrapping_add(1);
+            }
             return;
         }
         let direction = halves.map(i64::signum);
@@ -276,6 +291,18 @@ impl Paths {
                 }
             }
         }
+        let local = |p: Position| crate::world::relative(p.cell, origin) + p.fraction();
+        for &(from, to) in &self.vectors {
+            let (a, b) = (local(from), local(to));
+            let (min, max) = (a.min(b), a.max(b));
+            if max.x >= left as f32
+                && min.x <= right as f32
+                && max.y >= bottom as f32
+                && min.y <= top as f32
+            {
+                segments.push((a, b));
+            }
+        }
         for (phase, path) in &self.shifted {
             let shift = Vec2::new(f32::from(phase[0]), f32::from(phase[1])) * 0.5;
             segments.extend(
@@ -382,6 +409,7 @@ pub fn paint(
     let playing = buffer.is_some_and(|buffer| buffer.owns_movement(&motion));
     #[cfg(target_arch = "wasm32")]
     let tiled = wide_mobile
+        && motion.ink.vectors.is_empty()
         && playing
         && canvas.live.update(
             &mut commands,

@@ -38,6 +38,9 @@ pub(super) fn contains(outer: Bounds, inner: Bounds) -> bool {
 }
 
 fn bounded_anchors(ink: &Paths, origin: Cell) -> Option<Bounds> {
+    if !ink.vectors.is_empty() {
+        return None;
+    }
     let mut bounds = [i32::MAX, i32::MIN, i32::MAX, i32::MIN];
     let mut slots = 0;
     let mut marks = 0;
