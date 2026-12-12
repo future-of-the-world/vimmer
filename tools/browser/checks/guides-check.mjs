@@ -66,6 +66,48 @@ async function checkPlaybackOptions(browser) {
       return { halfway, hiddenPen, held, looped, defaults, still };
     }, previewCore);
     assert.deepEqual(playback, { halfway: true, hiddenPen: true, held: true, looped: true, defaults: true, still: true });
+
+    // Drive the real tour with the same frame clock, without waiting through each cycle.
+    await page.goto(new URL('/tour', base).href);
+    await page.waitForFunction(() => window.previewClock.pending > 0, null, { polling: 30 });
+    const hold = await page.evaluate(() => {
+      const canvas = document.querySelector('vimmer-preview').shadowRoot.querySelector('canvas');
+      const snapshot = ms => { window.previewClock.tick(ms); return canvas.toDataURL(); };
+      const start = snapshot(0);
+      const end = snapshot(1300);
+      return start !== end && snapshot(2799) === end && snapshot(2800) === start;
+    });
+    assert(hold, 'the first preview holds for 1500 ms before restarting');
+    const cards = page.locator('.guide');
+    const cycleMs = await cards.last().evaluate(async (card, core) => {
+      const { createVmsPreview } = await import(core);
+      const source = card.querySelector('.guide-script').textContent;
+      return (await createVmsPreview(document.createElement('canvas'), source)).duration;
+    }, previewCore);
+    let now = 3000;
+    const advance = async ms => {
+      await page.evaluate(([start, end]) => {
+        window.previewClock.tick(start);
+        window.previewClock.tick(end);
+      }, [now, now + ms]);
+      now += ms;
+    };
+    for (const [card, min, max] of [[cards.first(), 100, 180], [cards.last(), cycleMs, Math.ceil(cycleMs)]]) {
+      await card.locator('.guide-try').evaluate(button => button.click());
+      await page.waitForFunction(canvas => canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data.some(Boolean),
+        await card.locator('.guide-practice-canvas').elementHandle(), { polling: 30 });
+      const keys = (await card.locator('.guide-script').textContent()).replaceAll(' ', '');
+      const status = card.getByRole('status');
+      await page.keyboard.type(keys);
+      await advance(min - 1);
+      assert.equal(await status.textContent(), 'Drawing…');
+      await page.keyboard.press('Backspace');
+      assert.match(await status.textContent(), /^Step /);
+      await page.keyboard.press(keys.at(-1));
+      await advance(max + 1);
+      assert.equal(await status.textContent(), 'Lesson complete.');
+      await page.keyboard.press('Escape');
+    }
   } finally {
     await page.close();
   }

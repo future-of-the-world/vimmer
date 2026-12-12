@@ -21,7 +21,7 @@ const visibility = new IntersectionObserver(entries => {
 });
 
 class VimmerPreview extends HTMLElement {
-  static observedAttributes = ['duration', 'hide-pen', 'static'];
+  static observedAttributes = ['duration', 'loop-pause', 'hide-pen', 'static'];
 
   #canvas;
   #visible = false;
@@ -81,11 +81,13 @@ class VimmerPreview extends HTMLElement {
     const requestedDuration = Number(this.getAttribute('duration'));
     const duration = Number.isFinite(requestedDuration) && requestedDuration > 0
       ? requestedDuration : naturalDuration;
+    const pause = Number(this.getAttribute('loop-pause') ?? 1000);
+    const loopDuration = duration + (Number.isFinite(pause) && pause >= 0 ? pause : 1000);
     const showPen = !this.hasAttribute('hide-pen');
     let start;
     const draw = now => {
       start ??= now;
-      const elapsed = (now - start) % (duration + 1000);
+      const elapsed = (now - start) % loopDuration;
       const progress = Math.min(elapsed / duration, 1);
       picture.render(progress * naturalDuration, showPen);
       this.#frame = requestAnimationFrame(draw);

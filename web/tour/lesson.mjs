@@ -67,7 +67,8 @@ function addPractice(guide, source, index) {
       step.classList.toggle('is-entered', i < entered);
       step.classList.toggle('is-next', i === entered);
     });
-    status.textContent = entered === source.length ? 'Lesson complete.'
+    status.textContent = entered === source.length
+      ? (picture && shown === target ? 'Lesson complete.' : 'Drawing…')
       : `${wrong ? 'Not quite. ' : ''}Step ${entered + 1} of ${source.length}: press ${keys[source[entered]]}.`;
   }
 
@@ -83,13 +84,18 @@ function addPractice(guide, source, index) {
       picture.render(shown = to, true);
       return;
     }
-    const duration = Math.min(2400, to - from);
+    // A closing g releases the whole recording at preview speed. Keep
+    // individual moves and links responsive even when keys arrive quickly.
+    const duration = source[entered - 1] === 'g'
+      ? to - from : Math.max(100, Math.min(180, (to - from) / 3));
     let start;
     const tick = now => {
       start ??= now;
       const fraction = reducedMotion.matches ? 1 : Math.min(1, (now - start) / duration);
-      picture.render(shown = from + (to - from) * fraction, true);
+      shown = fraction === 1 ? to : from + (to - from) * fraction;
+      picture.render(shown, true);
       if (fraction < 1) frame = requestAnimationFrame(tick);
+      else if (entered === source.length) updateStatus();
     };
     frame = requestAnimationFrame(tick);
   }
@@ -108,8 +114,8 @@ function addPractice(guide, source, index) {
       return;
     }
     entered++;
-    updateStatus();
     draw();
+    updateStatus();
   }
 
   panel.addEventListener('keydown', event => {
@@ -148,6 +154,7 @@ function addPractice(guide, source, index) {
       if (!panel.hidden) {
         picture.render(0, true);
         draw();
+        updateStatus();
       }
     }).catch(error => {
       load = undefined;
@@ -185,6 +192,7 @@ for (const [index, guide] of guides.entries()) {
   });
   const demo = guide.querySelector('vimmer-preview');
   demo.setAttribute('width', '960');
+  demo.setAttribute('loop-pause', '1500');
   demo.setAttribute('script', script);
   const practice = addPractice(guide, script.replace(/[ \t\r\n]/g, ''), index);
   function selectAction(action) {
