@@ -404,15 +404,20 @@ mod tests {
     #[test]
     fn groups_resolve_to_one_move_without_inner_ink() {
         for (source, to, ink) in [
-            ("(fhak)", [-1, 4], 1),
-            ("(agklgl)", [6, 4], 1),
-            ("a((akl)l)", [8, 8], 1),
-            ("f(akl)", [1, 2], 1),
-            ("('akl)", [2, 4], 1),
-            ("'(akl)", [2, 4], 6),
-            ("(hl)(kk)", [0, 4], 1),
-            ("a(kl)", [4, 4], 1),
-            ("(fgjg)", [0, -2], 1),
+            (";fhak;", [-1, 4], 1),
+            (";agklgl;", [6, 4], 1),
+            ("a;akll;", [8, 8], 1),
+            ("f;akl;", [1, 2], 1),
+            (";'akl;", [2, 4], 1),
+            ("';akl;", [2, 4], 6),
+            (";hl;;kk;", [0, 4], 1),
+            ("a;kl;", [4, 4], 1),
+            (";fgjg;", [0, -2], 1),
+            (";a;akl;l;", [6, 8], 1),
+            (";f;akl;l;", [3, 2], 1),
+            (";g;kl;jg;", [2, 0], 1),
+            (";';akl;h;", [0, 4], 1),
+            (";f;hsj;aglg;", [3, -4], 1),
         ] {
             let mut steps = Vec::new();
             trace(source, 1, |s| steps.push(s)).unwrap();
@@ -427,16 +432,19 @@ mod tests {
             );
         }
         for source in [
-            "()",
-            "(l2)",
-            "(gl)",
-            "f(fkl)",
-            "(dgdgdgdgdgdgdgdgdgdgdgdglgggggggggggg)",
+            "(kl)",
+            ";;",
+            ";l2;",
+            ";gl;",
+            ";a;kl;",
+            ";k",
+            "f;fkl;",
+            ";dgdgdgdgdgdgdgdgdgdgdgdglgggggggggggg;",
         ] {
             assert!(trace(source, 1, |_| {}).is_err(), "{source}");
         }
         let mut offsets = Vec::new();
-        trace_with_offsets("(akl)g(hh)g", 2, |_, i| offsets.push(i)).unwrap();
+        trace_with_offsets(";akl;g;hh;g", 2, |_, i| offsets.push(i)).unwrap();
         assert_eq!(offsets, [5, 11]);
     }
 
@@ -445,8 +453,8 @@ mod tests {
         for (source, expected) in [
             ("ljl k", "l\nj\nl\nk\n"),
             (
-                "ag sg a( k l ) a(jl)g 'g sfk dddh gg",
-                "ag\n  sg\n    a(kl)\n    a(jl)\n  g\n  'g\n    sfk\n    dddh\n  g\ng\n",
+                "ag sg a; k l ; a;jl;g 'g sfk dddh gg",
+                "ag\n  sg\n    a;kl;\n    a;jl;\n  g\n  'g\n    sfk\n    dddh\n  g\ng\n",
             ),
             ("g l ''g f", "g\n  l\n''g\nf\n"),
             (" \t\r\n", ""),
@@ -467,18 +475,18 @@ mod tests {
 
     #[test]
     fn practice_offsets_wait_for_diagonals_and_outermost_cycle_closures() {
-        let source = "l ( k l ) ag 'g l g k g h";
+        let source = "l ; k l ; ag 'g l g k g h";
         let mut offsets = Vec::new();
         trace_with_offsets(source, 10, |_, offset| offsets.push(&source[..offset])).unwrap();
         assert_eq!(
             offsets,
             [
                 "l",
-                "l ( k l )",
-                "l ( k l ) ag 'g l g k g",
-                "l ( k l ) ag 'g l g k g",
-                "l ( k l ) ag 'g l g k g",
-                "l ( k l ) ag 'g l g k g",
+                "l ; k l ;",
+                "l ; k l ; ag 'g l g k g",
+                "l ; k l ; ag 'g l g k g",
+                "l ; k l ; ag 'g l g k g",
+                "l ; k l ; ag 'g l g k g",
                 source,
             ]
         );

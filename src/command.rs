@@ -138,9 +138,9 @@ mod tests {
 
     #[test]
     fn whitespace_is_removed_before_parsing_and_diagonals_remain_one_command() {
-        assert_eq!(parse(" g\t d\r g\n ( k l ) g g "), parse("gdg(kl)gg"));
+        assert_eq!(parse(" g\t d\r g\n ; k l ; g g "), parse("gdg;kl;gg"));
         assert_eq!(
-            parse("(kl)kl"),
+            parse(";kl;kl"),
             Some(vec![
                 Command::Move(vec![Direction::Up, Direction::Right]),
                 Command::Move(vec![Direction::Up]),
@@ -153,7 +153,7 @@ mod tests {
     fn invalid_suffixes_unicode_and_malformed_groups_reject_the_whole_input() {
         for text in [
             "j!", "gjlgx", ";l", "’l", "r", "rrglg", "u", "p", "J", "G", "j\u{a0}", "j\u{b}",
-            "j\u{c}", "j🦀", "(kl", "kl)", "()", "(gl)", "(kcl)", "(k2)",
+            "j\u{c}", "j🦀", "(kl)", "kl)", ";;", ";gl;", ";kcl;", ";k2;",
         ] {
             assert_eq!(parse(text), None, "{text:?}");
         }

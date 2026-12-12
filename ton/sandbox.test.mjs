@@ -397,7 +397,7 @@ test('seeded differential fuzz: WASM reference vs TVM, including fragmented vari
     assert.equal(actual,ok ? fingerprint(bytes) : null, `seed=${seed} case=${label} width=${width} bytes=${Buffer.from(bytes).toString('hex')}`);
     if (ok) accepted++; else rejected++;
   }
-  const ops = ['h','j','k','l','f(kl)','(jl)','(hj)','(kh)',"'gfljg",'agkljhg','ddddddddddddddl'];
+  const ops = ['h','j','k','l','f;kl;',';jl;',';hj;',';kh;',"'gfljg",'agkljhg','ddddddddddddddl'];
   for (let i = 0; i < 128; i++) {
     const source = Array.from({length:4+random(48)}, () => ops[random(ops.length)]).join('');
     const bytes = engine.compile_vms(source);
@@ -438,7 +438,7 @@ test('independent TVM check agrees with Rust normalize/reencode oracle', async t
       maxGas = result.gasUsed > maxGas ? result.gasUsed : maxGas;
     } else { await assert.rejects(get, e => e.exitCode === 410); }
   };
-  for (const source of ["'glhg",'f(jl)','ag(kl)g',"l'lf(kl)f(hj)",'kl'.repeat(8)]) await check(engine.compile_vms(source),true);
+  for (const source of ["'glhg",'f;jl;','ag;kl;g',"l'lf;kl;f;hj;",'kl'.repeat(8)]) await check(engine.compile_vms(source),true);
   await check(engine.compile_vms('kl'.repeat(9)),true);
   for (const tail of [[],[0,0],[0,0,0],[0,0,128,0,0],[0,0,0xff,0xff,0xff,0xff,0xff,0x01]]) {
     await check(Uint8Array.from([...header,...tail]),false);

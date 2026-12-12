@@ -14,7 +14,7 @@ pub use picture::{
 pub use program::{
     DEFAULT_COMPILE_MOVES, MAX_BATCH_MOVES, MAX_COUNTER, Step, format, scale_vector, trace,
 };
-pub use syntax::{Action, Diagnostic, Direction, MAX_TEXT_BYTES, parse};
+pub use syntax::{Action, Diagnostic, Direction, LinkState, MAX_TEXT_BYTES, parse};
 pub use vma::{MAGIC, Point, Stroke, decode_vma};
 
 // Browser export, playback and preview bounds; independent of any on-chain mint limits.

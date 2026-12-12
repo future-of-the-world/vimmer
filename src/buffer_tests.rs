@@ -311,7 +311,7 @@ fn valid_text_can_extend_a_physical_recording_without_implicitly_stopping_it() {
         let mut app = app(mode);
         start_recording(&mut app);
         tap(&mut app, &[KeyCode::KeyF]);
-        paste(&mut app, "j (kl)");
+        paste(&mut app, "j ;kl;");
         let motion = app.world().resource::<Motion>();
         assert!(motion.recording());
         assert_eq!(motion.hold_label(), "g / recorded 2");
@@ -325,7 +325,7 @@ fn valid_text_can_extend_a_physical_recording_without_implicitly_stopping_it() {
             crate::world::Position::default().advance([2, 1])
         );
         assert_eq!(motion.moves(), 1);
-        assert_eq!(motion.last_move_text(), Some("gfj(kl)g"));
+        assert_eq!(motion.last_move_text(), Some("gfj;kl;g"));
     }
 }
 
@@ -337,8 +337,8 @@ fn invalid_text_never_executes_a_valid_prefix_or_changes_recording_and_counter()
         "j!",
         "gdudjdhdkdlgx",
         "j\u{a0}",
-        "gj(kl",
-        "jf(fkl)",
+        "gj;kl",
+        "jf;fkl;",
         "gjl)g",
         "j\u{b}",
         "J",
@@ -400,7 +400,7 @@ fn physical_diagonal_copies_as_one_group_while_ungrouped_text_is_sequential() {
         tap(&mut app, &[KeyCode::KeyK, KeyCode::KeyL]);
         settle(&mut app);
         tap(&mut app, &[KeyCode::ControlLeft, KeyCode::KeyC]);
-        assert_eq!(app.world().resource::<MemoryClipboard>().text, "(kl)");
+        assert_eq!(app.world().resource::<MemoryClipboard>().text, ";kl;");
         tap(&mut app, &[KeyCode::SuperLeft, KeyCode::KeyV]);
         settle(&mut app);
         assert_eq!(app.world().resource::<Motion>().cell, [2, 2]);
@@ -416,7 +416,7 @@ fn physical_diagonal_copies_as_one_group_while_ungrouped_text_is_sequential() {
 fn vectors_copy_and_replay_as_single_steps() {
     for mode in [MotionMode::Full, MotionMode::Reduced, MotionMode::None] {
         let mut app = app(mode);
-        paste(&mut app, "(fhak)");
+        paste(&mut app, ";fhak;");
         settle(&mut app);
         let before = app.world().resource::<Motion>().exact_position();
         assert_eq!(before, crate::world::Position::default().advance([-1, 4]));
@@ -434,12 +434,12 @@ fn copied_nested_half_distance_batches_round_trip_in_all_motion_modes() {
     for mode in [MotionMode::Full, MotionMode::Reduced, MotionMode::None] {
         let mut app = app(mode);
         // Outer 2x, inner 2x, with a 1.5-cell diagonal and a half-left suffix.
-        paste(&mut app, "gagagaf(kl)gjgfhg");
+        paste(&mut app, "gagagaf;kl;gjgfhg");
         settle(&mut app);
         let before = app.world().resource::<Motion>().exact_position();
         tap(&mut app, &[KeyCode::SuperLeft, KeyCode::KeyC]);
         let text = app.world().resource::<MemoryClipboard>().text.clone();
-        assert_eq!(text, "gagagaf(kl)gjgfhg");
+        assert_eq!(text, "gagagaf;kl;gjgfhg");
         tap(&mut app, &[KeyCode::SuperLeft, KeyCode::KeyV]);
         settle(&mut app);
         let motion = app.world().resource::<Motion>();
@@ -485,7 +485,7 @@ fn pasted_paths_use_exact_obstacle_checks_and_final_only_mission_matching() {
         assert_eq!(app.world().resource::<Mission>().completed, 1);
 
         let mut app = app_with_floor(mode);
-        paste(&mut app, "gd(kl)g");
+        paste(&mut app, "gd;kl;g");
         settle(&mut app);
         // The first diagonal slides at the blocked upper neighbor; no corner cut.
         assert_eq!(app.world().resource::<Motion>().cell, [2, 0]);
@@ -583,7 +583,7 @@ fn accepted_fullmap_paste_draws_identically_while_unfocused_without_live_input()
         advance(&mut app, 0.0);
         assert!(app.world().resource::<map_view::MapState>().active);
         // More than three dispatch budgets: focus changes inside a still-open paste cycle.
-        paste(&mut app, &format!("g{}l(kl)hg'kfj", "f".repeat(600)));
+        paste(&mut app, &format!("g{}l;kl;hg'kfj", "f".repeat(600)));
         assert!(app.world().resource::<Motion>().recording());
         if lose_focus {
             window_mut(&mut app).focused = false;
@@ -1081,7 +1081,7 @@ fn physical_and_text_commands_share_counter_cycle_and_half_distance_semantics() 
             "gagllgg",
             "gasdgkkgg",
             "dgdjdhdkdlg",
-            "gagagaf(kl)gjgfhg",
+            "gagagaf;kl;gjgfhg",
             "gfjfkg",
             "asdg",
             "affff",

@@ -468,7 +468,7 @@ fn decompile_round_trip_through_pipes() {
         "'glhg",
         "'glkg",
         "gkljhg",
-        "f(hj)f(kl)'gssjlhgfl",
+        "f;hj;f;kl;'gssjlhgfl",
         include_str!("../assets/vimmy.vms"),
     ] {
         let pic = success(run(&["vms", "compile"], script.as_bytes()));
@@ -503,7 +503,7 @@ fn decompile_draws_rows_from_the_top_and_alternates_direction() {
 
 #[test]
 fn decompile_starts_verticals_and_both_diagonal_slopes_at_the_top() {
-    for (up, down) in [("k", "j\n"), ("(kl)", "(hj)\n"), ("(hk)", "(jl)\n")] {
+    for (up, down) in [("k", "j\n"), (";kl;", ";hj;\n"), (";hk;", ";jl;\n")] {
         let pic = success(run(&["vms", "compile"], up.as_bytes()));
         let redraw = success(run(&["vma", "decompile"], &pic));
         assert_eq!(redraw, down.as_bytes());
@@ -548,10 +548,10 @@ fn offline_cycles_are_exact_or_fail_the_execution_budget() {
 fn compile_explains_bad_syntax_with_a_source_excerpt() {
     for (source, message, location, snippet, help) in [
         (
-            "l\r\n  (k;)\r\n",
-            "unknown command ';'",
+            "l\r\n  ;k’ ;\r\n",
+            "unknown command '’'",
             "<stdin>:2:5",
-            "2  |   (k;)",
+            "2  |   ;k’ ;",
             "use a straight apostrophe",
         ),
         (
@@ -563,17 +563,17 @@ fn compile_explains_bad_syntax_with_a_source_excerpt() {
         ),
         (
             "l;h",
-            "unknown command ';'",
+            "unclosed link",
             "<stdin>:1:2",
             "1  | l;h",
-            "use a straight apostrophe",
+            "close the link",
         ),
         (
             "(kl",
-            "unclosed movement",
+            "unknown command '('",
             "<stdin>:1:1",
             "1  | (kl",
-            "close the movement",
+            "use semicolons",
         ),
     ] {
         let output = run(&["vms", "compile"], source.as_bytes());
@@ -618,11 +618,11 @@ fn fmt_uses_stdio_or_formats_one_named_file_in_place() {
     assert!(success(run(&["vms", "fmt", name], b"")).is_empty());
     assert_eq!(std::fs::read(&file).unwrap(), formatted);
 
-    std::fs::write(&file, b"l\n(k!)").unwrap();
+    std::fs::write(&file, b"l\n;k!;").unwrap();
     let output = run(&["vms", "fmt", name], b"");
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains(&format!("{name}:2:3")));
-    assert_eq!(std::fs::read(&file).unwrap(), b"l\n(k!)");
+    assert_eq!(std::fs::read(&file).unwrap(), b"l\n;k!;");
 }
 
 #[test]

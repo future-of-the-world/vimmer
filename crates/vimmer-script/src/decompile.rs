@@ -18,7 +18,7 @@ pub fn write_charge(text: &mut String, charge: u32) {
 pub fn write_direction(text: &mut String, x: f32, y: f32) {
     let diagonal = x != 0.0 && y != 0.0;
     if diagonal {
-        text.push('(');
+        text.push(';');
     }
     for (active, letter) in [
         (x < 0.0, 'h'),
@@ -31,7 +31,7 @@ pub fn write_direction(text: &mut String, x: f32, y: f32) {
         }
     }
     if diagonal {
-        text.push(')');
+        text.push(';');
     }
 }
 
@@ -72,10 +72,10 @@ pub fn write_vector(out: &mut String, delta: Point) -> Result<(), &'static str> 
     if (x == 0 || y == 0 || x == y) && x.max(y) <= 2 * i64::from(MAX_COUNTER) {
         return movement(out, x.max(y), direction);
     }
-    out.push('(');
+    out.push(';');
     component(out, x, [direction[0], 0])?;
     component(out, y, [0, direction[1]])?;
-    out.push(')');
+    out.push(';');
     Ok(())
 }
 

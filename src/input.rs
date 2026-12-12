@@ -25,11 +25,11 @@ pub(crate) fn plain_key(keys: &ButtonInput<KeyCode>) -> bool {
     !cfg!(target_arch = "wasm32") || !keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])
 }
 
-// The physical chord adapter remains layout-independent. Explicit pairs use
-// logical characters, including parentheses on non-US keyboard layouts.
+// The physical chord adapter remains layout-independent. Explicit links use
+// logical characters, including semicolons on non-US keyboard layouts.
 #[derive(Debug, Default)]
 pub(crate) struct TypedDirections {
-    depth: usize,
+    links: vimmer_script::LinkState,
     group: String,
     moves: VecDeque<Command>,
     pub(crate) frame: TypedFrame,
@@ -52,14 +52,14 @@ impl TypedDirections {
         *self = Self::default();
     }
 
-    fn cancel_pair(&mut self) {
-        self.depth = 0;
+    fn cancel_link(&mut self) {
+        self.links = default();
         self.group.clear();
         self.moves.clear();
     }
 
     pub(crate) fn capturing(&self) -> bool {
-        self.depth != 0
+        self.links.active()
     }
 
     pub(crate) fn take_move(&mut self) -> Option<Command> {
@@ -71,37 +71,35 @@ impl TypedDirections {
     }
 
     fn press(&mut self, code: KeyCode, character: Option<&str>) {
-        let paren = matches!(character, Some("(" | ")"));
+        let link = character == Some(";");
         let direction = matches!(
             character,
             Some("h" | "j" | "k" | "l" | "a" | "s" | "d" | "f" | "g" | "'")
         );
         // The live interrupt stays available, unless this layout puts a
-        // diagonal character on its physical key and we're entering a pair.
-        let interrupt = code == KeyCode::KeyC && !(paren || self.capturing() && direction);
-        let consume = paren || (self.capturing() && character.is_some() && !interrupt);
+        // script character on its physical key and we're entering a link.
+        let interrupt = code == KeyCode::KeyC && !(link || self.capturing() && direction);
+        let consume = link || (self.capturing() && character.is_some() && !interrupt);
         self.frame.consumed.retain(|&key| key != code);
         if consume {
             self.frame.consumed.push(code);
         }
         if interrupt {
-            self.cancel_pair();
+            self.cancel_link();
             return;
         }
         let Some(character) = character else { return };
-        self.frame.edited |= self.capturing() || character == "(";
-        if character == "(" {
-            self.depth += 1;
-        }
-        if !self.capturing() {
+        if !link && !self.capturing() {
             return;
         }
-        if self.group.len() <= command::MAX_TEXT_BYTES {
-            self.group.push_str(character);
+        self.frame.edited = true;
+        if self.group.len() + character.len() > command::MAX_TEXT_BYTES {
+            self.cancel_link();
+            return;
         }
-        if character == ")" {
-            self.depth -= 1;
-            if self.depth == 0 {
+        self.group.push_str(character);
+        for c in character.chars() {
+            if self.links.feed(c) && !self.capturing() {
                 if self.moves.len() < 32
                     && let Some(mut commands) = command::parse(&self.group)
                     && commands.len() == 1
@@ -149,7 +147,7 @@ fn read_typed_directions(
     #[cfg(target_arch = "wasm32")]
     if crate::web_input::take_input_reset() {
         // Losing the browser tab/window may leave the canvas element focused.
-        typed.cancel_pair();
+        typed.cancel_link();
     }
     typed.frame = TypedFrame {
         edited: typed.capturing(),
@@ -166,7 +164,7 @@ fn read_typed_directions(
                 if !event.focused {
                     // Keep already-consumed edges out of live movement even
                     // if the window regains focus in this same frame.
-                    typed.cancel_pair();
+                    typed.cancel_link();
                     *modifiers = [false; SHORTCUT_MODIFIERS.len()];
                 }
             }

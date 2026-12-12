@@ -124,6 +124,61 @@ fn ignored(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\r' | '\n')
 }
 
+/// Shared delimiter state for incremental keyboard input and complete text.
+/// Each link isolates its cycles. A bare delimiter closes only a matching
+/// innermost scope; a pending modifier always starts a nested scope.
+#[derive(Debug, Default)]
+pub struct LinkState {
+    cycles: Vec<usize>,
+    charged: bool,
+    reverse: bool,
+}
+
+impl LinkState {
+    pub fn active(&self) -> bool {
+        !self.cycles.is_empty()
+    }
+
+    /// Returns true only for a closing semicolon.
+    pub fn feed(&mut self, c: char) -> bool {
+        if ignored(c) {
+            return false;
+        }
+        let prefixed = self.charged || self.reverse;
+        match c {
+            'a' | 's' | 'd' | 'f' => {
+                self.charged = true;
+                return false;
+            }
+            '\'' => {
+                self.reverse = !self.reverse;
+                return false;
+            }
+            _ => {}
+        }
+        self.charged = false;
+        self.reverse = false;
+        match c {
+            ';' if !prefixed && self.cycles.last() == Some(&0) => {
+                self.cycles.pop();
+                return true;
+            }
+            ';' => self.cycles.push(0),
+            'g' => {
+                if let Some(depth) = self.cycles.last_mut() {
+                    if *depth == 0 || prefixed {
+                        *depth += 1;
+                    } else {
+                        *depth -= 1;
+                    }
+                }
+            }
+            _ => {}
+        }
+        false
+    }
+}
+
 /// Lex the entire text before handing any command to the live interpreter.
 /// Structural validation is separate: live input can leave a cycle open.
 pub fn parse(text: &str) -> Result<Vec<Token>, Diagnostic> {
@@ -157,8 +212,10 @@ pub(crate) fn parse_mode(text: &str, live: bool) -> Result<Vec<Token>, Diagnosti
     let chars = text.char_indices().filter(|&(_, c)| !ignored(c));
     let mut tokens = Vec::new();
     let mut groups = Vec::new();
+    let mut links = LinkState::default();
     for (start, c) in chars {
         let end = start + c.len_utf8();
+        let close = links.feed(c);
         let action = match c {
             'a' => Action::Charge(1),
             's' => Action::Charge(3),
@@ -166,23 +223,17 @@ pub(crate) fn parse_mode(text: &str, live: bool) -> Result<Vec<Token>, Diagnosti
             'f' => Action::MinusHalf,
             '\'' => Action::ReverseInk,
             'g' => Action::Cycle,
-            '(' => {
+            ';' if !close => {
                 groups.push((start, tokens.len()));
                 continue;
             }
-            ')' => {
-                let Some((open, first)) = groups.pop() else {
-                    return Err(Diagnostic::new(
-                        "unexpected `)`",
-                        start..end,
-                        Some("start a movement with `(`"),
-                    ));
-                };
+            ';' => {
+                let (open, first) = groups.pop().expect("closing an active link");
                 if first == tokens.len() {
                     return Err(Diagnostic::new(
-                        "empty movement",
+                        "empty link",
                         open..end,
-                        Some("put Vimmerscript inside the parentheses"),
+                        Some("put Vimmerscript between semicolons"),
                     ));
                 }
                 let body = tokens.split_off(first);
@@ -209,9 +260,10 @@ pub(crate) fn parse_mode(text: &str, live: bool) -> Result<Vec<Token>, Diagnosti
             _ => Action::Move(
                 Direction::read(c).ok_or_else(|| {
                     let help = match c {
-                        '\u{2018}' | '\u{2019}' | ';' => {
+                        '\u{2018}' | '\u{2019}' => {
                             Some("use a straight apostrophe (`'`) to reverse ink")
                         }
+                        '(' | ')' => Some("use semicolons for links, for example `;kl;`"),
                         'c' => {
                             Some("`c` interrupts live playback; it is not a Vimmerscript command")
                         }
@@ -232,9 +284,9 @@ pub(crate) fn parse_mode(text: &str, live: bool) -> Result<Vec<Token>, Diagnosti
     }
     if let Some((open, _)) = groups.pop() {
         return Err(Diagnostic::new(
-            "unclosed movement",
+            "unclosed link",
             open..open + 1,
-            Some("close the movement with `)`"),
+            Some("close the link with an unprefixed `;`"),
         ));
     }
     Ok(tokens)

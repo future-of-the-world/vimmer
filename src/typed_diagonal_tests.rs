@@ -38,8 +38,8 @@ fn key(app: &mut App, key_code: KeyCode, logical_key: Key, state: ButtonState, r
 
 fn text_key(letter: char) -> KeyCode {
     match letter {
-        '(' => KeyCode::BracketLeft, // Deliberately not a US digit key.
-        ')' => KeyCode::Digit0,
+        ';' => KeyCode::Semicolon,
+        'a' => KeyCode::KeyA,
         'h' => KeyCode::KeyH,
         'j' => KeyCode::KeyJ,
         'k' => KeyCode::KeyK,
@@ -77,28 +77,28 @@ fn motion(app: &App) -> &Motion {
 }
 
 #[test]
-fn typed_pair_waits_for_close_and_records_as_one_move() {
+fn typed_link_waits_for_close_and_records_as_one_move() {
     let mut app = canvas();
     type_text(&mut app, "g");
-    type_text(&mut app, "(");
+    type_text(&mut app, ";");
     type_text(&mut app, "l");
     advance(&mut app, 1.0); // Neither the chord window nor a long pause closes it.
     type_text(&mut app, "k");
     assert!(motion(&app).recording());
     assert_eq!(motion(&app).moves(), 0);
     assert_eq!(motion(&app).last_move_text(), None);
-    type_text(&mut app, ")");
+    type_text(&mut app, ";");
     type_text(&mut app, "g");
     assert_eq!(motion(&app).cell, [1, 1]);
     assert_eq!(motion(&app).moves(), 1);
-    assert_eq!(motion(&app).last_move_text(), Some("g(kl)g"));
+    assert_eq!(motion(&app).last_move_text(), Some("g;kl;g"));
 }
 
 #[test]
-fn ordered_pair_events_share_a_frame_and_do_not_repeat_if_held() {
+fn ordered_link_events_share_a_frame_and_do_not_repeat_if_held() {
     let mut app = canvas();
     type_text(&mut app, "d'");
-    text_events(&mut app, "(k");
+    text_events(&mut app, ";k");
     key(
         &mut app,
         KeyCode::KeyL,
@@ -113,20 +113,20 @@ fn ordered_pair_events_share_a_frame_and_do_not_repeat_if_held() {
         ButtonState::Pressed,
         true,
     );
-    text_events(&mut app, ")");
+    text_events(&mut app, ";");
     advance(&mut app, 0.0);
     for _ in 0..8 {
         advance(&mut app, 0.2);
     }
     assert_eq!(motion(&app).cell, [6, 6]);
     assert_eq!(motion(&app).moves(), 1);
-    assert_eq!(motion(&app).last_move_text(), Some("'d(kl)"));
+    assert_eq!(motion(&app).last_move_text(), Some("'d;kl;"));
 }
 
 #[test]
-fn two_pairs_in_one_update_stay_separate() {
+fn two_links_in_one_update_stay_separate() {
     let mut app = canvas();
-    type_text(&mut app, "(kl)(jh)");
+    type_text(&mut app, ";kl;;jh;");
     assert_eq!(motion(&app).cell, [1, 1]);
     advance(&mut app, 0.0);
     assert_eq!(motion(&app).cell, [0, 0]);
@@ -136,7 +136,7 @@ fn two_pairs_in_one_update_stay_separate() {
 #[test]
 fn typed_direction_takes_precedence_over_its_physical_key_binding() {
     let mut app = canvas();
-    type_text(&mut app, "(h");
+    type_text(&mut app, ";h");
     key(
         &mut app,
         KeyCode::KeyC,
@@ -144,12 +144,12 @@ fn typed_direction_takes_precedence_over_its_physical_key_binding() {
         ButtonState::Pressed,
         false,
     );
-    type_text(&mut app, ")");
+    type_text(&mut app, ";");
     assert_eq!(motion(&app).cell, [-1, -1]);
 }
 
 #[test]
-fn modified_parenthesis_is_not_admitted_even_if_released_in_the_same_update() {
+fn modified_semicolon_is_not_admitted_even_if_released_in_the_same_update() {
     let mut app = canvas();
     key(
         &mut app,
@@ -158,7 +158,7 @@ fn modified_parenthesis_is_not_admitted_even_if_released_in_the_same_update() {
         ButtonState::Pressed,
         false,
     );
-    text_events(&mut app, "(");
+    text_events(&mut app, ";");
     key(
         &mut app,
         KeyCode::ControlLeft,
@@ -166,53 +166,63 @@ fn modified_parenthesis_is_not_admitted_even_if_released_in_the_same_update() {
         ButtonState::Released,
         false,
     );
-    type_text(&mut app, "l)");
+    type_text(&mut app, "l");
     assert_eq!(motion(&app).cell, [1, 0]);
+}
+
+#[test]
+fn nested_link_waits_for_outer_close() {
+    let mut app = canvas();
+    type_text(&mut app, ";a;kl;l");
+    assert_eq!(motion(&app).moves(), 0);
+    type_text(&mut app, ";");
+    assert_eq!(motion(&app).cell, [3, 2]);
+    assert_eq!(motion(&app).moves(), 1);
 }
 
 #[test]
 fn nested_script_waits_for_outer_close() {
     let mut app = canvas();
-    type_text(&mut app, "(g(dk)lg");
+    type_text(&mut app, ";g;dk;lg");
     assert_eq!(motion(&app).moves(), 0);
-    type_text(&mut app, ")");
+    type_text(&mut app, ";");
     assert_eq!(motion(&app).cell, [1, 6]);
     assert_eq!(motion(&app).moves(), 1);
 }
 
 #[test]
 fn invalid_group_discards_input_through_the_close() {
-    for (bad, rest) in [("(kl9", "j"), ("(g", "kl"), ("(kl(", "hj)9")] {
+    for (bad, rest) in [(";kl9", "j"), (";g", "klg9"), (";kla;", "hj;9")] {
         let mut app = canvas();
         type_text(&mut app, bad);
         type_text(&mut app, rest);
-        type_text(&mut app, ")");
+        type_text(&mut app, ";");
         assert!(!motion(&app).recording(), "{bad}");
         assert_eq!(motion(&app).cell, [0, 0], "{bad}");
         assert_eq!(motion(&app).moves(), 0, "{bad}");
-        type_text(&mut app, "(kl)");
+        type_text(&mut app, ";kl;");
         assert_eq!(motion(&app).cell, [1, 1], "{bad}");
     }
 }
 
 #[test]
-fn incomplete_and_unmatched_delimiters_do_not_stop_or_initiate_movement() {
+fn incomplete_and_empty_links_do_not_stop_or_initiate_movement() {
     let mut app = canvas();
-    type_text(&mut app, "9)()(9)");
+    type_text(&mut app, "9;;;9;");
     assert_eq!(motion(&app).moves(), 0);
     // A fresh ordinary direction typed in the same frame as a rejection
-    // should not be swallowed with the incomplete pair.
-    type_text(&mut app, "(9)l");
+    // should not be swallowed with the incomplete link.
+    type_text(&mut app, ";9;l");
     assert_eq!(motion(&app).cell, [1, 0]);
     app.world_mut().resource_mut::<Preferences>().motion = MotionMode::Full;
-    type_text(&mut app, "(kl)");
+    type_text(&mut app, ";kl;");
     assert!(motion(&app).moving());
-    type_text(&mut app, ")");
+    type_text(&mut app, ";");
     assert!(motion(&app).moving());
 }
 
 #[test]
-fn typed_pair_is_live_with_fullmap_open() {
+fn typed_link_is_live_with_fullmap_open() {
     let mut app = canvas();
     app.world_mut().resource_mut::<Preferences>().minimap_size = 3;
     advance(&mut app, 0.0);
@@ -224,7 +234,7 @@ fn typed_pair_is_live_with_fullmap_open() {
         false,
     );
     advance(&mut app, 0.0);
-    type_text(&mut app, "(k");
+    type_text(&mut app, ";k");
     for _ in 0..4 {
         advance(&mut app, 0.25);
     }
@@ -237,24 +247,33 @@ fn typed_pair_is_live_with_fullmap_open() {
     );
     advance(&mut app, 0.0);
     assert!(app.world().resource::<map_view::MapState>().active);
-    // The pending pair survives full-map entry and commits there.
-    type_text(&mut app, "l)");
+    // The pending link survives full-map entry and commits there.
+    type_text(&mut app, "l;");
     assert!(app.world().resource::<map_view::MapState>().active);
     assert_eq!(motion(&app).cell, [1, 1]);
 }
 
 #[test]
-fn interrupt_focus_loss_and_paste_discard_unfinished_pairs() {
+fn interrupt_focus_loss_and_paste_discard_unfinished_links() {
+    fn assert_closed(app: &App) {
+        assert!(
+            !app.world()
+                .resource::<crate::input::DirectionChords>()
+                .typed
+                .capturing()
+        );
+    }
     let mut app = canvas();
-    type_text(&mut app, "(kl");
+    type_text(&mut app, ";kl");
     type_text(&mut app, "c");
-    type_text(&mut app, ")");
+    advance(&mut app, 0.0);
+    assert_closed(&app);
     assert_eq!(motion(&app).moves(), 0);
-    type_text(&mut app, "(k");
+    type_text(&mut app, ";k");
     text_events(&mut app, "l");
     let entity = window(&mut app);
     // A blur and restore can arrive before the next game update. The already
-    // absorbed 'l' must not become an ordinary move when the pair is canceled.
+    // absorbed 'l' must not become an ordinary move when the link is canceled.
     for focused in [false, true] {
         app.world_mut()
             .write_message(WindowEvent::WindowFocused(WindowFocused {
@@ -262,19 +281,22 @@ fn interrupt_focus_loss_and_paste_discard_unfinished_pairs() {
                 focused,
             }));
     }
-    type_text(&mut app, ")");
+    advance(&mut app, 0.0);
+    assert_closed(&app);
     assert_eq!(motion(&app).moves(), 0);
-    type_text(&mut app, "(kl");
+    type_text(&mut app, ";kl");
     window_mut(&mut app).focused = false;
     advance(&mut app, 0.0);
     window_mut(&mut app).focused = true;
-    type_text(&mut app, ")");
+    advance(&mut app, 0.0);
+    assert_closed(&app);
     assert_eq!(motion(&app).moves(), 0);
-    type_text(&mut app, "(kl");
+    type_text(&mut app, ";kl");
     app.world_mut()
         .resource_mut::<buffer::TextBuffer>()
         .paste("l");
     advance(&mut app, 0.0);
-    type_text(&mut app, ")");
+    advance(&mut app, 0.0);
+    assert_closed(&app);
     assert_eq!(motion(&app).cell, [1, 0]);
 }

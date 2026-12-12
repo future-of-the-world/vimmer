@@ -69,14 +69,14 @@ mod tests {
             std::array::from_fn(|i| p.cell[i] * 2 + i64::from(p.half[i]))
         }
         for source in [
-            "l'lf(kl)f(hj)",
-            "(akl)'(fhak)a((kl)l)f(akl)",
-            "ag(agklgl)(hh)g(hl)j",
+            "l'lf;kl;f;hj;",
+            ";akl;';fhak;a;kll;f;akl;",
+            "ag;agklgl;;hh;g;hl;j",
             "'glkg",
             "'ag'llg",
             "'glll'glllgg",
             "gl'gllglg",
-            "ag sg a(kl) a(jl) g 'g sfk dddh g g",
+            "ag sg a;kl; a;jl; g 'g sfk dddh g g",
             "galkahj'gdlgalkahjg",
             "gfg''gg",
             "g ag 'ag l g g g",
@@ -139,11 +139,11 @@ mod tests {
     fn halves_dots_and_cycles() {
         for (a, b) in [
             ("flfl", "l"),
-            ("ag(kl)g", "a(lk)"),
+            ("ag;kl;g", "a;lk;"),
             ("gagllgg", "sl"),
             ("'glkg", "'gklg"),
             ("'l'hl", "l"),
-            ("(hj)(lk)(hj)", "(jh)"),
+            (";hj;;lk;;hj;", ";jh;"),
         ] {
             assert_eq!(compile(a), compile(b), "{a} vs {b}");
         }
@@ -197,20 +197,20 @@ mod tests {
         // Both diagonal slopes, half steps, cycles, retracing, and disconnected
         // ink: the reversed travel cycle marks its endpoints but not its corner.
         assert_all_starts(&[
-            "f(kl)", "aglkg", "'gsljg", "(jl)", "fh", "fl", "(kh)", "'gkshg", "aghjg", "f(hj)",
+            "f;kl;", "aglkg", "'gsljg", ";jl;", "fh", "fl", ";kh;", "'gkshg", "aghjg", "f;hj;",
         ]);
         assert_all_starts(&["'galkg", "'gfhjg", "'gfhhg"]);
     }
 
     #[test]
     fn anchor_uses_all_ink_not_the_first_stroke_or_pen_endpoint() {
-        let diagonal = compile("(jl)").unwrap();
+        let diagonal = compile(";jl;").unwrap();
         assert_eq!(dump_text(&diagonal).unwrap(), b"0 2 2 0\n");
         assert_eq!(compile(&decompile(&diagonal).unwrap()).unwrap(), diagonal);
         assert_eq!(compile("").unwrap(), MAGIC);
         assert_eq!(compile("'glhg").unwrap(), b"VMA\x01\0\0\0\0");
         assert_eq!(compile("'l").unwrap(), compile("'h").unwrap());
-        for (a, b) in [("(jl)", "(kl)"), ("l", "k"), ("'l", "'al"), ("'l", "l")] {
+        for (a, b) in [(";jl;", ";kl;"), ("l", "k"), ("'l", "'al"), ("'l", "l")] {
             assert_ne!(compile(a).unwrap(), compile(b).unwrap(), "{a} vs {b}");
         }
         assert_ne!(compile("lkhj").unwrap(), compile("llkkhhjj").unwrap());

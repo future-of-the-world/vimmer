@@ -189,7 +189,7 @@ Examples:
 
 const DECOMPILE: &str = "Convert a compiled drawing to editable Vimmerscript.
 Strokes start from top to bottom. Recompiling reproduces the drawing's geometry.
-Parentheses combine movements into one straight stroke, e.g. (fhak).
+Links combine movements into one straight stroke, e.g. ;fhak;.
 
 Usage:
   vimmer vma decompile [INPUT [OUTPUT]]
