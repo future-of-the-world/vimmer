@@ -663,7 +663,10 @@ fn canvas_only_closes_the_escape_gap_and_keeps_tab_clickable() {
     let (_, _, _, tab) = find(|node| matches!(node, SceneNode::ControlsLabel));
     let (_, _, _, pen) = find(|node| matches!(node, SceneNode::PenLabel));
     assert_eq!(clear.translation.x, tab.translation.x);
-    let step = pen.translation.y - tab.translation.y;
+    let (_, label, _, link) = find(|node| matches!(node, SceneNode::LinkLabel));
+    assert_eq!(label.0, "; / link");
+    let step = link.translation.y - tab.translation.y;
+    assert!((pen.translation.y - link.translation.y - step).abs() < 0.001);
     assert!(step > 0.0);
     assert!((tab.translation.y - clear.translation.y - step).abs() < 0.001);
     let camera = app.world().resource::<Motion>().pose(false).camera;
@@ -869,10 +872,11 @@ fn counter_ink_indicator_keeps_its_gap_and_only_hides_the_dot_when_ink_is_off() 
             assert!(
                 (pen_transform.translation.truncate() - camera - layout.pen()).length() < 0.001
             );
-            let pen_to_tab = layout.pen().y - layout.row(0).y;
+            let link_to_tab = layout.link().y - layout.row(0).y;
             let sound_to_pen = layout.row(1).y - layout.pen().y;
-            assert!(pen_to_tab > 0.0);
-            assert!((sound_to_pen - pen_to_tab).abs() < 0.001);
+            assert!(link_to_tab > 0.0);
+            assert!((layout.pen().y - layout.link().y - link_to_tab).abs() < 0.001);
+            assert!((sound_to_pen - link_to_tab).abs() < 0.001);
             let mut query = app.world_mut().query::<(&SceneNode, &Text2d, &Transform)>();
             for (node, text, transform) in query.iter(app.world()) {
                 if matches!(node, SceneNode::SoundLabel) {
@@ -882,17 +886,20 @@ fn counter_ink_indicator_keeps_its_gap_and_only_hides_the_dot_when_ink_is_off() 
                 if matches!(
                     node,
                     SceneNode::PenLabel
+                        | SceneNode::LinkLabel
                         | SceneNode::ControlsLabel
                         | SceneNode::HubReturnLabel
                         | SceneNode::ClearInkLabel
                 ) {
                     assert_eq!(
                         text.0.find('/'),
-                        Some(if matches!(node, SceneNode::PenLabel) {
-                            2
-                        } else {
-                            4
-                        })
+                        Some(
+                            if matches!(node, SceneNode::PenLabel | SceneNode::LinkLabel) {
+                                2
+                            } else {
+                                4
+                            }
+                        )
                     );
                     assert!((transform.translation.x - pen_transform.translation.x).abs() < 0.001);
                 }
@@ -916,6 +923,7 @@ fn counter_ink_indicator_keeps_its_gap_and_only_hides_the_dot_when_ink_is_off() 
                     matches!(
                         i.group,
                         Group::Pen
+                            | Group::Link
                             | Group::ClearInk
                             | Group::HubReturn
                             | Group::Controls

@@ -58,12 +58,13 @@ enum Group {
     HubReturn,
     ClearInk,
     Pen,
+    Link,
     Export,
     Text,
 }
 
 impl Group {
-    const ALL: [Self; 17] = [
+    const ALL: [Self; 18] = [
         Self::Coordinates,
         Self::Mission,
         Self::Clock,
@@ -79,6 +80,7 @@ impl Group {
         Self::HubReturn,
         Self::ClearInk,
         Self::Pen,
+        Self::Link,
         Self::Export,
         Self::Text,
     ];
@@ -93,7 +95,7 @@ impl Group {
     fn available(self, motion: &Motion, mode: Mode) -> bool {
         match self {
             Self::HubReturn => mode.holds_to_hub(),
-            Self::ClearInk | Self::Pen => mode == Mode::Canvas,
+            Self::ClearInk | Self::Pen | Self::Link => mode == Mode::Canvas,
             Self::Export | Self::Text => scene::UtilityLayout::HAS_EXPORT && mode == Mode::Canvas,
             Self::Cycle => motion.recording(),
             Self::EndCycle => motion.recording() && motion.has_nested_cycle(),
@@ -142,10 +144,12 @@ impl Group {
             | Self::HubReturn
             | Self::ClearInk
             | Self::Pen
+            | Self::Link
             | Self::Export
             | Self::Text => {
                 let point = match self {
                     Self::Pen => utility.pen(),
+                    Self::Link => utility.link(),
                     Self::Export => utility.export(),
                     Self::Text => utility.text(),
                     Self::ClearInk => utility.clear(),
@@ -280,6 +284,7 @@ fn text_group(node: Option<&SceneNode>, world: Option<&WorldNode>) -> Option<Gro
         (Some(SceneNode::HubReturnLabel), _) => Some(Group::HubReturn),
         (Some(SceneNode::ClearInkLabel), _) => Some(Group::ClearInk),
         (Some(SceneNode::PenLabel), _) => Some(Group::Pen),
+        (Some(SceneNode::LinkLabel), _) => Some(Group::Link),
         #[cfg(any(test, target_arch = "wasm32"))]
         (Some(SceneNode::ExportLabel), _) => Some(Group::Export),
         #[cfg(any(test, target_arch = "wasm32"))]
@@ -467,6 +472,7 @@ fn paint(
                 | Group::HubReturn
                 | Group::ClearInk
                 | Group::Pen
+                | Group::Link
                 | Group::Export
                 | Group::Text
         );
@@ -598,7 +604,11 @@ mod tests {
                     (!matches!(group, Group::HubReturn) || can_return_to_hub)
                         && (!matches!(
                             group,
-                            Group::ClearInk | Group::Pen | Group::Export | Group::Text
+                            Group::ClearInk
+                                | Group::Pen
+                                | Group::Link
+                                | Group::Export
+                                | Group::Text
                         ) || mode == Mode::Canvas)
                 })
                 .map(|group| group.slot(size, mode, &utility))
@@ -1048,6 +1058,7 @@ mod tests {
             SceneNode::HubReturnLabel,
             SceneNode::ClearInkLabel,
             SceneNode::PenLabel,
+            SceneNode::LinkLabel,
             SceneNode::ExportLabel,
             SceneNode::TextLabel,
             SceneNode::SoundLabel,
@@ -1138,6 +1149,7 @@ mod tests {
                         SceneNode::HubReturnLabel
                             | SceneNode::ClearInkLabel
                             | SceneNode::PenLabel
+                            | SceneNode::LinkLabel
                             | SceneNode::ExportLabel
                             | SceneNode::TextLabel
                     )
@@ -1147,6 +1159,7 @@ mod tests {
                         Group::HubReturn
                             | Group::ClearInk
                             | Group::Pen
+                            | Group::Link
                             | Group::Export
                             | Group::Text
                     )

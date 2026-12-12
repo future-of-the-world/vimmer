@@ -95,6 +95,7 @@ enum SceneNode {
     HubReturnLabel,
     ClearInkLabel,
     PenLabel,
+    LinkLabel,
     #[cfg(any(test, target_arch = "wasm32"))]
     ExportLabel,
     #[cfg(any(test, target_arch = "wasm32"))]
@@ -666,13 +667,12 @@ fn setup(
     for node in [SceneNode::HubReturnLabel, SceneNode::ClearInkLabel] {
         spawn_text(&mut commands, node, "", 12.0, Anchor::CENTER_LEFT);
     }
-    spawn_text(
-        &mut commands,
-        SceneNode::PenLabel,
-        "' / ink",
-        12.0,
-        Anchor::CENTER_LEFT,
-    );
+    for (node, label) in [
+        (SceneNode::PenLabel, "' / ink"),
+        (SceneNode::LinkLabel, "; / link"),
+    ] {
+        spawn_text(&mut commands, node, label, 12.0, Anchor::CENTER_LEFT);
+    }
     #[cfg(any(test, target_arch = "wasm32"))]
     for (node, label) in [
         (SceneNode::ExportLabel, "e / export"),
@@ -1493,6 +1493,7 @@ fn paint(
             SceneNode::MinusHalfKeyLabel => scene::minus_half_position(size),
             SceneNode::ControlsLabel => utility.row(0),
             SceneNode::PenLabel => utility.pen(),
+            SceneNode::LinkLabel => utility.link(),
             #[cfg(any(test, target_arch = "wasm32"))]
             SceneNode::ExportLabel => utility.export(),
             #[cfg(any(test, target_arch = "wasm32"))]
