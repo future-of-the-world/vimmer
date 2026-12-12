@@ -40,7 +40,7 @@ mod tests {
         let guides: Vec<_> = page
             .match_indices(r#"<code class="guide-script">"#)
             .collect();
-        assert_eq!(guides.len(), 12);
+        assert_eq!(guides.len(), 11);
         for (index, (offset, opening)) in guides.into_iter().enumerate() {
             let (source, _) = page[offset + opening.len()..]
                 .split_once("</code>")
@@ -49,7 +49,7 @@ mod tests {
             trace(source, 8192, |step| ink.push(step.ink))
                 .unwrap_or_else(|error| panic!("{source}: {error}"));
             assert!(ink.iter().any(|&flags| flags & 1 != 0), "{source}");
-            if [4, 7, 11].contains(&index) {
+            if [4, 7, 10].contains(&index) {
                 assert!(ink.iter().any(|&flags| flags & 1 == 0), "{source}");
             }
         }
