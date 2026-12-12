@@ -64,14 +64,14 @@
         </article>
       </li>
       <li>
-        <article class="guide" data-task="Draw a diamond. Type the parentheses to make each pair one move.">
+        <article class="guide" data-task="Draw the slope in one move, then return along the two sides.">
           <div class="guide-stage">
             <div class="guide-demo"><vimmer-preview aria-hidden="true"></vimmer-preview></div>
           </div>
           <div class="guide-copy">
-            <h2>Draw a diamond</h2>
-            <p>Wrap Vimmerscript in parentheses to draw one straight line to its endpoint. <code>(kl)</code> goes up and right. <code>(akl)</code> goes two up and one right in a single move.</p>
-            <code class="guide-script">a(kl)a(jl)a(hj)a(hk)</code>
+            <h2>Take the shortcut</h2>
+            <p><code>akl</code> goes two up, then one right. Wrap it in <code>(akl)</code> to draw straight to the same point. Return with <code>ajh</code> to close the triangle.</p>
+            <code class="guide-script">(akl) ajh</code>
             <div class="guide-actions">
               <button type="button" class="guide-play">Play on canvas →</button>
             </div>
@@ -147,6 +147,36 @@
             <h2>Nest repeated cycles</h2>
             <p>Inside a recording, a counter before <code>g</code> opens another cycle. Each <code>ag</code> repeats twice: the inner cycles make stairs, and the outer cycle repeats the pattern.</p>
             <code class="guide-script">ag ag lk g dl ag hj g dl g</code>
+            <div class="guide-actions">
+              <button type="button" class="guide-play">Play on canvas →</button>
+            </div>
+          </div>
+        </article>
+      </li>
+      <li>
+        <article class="guide" data-task="Draw an arch in four strokes. Press a before each group to double its length.">
+          <div class="guide-stage">
+            <div class="guide-demo"><vimmer-preview aria-hidden="true"></vimmer-preview></div>
+          </div>
+          <div class="guide-copy">
+            <h2>Change the slope</h2>
+            <p><code>(akl)</code> climbs two cells for every cell to the right. Move the <code>a</code> next to <code>l</code> in <code>(kal)</code> for a gentler slope. An outer <code>a</code> doubles both distances.</p>
+            <code class="guide-script">a(akl) a(kal) a(jal) a(ajl)</code>
+            <div class="guide-actions">
+              <button type="button" class="guide-play">Play on canvas →</button>
+            </div>
+          </div>
+        </article>
+      </li>
+      <li>
+        <article class="guide" data-task="Draw a leaning peak. Wait for the outer closing parenthesis to see the second line.">
+          <div class="guide-stage">
+            <div class="guide-demo"><vimmer-preview aria-hidden="true"></vimmer-preview></div>
+          </div>
+          <div class="guide-copy">
+            <h2>Combine groups and cycles</h2>
+            <p><code>(fhak)</code> goes half a cell left and two up. Next, combine <code>(fhaj)</code> with a cycle that moves right twice, <code>aglg</code>. The outer parentheses draw one line: one and a half right and two down.</p>
+            <code class="guide-script">(fhak) ((fhaj)aglg)</code>
             <div class="guide-actions">
               <button type="button" class="guide-play">Play on canvas →</button>
             </div>

@@ -166,11 +166,11 @@ test('only a fresh unmodified Escape in normal Canvas returns to the site', () =
 });
 
 test('Canvas site exit accepts only tour lesson numbers', () => {
-  for (const lesson of ['1', '8', '10', '', '0', '11', '08', '1.5', '//example.org']) {
+  for (const lesson of ['1', '8', '10', '11', '12', '', '0', '13', '08', '1.5', '//example.org']) {
     const { canvas, navigation, state } = fixture(`?from=lesson-${encodeURIComponent(lesson)}`);
     state.scope = 16;
     assert(canvas.emit('keydown', { code: 'Escape' }));
-    assert.deepEqual(navigation, [['1', '8', '10'].includes(lesson) ? `/tour?lesson=${lesson}` : '/?from=canvas']);
+    assert.deepEqual(navigation, [['1', '8', '10', '11', '12'].includes(lesson) ? `/tour?lesson=${lesson}` : '/?from=canvas']);
   }
 });
 

@@ -313,12 +313,12 @@ for (const name of names) {
     };
     assert.deepEqual(await headingStyles(page.locator('h1')), [wordmark]);
     const withoutSize = ({ fontFamily, fontWeight, letterSpacing }) => ({ fontFamily, fontWeight, letterSpacing });
-    assert.deepEqual((await headingStyles(page.locator('.guide h2'))).map(withoutSize), Array(10).fill(withoutSize(wordmark)));
+    assert.deepEqual((await headingStyles(page.locator('.guide h2'))).map(withoutSize), Array(12).fill(withoutSize(wordmark)));
     const links = await cards.evaluateAll(links => links.map(link => ({
       script: link.querySelector('.guide-script').textContent,
       isButton: link.querySelector('.guide-play').matches('button:not([href])'),
     })));
-    assert.equal(links.length, 10);
+    assert.equal(links.length, 12);
     const expectDefaultActions = async () => {
       await page.locator('.guide-try.is-selected').last().waitFor();
       assert.deepEqual(await page.locator('.guide-actions .is-selected').allTextContents(), Array(links.length).fill('Try the keys'));
@@ -441,20 +441,33 @@ for (const name of names) {
     await page.keyboard.up('Escape');
     assert.equal(new URL(page.url()).pathname, '/tour', 'holding Escape does not leave the tour');
 
-    // A half-entered diagonal is retained in the sequence, but not drawn.
-    const diamond = cards.nth(3);
-    await diamond.getByRole('button', { name: 'Try the keys' }).click();
-    const diamondCanvas = diamond.locator('.guide-practice-canvas');
-    await page.waitForFunction(hasInk, await diamondCanvas.elementHandle());
-    const beforeDiagonal = await diamondCanvas.evaluate(canvas => canvas.toDataURL());
-    await page.keyboard.type('a(kl)');
-    assert.notEqual(await diamondCanvas.evaluate(canvas => canvas.toDataURL()), beforeDiagonal);
+    // A half-entered group is retained in the sequence, but not drawn.
+    const shortcut = cards.nth(3);
+    await shortcut.getByRole('button', { name: 'Try the keys' }).click();
+    const shortcutCanvas = shortcut.locator('.guide-practice-canvas');
+    await page.waitForFunction(hasInk, await shortcutCanvas.elementHandle());
+    const beforeGroup = await shortcutCanvas.evaluate(canvas => canvas.toDataURL());
+    await page.keyboard.type('(akl)');
+    assert.notEqual(await shortcutCanvas.evaluate(canvas => canvas.toDataURL()), beforeGroup);
     await page.keyboard.press('Backspace');
-    assert.match(await diamond.getByRole('status').textContent(), /closing parenthesis/);
-    assert.equal(await diamondCanvas.evaluate(canvas => canvas.toDataURL()), beforeDiagonal);
+    assert.match(await shortcut.getByRole('status').textContent(), /closing parenthesis/);
+    assert.equal(await shortcutCanvas.evaluate(canvas => canvas.toDataURL()), beforeGroup);
     await page.evaluate(() => document.activeElement.blur());
     await page.keyboard.press('Escape');
-    assert(await diamondCanvas.isHidden(), 'Escape also closes practice after focus moves off the panel');
+    assert(await shortcutCanvas.isHidden(), 'Escape also closes practice after focus moves off the panel');
+
+    const peak = cards.nth(10);
+    await peak.getByRole('button', { name: 'Try the keys' }).click();
+    const peakCanvas = peak.locator('.guide-practice-canvas');
+    await page.waitForFunction(hasInk, await peakCanvas.elementHandle());
+    await page.keyboard.type('(fhak)');
+    const firstSlope = await peakCanvas.evaluate(canvas => canvas.toDataURL());
+    await page.keyboard.type('((fhaj)aglg');
+    assert.equal(await peakCanvas.evaluate(canvas => canvas.toDataURL()), firstSlope);
+    await page.keyboard.press(')');
+    assert.equal(await peak.getByRole('status').textContent(), 'Lesson complete.');
+    assert.notEqual(await peakCanvas.evaluate(canvas => canvas.toDataURL()), firstSlope);
+    await page.keyboard.press('Escape');
 
     // Undoing the final g returns to the state before the outer cycle played.
     const nested = cards.last();
@@ -507,27 +520,27 @@ for (const name of names) {
       assert(await focusIsLesson(index), `j jumps to lesson ${index + 1}`);
     }
     await page.keyboard.press('l');
-    await expectGuideAction(8, 'Play on canvas →');
+    await expectGuideAction(links.length - 2, 'Play on canvas →');
     await page.keyboard.press('j');
-    assert(await focusIsLesson(9), 'j jumps to the last lesson');
-    await expectGuideAction(9, 'Try the keys');
+    assert(await focusIsLesson(links.length - 1), 'j jumps to the last lesson');
+    await expectGuideAction(links.length - 1, 'Try the keys');
     await page.keyboard.press('j');
-    assert(await focusIsLesson(9), 'j does not wrap after the last lesson');
+    assert(await focusIsLesson(links.length - 1), 'j does not wrap after the last lesson');
     await page.keyboard.press('l');
     assert(await cards.last().locator('.guide-play').evaluate(link => link === document.activeElement),
       'l focuses the selected lesson’s Canvas link');
     await page.keyboard.press('k');
-    assert(await focusIsLesson(8), 'k steps back from the last lesson even when scrolling is clamped');
-    await expectGuideAction(8, 'Play on canvas →');
+    assert(await focusIsLesson(links.length - 2), 'k steps back from the last lesson even when scrolling is clamped');
+    await expectGuideAction(links.length - 2, 'Play on canvas →');
 
-    await cards.nth(8).evaluate(card => {
+    await cards.nth(links.length - 2).evaluate(card => {
       const input = document.createElement('input');
       card.append(input);
       input.focus();
     });
     await page.keyboard.press('j');
     await page.keyboard.press('k');
-    const input = cards.nth(8).locator('input');
+    const input = cards.nth(links.length - 2).locator('input');
     assert.equal(await input.inputValue(), 'jk', 'editable controls retain letter input');
     await input.evaluate(element => element.remove());
 

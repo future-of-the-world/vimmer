@@ -36,7 +36,10 @@ function addPractice(guide, source, index) {
     <p class="practice-status" role="status"></p>
   `;
   panel.querySelector('.practice-task').textContent = guide.dataset.task;
-  if (source.includes('g')) {
+  if (source.includes('(')) {
+    panel.querySelector('.practice-hint').append(' A group moves only when its outer parenthesis closes.');
+  }
+  if (/^[asdf']*g/.test(source)) {
     panel.querySelector('.practice-hint').append(' A recorded cycle plays when the outermost g closes.');
   }
   const status = panel.querySelector('.practice-status');

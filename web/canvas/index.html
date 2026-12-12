@@ -150,7 +150,7 @@
     }
     const from = params.get("from");
     const fromGallery = from === "vimmers";
-    const fromTour = /^lesson-(?:[1-9]|10)$/.test(from ?? "");
+    const fromTour = /^lesson-(?:[1-9]|1[0-2])$/.test(from ?? "");
     const incoming = window.opener && (fromGallery || fromTour)
       ? receiveDrawing(fromGallery ? galleryPage.origin : location.origin, fromGallery ? ["vms", "vma"] : ["vms"])
       : null;
@@ -185,9 +185,9 @@
 
     function installInputDefaults(admitFullmapMenu, clearWebInput, queuePaste, beginImagePaste, finishImagePaste, keyboardScope) {
       const params = new URLSearchParams(location.search);
-      const lesson = params.get("from")?.match(/^lesson-([1-9]|10)$/)?.[1] ?? params.get("lesson");
-      // Only the ten lesson numbers used by the tour are Canvas return targets.
-      const exitTo = /^(?:[1-9]|10)$/.test(lesson ?? "") ? `/tour?lesson=${lesson}` : "/?from=canvas";
+      const lesson = params.get("from")?.match(/^lesson-([1-9]|1[0-2])$/)?.[1] ?? params.get("lesson");
+      // Only the twelve lesson numbers used by the tour are Canvas return targets.
+      const exitTo = /^(?:[1-9]|1[0-2])$/.test(lesson ?? "") ? `/tour?lesson=${lesson}` : "/?from=canvas";
       const claimed = new Set();
       const canvasKeys = new Set([
         "KeyH", "KeyJ", "KeyK", "KeyL", "KeyA", "KeyS", "KeyD", "KeyF", "KeyG", "KeyC", "KeyM", "Quote",
