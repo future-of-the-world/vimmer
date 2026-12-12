@@ -59,7 +59,7 @@ async function openContext(options, {holdDraftChecks = false} = {}) {
                 if (shape.endsWith('diamond')) {
                   await init();
                   const charge = shape === 'diamond' ? 'a' : 'd';
-                  bytes = compile_vms(\`\${charge}(kl)\${charge}(jl)\${charge}(hj)\${charge}(hk)\`);
+                  bytes = compile_vms(\`\${charge};kl;\${charge};jl;\${charge};hj;\${charge};hk;\`);
                 } else {
                   bytes = dots(shape === 'dense');
                 }
@@ -82,7 +82,7 @@ async function openContext(options, {holdDraftChecks = false} = {}) {
         ];
         const items = [
           { id: 'vimmy', handle: 'vimmy', bytes: compile_vms(vimmy), ownerKey: 'first' },
-          { id: 'diamond', handle: 'a small diamond', bytes: compile_vms('a(kl)a(jl)a(hj)a(hk)'), ownerKey: 'second' },
+          { id: 'diamond', handle: 'a small diamond', bytes: compile_vms('a;kl;a;jl;a;hj;a;hk;'), ownerKey: 'second' },
         ];
         const holdDraftChecks = ${holdDraftChecks};
         let active = holdDraftChecks ? null : accounts[0];

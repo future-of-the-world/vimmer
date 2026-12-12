@@ -36,7 +36,7 @@ const fixtures = [
   ['spawn', ''],
   ['caps-crossings', 'g' + charge(3) + 'l' + charge(3) + 'h' + charge(3) + 'k' + charge(6) + 'j' + charge(3) + 'k' + 'g'],
   ['half-phases', 'gflfkfhfjflflfkfkfhfhfjfjg'],
-  ['diagonals', 'g' + charge(3) + '(kl)' + charge(3) + '(hj)' + 'f(hk)f(jl)f(kl)f(hj)g'],
+  ['diagonals', 'g' + charge(3) + ';kl;' + charge(3) + ';hj;' + 'f;hk;f;jl;f;kl;f;hj;g'],
   ['dense', denseCrosshatch()],
 ];
 const results = [];

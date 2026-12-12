@@ -6,7 +6,7 @@ const keys = {
   h: 'h (left)', j: 'j (down)', k: 'k (up)', l: 'l (right)',
   a: 'a (+1)', s: 's (+3)', d: 'd (+5)', f: 'f (half step)',
   g: 'g (cycle)', "'": 'apostrophe (reverse ink)',
-  '(': 'opening parenthesis', ')': 'closing parenthesis',
+  ';': 'semicolon (link)',
 };
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 let closePractice, jumpScrollY;
@@ -36,8 +36,8 @@ function addPractice(guide, source, index) {
     <p class="practice-status" role="status"></p>
   `;
   panel.querySelector('.practice-task').textContent = guide.dataset.task;
-  if (source.includes('(')) {
-    panel.querySelector('.practice-hint').append(' A group moves only when its outer parenthesis closes.');
+  if (source.includes(';')) {
+    panel.querySelector('.practice-hint').append(' Press ; to start a link and ; again to draw it. A modifier before ; starts a nested link.');
   }
   if (/^[asdf']*g/.test(source)) {
     panel.querySelector('.practice-hint').append(' A recorded cycle plays when the outermost g closes.');

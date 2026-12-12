@@ -447,10 +447,10 @@ for (const name of names) {
     const shortcutCanvas = shortcut.locator('.guide-practice-canvas');
     await page.waitForFunction(hasInk, await shortcutCanvas.elementHandle());
     const beforeGroup = await shortcutCanvas.evaluate(canvas => canvas.toDataURL());
-    await page.keyboard.type('(akl)');
+    await page.keyboard.type(';akl;');
     assert.notEqual(await shortcutCanvas.evaluate(canvas => canvas.toDataURL()), beforeGroup);
     await page.keyboard.press('Backspace');
-    assert.match(await shortcut.getByRole('status').textContent(), /closing parenthesis/);
+    assert.match(await shortcut.getByRole('status').textContent(), /semicolon/);
     assert.equal(await shortcutCanvas.evaluate(canvas => canvas.toDataURL()), beforeGroup);
     await page.evaluate(() => document.activeElement.blur());
     await page.keyboard.press('Escape');
@@ -460,11 +460,11 @@ for (const name of names) {
     await peak.getByRole('button', { name: 'Try the keys' }).click();
     const peakCanvas = peak.locator('.guide-practice-canvas');
     await page.waitForFunction(hasInk, await peakCanvas.elementHandle());
-    await page.keyboard.type('(fhak)');
+    await page.keyboard.type(';fhak;');
     const firstSlope = await peakCanvas.evaluate(canvas => canvas.toDataURL());
-    await page.keyboard.type('((fhaj)aglg');
+    await page.keyboard.type(';f;hsj;aglg');
     assert.equal(await peakCanvas.evaluate(canvas => canvas.toDataURL()), firstSlope);
-    await page.keyboard.press(')');
+    await page.keyboard.press(';');
     assert.equal(await peak.getByRole('status').textContent(), 'Lesson complete.');
     assert.notEqual(await peakCanvas.evaluate(canvas => canvas.toDataURL()), firstSlope);
     await page.keyboard.press('Escape');
@@ -563,7 +563,7 @@ for (const name of names) {
     const standalone = await page.evaluate(async core => {
       const { createVmsPreview, createVmaPreview, renderVmaPreview, compileVmsToVma } = await import(core);
       const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-      const encoded = await compileVmsToVma('(fhk)');
+      const encoded = await compileVmsToVma(';fhk;');
       const offAxis = await renderVmaPreview(svg, encoded);
       const offAxisPath = svg.lastElementChild.getAttribute('d');
       const canvas = document.createElement('canvas');

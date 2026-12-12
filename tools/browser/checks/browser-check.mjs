@@ -181,15 +181,15 @@ async function exercise(page, browserName, report) {
   await verifyCopy(page, tap, 'fl');
   await paste('f j'); await page.waitForTimeout(500);
   await screenshot('recording-half-paste');
-  for (const key of ['(', 'k', 'l']) await tap(key);
+  for (const key of [';', 'k', 'l']) await tap(key);
   await verifyCopy(page, tap, 'fj'); // The directions must not move until the close.
-  await tap(')');
-  await verifyCopy(page, tap, '(kl)');
-  for (const key of ['(', 'h', 'j']) await tap(key);
+  await tap(';');
+  await verifyCopy(page, tap, ';kl;');
+  for (const key of [';', 'h', 'j']) await tap(key);
   // Exercise the window-level blur handoff even if the canvas stays focused.
   await page.evaluate(() => window.dispatchEvent(new Event('blur')));
-  await tap(')');
-  await verifyCopy(page, tap, '(kl)');
+  await tap(';'); await tap('c'); // A new opener after blur is cancellable.
+  await verifyCopy(page, tap, ';kl;');
   await hold('Backspace');
 
   // Half-cell crosshatch over 84x60 cells, 579 segments in one recorded batch.
@@ -220,8 +220,8 @@ async function exercise(page, browserName, report) {
     }
   }));
   await tap('Tab'); await screenshot('fullmap-hidden'); await tap('Tab');
-  for (const key of ['(', 'h', 'j', ')']) await tap(key);
-  await verifyCopy(page, tap, '(hj)');
+  for (const key of [';', 'h', 'j', ';']) await tap(key);
+  await verifyCopy(page, tap, ';hj;');
   record(await phase(page, 'dense-fullmap-exit', async () => {
     await tap('Escape'); await page.waitForTimeout(500);
   }));

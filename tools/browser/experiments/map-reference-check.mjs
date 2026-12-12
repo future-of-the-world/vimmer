@@ -69,7 +69,7 @@ try {
     };
     // Closed cardinal/diagonal/half-phase crossings leave the same public pose.
     const sparse = 'g' + charge(3) + 'l' + charge(3) + 'h' + charge(3) + 'k' + charge(6) + 'j' + charge(3) + 'k'
-      + charge(3) + '(kl)' + charge(3) + '(hj)' + 'f(hk)f(jl)f(kl)f(hj)g';
+      + charge(3) + ';kl;' + charge(3) + ';hj;' + 'f;hk;f;jl;f;kl;f;hj;g';
     await pasteAndSettle(sparse);
     await tap('Control+c'); assert.equal(await page.evaluate(() => window.__vimmerClipboard), sparse);
     await capture('normal-sparse');

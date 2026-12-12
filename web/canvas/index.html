@@ -93,7 +93,7 @@
   </style>
 </head>
 <body>
-  <main><canvas id="vimmer" data-module="./vimmer.js" tabindex="0" aria-keyshortcuts="E T" aria-label="Vimmer live canvas. Move Vimmy with H J K L. Type (kl) to move diagonally or (akl) to draw one line two up and one right. Press E to export the drawing or T to enter text."></canvas></main>
+  <main><canvas id="vimmer" data-module="./vimmer.js" tabindex="0" aria-keyshortcuts="E T" aria-label="Vimmer live canvas. Move Vimmy with H J K L. Type ;kl; to move diagonally or ;akl; to draw one line two up and one right. Press E to export the drawing or T to enter text."></canvas></main>
   <div id="canvas-zoom" role="group" aria-label="Canvas zoom" hidden>
     <button id="zoom-out" type="button" aria-label="Zoom out">−</button>
     <button id="zoom-in" type="button" aria-label="Zoom in">+</button>
@@ -200,7 +200,7 @@
         "Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8",
       ]);
       const canvasFocused = () => document.activeElement === canvas && document.hasFocus() && document.visibilityState === "visible";
-      // Rust publishes Doom, full map, clear-ink hold, return-to-hub hold, site exit, and typed movement groups.
+      // Rust publishes Doom, full map, clear-ink hold, return-to-hub hold, site exit, and typed links.
       const owns = ({ code, key, isComposing, metaKey, ctrlKey, altKey, shiftKey }, scope) => {
         const doom = scope & 1;
         if (metaKey || ctrlKey || altKey) {
@@ -210,7 +210,7 @@
         if (code === "Tab") return !shiftKey;
         if (code === "Escape") return doom || (!shiftKey && (scope & (2 | 8)));
         if (doom) return doomKeys.has(code);
-        if (key === "(" || key === ")") return !isComposing && Boolean(scope & 32);
+        if (key === ";") return !isComposing && Boolean(scope & 32);
         if (code === "Backspace" || code === "Delete") return scope & 4;
         return canvasKeys.has(code) || ((scope & 2) && mapKeys.has(code));
       };

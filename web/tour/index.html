@@ -70,8 +70,8 @@
           </div>
           <div class="guide-copy">
             <h2>Take the shortcut</h2>
-            <p><code>akl</code> goes two up, then one right. Wrap it in <code>(akl)</code> to draw straight to the same point. Return with <code>ajh</code> to close the triangle.</p>
-            <code class="guide-script">(akl) ajh</code>
+            <p><code>akl</code> goes two up, then one right. Link those moves with semicolons, <code>;akl;</code>, to draw straight to the same point. Return with <code>ajh</code> to close the triangle.</p>
+            <code class="guide-script">;akl; ajh</code>
             <div class="guide-actions">
               <button type="button" class="guide-play">Play on canvas →</button>
             </div>
@@ -154,14 +154,14 @@
         </article>
       </li>
       <li>
-        <article class="guide" data-task="Draw an arch in four strokes. Press a before each group to double its length.">
+        <article class="guide" data-task="Draw an arch in four strokes. Press a before each link to double its length.">
           <div class="guide-stage">
             <div class="guide-demo"><vimmer-preview aria-hidden="true"></vimmer-preview></div>
           </div>
           <div class="guide-copy">
             <h2>Change the slope</h2>
-            <p><code>(akl)</code> climbs two cells for every cell to the right. Move the <code>a</code> next to <code>l</code> in <code>(kal)</code> for a gentler slope. An outer <code>a</code> doubles both distances.</p>
-            <code class="guide-script">a(akl) a(kal) a(jal) a(ajl)</code>
+            <p><code>;akl;</code> climbs two cells for every cell to the right. Move the <code>a</code> next to <code>l</code> in <code>;kal;</code> for a gentler slope. An outer <code>a</code> doubles both distances.</p>
+            <code class="guide-script">a;akl; a;kal; a;jal; a;ajl;</code>
             <div class="guide-actions">
               <button type="button" class="guide-play">Play on canvas →</button>
             </div>
@@ -169,14 +169,14 @@
         </article>
       </li>
       <li>
-        <article class="guide" data-task="Draw a leaning peak. Wait for the outer closing parenthesis to see the second line.">
+        <article class="guide" data-task="Draw a leaning peak. Wait for the last semicolon to see the second line.">
           <div class="guide-stage">
             <div class="guide-demo"><vimmer-preview aria-hidden="true"></vimmer-preview></div>
           </div>
           <div class="guide-copy">
-            <h2>Combine groups and cycles</h2>
-            <p><code>(fhak)</code> goes half a cell left and two up. Next, combine <code>(fhaj)</code> with a cycle that moves right twice, <code>aglg</code>. The outer parentheses draw one line: one and a half right and two down.</p>
-            <code class="guide-script">(fhak) ((fhaj)aglg)</code>
+            <h2>Combine links and cycles</h2>
+            <p><code>;fhak;</code> goes half a cell left and two up. Inside the next link, <code>f;hsj;</code> halves a nested link and <code>aglg</code> moves right twice. The last <code>;</code> draws one line: one and a half right and two down.</p>
+            <code class="guide-script">;fhak; ;f;hsj;aglg;</code>
             <div class="guide-actions">
               <button type="button" class="guide-play">Play on canvas →</button>
             </div>
@@ -191,7 +191,7 @@
           <div class="guide-copy">
             <h2>Put it all together</h2>
             <p>Repeat diagonal peaks across a row, then lift the pen, move up three and a half cells with <code>sfk</code>, and return to the left. The outer cycle draws a second row.</p>
-            <code class="guide-script">ag sg a(kl) a(jl) g 'g sfk dddh g g</code>
+            <code class="guide-script">ag sg a;kl; a;jl; g 'g sfk dddh g g</code>
             <div class="guide-actions">
               <button type="button" class="guide-play">Play on canvas →</button>
             </div>
