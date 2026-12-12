@@ -171,14 +171,18 @@ fn modified_parenthesis_is_not_admitted_even_if_released_in_the_same_update() {
 }
 
 #[test]
-fn invalid_pair_rejects_early_and_discards_input_through_the_close() {
-    for (bad, rest) in [
-        ("(klk", "j"),
-        ("(jk", "l"),
-        ("(hl", "j"),
-        ("(g", "kl"),
-        ("(kl(", "hj"),
-    ] {
+fn nested_script_waits_for_outer_close() {
+    let mut app = canvas();
+    type_text(&mut app, "(g(dk)lg");
+    assert_eq!(motion(&app).moves(), 0);
+    type_text(&mut app, ")");
+    assert_eq!(motion(&app).cell, [1, 6]);
+    assert_eq!(motion(&app).moves(), 1);
+}
+
+#[test]
+fn invalid_group_discards_input_through_the_close() {
+    for (bad, rest) in [("(kl9", "j"), ("(g", "kl"), ("(kl(", "hj)9")] {
         let mut app = canvas();
         type_text(&mut app, bad);
         type_text(&mut app, rest);
@@ -194,11 +198,11 @@ fn invalid_pair_rejects_early_and_discards_input_through_the_close() {
 #[test]
 fn incomplete_and_unmatched_delimiters_do_not_stop_or_initiate_movement() {
     let mut app = canvas();
-    type_text(&mut app, "9)()(k)");
+    type_text(&mut app, "9)()(9)");
     assert_eq!(motion(&app).moves(), 0);
     // A fresh ordinary direction typed in the same frame as a rejection
     // should not be swallowed with the incomplete pair.
-    type_text(&mut app, "(k)l");
+    type_text(&mut app, "(9)l");
     assert_eq!(motion(&app).cell, [1, 0]);
     app.world_mut().resource_mut::<Preferences>().motion = MotionMode::Full;
     type_text(&mut app, "(kl)");

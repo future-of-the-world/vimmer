@@ -338,6 +338,7 @@ fn invalid_text_never_executes_a_valid_prefix_or_changes_recording_and_counter()
         "gdudjdhdkdlgx",
         "j\u{a0}",
         "gj(kl",
+        "jf(fkl)",
         "gjl)g",
         "j\u{b}",
         "J",
@@ -408,6 +409,23 @@ fn physical_diagonal_copies_as_one_group_while_ungrouped_text_is_sequential() {
         settle(&mut app);
         assert_eq!(app.world().resource::<Motion>().cell, [3, 3]);
         assert_eq!(app.world().resource::<Motion>().moves(), 4);
+    }
+}
+
+#[test]
+fn vectors_copy_and_replay_as_single_steps() {
+    for mode in [MotionMode::Full, MotionMode::Reduced, MotionMode::None] {
+        let mut app = app(mode);
+        paste(&mut app, "(fhak)");
+        settle(&mut app);
+        let before = app.world().resource::<Motion>().exact_position();
+        assert_eq!(before, crate::world::Position::default().advance([-1, 4]));
+        tap(&mut app, &[KeyCode::ControlLeft, KeyCode::KeyC]);
+        tap(&mut app, &[KeyCode::ControlLeft, KeyCode::KeyV]);
+        settle(&mut app);
+        let motion = app.world().resource::<Motion>();
+        assert_eq!(motion.cell, [-1, 4]);
+        assert_eq!(motion.moves(), 2);
     }
 }
 
@@ -1082,6 +1100,7 @@ fn physical_and_text_commands_share_counter_cycle_and_half_distance_semantics() 
                     command::Command::ReverseInk => vec![KeyCode::Quote],
                     command::Command::Cycle => vec![KeyCode::KeyG],
 
+                    command::Command::Vector(_) => unreachable!("physical chord fixture"),
                     command::Command::Move(directions) => directions
                         .into_iter()
                         .map(|direction| KEY_CODES[direction.index()])

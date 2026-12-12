@@ -210,6 +210,38 @@ impl Terrain {
         })
     }
 
+    pub fn travel_vector(&self, from: Position, delta: Cell) -> Cell {
+        if self.is_empty_layout() {
+            return delta;
+        }
+        let [x, y] = delta.map(i64::abs);
+        let length = x.max(y);
+        // Keep existing wall slides and corner checks for ordinary movements.
+        if x == 0 || y == 0 || x == y {
+            return self.travel_halves(from, delta.map(i64::signum), length as u32);
+        }
+        // Sweep at half-cell resolution. Stop on the last exact lattice point
+        // of the line, never on a rounded sample that would change its slope.
+        let mut safe = [0; 2];
+        let mut prev = [0; 2];
+        for i in 1..=length {
+            let at = delta.map(|n| n.signum() * ((n.abs() * i + length / 2) / length));
+            if self.blocked_position(from.advance(at))
+                || (at[0] != prev[0]
+                    && at[1] != prev[1]
+                    && (self.blocked_position(from.advance([prev[0], at[1]]))
+                        || self.blocked_position(from.advance([at[0], prev[1]]))))
+            {
+                break;
+            }
+            if at[0] * delta[1] == at[1] * delta[0] {
+                safe = at;
+            }
+            prev = at;
+        }
+        safe
+    }
+
     pub fn travel_halves(&self, from: Position, mut direction: Cell, distance: u32) -> Cell {
         if from.half == [0; 2] && distance.is_multiple_of(2) {
             return self
@@ -428,6 +460,23 @@ mod tests {
             assert_eq!(path.len(), 4);
             assert!(terrain.reachable_in_bounds([base, base], [base + 2, base + 2], bounds));
         }
+    }
+
+    #[test]
+    fn vectors_sweep_the_straight_line_not_the_authored_corner() {
+        let start = Position::whole([0, 0]);
+        assert_eq!(
+            Terrain::blocks([[0, 4]]).travel_vector(start, [4, 8]),
+            [4, 8]
+        );
+        assert_eq!(
+            Terrain::blocks([[2, 4]]).travel_vector(start, [4, 8]),
+            [3, 6] // (1.5, 3) is the last unblocked half-cell on the line.
+        );
+        assert_eq!(
+            Terrain::blocks([[0, 1]]).travel_vector(start, [4, 8]),
+            [0, 0]
+        );
     }
 
     #[test]

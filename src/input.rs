@@ -1,4 +1,4 @@
-//! Resolve overlapping direction presses or typed diagonal pairs for live movement and G recording.
+//! Resolve overlapping direction presses or typed movement groups for live movement and G recording.
 
 use crate::{
     Game, Mode,
@@ -28,19 +28,10 @@ pub(crate) fn plain_key(keys: &ButtonInput<KeyCode>) -> bool {
 // The physical chord adapter remains layout-independent. Explicit pairs use
 // logical characters, including parentheses on non-US keyboard layouts.
 #[derive(Debug, Default)]
-enum DiagonalPair {
-    #[default]
-    Closed,
-    Open,
-    First(u8),
-    Ready([Direction; 2]),
-    Rejected,
-}
-
-#[derive(Debug, Default)]
 pub(crate) struct TypedDirections {
-    pair: DiagonalPair,
-    moves: VecDeque<[Direction; 2]>,
+    depth: usize,
+    group: String,
+    moves: VecDeque<Command>,
     pub(crate) frame: TypedFrame,
 }
 
@@ -62,15 +53,16 @@ impl TypedDirections {
     }
 
     fn cancel_pair(&mut self) {
-        self.pair = DiagonalPair::Closed;
+        self.depth = 0;
+        self.group.clear();
         self.moves.clear();
     }
 
     pub(crate) fn capturing(&self) -> bool {
-        !matches!(self.pair, DiagonalPair::Closed)
+        self.depth != 0
     }
 
-    pub(crate) fn take_move(&mut self) -> Option<[Direction; 2]> {
+    pub(crate) fn take_move(&mut self) -> Option<Command> {
         self.moves.pop_front()
     }
 
@@ -79,10 +71,11 @@ impl TypedDirections {
     }
 
     fn press(&mut self, code: KeyCode, character: Option<&str>) {
-        use DiagonalPair::*;
-
         let paren = matches!(character, Some("(" | ")"));
-        let direction = matches!(character, Some("h" | "j" | "k" | "l"));
+        let direction = matches!(
+            character,
+            Some("h" | "j" | "k" | "l" | "a" | "s" | "d" | "f" | "g" | "'")
+        );
         // The live interrupt stays available, unless this layout puts a
         // diagonal character on its physical key and we're entering a pair.
         let interrupt = code == KeyCode::KeyC && !(paren || self.capturing() && direction);
@@ -97,35 +90,27 @@ impl TypedDirections {
         }
         let Some(character) = character else { return };
         self.frame.edited |= self.capturing() || character == "(";
-        self.pair = match (&self.pair, character) {
-            (Closed, "(") => Open,
-            (Ready(pair), ")") => {
-                // In-flight motion can defer a few quick pairs, but live input
-                // should never build an unbounded playback queue.
-                if self.moves.len() < 32 {
-                    self.moves.push_back(*pair);
-                }
-                Closed
-            }
-            (_, ")") | (Closed, _) => Closed,
-            (Open | First(_) | Ready(_), " ") => return,
-            (Open, "h" | "j" | "k" | "l") => First(character.as_bytes()[0]),
-            (First(first), "h" | "j" | "k" | "l") => {
-                let text = [b'(', *first, character.as_bytes()[0], b')'];
-                let parsed =
-                    command::parse(std::str::from_utf8(&text).expect("ASCII direction pair"));
-                if let Some([Command::Move(directions)]) = parsed.as_deref()
-                    && let &[a, b] = directions.as_slice()
+        if character == "(" {
+            self.depth += 1;
+        }
+        if !self.capturing() {
+            return;
+        }
+        if self.group.len() <= command::MAX_TEXT_BYTES {
+            self.group.push_str(character);
+        }
+        if character == ")" {
+            self.depth -= 1;
+            if self.depth == 0 {
+                if self.moves.len() < 32
+                    && let Some(mut commands) = command::parse(&self.group)
+                    && commands.len() == 1
                 {
-                    Ready([a, b])
-                } else {
-                    Rejected
+                    self.moves.push_back(commands.pop().unwrap());
                 }
+                self.group.clear();
             }
-            // Nothing after a bad character or third direction can repair it.
-            // Discard through the close so those keys can't leak into movement.
-            _ => Rejected,
-        };
+        }
     }
 }
 

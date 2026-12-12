@@ -1,7 +1,7 @@
 //! Movement owns logical cells and step boundaries; rendering stays near a floating origin.
 
 use crate::{
-    command::{write_charge, write_direction},
+    command::write_charge,
     ink::Paths,
     world::{Cell, Position, Terrain, offset, relative},
 };
@@ -89,8 +89,7 @@ impl MotionMode {
 
 #[derive(Clone, Copy, Debug)]
 struct RecordedMove {
-    direction: Vec2,
-    halves: u32,
+    delta: Cell,
     reverse_ink: bool,
 }
 
@@ -99,11 +98,9 @@ impl RecordedMove {
         if self.reverse_ink {
             text.push('\'');
         }
-        write_charge(text, self.halves.div_ceil(2));
-        if !self.halves.is_multiple_of(2) {
-            text.push('f');
+        if vimmer_script::write_vector(text, self.delta).is_err() {
+            text.clear();
         }
-        write_direction(text, self.direction);
     }
 }
 
@@ -287,9 +284,14 @@ impl Step {
     }
 
     fn interruption_halves(&self) -> Cell {
-        let progress = f64::from(self.travel());
-        self.halves
-            .map(|axis| axis.signum() * (axis.unsigned_abs() as f64 * progress).ceil() as i64)
+        // Only multiples of the primitive vector lie on both the stroke and
+        // the half-cell grid. Rounding axes separately would bend the ink.
+        let [mut count, mut rem] = self.halves.map(i64::abs);
+        while rem != 0 {
+            (count, rem) = (rem, count % rem);
+        }
+        let steps = (count as f64 * f64::from(self.travel())).ceil() as i64;
+        self.halves.map(|axis| axis / count * steps)
     }
 
     fn endpoint(&self) -> Position {
@@ -326,6 +328,7 @@ pub struct Motion {
     camera: Vec2,
     camera_bias: Vec2,
     step: Option<Step>,
+    pub(crate) vector_input: Option<Cell>,
     pending: Option<Pending>,
     held: [bool; 4],
     repeat_left: f32,
@@ -358,6 +361,7 @@ impl Default for Motion {
             camera: Vec2::new(0.0, 30.0),
             camera_bias: Vec2::ZERO,
             step: None,
+            vector_input: None,
             pending: None,
             held: [false; 4],
             repeat_left: FIRST_REPEAT,
@@ -687,8 +691,9 @@ impl Motion {
 
     fn charged_move(&self, direction: Vec2) -> RecordedMove {
         RecordedMove {
-            direction,
-            halves: self.charge_halves,
+            delta: direction
+                .to_array()
+                .map(|n| n as i64 * i64::from(self.charge_halves)),
             reverse_ink: self.ink_pending,
         }
     }
@@ -926,7 +931,11 @@ impl Motion {
     }
 
     fn record(&mut self, direction: Vec2) {
-        if direction == Vec2::ZERO || self.batch.authored == MAX_BATCH_MOVES {
+        self.record_move(self.charged_move(direction));
+    }
+
+    fn record_move(&mut self, movement: RecordedMove) {
+        if movement.delta == [0, 0] || self.batch.authored == MAX_BATCH_MOVES {
             return;
         }
         // Once a cycle appears, its later repetitions determine the cursor.
@@ -935,16 +944,11 @@ impl Motion {
         let allowed = if self.batch.deferred_collisions {
             [0, 0]
         } else {
-            self.terrain.travel_halves(
-                self.batch.cursor,
-                [direction.x as i64, direction.y as i64],
-                self.charged_move(direction).halves,
-            )
+            self.terrain
+                .travel_vector(self.batch.cursor, movement.delta)
         };
         if self.batch.deferred_collisions || allowed != [0, 0] {
-            self.batch
-                .queue
-                .push_back(RecordedAction::Move(self.charged_move(direction)));
+            self.batch.queue.push_back(RecordedAction::Move(movement));
             self.batch.authored += 1;
             self.batch.cursor = self.batch.cursor.advance(allowed);
             self.ink_pending = false;
@@ -965,12 +969,7 @@ impl Motion {
             self.batch.pc += 1;
             match action {
                 RecordedAction::Move(recorded) => {
-                    if self.terrain.travel_halves(
-                        from,
-                        [recorded.direction.x as i64, recorded.direction.y as i64],
-                        recorded.halves,
-                    ) != [0, 0]
-                    {
+                    if self.terrain.travel_vector(from, recorded.delta) != [0, 0] {
                         let mut mark_start = !root_draw && !self.batch.root_moved;
                         self.batch.root_moved = true;
                         for cycle in &mut self.batch.replay_cycles {
@@ -1085,11 +1084,7 @@ impl Motion {
         }
         if let Some(prepared) = self.batch.next_move {
             let recorded = prepared.movement;
-            let delta = self.terrain.travel_halves(
-                self.position(),
-                [recorded.direction.x as i64, recorded.direction.y as i64],
-                recorded.halves,
-            );
+            let delta = self.terrain.travel_vector(self.position(), recorded.delta);
             let successor = if self.batch.scan_end {
                 None
             } else {
@@ -1108,8 +1103,7 @@ impl Motion {
             let mut ink = prepared.ink;
             ink.mark_end |= std::mem::take(&mut self.batch.scan_end_dot);
             let sound = self.start_distance(
-                recorded.direction,
-                recorded.halves,
+                recorded.delta,
                 mode.reduced(),
                 viewport,
                 self.batch.scan_end,
@@ -1142,10 +1136,12 @@ impl Motion {
     }
 
     fn start(&mut self, direction: Vec2, mode: MotionMode, viewport: Vec2) -> bool {
-        let movement = self.charged_move(direction);
+        self.start_move(self.charged_move(direction), mode, viewport)
+    }
+
+    fn start_move(&mut self, movement: RecordedMove, mode: MotionMode, viewport: Vec2) -> bool {
         let sound = self.start_distance(
-            direction,
-            movement.halves,
+            movement.delta,
             mode.reduced(),
             viewport,
             true,
@@ -1176,8 +1172,9 @@ impl Motion {
         count_move: bool,
     ) -> bool {
         self.start_distance(
-            direction,
-            speed * 2,
+            direction
+                .to_array()
+                .map(|n| n as i64 * i64::from(speed) * 2),
             reduced,
             viewport,
             mission_landing,
@@ -1186,22 +1183,17 @@ impl Motion {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn start_distance(
         &mut self,
-        direction: Vec2,
-        halves: u32,
+        requested: Cell,
         reduced: bool,
         viewport: Vec2,
         mission_landing: bool,
         count_move: bool,
         ink: StepInk,
     ) -> bool {
-        debug_assert_ne!(direction, Vec2::ZERO);
         let from = self.position();
-        let allowed =
-            self.terrain
-                .travel_halves(from, [direction.x as i64, direction.y as i64], halves);
+        let allowed = self.terrain.travel_vector(from, requested);
         if allowed == [0, 0] || (count_move && !self.count_move()) {
             return false;
         }
@@ -1460,9 +1452,24 @@ impl Motion {
         self.repeat_left -= dt;
         let was_moving = self.moving();
         let mut arrival = false;
+        let vector = self.vector_input.take().and_then(|base| {
+            let Some(delta) = vimmer_script::scale_vector(base, self.charge_halves)
+                .filter(|d| *d != [0, 0] && d.iter().all(|v| i32::try_from(*v).is_ok()))
+            else {
+                self.reset_counter();
+                self.ink_pending = false;
+                return None;
+            };
+            Some(RecordedMove {
+                delta,
+                reverse_ink: self.ink_pending,
+            })
+        });
         if self.batch.recording {
             // Record deliberate edges only; key holds cannot grow the queue.
-            if !presses.is_empty() {
+            if let Some(movement) = vector {
+                self.record_move(movement);
+            } else if !presses.is_empty() {
                 self.record(axes(intent));
             }
             if cycle_input.end {
@@ -1480,6 +1487,9 @@ impl Motion {
                 self.batch.counted = false;
                 self.held = [false; 4];
             }
+        } else if let Some(movement) = vector {
+            self.pending = None;
+            arrival |= self.start_move(movement, mode, viewport);
         } else if !presses.is_empty() || self.held != previous {
             self.repeat_left = FIRST_REPEAT;
             let delta = axes(intent);
@@ -2302,8 +2312,7 @@ mod tests {
                 m.half_cell = [1, 1];
                 let from = m.position();
                 m.start_distance(
-                    direction,
-                    halves,
+                    direction.to_array().map(|n| n as i64 * i64::from(halves)),
                     false,
                     VIEW,
                     true,
@@ -2518,8 +2527,8 @@ mod tests {
             for command in expanded {
                 let delta = m.terrain.travel(
                     at,
-                    [command.direction.x as i64, command.direction.y as i64],
-                    command.halves / 2,
+                    command.delta.map(i64::signum),
+                    (command.delta.map(i64::abs).into_iter().max().unwrap() / 2) as u32,
                 );
                 sounds += usize::from(delta != [0, 0]);
                 at = offset(at, delta);
@@ -3015,9 +3024,9 @@ mod tests {
             assert!(matches!(
                 m.batch.queue[0],
                 RecordedAction::Move(RecordedMove {
-                    halves: MAX_CHARGE_HALVES,
+                    delta:[x,0],
                     ..
-                })
+                }) if x==i64::from(MAX_CHARGE_HALVES)
             ));
             assert_eq!(
                 replay(&mut m, reduced, 2).1,

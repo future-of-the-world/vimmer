@@ -6,6 +6,7 @@ use bevy::prelude::*;
 /// The resolved input shared by physical keys, pointer controls and pasted text.
 #[derive(Default)]
 pub struct CommandInput {
+    pub vector: Option<[i64; 2]>,
     pub charge: u32,
     pub interrupt: bool,
     pub minus_half: bool,
@@ -55,6 +56,9 @@ impl Motion {
                 self.mark_g_root();
             }
         }
+        self.vector_input = input
+            .vector
+            .filter(|_| source.admitted() && !self.replaying());
         self.tick_mode(dt, &input.presses, input.down, source, mode, viewport)
     }
 }
@@ -66,6 +70,7 @@ pub enum Command {
     ReverseInk,
     Cycle,
     Move(Vec<Direction>),
+    Vector([i64; 2]),
 }
 
 impl Command {
@@ -79,6 +84,7 @@ impl Command {
             Self::MinusHalf => input.minus_half = true,
             Self::ReverseInk => input.reverse_ink = true,
             Self::Cycle => input.cycle = true,
+            Self::Vector(delta) => input.vector = Some(delta),
             Self::Move(directions) => input.presses = directions,
         }
         input
@@ -107,6 +113,7 @@ pub fn parse(text: &str) -> Option<Vec<Command>> {
                 Action::MinusHalf => Command::MinusHalf,
                 Action::ReverseInk => Command::ReverseInk,
                 Action::Cycle => Command::Cycle,
+                Action::Vector(delta) => Command::Vector(delta),
                 Action::Move(first, second) => Command::Move(
                     std::iter::once(first)
                         .chain(second)
@@ -120,6 +127,7 @@ pub fn parse(text: &str) -> Option<Vec<Command>> {
 
 pub use vimmer_script::write_charge;
 
+#[cfg(test)]
 pub fn write_direction(text: &mut String, direction: Vec2) {
     vimmer_script::write_direction(text, direction.x, direction.y);
 }
@@ -145,8 +153,7 @@ mod tests {
     fn invalid_suffixes_unicode_and_malformed_groups_reject_the_whole_input() {
         for text in [
             "j!", "gjlgx", ";l", "’l", "r", "rrglg", "u", "p", "J", "G", "j\u{a0}", "j\u{b}",
-            "j\u{c}", "j🦀", "(kl", "kl)", "()", "(k)", "(kk)", "(hl)", "(jk)", "((kl))", "(kcl)",
-            "(hjk)",
+            "j\u{c}", "j🦀", "(kl", "kl)", "()", "(gl)", "(kcl)", "(k2)",
         ] {
             assert_eq!(parse(text), None, "{text:?}");
         }

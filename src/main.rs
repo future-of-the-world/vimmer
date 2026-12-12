@@ -988,7 +988,7 @@ fn drive(
     let capturing_directions = chords.typed.capturing();
     if typed_frame.edited {
         // Don't combine a held direction or a half-collected chord with the
-        // explicit diagonal, or let a direction typed in it start repeating.
+        // explicit movement, or let a direction typed in it start repeating.
         pointer.captured = None;
         chords.clear_chord();
     }
@@ -1204,8 +1204,12 @@ fn drive(
     } else {
         None
     };
-    let presses = if let Some(pair) = typed_move {
-        pair.to_vec()
+    let explicit = typed_move.is_some();
+    let mut vector = None;
+    let presses = if let Some(command) = typed_move {
+        let input = command.input(&mut motion);
+        vector = input.vector;
+        input.presses
     } else if motion.replaying() || chords.typed.queued() {
         Vec::new()
     } else {
@@ -1220,7 +1224,8 @@ fn drive(
         prior,
         presses,
         // Do not repeat the old direction while a new chord is collecting.
-        down: if typed_move.is_some() || chords.typed.queued() || chords.pending() {
+        vector,
+        down: if explicit || chords.typed.queued() || chords.pending() {
             [false; 4]
         } else {
             down

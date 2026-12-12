@@ -70,6 +70,8 @@ mod tests {
         }
         for source in [
             "l'lf(kl)f(hj)",
+            "(akl)'(fhak)a((kl)l)f(akl)",
+            "ag(agklgl)(hh)g(hl)j",
             "'glkg",
             "'ag'llg",
             "'glll'glllgg",
