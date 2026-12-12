@@ -169,28 +169,13 @@
         </article>
       </li>
       <li>
-        <article class="guide" data-task="Record one sawtooth, then close the cycle to draw four in a row.">
-          <div class="guide-stage">
-            <div class="guide-demo"><vimmer-preview aria-hidden="true"></vimmer-preview></div>
-          </div>
-          <div class="guide-copy">
-            <h2>Combine links and cycles</h2>
-            <p><code>;kal;</code> draws a slope one cell up and two to the right. Then <code>j</code> drops straight down, ready to start the next tooth. Wrap both strokes in <code>sg … g</code> to repeat them four times.</p>
-            <code class="guide-script">sg ;kal; j g</code>
-            <div class="guide-actions">
-              <button type="button" class="guide-play">Play on canvas →</button>
-            </div>
-          </div>
-        </article>
-      </li>
-      <li>
         <article class="guide" data-task="Draw two rows of diagonal peaks, travelling back without ink.">
           <div class="guide-stage">
             <div class="guide-demo"><vimmer-preview aria-hidden="true"></vimmer-preview></div>
           </div>
           <div class="guide-copy">
             <h2>Put it all together</h2>
-            <p>Repeat diagonal peaks across a row, then lift the pen, move up three and a half cells with <code>sfk</code>, and return to the left. The outer cycle draws a second row.</p>
+            <p>Draw one peak with <code>a;kl;</code> and <code>a;jl;</code>. The inner cycle <code>sg</code> repeats it four times to make a row. Lift the pen with <code>'g</code>, move up three and a half cells, then return to the left. The outer cycle <code>ag</code> draws the row twice.</p>
             <code class="guide-script">ag sg a;kl; a;jl; g 'g sfk dddh g g</code>
             <div class="guide-actions">
               <button type="button" class="guide-play">Play on canvas →</button>

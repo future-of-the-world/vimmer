@@ -313,12 +313,12 @@ for (const name of names) {
     };
     assert.deepEqual(await headingStyles(page.locator('h1')), [wordmark]);
     const withoutSize = ({ fontFamily, fontWeight, letterSpacing }) => ({ fontFamily, fontWeight, letterSpacing });
-    assert.deepEqual((await headingStyles(page.locator('.guide h2'))).map(withoutSize), Array(12).fill(withoutSize(wordmark)));
+    assert.deepEqual((await headingStyles(page.locator('.guide h2'))).map(withoutSize), Array(11).fill(withoutSize(wordmark)));
     const links = await cards.evaluateAll(links => links.map(link => ({
       script: link.querySelector('.guide-script').textContent,
       isButton: link.querySelector('.guide-play').matches('button:not([href])'),
     })));
-    assert.equal(links.length, 12);
+    assert.equal(links.length, 11);
     const expectDefaultActions = async () => {
       await page.locator('.guide-try.is-selected').last().waitFor();
       assert.deepEqual(await page.locator('.guide-actions .is-selected').allTextContents(), Array(links.length).fill('Try the keys'));
@@ -455,18 +455,6 @@ for (const name of names) {
     await page.evaluate(() => document.activeElement.blur());
     await page.keyboard.press('Escape');
     assert(await shortcutCanvas.isHidden(), 'Escape also closes practice after focus moves off the panel');
-
-    const teeth = cards.nth(10);
-    await teeth.getByRole('button', { name: 'Try the keys' }).click();
-    const teethCanvas = teeth.locator('.guide-practice-canvas');
-    await page.waitForFunction(hasInk, await teethCanvas.elementHandle());
-    const beforeTeeth = await teethCanvas.evaluate(canvas => canvas.toDataURL());
-    await page.keyboard.type('sg;kal;j');
-    assert.equal(await teethCanvas.evaluate(canvas => canvas.toDataURL()), beforeTeeth);
-    await page.keyboard.press('g');
-    assert.equal(await teeth.getByRole('status').textContent(), 'Lesson complete.');
-    assert.notEqual(await teethCanvas.evaluate(canvas => canvas.toDataURL()), beforeTeeth);
-    await page.keyboard.press('Escape');
 
     // Undoing the final g returns to the state before the outer cycle played.
     const nested = cards.last();
