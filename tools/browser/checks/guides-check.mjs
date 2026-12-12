@@ -548,9 +548,10 @@ for (const name of names) {
     }
 
     const standalone = await page.evaluate(async core => {
-      const { createVmsPreview, createVmaPreview, renderVmaPreview } = await import(core);
+      const { createVmsPreview, createVmaPreview, renderVmaPreview, compileVmsToVma } = await import(core);
       const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-      const offAxis = await renderVmaPreview(svg, Uint8Array.of(86, 77, 65, 1, 0, 4, 2, 3));
+      const encoded = await compileVmsToVma('(fhk)');
+      const offAxis = await renderVmaPreview(svg, encoded);
       const offAxisPath = svg.lastElementChild.getAttribute('d');
       const canvas = document.createElement('canvas');
       const opaqueColor = () => {
@@ -602,11 +603,12 @@ for (const name of names) {
       const { data } = canvas.getContext('2d').getImageData(canvas.width / 2, 100, 1, 340);
       let scanlineAlpha = 255;
       for (let i = 3; i < data.length; i += 4) scanlineAlpha = Math.min(scanlineAlpha, data[i]);
-      return { sourceDuration: source.duration, drawingDuration, changed, ink, offAxis, offAxisPath,
+      return { sourceDuration: source.duration, drawingDuration, changed, ink, encoded: [...encoded], offAxis, offAxisPath,
         traceColor, penColor, inheritedColor, customPen, shortLineWidth, longLineWidth, doubledLineWidth, scanlineAlpha };
     }, previewCore);
     assert(standalone.sourceDuration > 0 && standalone.drawingDuration === 0);
     assert(standalone.changed && standalone.ink);
+    assert.deepEqual(standalone.encoded, [86, 77, 65, 1, 0, 4, 2, 3]);
     assert.equal(standalone.offAxis.offAxis, true);
     assert.equal(standalone.offAxisPath, 'M0 -2L1 0');
     assert.deepEqual(standalone.traceColor, [66, 73, 64]);

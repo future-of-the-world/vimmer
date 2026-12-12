@@ -10,7 +10,7 @@ export interface InkSize {
 }
 
 export interface VmaInkSize extends InkSize {
-  /** Contains a straight stroke current Vimmerscript cannot replay. */
+  /** Contains a stroke with unequal, nonzero axis lengths. */
   offAxis: boolean;
 }
 

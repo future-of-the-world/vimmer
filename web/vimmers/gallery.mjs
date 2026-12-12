@@ -331,8 +331,7 @@ function openDetail(item) {
   document.getElementById('detail-name').textContent = item.handle;
   const stage = preview(item, dimensions => {
     if (detailPicture.firstChild !== stage) return;
-    draw.disabled = !dimensions || dimensions.offAxis;
-    if (dimensions?.offAxis) drawNote.textContent = 'Still preview only: current Vimmerscript cannot replay these slopes.';
+    draw.disabled = !dimensions;
   });
   detailPicture.replaceChildren(stage);
   detail.showModal();
