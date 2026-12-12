@@ -13,10 +13,8 @@ use std::{collections::VecDeque, f32::consts::PI};
 pub(crate) mod vma;
 
 pub const CELL: f32 = 80.0;
-#[cfg(test)]
-use vimmer_script::timing::MAX_TRAVEL_SECONDS;
-pub use vimmer_script::timing::STEP_SECONDS;
-use vimmer_script::timing::travel_duration;
+pub const STEP_SECONDS: f32 = 0.140;
+pub const MAX_TRAVEL_SECONDS: f32 = 1.4;
 
 /// Ordinary moves stay quick; long boosts use a bounded, distance-aware flight.
 /// Use actual obstacle-clipped axis distance, so diagonals and wall slides keep
@@ -30,6 +28,12 @@ pub(crate) fn travel_seconds_fractional(halves: Cell) -> f32 {
     travel_duration(halves[0].unsigned_abs().max(halves[1].unsigned_abs()) as f32 * 0.5)
 }
 
+fn travel_duration(distance: f32) -> f32 {
+    let stretch = ((distance - 9.0).max(0.0) / (MAX_COUNTER - 9) as f32)
+        .sqrt()
+        .min(1.0);
+    STEP_SECONDS + (MAX_TRAVEL_SECONDS - STEP_SECONDS) * stretch
+}
 const FIRST_REPEAT: f32 = 0.280;
 const REPEAT: f32 = 0.200;
 pub(crate) const STALL_SECONDS: f32 = 0.25;

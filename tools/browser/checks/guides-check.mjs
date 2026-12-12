@@ -79,24 +79,25 @@ async function checkPlaybackOptions(browser) {
     });
     assert(hold, 'the first preview holds for 1500 ms before restarting');
     const cards = page.locator('.guide');
-    const motion = await page.evaluate(async core => {
+    const timings = await cards.evaluateAll(async (cards, core) => {
       const { createVmsPreview, createVmsPractice } = await import(core);
       const canvas = document.createElement('canvas');
-      const practice = await createVmsPractice(canvas, 'l');
-      const preview = await createVmsPreview(canvas, 'l');
-      practice.render(35, true);
-      const quarter = canvas.toDataURL();
-      // Canvas smoothstep at one quarter of the travel time is 5/32.
-      preview.render(preview.duration * 5 / 32, true);
-      const eased = quarter === canvas.toDataURL();
-      const link = await createVmsPractice(canvas, ';akl;');
-      return [practice.duration, link.duration, eased];
-    }, previewCore);
-    assert.deepEqual(motion, [140, 140, true]);
-    const cycleMs = await cards.last().evaluate(async (card, core) => {
-      const { createVmsPreview } = await import(core);
-      const source = card.querySelector('.guide-script').textContent;
-      return (await createVmsPreview(document.createElement('canvas'), source)).duration;
+      const timings = [];
+      for (const card of cards) {
+        const source = card.querySelector('.guide-script').textContent;
+        const preview = await createVmsPreview(canvas, source);
+        const practice = await createVmsPractice(canvas, source.replaceAll(' ', ''));
+        if (practice.duration !== preview.duration) throw new Error(`Duration mismatch: ${source}`);
+        for (const fraction of [0.1, 0.45, 0.8]) {
+          const ms = preview.duration * fraction;
+          preview.render(ms, true);
+          const frame = canvas.toDataURL();
+          practice.render(ms, true);
+          if (canvas.toDataURL() !== frame) throw new Error(`Frame mismatch: ${source} at ${ms} ms`);
+        }
+        timings.push(preview.duration);
+      }
+      return timings;
     }, previewCore);
     let now = 3000;
     const advance = async ms => {
@@ -106,8 +107,11 @@ async function checkPlaybackOptions(browser) {
       }, [now, now + ms]);
       now += ms;
     };
-    // Four rapid moves still take four Canvas steps. After undo only the last step replays.
-    for (const [card, fullMs, retryMs] of [[cards.first(), 4 * 140, 140], [cards.last(), cycleMs, cycleMs]]) {
+    // Rapid input preserves preview timing. Undo releases one side of the square or the entire cycle.
+    for (const [card, fullMs, retryMs] of [
+      [cards.first(), timings[0], timings[0] / 4],
+      [cards.last(), timings.at(-1), timings.at(-1)],
+    ]) {
       await card.locator('.guide-try').evaluate(button => button.click());
       await page.waitForFunction(canvas => canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data.some(Boolean),
         await card.locator('.guide-practice-canvas').elementHandle(), { polling: 30 });

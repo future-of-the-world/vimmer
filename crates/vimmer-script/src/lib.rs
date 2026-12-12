@@ -3,7 +3,6 @@ mod decompile;
 mod picture;
 mod program;
 mod syntax;
-pub mod timing;
 mod vma;
 #[cfg(feature = "preview-wasm")]
 mod wasm;
