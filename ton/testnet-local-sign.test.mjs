@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PassThrough } from 'node:stream';
-import { Address, beginCell, toNano } from '@ton/core';
+import { Address, beginCell, Cell, toNano } from '@ton/core';
 import { keyPairFromSeed } from '@ton/crypto';
 import { Blockchain } from '@ton/sandbox';
 import { WalletContractV4, WalletContractV5R1 } from '@ton/ton';
-import { activeSigner, adminReview, checkAdminTarget, checkTargets, createTestnetRpc, deploymentReview,
-  readRecoveryWords, signedPlan, testnetAddress, verifyAdmin } from './testnet-local-sign.mjs';
-import { deploymentOptions, plan } from './testnet.mjs';
+import { activeSigner, adminReview, checkAdminTarget, checkTargets, checkValidatorRollout, createTestnetRpc, deploymentReview,
+  readRecoveryWords, runValidatorRollout, signedPlan, testnetAddress, validatorRolloutReview, verifyAdmin } from './testnet-local-sign.mjs';
+import { deploymentOptions, plan, planValidatorRollout } from './testnet.mjs';
 import { verifyDeployment } from './testnet-deploy-verify.mjs';
 
 const friendly = address => address.toString({testOnly:true,bounceable:false});
@@ -36,6 +36,10 @@ test('local signing requires explicit confirmation flags and a testnet-only addr
   });
   assert.throws(()=>deploymentOptions([...rotate,...flags,'--wallet-version','v3r2']),/w5r1 or v4r2/);
   assert.throws(()=>deploymentOptions([...rotate,'--wallet-version','v4r2']),/require --local-sign/);
+  const rollout = ['deploy-and-set-validator',friendly(addr),'2'];
+  assert.deepEqual(deploymentOptions([...rollout,...flags]).command,rollout);
+  assert.throws(()=>deploymentOptions([...rollout,'--send']),/--send is not supported/);
+  assert.throws(()=>deploymentOptions([...rollout,'--verify']),/requires a deployment command/);
 });
 
 test('recovery words are collected individually, with editing and no echo', async () => {
@@ -253,3 +257,90 @@ test('V4R2 can deploy and nominate, then W5R1 can accept and switch validators i
   assert(await verifyAdmin(rotate,next.address,rpc));
   await assert.rejects(checkAdminTarget(rotate,next.address,rpc),/already selected/);
 });
+
+for (const version of ['v4r2','w5r1']) {
+  test(`one ${version} signer deploys then switches validators, skips an existing deployment, and stops on an unverified deploy`, async () => {
+    const net = await Blockchain.create();
+    const funder = await net.treasury('rollout');
+    const keys = keyPairFromSeed(Buffer.alloc(32,42));
+    const wallet = version === 'v4r2' ? WalletContractV4.create({workchain:0,publicKey:keys.publicKey})
+      : WalletContractV5R1.create({publicKey:keys.publicKey,walletId:{networkGlobalId:-3}});
+    await funder.send({to:wallet.address,init:wallet.init,value:toNano('2')});
+    const deployed = [];
+    const rpc = {
+      async getState(address) {
+        const account = await net.getContract(address);
+        return account.accountState?.type === 'active' ? {state:'active',balance:account.balance.toString(),
+          code:account.accountState.state.code.toBoc().toString('base64'),
+          data:account.accountState.state.data.toBoc().toString('base64')}
+          : {state:'uninitialized',last_transaction_id:{lt:'0'}};
+      },
+      async sendBoc(boc) {
+        const result = await net.sendMessage(Cell.fromBase64(boc));
+        assert(result.transactions.every(t=>!t.description.aborted));
+        // Assert that every action actually comes from the admin wallet.
+        const actions = result.transactions.filter(tx=>tx.inMessage?.info.type === 'internal');
+        assert.equal(actions.length,1);
+        assert(actions[0].inMessage.info.src.equals(wallet.address));
+        deployed.push(actions[0].inMessage.info.dest);
+      },
+    };
+    const deployment = await plan(['deploy',friendly(funder.address),friendly(wallet.address)]);
+    const baseline = deploymentReview(deployment);
+    await net.sendMessage(signedPlan(baseline,activeSigner(wallet.address,await rpc.getState(wallet.address),version),
+      keys,Math.floor(Date.now()/1000)+300));
+    const {address:collection,codeHash} = deployment.contracts.collection;
+    const plans = await planValidatorRollout([collection,'2','validator-v1']);
+    const review = validatorRolloutReview(plans,collection,codeHash);
+    const bad = structuredClone(plans);
+    bad.rotation = await plan(['set-validator',collection,deployment.contracts.validator.address]);
+    assert.throws(()=>validatorRolloutReview(bad,collection,codeHash),/does not match the command/);
+    const before = await checkValidatorRollout(review,wallet.address,version,rpc);
+    assert.equal(before.ready,false);
+    assert.equal(before.total,toNano('0.2'));
+    await assert.rejects(checkValidatorRollout(review,funder.address,version,rpc),/not the current collection admin/);
+    await runValidatorRollout(review,wallet.address,version,keys,before,{rpc,report:()=>{}});
+    assert.deepEqual(deployed.map(friendly),[friendly(review.rotate.next),friendly(Address.parse(collection))]);
+    assert(await verifyAdmin(review.rotate,wallet.address,rpc));
+    assert.deepEqual(await checkValidatorRollout(review,wallet.address,version,rpc),{selected:true,ready:true});
+
+    const next = validatorRolloutReview(await planValidatorRollout([collection,'3']),collection,codeHash);
+    const target = next.deploy.messages[0];
+    await funder.send({to:target.address,init:target.init,value:target.amount});
+    const ready = await checkValidatorRollout(next,wallet.address,version,rpc);
+    assert.equal(ready.ready,true);
+    assert.equal(ready.total,toNano('0.05'));
+    await runValidatorRollout(next,wallet.address,version,keys,ready,{rpc,report:()=>{}});
+    assert.equal(deployed.length,3);
+    assert(await verifyAdmin(next.rotate,wallet.address,rpc));
+
+    const missing = validatorRolloutReview(await planValidatorRollout([collection,'4']),collection,codeHash);
+    const initial = await checkValidatorRollout(missing,wallet.address,version,rpc);
+    let sends = 0, clock = Date.now();
+    const blocked = {...rpc,sendBoc:async()=>{ sends++; }};
+    await assert.rejects(runValidatorRollout(missing,wallet.address,version,keys,initial,{
+      rpc:blocked,now:()=>clock,wait:async ms=>{ clock+=ms; },timeoutMs:1,report:()=>{},
+    }),/Deployment not verified; no switch was sent/);
+    assert.equal(sends,1);
+    assert(await verifyAdmin(next.rotate,wallet.address,rpc));
+    await assert.rejects(checkValidatorRollout(missing,wallet.address,version,{
+      ...rpc,getState:async address=>address.equals(missing.rotate.next) ? rpc.getState(wallet.address)
+        : rpc.getState(address),
+    }),/unexpected on-chain state or code/);
+
+    let rolloutSends = 0;
+    const concurrent = {...rpc,sendBoc:async boc=>{
+      rolloutSends++;
+      await rpc.sendBoc(boc);
+      // An independent use of this wallet consumes the sequence number reserved
+      // by the rollout for the switch. It leaves the existing pointer unchanged.
+      const signer = activeSigner(wallet.address,await rpc.getState(wallet.address),version);
+      await net.sendMessage(signedPlan(next.rotate,signer,keys,Math.floor(Date.now()/1000)+300));
+    }};
+    await assert.rejects(runValidatorRollout(missing,wallet.address,version,keys,initial,{
+      rpc:concurrent,report:()=>{},
+    }),/sequence number advanced unexpectedly.*no switch/);
+    assert.equal(rolloutSends,1);
+    assert(await verifyAdmin(next.rotate,wallet.address,rpc));
+  });
+}

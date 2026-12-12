@@ -7,6 +7,7 @@ import { acceptAdminBody, actionAllowance, nominateAdminBody, setValidatorBody }
 
 export const walletVersions = ['w5r1','v4r2'];
 export const adminCommands = ['nominate-admin','accept-admin','set-validator'];
+export const validatorRolloutCommand = 'deploy-and-set-validator';
 
 const testnet = -3;
 const rpc = 'https://testnet.toncenter.com/api/v2/';
@@ -255,8 +256,42 @@ export function readRecoveryWords({input=process.stdin, prompts=process.stderr}=
   });
 }
 
-export async function signLocally(plan, signerAddress, {version='w5r1',command,collectionCodeHash}={}) {
+function requireTerminal() {
   if (!process.stdin.isTTY || !process.stderr.isTTY) throw Error('Local signing requires an interactive terminal; do not pipe a recovery phrase');
+}
+
+async function withLocalKeys(first, use) {
+  const words = await readRecoveryWords();
+  let keys;
+  try {
+    if (!await mnemonicValidate(words)) throw Error('Expected a valid 24-word TON recovery phrase');
+    keys = await mnemonicToPrivateKey(words);
+    if (!first.wallet.publicKey.equals(keys.publicKey)) throw Error('The recovery phrase does not match the expected signer');
+    words.fill('');
+    return await use(keys);
+  } finally {
+    words.fill('');
+    keys?.secretKey.fill(0);
+  }
+}
+
+async function submit(rpc,message,action,report=console.log) {
+  const hash = message.hash().toString('hex');
+  try {
+    await rpc.sendBoc(message.toBoc().toString('base64'));
+  } catch {
+    throw Error(`${action} broadcast result uncertain; do not resend before checking testnet. Signed message hash: ${hash}`);
+  }
+  report(`Submitted to TON testnet (${action}). Signed message hash: ${hash}`);
+}
+
+function showSigner(address,version,action) {
+  console.error(`Network: TON testnet\nSigner:  ${display(address)} (${version.toUpperCase()})\nAction:  ${action}`);
+  if (version === 'v4r2') console.error('Use a dedicated testnet wallet: V4R2 signatures are not network-bound.');
+}
+
+export async function signLocally(plan, signerAddress, {version='w5r1',command,collectionCodeHash}={}) {
+  requireTerminal();
   const address = testnetAddress(signerAddress);
   const admin = adminCommands.includes(command?.[0]);
   const review = admin ? adminReview(plan,command,collectionCodeHash) : deploymentReview(plan);
@@ -267,8 +302,7 @@ export async function signLocally(plan, signerAddress, {version='w5r1',command,c
   const first = activeSigner(address,await rpc.getState(address),version);
   const total = review.messages.reduce((sum,m)=>sum+m.amount,0n);
   if (first.balance <= total) throw Error('The wallet needs enough testnet Gram for the messages plus network fees');
-  console.error(`Network: TON testnet\nSigner:  ${display(address)} (${version.toUpperCase()})\nAction:  ${review.action}`);
-  if (version === 'v4r2') console.error('Use a dedicated testnet wallet: V4R2 signatures are not network-bound.');
+  showSigner(address,version,review.action);
   if (admin) {
     console.error(`Current admin: ${display(before.admin)}`);
     if (review.action === 'set-validator') console.error(`Current validator: ${display(before.validator)}\nNew validator: ${display(review.next)}\nNew code hash: ${before.validatorCode}`);
@@ -283,15 +317,7 @@ export async function signLocally(plan, signerAddress, {version='w5r1',command,c
   console.error(`Total: ${fromNano(total)} testnet Gram + wallet network fees`);
   if (await prompt(`Type "${review.action}" to continue: `) !== review.action) throw Error('Canceled before broadcast');
 
-  const words = await readRecoveryWords();
-  let keys, message;
-  try {
-    if (!await mnemonicValidate(words)) {
-      throw Error('Expected a valid 24-word TON recovery phrase');
-    }
-    keys = await mnemonicToPrivateKey(words);
-    if (!first.wallet.publicKey.equals(keys.publicKey)) throw Error('The recovery phrase does not match the expected signer');
-    words.fill('');
+  const message = await withLocalKeys(first, async keys=>{
     // The user may have paused at either prompt. Do not reuse a stale plan or wallet state.
     const after = await preflight();
     if (admin && !['admin','validator','nominee','validatorCode'].every(k=>String(before[k]) === String(after[k]))) {
@@ -299,20 +325,99 @@ export async function signLocally(plan, signerAddress, {version='w5r1',command,c
     }
     const current = activeSigner(address,await rpc.getState(address),version);
     if (current.seqno !== first.seqno) throw Error('The wallet sequence number changed; review a fresh plan before signing');
-    message = signedPlan(review,current,keys,Math.floor(Date.now()/1000)+300);
-  } finally {
-    words.fill('');
-    keys?.secretKey.fill(0);
-  }
-  const hash = message.hash().toString('hex');
-  try {
-    await rpc.sendBoc(message.toBoc().toString('base64'));
-  } catch {
-    throw Error(`Broadcast result uncertain; do not resend before checking the testnet destinations. Signed message hash: ${hash}`);
-  }
-  console.log(`Submitted to TON testnet. Signed message hash: ${hash}`);
+    return signedPlan(review,current,keys,Math.floor(Date.now()/1000)+300);
+  });
+  await submit(rpc,message,review.action);
   if (admin) {
     if (!await verifyAdmin(review,address,rpc)) throw Error('Collection change not confirmed yet; check testnet before retrying');
     console.log(`Verified on TON testnet: ${review.action}`);
   }
+}
+
+export function validatorRolloutReview({deployment,rotation},collection,codeHash) {
+  const deploy = deploymentReview(deployment);
+  if (deploy.action !== 'deploy validator') throw Error('Expected a standalone validator deployment');
+  const rotate = adminReview(rotation,['set-validator',collection,display(deploy.validator.address)],codeHash);
+  return {deploy,rotate};
+}
+
+function isExpectedValidator(review,state) {
+  return state.state === 'active' && state.code &&
+    Cell.fromBase64(state.code).hash().toString('hex') === review.deploy.validator.codeHash;
+}
+
+export async function checkValidatorRollout(review,address,version,rpc,deadline) {
+  const roles = await collectionRoles(review.rotate,rpc,deadline);
+  if (!roles.admin.equals(address)) throw Error('Signer is not the current collection admin');
+  const target = await rpc.getState(review.rotate.next,deadline);
+  const ready = Boolean(isExpectedValidator(review,target));
+  if (!ready && (target.state !== 'uninitialized' || target.last_transaction_id?.lt !== '0')) {
+    throw Error('Replacement address has unexpected on-chain state or code; refusing to deploy or switch');
+  }
+  if (roles.validator.equals(review.rotate.next)) {
+    if (!ready) throw Error('The selected validator is not active with the expected code');
+    return {selected:true,ready};
+  }
+  const signer = activeSigner(address,await rpc.getState(address,deadline),version);
+  const total = review.rotate.messages[0].amount + (ready ? 0n : review.deploy.messages[0].amount);
+  if (signer.balance <= total) throw Error('The wallet needs enough testnet Gram for both planned messages and network fees');
+  return {selected:false,ready,previous:roles.validator,signer,total};
+}
+
+export async function runValidatorRollout(review,address,version,keys,before,{
+  rpc,now=Date.now,wait=ms=>new Promise(r=>setTimeout(r,ms)),timeoutMs=60000,report=console.log,
+}) {
+  const preflight = deadline=>checkValidatorRollout(review,address,version,rpc,deadline);
+  const after = await preflight();
+  if (after.selected || before.ready !== after.ready || !after.previous.equals(before.previous) ||
+      after.signer.seqno !== before.signer.seqno) throw Error('Collection, validator or wallet changed; review a fresh plan before signing');
+  let {signer} = after;
+  const expiration = ()=>Math.floor(now()/1000)+300;
+  if (!after.ready) {
+    await submit(rpc,signedPlan(review.deploy,signer,keys,expiration()),'deploy validator',report);
+    const deadline = now()+timeoutMs;
+    const expectedSeqno = signer.seqno+1;
+    let observed;
+    while (now() < deadline) {
+      let state;
+      try { state = await rpc.getState(review.rotate.next,deadline); }
+      catch { /* Retry reads only. Never resend a deployment automatically. */ }
+      if (state?.state === 'active') {
+        if (!isExpectedValidator(review,state)) throw Error('Validator code does not match. Collection was not switched');
+        const current = await preflight(deadline);
+        if (current.selected || !current.ready || !current.previous.equals(before.previous)) {
+          throw Error('Collection or validator changed after deployment; no switch was sent by this command');
+        }
+        if (current.signer.seqno > expectedSeqno) {
+          throw Error('Wallet sequence number advanced unexpectedly after deployment; no switch was sent');
+        }
+        if (current.signer.seqno === expectedSeqno) { observed = current.signer; break; }
+      }
+      if (now() < deadline) await wait(Math.min(3000,deadline-now()));
+    }
+    if (!observed) throw Error('Deployment not verified; no switch was sent. Check deploy-validator --verify before retrying');
+    signer = observed;
+    report(`Verified validator code at ${display(review.rotate.next)}`);
+  }
+  await submit(rpc,signedPlan(review.rotate,signer,keys,expiration()),'set-validator',report);
+}
+
+export async function signValidatorRollout(plans,collection,codeHash,signerAddress,version='w5r1') {
+  requireTerminal();
+  const address = testnetAddress(signerAddress);
+  const review = validatorRolloutReview(plans,collection,codeHash);
+  const rpc = createTestnetRpc();
+  const before = await checkValidatorRollout(review,address,version,rpc);
+  if (before.selected) { console.log('The collection already points to the verified validator. Nothing to send.'); return; }
+  showSigner(address,version,validatorRolloutCommand);
+  console.error(`Collection: ${display(review.rotate.messages[0].address)}\nCurrent validator: ${display(before.previous)}\nReplacement: ${display(review.rotate.next)}\nExpected code hash: ${review.deploy.validator.codeHash}`);
+  if (before.ready) console.error('Deployment: skip; active code already matches.');
+  else console.error(`1. Deploy validator: ${fromNano(review.deploy.messages[0].amount)} Gram. Verify before switching.`);
+  console.error(`Switch collection: ${fromNano(review.rotate.messages[0].amount)} Gram.\nTotal: ${fromNano(before.total)} testnet Gram + wallet network fees`);
+  if (await prompt(`Type "${validatorRolloutCommand}" to confirm the displayed actions: `) !== validatorRolloutCommand) {
+    throw Error('Canceled before broadcast');
+  }
+  await withLocalKeys(before.signer,keys=>runValidatorRollout(review,address,version,keys,before,{rpc}));
+  if (!await verifyAdmin(review.rotate,address,rpc)) throw Error('Collection switch not confirmed yet; check the validator pointer before retrying');
+  console.log(`Verified collection validator: ${display(review.rotate.next)}`);
 }
