@@ -80,6 +80,7 @@ def stage(build, output, site, origin):
     files = {"404.html": "404.html"}
     if wallet_site:
         files.update({"index.html": "vimmers/index.html", WALLET_MANIFEST: WALLET_MANIFEST})
+        files["webp/vimmy.webp"] = "webp/vimmy.webp"
     else:
         files.update((name, name) for name in ("index.html", "canvas/index.html", "tour/index.html"))
     selected = {}

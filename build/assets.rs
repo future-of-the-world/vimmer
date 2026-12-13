@@ -11,6 +11,7 @@ fn mime(name: &str) -> &'static str {
         "wasm" => "application/wasm",
         "svg" => "image/svg+xml",
         "png" => "image/png",
+        "webp" => "image/webp",
         "ttf" => "font/ttf",
         "json" => "application/json",
         "zlib" => "application/octet-stream",
@@ -304,6 +305,7 @@ pub fn prepare(root: &Path, doom: bool, ton_mode: Option<&str>) -> io::Result<Ar
         }
         site.write(name, text.as_bytes())?;
     }
+    site.write("webp/vimmy.webp", &fs::read("web/webp/vimmy.webp")?)?;
     site.routes()?;
     Ok(Artifacts {
         files: site.files,

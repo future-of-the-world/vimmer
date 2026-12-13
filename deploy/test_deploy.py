@@ -41,6 +41,7 @@ class DeployTest(unittest.TestCase):
         for name in ("index.html", "404.html", "canvas/index.html", "tour/index.html", "vimmers/index.html"):
             self.write(name, "site")
         self.write("index.html", "desktop home")
+        self.write("webp/vimmy.webp", "vimmy")
         self.write("vimmers/index.html", GALLERY_HTML)
         self.write("asset-manifest.json", json.dumps({
             ICON: ICON_URL, TON: TON_URL, CANVAS: CANVAS_URL, POINTER: POINTER_URL,
@@ -95,6 +96,7 @@ class DeployTest(unittest.TestCase):
         self.assertTrue((self.stage / "canvas/index.html").exists())
         self.assertFalse((self.stage / "vimmers").exists())
         self.assertFalse((self.stage / WALLET).exists())
+        self.assertFalse((self.stage / "webp/vimmy.webp").exists())
         self.assertFalse((self.stage / TON_URL[1:]).exists())
         self.assertEqual(json.loads((self.stage / "asset-manifest.json").read_text()), {
             ICON: ICON_URL, CANVAS: CANVAS_URL, POINTER: POINTER_URL,
@@ -114,6 +116,7 @@ class DeployTest(unittest.TestCase):
         self.assertEqual(json.loads((self.build / WALLET).read_text())["url"], "https://vimmer.lol")
         self.assertEqual((self.stage / ICON_URL[1:]).read_text(), "icon")
         self.assertEqual((self.stage / "index.html").read_text(), GALLERY_HTML)
+        self.assertEqual((self.stage / "webp/vimmy.webp").read_text(), "vimmy")
         self.assertFalse((self.stage / "vimmers").exists())
         self.assertFalse((self.stage / "canvas").exists())
         self.assertEqual(json.loads((self.stage / "asset-manifest.json").read_text()), {
@@ -127,7 +130,7 @@ class DeployTest(unittest.TestCase):
         self.assertTrue((self.stage / DIALOG_JS_URL[1:]).is_file())
         self.assertTrue((self.stage / TYPOGRAPHY_URL[1:]).is_file())
         self.assertTrue((self.stage / REGULAR_URL[1:]).is_file())
-        self.assertEqual(len([f for f in self.stage.rglob("*") if f.is_file()]), 13)
+        self.assertEqual(len([f for f in self.stage.rglob("*") if f.is_file()]), 14)
         self.assertIn("Access-Control-Allow-Origin: *", (self.stage / "_headers").read_text())
 
     def test_upload_calls_wrangler_in_the_staged_release(self):
