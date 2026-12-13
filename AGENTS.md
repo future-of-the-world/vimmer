@@ -1,5 +1,10 @@
 # Project rules
 
+## Communication
+
+- Keep responses short. Share only a small amount of information per turn, without long reports or unnecessary explanations.
+- Work incrementally. Present one design decision at a time and wait for feedback before moving to the next.
+
 ## Approval
 
 - Read screenshots the user provides before explaining what you understand they want; no approval is needed to read those screenshots. Then explain your understanding and wait for explicit approval. Do not inspect other files, run commands, or make changes for the request until approved. If the approval also changes the scope, confirm the revised scope before proceeding.
