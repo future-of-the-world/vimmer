@@ -25,10 +25,8 @@ fn help_aliases() {
         &["convert"],
         &["vma"],
         &["vms"],
-        &["vms", "compile"],
         &["vms", "fmt"],
         &["vma", "dump"],
-        &["vma", "decompile"],
     ] {
         let a = success(run(&[cmd, &["-h"]].concat(), &[]));
         let b = success(run(&[cmd, &["--help"]].concat(), &[]));
@@ -70,7 +68,7 @@ fn help_explains_file_handling_and_compile_budget() {
     assert!(fmt.contains("A single named input is modified in place."));
     assert!(fmt.contains("vimmer vms fmt art.vms -"));
 
-    let compile = String::from_utf8(success(run(&["help", "vms", "compile"], &[]))).unwrap();
+    let compile = String::from_utf8(success(run(&["help", "convert"], &[]))).unwrap();
     assert!(compile.contains("Binary output must go to a file or pipe"));
     assert!(compile.contains("--max-moves <N>"));
     assert!(compile.contains(&format!(
@@ -115,9 +113,9 @@ fn invalid_cli_usage_points_to_the_relevant_help_page() {
             "vimmer convert --help",
         ),
         (
-            &["vms", "compile", "--bogus"],
+            &["convert", "--from", "vms", "--bogus"],
             "unknown option: --bogus",
-            "vimmer vms compile --help",
+            "vimmer convert --help",
         ),
         (
             &["help", "vms", "bogus"],
@@ -151,7 +149,7 @@ fn pipe_geometry_and_formats() {
         let mut data = Cursor::new(Vec::new());
         im.write_to(&mut data, fmt).unwrap();
         let script = success(run(&["convert", "--fit", "2x1"], data.get_ref()));
-        let bin = success(run(&["vms", "compile", "-", "-"], &script));
+        let bin = success(run(&["convert", "--from", "vms", "-", "-"], &script));
         assert!(bin.starts_with(b"VMA\x01"));
         let strokes = String::from_utf8(success(run(&["vma", "dump"], &bin))).unwrap();
         let lines: Vec<_> = strokes
@@ -176,12 +174,12 @@ fn convert_rejects_gif_input_and_output() {
         (
             &["convert"][..],
             &gif[..],
-            "expected SVG, JPEG, still PNG, BMP, or Netpbm",
+            "expected SVG, JPEG, still PNG, still WebP, BMP, or Netpbm",
         ),
         (
             &["convert", "-", "drawing.GIF"][..],
             &b"P1\n1 1\n1\n"[..],
-            "expected Vimmerscript output",
+            "expected output format",
         ),
         (
             &["convert", "--duration", "5"][..],
@@ -318,7 +316,7 @@ fn convert_text_fits_each_utf8_symbol_and_preserves_lines() {
         glyph,
     )));
     assert!(small[0] <= 20 && small[1] <= 24 && small[0] < w);
-    let binary = success(run(&["vms", "compile"], &vertical));
+    let binary = success(run(&["convert", "--from", "vms"], &vertical));
     assert!(binary.starts_with(b"VMA\x01"));
 }
 
@@ -369,7 +367,7 @@ fn convert_renders_svg_at_the_fit_grid_before_thresholding() {
         drawing,
         success(run(&["convert"], include_bytes!("../assets/vimmy.svg")))
     );
-    let picture = success(run(&["vms", "compile"], &drawing));
+    let picture = success(run(&["convert", "--from", "vms"], &drawing));
     assert!(picture.starts_with(b"VMA\x01") && picture.len() > 4);
 }
 
@@ -471,16 +469,16 @@ fn decompile_round_trip_through_pipes() {
         "f;hj;f;kl;'gssjlhgfl",
         include_str!("../assets/vimmy.vms"),
     ] {
-        let pic = success(run(&["vms", "compile"], script.as_bytes()));
-        let redraw = success(run(&["vma", "decompile", "-", "-"], &pic));
-        assert_eq!(success(run(&["vms", "compile"], &redraw)), pic);
+        let pic = success(run(&["convert", "--from", "vms"], script.as_bytes()));
+        let redraw = success(run(&["convert", "--from", "vma", "-", "-"], &pic));
+        assert_eq!(success(run(&["convert", "--from", "vms"], &redraw)), pic);
     }
     // Dump remains literal; recompiling the decompiled isolated dot anchors it.
     let dot = b"VMA\x01\x02\x02\x00\x00";
     assert_eq!(success(run(&["vma", "dump"], dot)), b"1 1 1 1\n");
-    let redraw = success(run(&["vma", "decompile"], dot));
+    let redraw = success(run(&["convert", "--from", "vma"], dot));
     assert_eq!(
-        success(run(&["vms", "compile"], &redraw)),
+        success(run(&["convert", "--from", "vms"], &redraw)),
         b"VMA\x01\0\0\0\0"
     );
 }
@@ -488,38 +486,38 @@ fn decompile_round_trip_through_pipes() {
 fn off_axis_strokes_round_trip_through_vms() {
     let line = b"VMA\x01\0\x04\x02\x03";
     assert_eq!(success(run(&["vma", "dump"], line)), b"0 2 1 0\n");
-    let script = success(run(&["vma", "decompile"], line));
-    assert_eq!(success(run(&["vms", "compile"], &script)), line);
+    let script = success(run(&["convert", "--from", "vma"], line));
+    assert_eq!(success(run(&["convert", "--from", "vms"], &script)), line);
 }
 
 #[test]
 fn decompile_draws_rows_from_the_top_and_alternates_direction() {
     // Two disjoint spans per row, originally drawn from the bottom up.
-    let pic = success(run(&["vms", "compile"], b"l'galgl'gfkgh'gahgh"));
-    let redraw = success(run(&["vma", "decompile"], &pic));
+    let pic = success(run(&["convert", "--from", "vms"], b"l'galgl'gfkgh'gahgh"));
+    let redraw = success(run(&["convert", "--from", "vma"], &pic));
     assert_eq!(redraw, b"l'galgl'gfjgh'gahgh\n");
-    assert_eq!(success(run(&["vms", "compile"], &redraw)), pic);
+    assert_eq!(success(run(&["convert", "--from", "vms"], &redraw)), pic);
 }
 
 #[test]
 fn decompile_starts_verticals_and_both_diagonal_slopes_at_the_top() {
     for (up, down) in [("k", "j\n"), (";kl;", ";hj;\n"), (";hk;", ";jl;\n")] {
-        let pic = success(run(&["vms", "compile"], up.as_bytes()));
-        let redraw = success(run(&["vma", "decompile"], &pic));
+        let pic = success(run(&["convert", "--from", "vms"], up.as_bytes()));
+        let redraw = success(run(&["convert", "--from", "vma"], &pic));
         assert_eq!(redraw, down.as_bytes());
-        assert_eq!(success(run(&["vms", "compile"], &redraw)), pic);
+        assert_eq!(success(run(&["convert", "--from", "vms"], &redraw)), pic);
     }
 }
 
 #[test]
-fn plain_actions_compile_under_vms_without_a_cycle() {
-    let plain = success(run(&["vms", "compile"], b"kljh"));
-    let batched = success(run(&["vms", "compile"], b"gkljhg"));
+fn plain_actions_compile_without_a_cycle() {
+    let plain = success(run(&["convert", "--from", "vms"], b"kljh"));
+    let batched = success(run(&["convert", "--from", "vms"], b"gkljhg"));
     assert_eq!(plain, batched);
 
     let old = run(&["vma", "compile"], b"");
     assert!(!old.status.success());
-    assert!(String::from_utf8_lossy(&old.stderr).contains("vimmer vms compile"));
+    assert!(String::from_utf8_lossy(&old.stderr).contains("vimmer convert"));
 }
 
 #[test]
@@ -532,11 +530,23 @@ fn offline_cycles_are_exact_or_fail_the_execution_budget() {
             301301,
         ),
     ] {
-        let expected = success(run(&["vms", "compile"], &vec![b'l'; moves]));
-        let args = ["vms", "compile", "--max-moves", &moves.to_string()];
+        let expected = success(run(&["convert", "--from", "vms"], &vec![b'l'; moves]));
+        let args = [
+            "convert",
+            "--from",
+            "vms",
+            "--max-moves",
+            &moves.to_string(),
+        ];
         assert_eq!(success(run(&args, source.as_bytes())), expected);
         let fail = run(
-            &["vms", "compile", "--max-moves", &(moves - 1).to_string()],
+            &[
+                "convert",
+                "--from",
+                "vms",
+                "--max-moves",
+                &(moves - 1).to_string(),
+            ],
             source.as_bytes(),
         );
         assert!(!fail.status.success() && fail.stdout.is_empty());
@@ -576,7 +586,7 @@ fn compile_explains_bad_syntax_with_a_source_excerpt() {
             "use semicolons",
         ),
     ] {
-        let output = run(&["vms", "compile"], source.as_bytes());
+        let output = run(&["convert", "--from", "vms"], source.as_bytes());
         assert!(!output.status.success());
         assert!(output.stdout.is_empty());
         let stderr = String::from_utf8(output.stderr).unwrap();
@@ -588,7 +598,7 @@ fn compile_explains_bad_syntax_with_a_source_excerpt() {
         }
     }
 
-    let invalid_utf8 = run(&["vms", "compile"], b"l\n \xff");
+    let invalid_utf8 = run(&["convert", "--from", "vms"], b"l\n \xff");
     assert!(!invalid_utf8.status.success());
     let diagnostic = String::from_utf8(invalid_utf8.stderr).unwrap();
     assert!(diagnostic.contains("not valid UTF-8"));
@@ -626,14 +636,82 @@ fn fmt_uses_stdio_or_formats_one_named_file_in_place() {
 }
 
 #[test]
+fn only_convert_handles_compile_and_decompile() {
+    for args in [["vms", "compile"], ["vma", "decompile"]] {
+        let out = run(&args, b"");
+        assert!(!out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("vimmer convert"));
+    }
+}
+
+#[test]
+fn vimmy_exports_match_from_source_and_compiled_strokes() {
+    let source = include_bytes!("../assets/vimmy.vms");
+    let vma = success(run(&["convert", "assets/vimmy.vms", "--to", "vma"], b""));
+    let export = |kind, format, bytes: &[u8]| {
+        success(run(&["convert", "--from", kind, "--to", format], bytes))
+    };
+    for format in ["svg", "png", "webp"] {
+        let image = export("vms", format, source);
+        assert_eq!(image, export("vma", format, &vma));
+        if format == "svg" {
+            assert!(
+                String::from_utf8(image)
+                    .unwrap()
+                    .contains("stroke-linecap=\"round\"")
+            );
+        } else {
+            let decoded = image::load_from_memory(&image).unwrap().to_rgba8();
+            assert_eq!(decoded.dimensions(), (512, 512));
+            assert_eq!(decoded[(0, 0)][3], 0);
+            assert!(decoded.pixels().any(|p| p[3] == 255));
+            let script = success(run(&["convert"], &image));
+            assert_eq!(
+                success(run(&["convert", "--to", "vma"], &image)),
+                export("vms", "vma", &script)
+            );
+        }
+    }
+}
+
+#[test]
+fn convert_selects_formats_by_path_and_protects_files() {
+    let dir = std::env::temp_dir().join(format!("vimmer-convert-test-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let file = |name| dir.join(name).to_str().unwrap().to_string();
+    let (binary, script, webp) = (
+        file("drawing.vma"),
+        file("drawing.vms"),
+        file("drawing.webp"),
+    );
+    let src = "assets/vimmy.vms";
+    for (from, to) in [(src, &binary), (&binary, &script), (&script, &webp)] {
+        assert!(success(run(&["convert", from, to], b"")).is_empty());
+    }
+    let bytes = std::fs::read(&webp).unwrap();
+    assert_eq!(
+        image::guess_format(&bytes).unwrap(),
+        image::ImageFormat::WebP
+    );
+    assert!(
+        !run(&["convert", &binary, "--to", "png", &webp], b"")
+            .status
+            .success()
+    );
+    assert!(!run(&["convert", &webp, &webp], b"").status.success());
+    assert_eq!(std::fs::read(&webp).unwrap(), bytes);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn invalid_input_fails_cleanly() {
     for (args, input) in [
         (&["convert", "--threshold", "256"][..], &[][..]),
         (&["convert", "--fit", "0x1"], &[]),
         (&["vma", "dump"], b"invalid"),
-        (&["vma", "decompile"], b"invalid"),
+        (&["convert", "--from", "vma"], b"invalid"),
         (&["vma", "decode"], b"VMA\x01"),
-        (&["vms", "compile"], b"invalid"),
+        (&["convert", "--from", "vms"], b"invalid"),
     ] {
         let o = run(args, input);
         assert!(!o.status.success());

@@ -93,10 +93,18 @@ fn decode_still(bytes: &[u8], clipboard: bool) -> Result<DynamicImage> {
             }
             decode(decoder, limits, clipboard)
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        Ok(ImageFormat::WebP) => {
+            let decoder = image::codecs::webp::WebPDecoder::new(input)?;
+            if decoder.has_animation() {
+                return Err("animated WebP is not supported; expected a still image".into());
+            }
+            decode(decoder, limits, clipboard)
+        }
         Ok(ImageFormat::Bmp) => decode(BmpDecoder::new(input)?, limits, clipboard),
         Ok(ImageFormat::Pnm) => decode(PnmDecoder::new(input)?, limits, clipboard),
         _ if clipboard => Err("unsupported clipboard image format".into()),
-        _ => Err("expected SVG, JPEG, still PNG, BMP, or Netpbm".into()),
+        _ => Err("expected SVG, JPEG, still PNG, still WebP, BMP, or Netpbm".into()),
     }
 }
 

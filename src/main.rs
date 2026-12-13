@@ -17,6 +17,7 @@ mod fullmap_tests;
 mod game;
 mod hud;
 mod ink;
+mod ink_svg;
 mod input;
 mod level;
 #[cfg(test)]
@@ -254,7 +255,7 @@ fn main() -> std::process::ExitCode {
 }
 
 // Minted drawings store geometry rather than a pen path. Use the same checked
-// reconstruction as `vimmer vma decompile` before scheduling lesson playback.
+// reconstruction as `vimmer convert art.vma art.vms` before scheduling lesson playback.
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub fn gallery_script(bytes: &[u8]) -> Result<String, String> {

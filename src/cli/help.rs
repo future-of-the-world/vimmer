@@ -38,16 +38,14 @@ impl Command {
             Self::Vms => VMS,
             Self::Vma => VMA,
             Self::Serve => SERVE,
-            Self::Data(Op::Convert) => CONVERT,
-            Self::Data(Op::Compile) => {
+            Self::Data(Op::Convert) => {
                 println!(
-                    "{COMPILE_START}{} moves.\n\n{COMPILE_EXAMPLES}",
+                    "{CONVERT}{} moves.\n\n{EXAMPLES}",
                     vimmer_script::DEFAULT_COMPILE_MOVES
                 );
                 return;
             }
             Self::Data(Op::Format) => FMT,
-            Self::Data(Op::Decompile) => DECOMPILE,
             Self::Data(Op::Dump) => DUMP,
         };
         println!("{page}");
@@ -62,9 +60,9 @@ Usage:
 
 Commands:
   serve      Serve the web app without opening a browser
-  convert    Convert still images or UTF-8 text to Vimmerscript
-  vms        Compile or format Vimmerscript (.vms)
-  vma        Decompile or inspect compiled drawings (.vma)
+  convert    Import images or text, compile, decompile and export drawings
+  vms        Format Vimmerscript (.vms)
+  vma        Inspect compiled drawings (.vma)
 
 Desktop options:
   --seed <N>               Use a reproducible world seed
@@ -81,7 +79,7 @@ Help:
 Examples:
   vimmer                            Launch the desktop app
   vimmer convert photo.png art.vms  Convert an image to Vimmerscript
-  vimmer help vms compile           Show help for compiling a drawing";
+  vimmer convert art.vms art.webp   Export a drawing";
 
 const VMS: &str = "Work with editable Vimmerscript (.vms).
 
@@ -89,7 +87,6 @@ Usage:
   vimmer vms <COMMAND> [ARGS]
 
 Commands:
-  compile  Compile Vimmerscript to a binary drawing (.vma)
   fmt      Format Vimmerscript (a single named input is changed in place)
 
 Run `vimmer vms <COMMAND> --help` for command details.";
@@ -100,7 +97,6 @@ Usage:
   vimmer vma <COMMAND> [ARGS]
 
 Commands:
-  decompile  Convert a compiled drawing to editable Vimmerscript
   dump       Print stroke endpoints as text
 
 Run `vimmer vma <COMMAND> --help` for command details.";
@@ -120,54 +116,45 @@ Examples:
   vimmer serve              Serve at http://127.0.0.1:8000/
   vimmer serve --port 8080  Use port 8080 instead";
 
-const CONVERT: &str = "Convert still images or UTF-8 text to centered, editable Vimmerscript.
+const CONVERT: &str = "Convert between Vimmerscript, VimmerAssembly and still images.
 
 Usage:
   vimmer convert [OPTIONS] [INPUT [OUTPUT]]
 
-Arguments:
-  INPUT   SVG, JPEG, still PNG, BMP, or Netpbm (PBM, PGM, PPM, PAM).
-          Images are detected by content. JPEG EXIF orientation is applied,
-          and transparency is flattened onto white.
-          With --text, read UTF-8 instead. Omit INPUT or use - for stdin.
-  OUTPUT  Vimmerscript (omit or use - for stdout). Replaces a named file.
+Formats:
+  .vms → .vma (compile)                .vma → .vms (reconstruct geometry)
+  .vms or .vma → .svg, .png or .webp   Transparent, centered 512×512 raster
+                                        or tightly cropped vector; 100000 strokes max.
+  Image or --text → .vms or .vma       Centered drawing in Vimmer cells.
 
-SVG is rendered as static vector artwork. Use outlined text and embedded paths;
-image references are ignored; patterns, filters, masks, and <use> are unsupported.
+Omit a path or use - for stdin/stdout. Named outputs are replaced.
+Binary output must go to a file or pipe, not a terminal.
+Input defaults to image detection unless named .vms or .vma.
+Output follows its extension. Stdout defaults to VMA for VMS, otherwise VMS.
+
+Images: SVG, JPEG, still PNG, still WebP, BMP or Netpbm (PBM, PGM, PPM, PAM).
+JPEG orientation is applied; transparency is flattened onto white on import.
+Use outlined SVG text and paths. Image references are ignored; patterns,
+filters, masks and <use> are unsupported.
 
 Options:
-  --text               Draw UTF-8 symbols using installed fonts and fallback.
-                        Newlines start new rows; spacing follows the font.
-  --fit <WIDTHxHEIGHT>  Fit without stretching, in Vimmer cells.
-                        Image: whole drawing [default: 180x180].
-                        Text: per symbol [1–512 cells; default: 24x24].
-  --threshold <N>       Image only: draw samples darker than N [0–255; default: 139]
   -h, --help            Show this help
+  --from <TYPE>         Specify vms, vma or image input (e.g. for stdin)
+  --to <TYPE>           Choose vms, vma, svg, png or webp for stdout
+  --text                Draw UTF-8 symbols using installed fonts and fallback
+  --fit <WIDTHxHEIGHT>  Fit imported images without stretching [default: 180x180]
+                        or each text symbol [1–512 cells; default: 24x24]
+  --threshold <N>       Image only: draw samples darker than N [0–255; default: 139]
+  --max-moves <N>       Limit compilation. Default: ";
 
-Examples:
+const EXAMPLES: &str = "Examples:
   vimmer convert artwork.svg art.vms --fit 128x128
   vimmer convert --text poem.txt poem.vms --fit 24x24
-  vimmer convert < artwork.svg > art.vms
-  vimmer convert photo.jpeg | vimmer vms compile - art.vma";
-
-const COMPILE_START: &str = "Compile UTF-8 Vimmerscript to a binary drawing (.vma).
-
-Usage:
-  vimmer vms compile [OPTIONS] [INPUT [OUTPUT]]
-
-Arguments:
-  INPUT   .vms source file (omit or use - for stdin)
-  OUTPUT  .vma file (omit or use - for stdout). Replaces a named file.
-          Binary output must go to a file or pipe, not a terminal.
-
-Options:
-  -h, --help       Show this help
-  --max-moves <N>  Reject drawings that execute more than N moves.
-                   Default: ";
-
-const COMPILE_EXAMPLES: &str = r"Examples:
-  vimmer vms compile art.vms art.vma
-  printf 'kljh\n' | vimmer vms compile - square.vma";
+  vimmer convert photo.jpeg art.vma
+  vimmer convert art.vms art.vma
+  vimmer convert art.vma redraw.vms
+  vimmer convert art.vms art.webp
+  vimmer convert --from vma --to png < art.vma > art.png";
 
 const FMT: &str = "Format Vimmerscript without changing what it draws.
 
@@ -186,23 +173,6 @@ Options:
 Examples:
   vimmer vms fmt art.vms    Format the file in place
   vimmer vms fmt art.vms -  Print the formatted script without modifying it";
-
-const DECOMPILE: &str = "Convert a compiled drawing to editable Vimmerscript.
-Strokes start from top to bottom. Recompiling reproduces the drawing's geometry.
-Links combine movements into one straight stroke, e.g. ;fhak;.
-
-Usage:
-  vimmer vma decompile [INPUT [OUTPUT]]
-
-Arguments:
-  INPUT   Binary VMA drawing (omit or use - for stdin)
-  OUTPUT  Vimmerscript (omit or use - for stdout). Replaces a named file.
-
-Options:
-  -h, --help  Show this help
-
-Examples:
-  vimmer vma decompile art.vma art.vms";
 
 const DUMP: &str = "Print stroke endpoints, not the original script.
 Each line contains x1 y1 x2 y2 in signed half-cell units.

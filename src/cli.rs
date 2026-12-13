@@ -1,8 +1,11 @@
 //! Native command dispatch. Data commands never initialize Bevy.
+mod conversion;
 mod help;
+use conversion::{Input, Output};
 mod serve;
 use crate::{command, convert, motion::vma};
 use std::{
+    borrow::Cow,
     error::Error,
     ffi::OsString,
     fs,
@@ -28,9 +31,7 @@ fn value<'a>(cmd: Command, args: &'a [OsString], i: &mut usize, flag: &str) -> R
 #[derive(PartialEq, Eq, Clone, Copy)]
 enum Op {
     Convert,
-    Compile,
     Format,
-    Decompile,
     Dump,
 }
 #[derive(PartialEq, Eq, Clone, Copy)]
@@ -49,9 +50,7 @@ impl Command {
             (Self::Root, "convert") => Some(Self::Data(Op::Convert)),
             (Self::Root, "vms") => Some(Self::Vms),
             (Self::Root, "vma") => Some(Self::Vma),
-            (Self::Vms, "compile") => Some(Self::Data(Op::Compile)),
             (Self::Vms, "fmt") => Some(Self::Data(Op::Format)),
-            (Self::Vma, "decompile") => Some(Self::Data(Op::Decompile)),
             (Self::Vma, "dump") => Some(Self::Data(Op::Dump)),
             _ => None,
         }
@@ -64,9 +63,7 @@ impl Command {
             Self::Vms => "vimmer vms",
             Self::Vma => "vimmer vma",
             Self::Data(Op::Convert) => "vimmer convert",
-            Self::Data(Op::Compile) => "vimmer vms compile",
             Self::Data(Op::Format) => "vimmer vms fmt",
-            Self::Data(Op::Decompile) => "vimmer vma decompile",
             Self::Data(Op::Dump) => "vimmer vma dump",
         }
     }
@@ -101,8 +98,9 @@ pub fn dispatch() -> Result<bool> {
             cmd.print_help();
             return Ok(true);
         }
-        if cmd == Command::Vma && sub == "compile" {
-            return Err("use `vimmer vms compile` to compile Vimmerscript".into());
+        if matches!(sub.to_str(), Some("compile" | "decompile")) {
+            return Err(Command::Data(Op::Convert)
+                .usage_error("use vimmer convert with input and output filenames"));
         }
         cmd = cmd.child(sub).ok_or_else(|| {
             cmd.usage_error(format_args!(
@@ -124,19 +122,39 @@ pub fn dispatch() -> Result<bool> {
     Ok(true)
 }
 
+fn decode_source<'a>(input: &'a [u8], name: &str) -> Result<&'a str> {
+    let source = std::str::from_utf8(input).map_err(|err| {
+        let offset = err.valid_up_to();
+        let prefix = std::str::from_utf8(&input[..offset]).expect("valid UTF-8 prefix");
+        vimmer_script::Diagnostic::new("source is not valid UTF-8", offset..offset, None)
+            .render(name, prefix)
+    })?;
+    Ok(source)
+}
+
 fn data(op: Op, args: &[OsString]) -> Result<()> {
     let cmd = Command::Data(op);
     let mut paths = Vec::new();
     let mut opts = convert::Options::default();
     let (mut text, mut fit, mut threshold) = (false, None, false);
-    let mut budget = vimmer_script::DEFAULT_COMPILE_MOVES;
+    let (mut from, mut to, mut budget) = (None, None, None);
     let mut i = 0;
     while i < args.len() {
         match args[i].to_str() {
-            Some("--max-moves") if op == Op::Compile => {
-                budget = value(cmd, args, &mut i, "--max-moves")?
-                    .parse()
-                    .map_err(|_| cmd.usage_error("--max-moves requires a nonnegative integer"))?;
+            Some("--from") if op == Op::Convert => {
+                from = Some(Input::parse(value(cmd, args, &mut i, "--from")?)?);
+            }
+            Some("--to") if op == Op::Convert => {
+                to = Some(Output::parse(value(cmd, args, &mut i, "--to")?)?);
+            }
+            Some("--max-moves") if op == Op::Convert => {
+                budget = Some(
+                    value(cmd, args, &mut i, "--max-moves")?
+                        .parse()
+                        .map_err(|_| {
+                            cmd.usage_error("--max-moves requires a nonnegative integer")
+                        })?,
+                );
             }
             Some("--text") if op == Op::Convert => text = true,
             Some("--fit") if op == Op::Convert => {
@@ -169,29 +187,44 @@ fn data(op: Op, args: &[OsString]) -> Result<()> {
     {
         return Err("input and output are the same file".into());
     }
-    if matches!(op, Op::Compile | Op::Format) {
-        let extension = if op == Op::Compile { "vma" } else { "vms" };
-        if src.is_some_and(|p| p.extension().is_none_or(|e| e != "vms"))
-            || dst.is_some_and(|p| p.extension().is_none_or(|e| e != extension))
-        {
-            return Err(format!("expected INPUT.vms OUTPUT.{extension}").into());
+    if op == Op::Format
+        && [src, dst]
+            .into_iter()
+            .flatten()
+            .any(|p| p.extension().is_none_or(|e| e != "vms"))
+    {
+        return Err("expected INPUT.vms OUTPUT.vms".into());
+    }
+    let kind = match op {
+        Op::Format => Input::Vms,
+        Op::Dump => Input::Vma,
+        Op::Convert => Input::resolve(src, from, text)?,
+    };
+    let target = match op {
+        Op::Convert => Output::resolve(dst, to, kind)?,
+        _ => Output::Vms,
+    };
+    if op == Op::Convert {
+        if threshold && kind != Input::Image {
+            return Err(cmd.usage_error("--threshold applies to images, not --text or drawings"));
+        }
+        if fit.is_some() && matches!(kind, Input::Vms | Input::Vma) {
+            return Err(cmd.usage_error("--fit applies to images or text"));
+        }
+        if budget.is_some() && (kind == Input::Vma || target == Output::Vms) {
+            return Err(cmd.usage_error("--max-moves requires compilation"));
+        }
+        if target.binary() && dst.is_none() && io::stdout().is_terminal() {
+            return Err(
+                "refusing binary output to terminal: name an output file or redirect stdout".into(),
+            );
         }
     }
-    if op == Op::Convert
-        && dst
-            .and_then(Path::extension)
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("gif"))
-    {
-        return Err(cmd.usage_error("expected Vimmerscript output, not a GIF file"));
-    }
-    if text && threshold {
-        return Err(cmd.usage_error("--threshold applies to images, not --text"));
-    }
-    let limit = match op {
-        Op::Compile | Op::Format => command::MAX_TEXT_BYTES,
-        Op::Dump | Op::Decompile => vma::MAX_BINARY,
-        Op::Convert if text => convert::text::MAX_TEXT_BYTES,
-        Op::Convert => 64 << 20,
+    let limit = match kind {
+        Input::Vms => command::MAX_TEXT_BYTES,
+        Input::Vma => vma::MAX_BINARY,
+        Input::Text => convert::text::MAX_TEXT_BYTES,
+        Input::Image => 64 << 20,
     };
     let reader: Box<dyn Read> = match src {
         Some(p) => Box::new(fs::File::open(p)?),
@@ -202,38 +235,48 @@ fn data(op: Op, args: &[OsString]) -> Result<()> {
     if input.len() > limit {
         return Err("input too large".into());
     }
+    let name = src.map_or_else(|| "<stdin>".into(), Path::to_string_lossy);
     let output = match op {
-        Op::Compile | Op::Format => {
-            let name = src.map_or_else(|| "<stdin>".into(), Path::to_string_lossy);
-            let source = std::str::from_utf8(&input).map_err(|err| {
-                let offset = err.valid_up_to();
-                let prefix = std::str::from_utf8(&input[..offset]).expect("valid UTF-8 prefix");
-                vimmer_script::Diagnostic::new("source is not valid UTF-8", offset..offset, None)
-                    .render(&name, prefix)
-            })?;
-            let output = if op == Op::Compile {
-                vma::compile_with_budget(source, budget)
-            } else {
-                vimmer_script::format(source).map(String::into_bytes)
-            };
-            output.map_err(|error| error.render(&name, source))?
-        }
         Op::Dump => vma::dump_text(&input)?,
-        Op::Decompile => vma::decompile(&input)?.into_bytes(),
-        Op::Convert if text => {
-            let default = convert::text::DEFAULT_FIT;
-            convert::text::render(&input, fit.unwrap_or((default, default)))?.into_bytes()
+        Op::Format => {
+            let source = decode_source(&input, &name)?;
+            vimmer_script::format(source)
+                .map_err(|e| e.render(&name, source))?
+                .into_bytes()
         }
+        Op::Convert if kind == Input::Vma => target.export(&input)?,
         Op::Convert => {
-            opts.fit = fit.unwrap_or(opts.fit);
-            convert::render(&input, opts)?.into_bytes()
+            let source = match kind {
+                Input::Image => {
+                    opts.fit = fit.unwrap_or(opts.fit);
+                    Cow::Owned(convert::render(&input, opts)?)
+                }
+                Input::Text => {
+                    let default = convert::text::DEFAULT_FIT;
+                    Cow::Owned(convert::text::render(
+                        &input,
+                        fit.unwrap_or((default, default)),
+                    )?)
+                }
+                Input::Vms => Cow::Borrowed(decode_source(&input, &name)?),
+                Input::Vma => unreachable!(),
+            };
+            if target == Output::Vms {
+                source.into_owned().into_bytes()
+            } else {
+                let bytes = vma::compile_with_budget(
+                    &source,
+                    budget.unwrap_or(vimmer_script::DEFAULT_COMPILE_MOVES),
+                )
+                .map_err(|e| e.render(&name, &source))?;
+                if target == Output::Vma {
+                    bytes
+                } else {
+                    target.export(&bytes)?
+                }
+            }
         }
     };
-    if op == Op::Compile && dst.is_none() && io::stdout().is_terminal() {
-        return Err(
-            "refusing binary output to terminal: name an output file or redirect stdout".into(),
-        );
-    }
     let in_place = op == Op::Format && paths.len() == 1 && src.is_some();
     if in_place && output == input {
         return Ok(());
