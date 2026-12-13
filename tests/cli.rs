@@ -666,12 +666,59 @@ fn vimmy_exports_match_from_source_and_compiled_strokes() {
             assert_eq!(decoded[(0, 0)][3], 0);
             assert!(decoded.pixels().any(|p| p[3] == 255));
             let script = success(run(&["convert"], &image));
-            assert_eq!(
-                success(run(&["convert", "--to", "vma"], &image)),
-                export("vms", "vma", &script)
-            );
+            let binary = success(run(&["convert", "--to", "vma"], &image));
+            assert_eq!(binary, export("vms", "vma", &script));
+            if format == "webp" {
+                assert_eq!(binary, vma);
+                assert_eq!(script, export("vma", "vms", &vma));
+            }
         }
     }
+}
+
+#[test]
+fn webp_preserves_noncanonical_vma_and_supports_pixel_import() {
+    // A translated stroke with an odd byte count exercises RIFF padding.
+    let original = b"VMA\x01\x80\x01\x02\0\0";
+    let webp = success(run(&["convert", "--from", "vma", "--to", "webp"], original));
+    assert_eq!(webp.len() % 2, 0);
+    assert_eq!(success(run(&["convert", "--to", "vma"], &webp)), original);
+    let mut plain = Cursor::new(Vec::new());
+    image::load_from_memory(&webp)
+        .unwrap()
+        .write_to(&mut plain, image::ImageFormat::WebP)
+        .unwrap();
+    let sampled = success(run(&["convert", "--to", "vma"], plain.get_ref()));
+    assert_ne!(sampled, original);
+    assert_eq!(
+        success(run(&["convert", "--to", "vma", "--fit", "180x180"], &webp)),
+        sampled
+    );
+}
+
+#[test]
+fn webp_rejects_broken_duplicate_and_stale_drawings() {
+    let vma = b"VMA\x01\0\0\x02\0";
+    let webp = success(run(&["convert", "--from", "vma", "--to", "webp"], vma));
+    let offset = webp.len() - vma.len();
+    assert_eq!(&webp[offset..], vma);
+    let reject = |bytes: &[u8], message: &str| {
+        let output = run(&["convert", "--to", "vma"], bytes);
+        assert!(!output.status.success() && output.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&output.stderr).contains(message));
+    };
+    reject(&webp[..webp.len() - 1], "truncated WebP");
+    let mut broken = webp.clone();
+    broken[offset] = 0;
+    reject(&broken, "invalid embedded VMA");
+    let mut stale = webp.clone();
+    stale[offset + 6] = 0;
+    reject(&stale, "does not match preview");
+    let mut duplicate = webp.clone();
+    duplicate.extend_from_slice(&webp[offset - 8..]);
+    let len = (duplicate.len() - 8) as u32;
+    duplicate[4..8].copy_from_slice(&len.to_le_bytes());
+    reject(&duplicate, "duplicate WebP VMA");
 }
 
 #[test]

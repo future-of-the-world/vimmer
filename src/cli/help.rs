@@ -132,6 +132,10 @@ Binary output must go to a file or pipe, not a terminal.
 Input defaults to image detection unless named .vms or .vma.
 Output follows its extension. Stdout defaults to VMA for VMS, otherwise VMS.
 
+WebP exports embed the compiled VMA. Import restores those exact bytes or
+reconstructs editable VMS after checking the preview. Ordinary images and
+imports with --fit, --threshold or --max-moves use pixels instead.
+
 Images: SVG, JPEG, still PNG, still WebP, BMP or Netpbm (PBM, PGM, PPM, PAM).
 JPEG orientation is applied; transparency is flattened onto white on import.
 Use outlined SVG text and paths. Image references are ignored; patterns,

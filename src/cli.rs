@@ -235,6 +235,14 @@ fn data(op: Op, args: &[OsString]) -> Result<()> {
     if input.len() > limit {
         return Err("input too large".into());
     }
+    if kind == Input::Image
+        && fit.is_none()
+        && !threshold
+        && budget.is_none()
+        && let Some(output) = target.restore(&input)?
+    {
+        return write_output(dst, &output);
+    }
     let name = src.map_or_else(|| "<stdin>".into(), Path::to_string_lossy);
     let output = match op {
         Op::Dump => vma::dump_text(&input)?,
@@ -281,11 +289,15 @@ fn data(op: Op, args: &[OsString]) -> Result<()> {
     if in_place && output == input {
         return Ok(());
     }
-    match dst.or(if in_place { src } else { None }) {
+    write_output(dst.or(if in_place { src } else { None }), &output)
+}
+
+fn write_output(dst: Option<&Path>, output: &[u8]) -> Result<()> {
+    match dst {
         Some(p) => fs::write(p, output)?,
         None => {
             let mut out = io::stdout().lock();
-            out.write_all(&output)?;
+            out.write_all(output)?;
             out.flush()?;
         }
     }
