@@ -746,7 +746,18 @@ try {
   await unverifiedDraft.getByText('PENDING', {exact:true}).waitFor();
   await unverifiedDraft.click();
   assert(await failed.mint.isHidden(), 'an unverified submission cannot be repeated');
-  await failed.dialog.getByRole('button', {name:'Check again'}).waitFor();
+  const retry = failed.dialog.getByRole('button', {name:'Check again'});
+  await failed.page.evaluate(() => { window.holdConfirmation = true; });
+  await retry.click();
+  const checking = failed.dialog.getByRole('button', {name:'Checking…'});
+  await checking.waitFor();
+  assert(await checking.isDisabled(), 'a manual check cannot be repeated while awaiting TON');
+  await failed.page.evaluate(() => {
+    window.holdConfirmation = false;
+    window.releaseConfirmation();
+  });
+  await retry.waitFor();
+  assert(await retry.isEnabled(), 'an unconfirmed result restores Check again');
   assert((await savedNames(failed.page)).includes('Unverified_mint'), 'the failure preserves the saved draft');
   await failed.page.waitForFunction(async url =>
     (await (await import(url)).loadDrafts()).some(record => record.mint?.state === 'PENDING'), draftStore);

@@ -1037,11 +1037,16 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
   });
 
   let previewStarted = false, previewReady = false, previewFailed = false;
-  let working = false;
+  let working = false, checking = false;
   retry.addEventListener('click', async () => {
-    retry.disabled = true;
-    await local.check();
-    retry.disabled = false;
+    checking = true;
+    controls();
+    try {
+      await local.check();
+    } finally {
+      checking = false;
+      controls();
+    }
   });
   let quote, draftEpoch = 0;
   const controls = () => {
@@ -1050,7 +1055,8 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
     continueButton.textContent = !connected ? 'Connect' : quote ? 'Open wallet' : 'Mint';
     const pending = local.state !== 'DRAFT';
     input.hidden = continueButton.hidden = discardButton.hidden = pending;
-    retry.disabled = !reader;
+    retry.disabled = !reader || checking;
+    retry.textContent = checking ? 'Checking…' : 'Check again';
     retry.hidden = local.state !== 'PENDING';
     info.hidden = !pending;
     info.querySelector('strong').textContent = record.handle;
