@@ -91,9 +91,9 @@
 }
 #draft-name-input:read-only:focus { outline: 2px solid #424940; outline-offset: 3px; }
 .vimmers-grid li { cursor: pointer; }
+.vimmers-grid .vimmers-stage { border-bottom: 1px solid #a8b0a3; }
 .vimmers-stage {
   position: relative; display: grid; place-items: center; box-sizing: content-box; aspect-ratio: 16 / 9;
-  border-bottom: 1px solid #a8b0a3;
   background: radial-gradient(circle at 1px 1px, #8e9b8670 .8px, transparent 1px) 0 0 / 1rem 1rem, #edf0e8;
 }
 /* Match the desktop export inset: 10% of the short side on all four edges of the 16:9 stage. */
