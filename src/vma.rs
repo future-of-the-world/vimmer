@@ -36,15 +36,11 @@ mod tests {
 
     #[test]
     fn all_guide_scripts_are_complete_and_draw_ink() {
-        let page = include_str!("../web/tour/index.html");
-        let guides: Vec<_> = page
-            .match_indices(r#"<code class="guide-script">"#)
-            .collect();
+        let module = include_str!("../web/tour/scripts.mjs");
+        let (_, scripts) = module.split_once("export const lessonScripts = ").unwrap();
+        let guides: Vec<&str> = serde_json::from_str(scripts.split_once(";\n").unwrap().0).unwrap();
         assert_eq!(guides.len(), 11);
-        for (index, (offset, opening)) in guides.into_iter().enumerate() {
-            let (source, _) = page[offset + opening.len()..]
-                .split_once("</code>")
-                .unwrap();
+        for (index, source) in guides.into_iter().enumerate() {
             let mut ink = Vec::new();
             trace(source, 8192, |step| ink.push(step.ink))
                 .unwrap_or_else(|error| panic!("{source}: {error}"));

@@ -129,6 +129,7 @@
     import { bindPointerFocus } from "/pointer-focus.mjs";
     import { bindBackdropDismiss, drawingSizeLabel } from "/drawing-dialog.mjs";
     import { galleryPage, receiveDrawing, sendDrawing } from "/drawing-handoff.mjs";
+    import { lessonNumber, lessonScripts } from "/tour/scripts.mjs";
 
     const canvas = document.querySelector("#vimmer");
     const loading = document.querySelector("#canvas-loading");
@@ -150,14 +151,16 @@
     }
     const from = params.get("from");
     const fromGallery = from === "vimmers";
-    const fromTour = /^lesson-(?:[1-9]|1[0-2])$/.test(from ?? "");
-    const incoming = window.opener && (fromGallery || fromTour)
-      ? receiveDrawing(fromGallery ? galleryPage.origin : location.origin, fromGallery ? ["vms", "vma"] : ["vms"])
+    const lesson = lessonNumber(from);
+    const incoming = window.opener && fromGallery
+      ? receiveDrawing(galleryPage.origin, ["vms", "vma"])
       : null;
+    // The tour opener is only for closing a new tab on Escape, never for playback.
+    const tourTab = lesson && window.opener;
     let readCanvasKeyScope = () => 0;
-    if (!readOnly && (fromGallery || incoming)) {
+    if (!readOnly && (fromGallery || tourTab)) {
       const leave = () => {
-        if (incoming) window.close();
+        if (incoming || tourTab) window.close();
         else location.replace(galleryPage.href);
       };
       window.addEventListener("keydown", event => {
@@ -184,10 +187,8 @@
     window.addEventListener("unhandledrejection", event => fail(event.reason));
 
     function installInputDefaults(admitFullmapMenu, clearWebInput, queuePaste, beginImagePaste, finishImagePaste, keyboardScope) {
-      const params = new URLSearchParams(location.search);
-      const lesson = params.get("from")?.match(/^lesson-([1-9]|1[0-2])$/)?.[1] ?? params.get("lesson");
-      // Only the twelve lesson numbers used by the tour are Canvas return targets.
-      const exitTo = /^(?:[1-9]|1[0-2])$/.test(lesson ?? "") ? `/tour?lesson=${lesson}` : "/?from=canvas";
+      const returnLesson = lesson ?? lessonNumber(`lesson-${params.get("lesson")}`);
+      const exitTo = returnLesson ? `/tour?lesson=${returnLesson}` : "/?from=canvas";
       const claimed = new Set();
       const canvasKeys = new Set([
         "KeyH", "KeyJ", "KeyK", "KeyL", "KeyA", "KeyS", "KeyD", "KeyF", "KeyG", "KeyC", "KeyM", "Quote",
@@ -564,7 +565,7 @@
     }
 
     try {
-      const drawing = incoming ? await incoming : null;
+      const drawing = lesson ? { kind: "vms", data: lessonScripts[lesson - 1] } : await incoming;
       if (incoming && !drawing) throw new Error("No drawing received. Open it again from the sender.");
       // Instantiate asynchronously: browsers limit synchronous Wasm module size.
       const { default: init, start, set_startup_audio_ready, gallery_script, admit_fullmap_menu, clear_web_input, queue_paste,

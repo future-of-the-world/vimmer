@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import vm from 'node:vm';
+import { lessonNumber } from '../../../web/tour/scripts.mjs';
 
 const html = await readFile(new URL('../../../web/canvas/index.html', import.meta.url), 'utf8');
 const install = html.match(/^    function installInputDefaults\([^\n]*\) \{[\s\S]*?^    \}/m)?.[0];
@@ -43,7 +44,9 @@ function fixture(search = '') {
   const navigation = [];
   const location = { search, assign: url => navigation.push(url) };
   const state = { clear: 0, accept: false, scope: 4, imageTicket: 17 };
-  vm.runInNewContext(`(${install})`, { canvas, document, window, location, URLSearchParams })(
+  const params = new URLSearchParams(search);
+  const lesson = lessonNumber(params.get('from'));
+  vm.runInNewContext(`(${install})`, { canvas, document, window, location, params, lesson, lessonNumber })(
     (...args) => { calls.push(args); return state.accept; },
     () => { state.clear++; },
     text => { pastes.push(text); return !text.startsWith('https:'); },
@@ -170,7 +173,7 @@ test('Canvas site exit accepts only tour lesson numbers', () => {
     const { canvas, navigation, state } = fixture(`?from=lesson-${encodeURIComponent(lesson)}`);
     state.scope = 16;
     assert(canvas.emit('keydown', { code: 'Escape' }));
-    assert.deepEqual(navigation, [['1', '8', '10', '11', '12'].includes(lesson) ? `/tour?lesson=${lesson}` : '/?from=canvas']);
+    assert.deepEqual(navigation, [['1', '8', '10', '11'].includes(lesson) ? `/tour?lesson=${lesson}` : '/?from=canvas']);
   }
 });
 

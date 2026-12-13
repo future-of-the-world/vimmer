@@ -379,7 +379,7 @@ for (const name of names) {
     assert.deepEqual((await headingStyles(page.locator('.guide h2'))).map(withoutSize), Array(11).fill(withoutSize(wordmark)));
     const links = await cards.evaluateAll(links => links.map(link => ({
       script: link.querySelector('.guide-script').textContent,
-      isButton: link.querySelector('.guide-play').matches('button:not([href])'),
+      href: link.querySelector('a.guide-play').getAttribute('href'),
     })));
     assert.equal(links.length, 11);
     const expectDefaultActions = async () => {
@@ -401,7 +401,8 @@ for (const name of names) {
       'keyboard navigation continues from the hovered lesson');
     await page.reload();
     await expectDefaultActions();
-    assert(links.every(({ script, isButton }) => script && isButton), 'lessons keep their source in the page, not in URLs');
+    assert(links.every(({ script, href }, i) => script && href === `/canvas?from=lesson-${i + 1}`));
+    assert(!requests.has('/drawing-handoff.mjs'), 'Tour links need no drawing handoff');
 
     const first = cards.first();
     const geometry = () => cards.evaluateAll(cards => {
@@ -766,16 +767,20 @@ for (const name of names) {
     await page.goto(new URL('/tour', base).href);
     // Lesson 8 is itself a recorded cycle: checking it alone cannot distinguish
     // the complete launch source from the last recorded move. Check a plain sequence too.
-    const [firstCanvas] = await Promise.all([page.waitForEvent('popup'), first.locator('.guide-play').click()]);
-    await firstCanvas.waitForURL(new URL('/canvas?from=lesson-1', base).href);
-    await firstCanvas.locator('#vimmer').waitFor();
-    await firstCanvas.locator('#canvas-loading').waitFor({ state: 'detached', timeout: 90000 });
-    if (await firstCanvas.locator('#sound-hint').isVisible()) await firstCanvas.keyboard.press('Enter');
-    const firstWasm = await firstCanvas.evaluateHandle(() => import(document.querySelector('#vimmer').dataset.module));
-    await firstCanvas.waitForFunction(wasm => !(wasm.canvas_key_scope() & 32), firstWasm);
-    await firstCanvas.waitForFunction(wasm => !!(wasm.canvas_key_scope() & 32), firstWasm);
-    await firstCanvas.keyboard.press('Control+c', { delay: 70 });
-    await firstCanvas.waitForFunction(script => window.__vimmerClipboard === script, links[0].script);
+    const firstCanvas = await context.newPage();
+    await firstCanvas.goto(new URL(links[0].href, base).href);
+    for (const reload of [false, true]) {
+      if (reload) await firstCanvas.reload();
+      assert.equal(await firstCanvas.evaluate(() => window.opener), null);
+      await firstCanvas.locator('#vimmer').waitFor();
+      await firstCanvas.locator('#canvas-loading').waitFor({ state: 'detached', timeout: 90000 });
+      if (await firstCanvas.locator('#sound-hint').isVisible()) await firstCanvas.keyboard.press('Enter');
+      const firstWasm = await firstCanvas.evaluateHandle(() => import(document.querySelector('#vimmer').dataset.module));
+      await firstCanvas.waitForFunction(wasm => !(wasm.canvas_key_scope() & 32), firstWasm);
+      await firstCanvas.waitForFunction(wasm => !!(wasm.canvas_key_scope() & 32), firstWasm);
+      await firstCanvas.keyboard.press('Control+c', { delay: 70 });
+      await firstCanvas.waitForFunction(script => window.__vimmerClipboard === script, links[0].script);
+    }
     await firstCanvas.keyboard.press('h', { delay: 80 });
     await firstCanvas.keyboard.press('Control+c', { delay: 70 });
     await firstCanvas.waitForFunction(() => window.__vimmerClipboard === 'h');

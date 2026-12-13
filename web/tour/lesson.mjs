@@ -1,6 +1,6 @@
 import { createVmsPractice } from '../vimmer-preview-core.mjs';
 import { bindPointerFocus } from '../pointer-focus.mjs';
-import { sendDrawing } from '../drawing-handoff.mjs';
+import { lessonScripts } from './scripts.mjs';
 
 const keys = {
   h: 'h (left)', j: 'j (down)', k: 'k (up)', l: 'l (right)',
@@ -165,29 +165,13 @@ function addPractice(guide, source, index) {
 
 const guides = [...document.querySelectorAll('.guide')];
 const headings = guides.map(guide => guide.querySelector('h2'));
-bindPointerFocus(document.querySelector('.guides'), '.guide-actions button', () => !closePractice);
+bindPointerFocus(document.querySelector('.guides'), '.guide-actions :is(button, a)', () => !closePractice);
 for (const [index, guide] of guides.entries()) {
   const heading = headings[index];
   heading.tabIndex = -1;
   const play = guide.querySelector('.guide-play');
-  const script = guide.querySelector('.guide-script').textContent.trim();
-  const note = document.createElement('p');
-  note.setAttribute('role', 'status');
-  note.hidden = true;
-  play.parentElement.after(note);
-  play.addEventListener('click', async () => {
-    if (play.getAttribute('aria-busy') === 'true') return;
-    play.setAttribute('aria-busy', 'true');
-    note.hidden = true;
-    try {
-      await sendDrawing(new URL(`/canvas?from=lesson-${index + 1}`, location.origin), () => ({ kind: 'vms', data: script }));
-    } catch (error) {
-      note.textContent = error.message;
-      note.hidden = false;
-    } finally {
-      play.removeAttribute('aria-busy');
-    }
-  });
+  const script = lessonScripts[index];
+  guide.querySelector('.guide-script').textContent = script;
   const demo = guide.querySelector('vimmer-preview');
   demo.setAttribute('width', '960');
   demo.setAttribute('loop-pause', '1500');
@@ -247,12 +231,12 @@ document.addEventListener('keydown', event => {
 
   const active = document.activeElement;
   const onPage = active === document.body || active === document.documentElement;
-  if (active.isContentEditable || (!onPage && !active.matches('.guide h2, .guide-actions button'))) return;
+  if (active.isContentEditable || (!onPage && !active.matches('.guide h2, .guide-actions :is(button, a)'))) return;
 
   const guide = active.closest('.guide');
   if (event.key === 'h' || event.key === 'l' || event.key === 'Enter') {
     const enter = event.key === 'Enter';
-    // Buttons already handle Enter natively when they have focus.
+    // Buttons and links handle Enter natively when they have focus.
     if (enter && !onPage && !headings.includes(active)) return;
     const lesson = guide ?? guides[lessonAtScroll()];
     if (lesson.classList.contains('is-practising')) return;
