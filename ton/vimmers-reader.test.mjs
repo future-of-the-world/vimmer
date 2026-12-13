@@ -23,6 +23,16 @@ test('Vimmers browsing pages by full-width ID; pending claims count toward the p
   assert.deepEqual(seen.filter(([method]) => method === 'next_claim_id').map(([, id]) => id), [-1n, start, start + 1n, end]);
 });
 
+test('mint preflight rejects pending and completed claims before quoting a retry', async () => {
+  for (const status of [1, 2]) {
+    const reader = createReader(config, { fetcher: async (_url, { body }) => {
+      assert.equal(JSON.parse(body).method, 'claim_status');
+      return result(status);
+    } });
+    await assert.rejects(reader.prepareMint(Uint8Array.of(1), 'compass_needle'), /already has an on-chain claim/);
+  }
+});
+
 test('rate limits retry without resetting the hash cursor; backwards cursors fail', async () => {
   let calls = 0;
   const delays = [];

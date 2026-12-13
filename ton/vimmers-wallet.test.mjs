@@ -64,13 +64,17 @@ test('testnet wallet refuses stale senders and switches signing accounts in the 
     change(account) { this.account = account; this.status(account && { account }); }
     openModal() { this.change(testnet); }
     disconnect() { this.change(null); }
-    sendTransaction(tx) { sends.push(tx); }
+    sendTransaction(tx, options) { sends.push(tx); options.onRequestSent?.(); }
   }
   const wallet = await connectWallet(a => accounts.push(a), assert.fail, 'testnet', async () => ({ TonConnectUI: StubUI }));
   const message = { address: 'testnet contract', amount: '130000000', payload: 'mint payload' };
   assert.throws(() => wallet.send(message, address), /active testnet wallet changed/);
   await wallet.open();
-  await wallet.send(message, address);
+  let sent = false;
+  const validUntil = Math.floor(Date.now() / 1000) + 300;
+  await wallet.send(message, address, { validUntil, onRequestSent: () => { sent = true; } });
+  assert.equal(sent, true);
+  assert.equal(sends[0].validUntil, validUntil);
   await wallet.disconnect();
   assert.throws(() => wallet.send(message, address), /active testnet wallet changed/);
   ui.change(second);
