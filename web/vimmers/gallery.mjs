@@ -1063,13 +1063,26 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
     } finally {
       checking = false;
       controls();
+      // Disabling a focused button can drop focus back to the document.
+      if (draft.open && !retry.hidden && !retry.disabled &&
+          (document.activeElement === document.body || document.activeElement === draft)) {
+        retry.focus({ preventScroll: true });
+      }
     }
   });
   let quote, draftEpoch = 0;
   function scheduleExpiry() {
     clearTimeout(expiryTimer);
-    if (!draft.open || local.state !== 'PENDING' || record.mint.submitted || expired(record.mint)) return;
-    expiryTimer = setTimeout(sync, record.mint.validUntil * 1000 - Date.now() + 1);
+    if (!draft.open || resubmit.hidden) return;
+    const remaining = record.mint.validUntil * 1000 - Date.now();
+    if (remaining <= 0) return;
+    const seconds = Math.ceil(remaining / 1000);
+    const time = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+    resubmit.textContent = 'Submit again (' + time + ')';
+    expiryTimer = setTimeout(() => {
+      if (expired(record.mint)) sync();
+      else scheduleExpiry();
+    }, remaining - (seconds - 1) * 1000);
   }
   const controls = () => {
     const connected = !!walletKey();
@@ -1084,6 +1097,7 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
     resubmit.disabled = resubmit.hidden || !reader || checking || working || !walletReady || openingWallet ||
       !previewReady || !expired(record.mint) || (connected && !!record.mint.payer && record.mint.payer !== walletKey());
     resubmit.textContent = working ? 'Checking…' : !connected ? 'Connect' : quote ? 'Open wallet' : 'Submit again';
+    scheduleExpiry();
     info.hidden = !pending;
     info.querySelector('strong').textContent = record.handle;
     info.querySelector('span').textContent = local.state;
@@ -1107,12 +1121,11 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
   function pendingNote() {
     const mint = record.mint;
     if (!mint || mint.submitted) return 'Not confirmed yet. Check your wallet history.';
-    if (!expired(mint)) return 'Waiting for the previous wallet request to expire.';
+    if (!expired(mint)) return '';
     if (walletKey() && mint.payer && mint.payer !== walletKey()) return 'Reconnect the wallet used for this mint.';
     return 'Submit again only if you didn’t approve the previous request.';
   }
   function sync() {
-    scheduleExpiry();
     draftEpoch++;
     quote = undefined;
     controls();

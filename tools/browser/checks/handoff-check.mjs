@@ -760,7 +760,9 @@ try {
   await unverifiedDraft.getByText('PENDING', {exact:true}).waitFor();
   await unverifiedDraft.click();
   assert(await failed.mint.isHidden(), 'a pending card cannot mint through the draft controls');
-  const submitAgain = failed.dialog.getByRole('button', {name:'Submit again', exact:true});
+  const submitAgain = failed.dialog.getByRole('button', {name:/^Submit again/});
+  assert.match(await submitAgain.textContent(), /^Submit again \(\d+:\d{2}\)$/);
+  assert(await failed.dialog.locator('#draft-note').isHidden());
   assert(await submitAgain.isDisabled(), 'a live wallet request blocks resubmission');
   const retry = failed.dialog.getByRole('button', {name:'Check again'});
   await failed.page.evaluate(() => { window.holdConfirmation = true; });
@@ -774,15 +776,28 @@ try {
   });
   await retry.waitFor();
   assert(await retry.isEnabled(), 'an unconfirmed result restores Check again');
+  assert(await isFocused(retry), 'Check again recovers focus when the request finishes');
+  await failed.page.evaluate(() => { window.holdConfirmation = true; });
+  await retry.press('Enter');
+  await checking.waitFor();
+  const pendingPreview = failed.dialog.getByRole('button', {name:'Open in Canvas'});
+  await pendingPreview.focus();
+  await failed.page.evaluate(() => {
+    window.holdConfirmation = false;
+    window.releaseConfirmation();
+  });
+  await retry.waitFor();
+  assert(await isFocused(pendingPreview), 'a completed check respects focus moved to the preview');
   assert((await savedNames(failed.page)).includes('Unverified_mint'), 'the failure preserves the saved draft');
   await failed.page.waitForFunction(async url =>
     (await (await import(url)).loadDrafts()).some(record => record.mint?.state === 'PENDING'), draftStore);
   async function expireRequest() {
-    await failed.page.keyboard.press('Escape');
     const expiry = await failed.page.evaluate(() => window.mintSends.at(-1)[2]);
+    await failed.page.clock.setFixedTime(new Date((expiry - 65) * 1000));
+    await failed.dialog.getByText('Submit again (1:05)', {exact:true}).waitFor();
     await failed.page.clock.setFixedTime(new Date((expiry + 1) * 1000));
-    await unverifiedDraft.click();
     await submitAgain.and(failed.dialog.locator('button:enabled')).waitFor();
+    assert.equal(await submitAgain.textContent(), 'Submit again');
   }
   await expireRequest();
   await failed.page.evaluate(() => { window.blockedClaim = true; });
