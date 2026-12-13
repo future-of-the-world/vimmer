@@ -96,10 +96,12 @@ async function openContext(options, {holdDraftChecks = false} = {}) {
           },
           prepareMint: async (_bytes,handle) => {
             if (!holdDraftChecks) throw new Error('Unexpected mint review');
-            await new Promise(resolve => { window.releaseDraftQuote = resolve; });
+            if (window.blockedClaim) throw new Error('This drawing already has an on-chain claim.');
+            if (!window.autoQuote) await new Promise(resolve => { window.releaseDraftQuote = resolve; });
             const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', _bytes));
             window.claimId = Array.from(hash, byte => byte.toString(16).padStart(2,'0')).join('');
-            return {id:BigInt('0x' + window.claimId),price:50_000_000n,message:{amount:'250000000',payload:handle}};
+            const price = window.newPrice ?? 50_000_000n;
+            return {id:BigInt('0x' + window.claimId), price, message:{amount:String(price + 200_000_000n),payload:handle}};
           },
           page: async cursor => {
             if (holdDraftChecks) await new Promise(resolve => { window.releaseArchivePage = resolve; });
@@ -153,9 +155,12 @@ async function openContext(options, {holdDraftChecks = false} = {}) {
               choose.onclick = () => { close(); connect(); };
               document.getElementById('tc-widget-root').append(picker);
             },
-            send: async (message,payer) => {
+            send: async (message,payer,options) => {
               if (payer !== active?.key) throw Error('Wrong wallet');
               if (holdDraftChecks) {
+                if (window.failBeforeSend) throw Object.assign(new Error(), {name:'WalletNotConnectedError'});
+                (window.mintSends ??= []).push([message.payload, message.amount, options.validUntil]);
+                options.onRequestSent();
                 if (window.rejectMintSubmission) throw new Error('Wallet balance request failed: HTTP 403');
                 await new Promise(resolve => { window.approveMint = resolve; });
                 minted = { id: window.claimId, handle: message.payload, bytes: items[1].bytes, ownerKey: payer, address: 'test-mint' };
@@ -732,7 +737,7 @@ try {
   await failed.dialog.getByRole('button', {name:'Connect', exact:true}).click();
   await failed.dialog.getByRole('button', {name:'Choose test wallet'}).click();
   await failed.page.evaluate(() => {
-    window.rejectMintSubmission = true;
+    window.failBeforeSend = true;
     window.releaseDraftProtocol();
   });
   await failed.page.waitForFunction(() => typeof window.releaseArchivePage === 'function');
@@ -743,9 +748,20 @@ try {
   await failed.dialog.getByRole('button', {name:'Open wallet', exact:true}).click();
   assert.equal(await failed.page.locator('#mint-status').count(), 0);
   const unverifiedDraft = failed.page.getByRole('listitem', {name:'Unverified_mint', exact:true});
+  await unverifiedDraft.getByText('DRAFT', {exact:true}).waitFor();
+  await failed.page.evaluate(() => {
+    window.failBeforeSend = false;
+    window.rejectMintSubmission = window.autoQuote = true;
+  });
+  await unverifiedDraft.click();
+  await failed.mint.click();
+  const openAgain = failed.dialog.getByRole('button', {name:'Open wallet', exact:true});
+  await openAgain.click();
   await unverifiedDraft.getByText('PENDING', {exact:true}).waitFor();
   await unverifiedDraft.click();
-  assert(await failed.mint.isHidden(), 'an unverified submission cannot be repeated');
+  assert(await failed.mint.isHidden(), 'a pending card cannot mint through the draft controls');
+  const submitAgain = failed.dialog.getByRole('button', {name:'Submit again', exact:true});
+  assert(await submitAgain.isDisabled(), 'a live wallet request blocks resubmission');
   const retry = failed.dialog.getByRole('button', {name:'Check again'});
   await failed.page.evaluate(() => { window.holdConfirmation = true; });
   await retry.click();
@@ -761,10 +777,58 @@ try {
   assert((await savedNames(failed.page)).includes('Unverified_mint'), 'the failure preserves the saved draft');
   await failed.page.waitForFunction(async url =>
     (await (await import(url)).loadDrafts()).some(record => record.mint?.state === 'PENDING'), draftStore);
+  async function expireRequest() {
+    await failed.page.keyboard.press('Escape');
+    const expiry = await failed.page.evaluate(() => window.mintSends.at(-1)[2]);
+    await failed.page.clock.setFixedTime(new Date((expiry + 1) * 1000));
+    await unverifiedDraft.click();
+    await submitAgain.and(failed.dialog.locator('button:enabled')).waitFor();
+  }
+  await expireRequest();
+  await failed.page.evaluate(() => { window.blockedClaim = true; });
+  await submitAgain.click();
+  await failed.dialog.getByText('This drawing already has an on-chain claim.').waitFor();
+  assert.equal(await failed.page.evaluate(() => window.mintSends.length), 1);
+  await failed.page.evaluate(() => { window.blockedClaim = false; });
+  await submitAgain.click();
+  await failed.page.waitForFunction(() => window.mintSends.length === 2);
+  await unverifiedDraft.getByText('PENDING', {exact:true}).waitFor();
+  await unverifiedDraft.click();
+  assert(await submitAgain.isDisabled(), 'the new attempt has its own expiration');
+  await expireRequest();
+  await failed.page.evaluate(() => { window.newPrice = 60_000_000n; });
+  await submitAgain.click();
+  await failed.dialog.locator('#draft-note dl').getByText('0.26', {exact:true}).waitFor();
+  assert.equal(await failed.page.evaluate(() => window.mintSends.length), 2, 'changed price requires review');
+  await openAgain.click();
+  await failed.page.waitForFunction(() => window.mintSends.length === 3);
+  assert.deepEqual(await failed.page.evaluate(() => window.mintSends.map(row => row.slice(0, 2))), [
+    ['Unverified_mint','250000000'], ['Unverified_mint','250000000'], ['Unverified_mint','260000000'],
+  ]);
+  // A pre-upgrade record has no remembered amount or wallet deadline.
+  await failed.page.waitForFunction(async url =>
+    (await (await import(url)).loadDrafts()).some(record =>
+      record.mint?.state === 'PENDING' && record.mint.amount === '260000000'), draftStore);
+  const recoveredId = await failed.page.evaluate(async url => {
+    const { loadDrafts, saveDraft } = await import(url);
+    const record = (await loadDrafts()).find(record => record.handle === 'Unverified_mint');
+    await saveDraft({ ...record, mint: { collection: record.mint.collection, state: 'PENDING' } });
+    return window.claimId;
+  }, draftStore);
+  await failed.page.addInitScript(() => { window.restoreWallet = window.autoQuote = true; });
+  await resumeArchive(failed.page);
+  await unverifiedDraft.click();
+  await submitAgain.waitFor();
+  assert(await submitAgain.isDisabled(), 'a legacy pending card waits a full request window');
+  await failed.page.keyboard.press('Escape');
+  await failed.page.clock.setFixedTime(new Date(await failed.page.evaluate(() => Date.now() + 301000)));
+  await unverifiedDraft.click();
+  await submitAgain.click();
+  await openAgain.waitFor();
+  assert.equal(await failed.page.evaluate(() => window.mintSends), undefined, 'unknown old prices require review');
   await failed.page.addInitScript(id => {
-    window.restoreWallet = true;
     window.recoverMint = {id, handle:'Unverified_mint', ownerKey:'second', address:'recovered'};
-  }, await failed.page.evaluate(() => window.claimId));
+  }, recoveredId);
   await resumeArchive(failed.page);
   await unverifiedDraft.locator('.drawing-mark[hidden]').waitFor({state:'attached'});
   assert.equal(await unverifiedDraft.count(), 1, 'a pending claim resolves after reload without another send');

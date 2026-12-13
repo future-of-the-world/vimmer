@@ -31,4 +31,21 @@ const updateDraft = (id, fields) => run('readwrite', store => {
 });
 export const renameDraft = (id, handle) => updateDraft(id, { handle });
 export const saveMint = (id, mint) => updateDraft(id, { mint });
+// Two tabs can review the same pending card. Only one may replace that attempt.
+export async function reserveRetry(id, previous, next) {
+  let reserved = false;
+  await run('readwrite', store => {
+    const request = store.get(id);
+    request.onsuccess = () => {
+      const current = request.result?.mint;
+      if (!current || current.collection !== previous.collection || current.attempt !== previous.attempt ||
+          current.address || current.submitted || current.validUntil > Date.now() / 1000) return;
+      store.put({ ...request.result, mint: next });
+      reserved = true;
+    };
+    return request;
+  });
+  return reserved;
+}
+
 export const deleteDraft = id => run('readwrite', store => store.delete(id));
