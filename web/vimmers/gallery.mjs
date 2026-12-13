@@ -2,7 +2,7 @@ import { renderVmaPreview, renderDraftPreview, validateMintVma } from '../vimmer
 import { bindPointerFocus } from '../pointer-focus.mjs';
 import { bindBackdropDismiss, drawingSizeLabel } from '../drawing-dialog.mjs';
 import { canvasSite, receiveDrawing, sendDrawing } from '../drawing-handoff.mjs';
-import { deleteDraft, loadDrafts, renameDraft, saveDraft } from './draft-store.mjs';
+import { deleteDraft, loadDrafts, renameDraft, saveDraft, saveMint } from './draft-store.mjs';
 
 // Old mock links carried an optional build marker. Leave other gallery URLs alone.
 const galleryUrl = new URL(location.href);
@@ -31,14 +31,12 @@ const draftCards = new Set();
 let draftsLoading = true;
 let reader, mintBudget, wallet, account, walletReady = false, openingWallet = false, archiveFailed = false;
 let accountEpoch = 0, hasConnected = false, syncDraft = () => {};
-const mintStatus = document.getElementById('mint-status');
-function showMintStatus(message) {
-  mintStatus.hidden = !message;
-  mintStatus.textContent = message;
-}
+const localDrawings = new Map();
+let collection;
+const collectionKey = () => collection && collection.network + ':' + collection.address;
 let cursor = -1n, pending = 0, done = false, busy = false, refreshQueued = false, scanError;
 const networkName = network => network === 'testnet' ? 'Testnet' : 'Mainnet';
-const explorer = address => `https://${reader.network === 'testnet' ? 'testnet.' : ''}tonviewer.com/${encodeURIComponent(address)}`;
+const explorer = address => `https://${collection.network === 'testnet' ? 'testnet.' : ''}tonviewer.com/${encodeURIComponent(address)}`;
 const shortWallet = address => `${address.slice(0, 4)}...${address.slice(-4)}`;
 const walletKey = () => account?.key;
 const tonNumber = nano => {
@@ -83,7 +81,7 @@ function preview(item, ready = () => {}) {
 const detail = document.getElementById('drawing-detail');
 const detailPicture = document.getElementById('detail-picture');
 const drawNote = document.getElementById('draw-note');
-const draw = document.getElementById('draw');
+const detailTon = document.getElementById('detail-ton');
 let detailItem, launchToken;
 const offersButton = document.getElementById('offers');
 const offerPanel = document.getElementById('drawing-offers');
@@ -155,7 +153,7 @@ async function moreOffers(view) {
       const current = await reader.market(view.item);
       if (!isMarketView(view)) return;
       view.market = current;
-      Object.assign(view.item, {ownerKey:current.ownerKey, owner:current.owner});
+      card({ ...view.item, ownerKey: current.ownerKey, owner: current.owner });
       update();
       if (walletKey() && !owns(view.item)) offerForm.hidden = false;
     }
@@ -255,7 +253,7 @@ offerSend.addEventListener('click', async () => {
           showTradeStatus(accepted ? 'Sale confirmed on TON testnet.'
             : quote.type === 'cancel' && market.epoch === quote.epoch ? 'Cancellation confirmed on TON testnet.'
             : 'Offer no longer open. Check wallet history for settlement.');
-          Object.assign(view.item,{ownerKey:market.ownerKey,owner:market.owner});
+          card({ ...view.item, ownerKey: market.ownerKey, owner: market.owner });
           update();
           return;
         }
@@ -272,12 +270,27 @@ offerSend.addEventListener('click', async () => {
   }
 });
 
-bindPointerFocus(draw.parentElement, 'button', canHoverFocus);
+function bindPreview(picture, launch) {
+  picture.addEventListener('keydown', event => {
+    if (!['Enter', ' '].includes(event.key) || event.isComposing ||
+        event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return;
+    event.preventDefault();
+    if (!event.repeat) picture.click();
+  });
+  picture.addEventListener('click', () => {
+    if (picture.getAttribute('aria-disabled') !== 'true') launch();
+  });
+}
+
+bindPointerFocus(detail, '.canvas-preview, .detail-actions button, #detail-ton', canHoverFocus);
 detail.addEventListener('keydown', event => {
-  if (event.target !== detail || event.key !== 'Enter' || event.isComposing ||
-      event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return;
+  if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.altKey ||
+      event.shiftKey || event.metaKey || !['j','k'].includes(event.key)) return;
+  const actions = [detailTon, detailPicture, offersButton];
+  const index = actions.indexOf(event.target);
+  if (index < 0) return;
   event.preventDefault();
-  if (!event.repeat) draw.click();
+  actions[index + (event.key === 'j' ? 1 : -1)]?.focus();
 });
 bindBackdropDismiss(detail, () => detail.close(), detail.querySelector('.drawing-card'));
 detail.addEventListener('close', () => {
@@ -286,7 +299,7 @@ detail.addEventListener('close', () => {
   detailPicture.replaceChildren();
 });
 
-draw.addEventListener('click', async () => {
+bindPreview(detailPicture, async () => {
   if (!detailItem || launchToken) return;
   const item = detailItem, token = launchToken = {};
   try {
@@ -327,18 +340,25 @@ function drawingCard(item, activate = () => openDetail(item)) {
 function openDetail(item) {
   detailItem = item;
   drawNote.textContent = '';
-  draw.disabled = true;
+  detailTon.href = explorer(item.address);
+  offersButton.disabled = !reader || item.cached;
+  detailPicture.setAttribute('aria-disabled', 'true');
   document.getElementById('detail-name').textContent = item.handle;
   const stage = preview(item, dimensions => {
     if (detailPicture.firstChild !== stage) return;
-    draw.disabled = !dimensions;
+    detailPicture.setAttribute('aria-disabled', String(!dimensions));
   });
   detailPicture.replaceChildren(stage);
   detail.showModal();
-  detail.focus({ preventScroll: true });
+  detailPicture.focus({ preventScroll: true });
 }
 
 function card(item) {
+  const local = localDrawings.get(item.id);
+  if (local) {
+    local.confirm(item);
+    return;
+  }
   const existing = cards.find(entry => entry.item.id === item.id);
   if (existing) {
     Object.assign(existing.item, item);
@@ -365,7 +385,10 @@ function syncFilters() {
 function update() {
   syncFilters();
   for (const { element } of draftCards) element.hidden = finding;
-  if (!reader) return;
+  if (!reader) {
+    for (const entry of cards) entry.element.hidden = finding || !owns(entry.item);
+    return;
+  }
   if (!finding) return renderShelf();
 
   const nameQuery = query.value.trim();
@@ -416,26 +439,37 @@ async function scan(refresh = false) {
     pending = 0;
     done = false;
     for (let i = cards.length - 1; i >= 0; i--) {
+      if (localDrawings.has(cards[i].item.id)) continue;
       cards[i].element.remove();
       cards.splice(i, 1);
     }
   }
+  const firstPage = cursor === -1n;
+  let pageIds;
   scanError = undefined;
   busy = true;
   update();
   try {
     const page = await reader.page(cursor);
+    pageIds = new Set(page.items.map(item => item.id));
     page.items.forEach(card);
     ({ cursor, done } = page);
     pending += page.pending;
   } catch (error) {
     scanError = error instanceof Error ? error.message : 'TON RPC unavailable.';
-  } finally {
-    busy = false;
-    if (refreshQueued) {
-      refreshQueued = false;
-      void scan(true);
-    } else update();
+  }
+  busy = false;
+  if (refreshQueued) {
+    refreshQueued = false;
+    return scan(true);
+  }
+  update();
+  if (firstPage) {
+    // Older drawings may not appear on the first archive page.
+    await restored;
+    for (const [id, local] of localDrawings) {
+      if (!pageIds?.has(id) && local.needsRead()) await local.check();
+    }
   }
 }
 
@@ -590,7 +624,6 @@ function setAccount(next, network) {
   const changed = walletKey() !== next?.key;
   if (changed) {
     accountEpoch++;
-    showMintStatus('');
     showTradeStatus('');
     if (detail.open) detail.close();
   }
@@ -680,11 +713,14 @@ async function start() {
   }
   try {
     const live = await import(moduleUrl);
+    collection = live.reader;
+    for (const local of localDrawings.values()) local.restore();
     // TON Connect only needs the configured network. Archive validation guards
     // chain actions, not the wallet connection or the local editor.
     const openArchive = async () => {
       await live.reader.verifyProtocol();
       ({ reader, mintBudget } = live);
+      for (const local of localDrawings.values()) local.resume();
       syncDraft();
       await scan();
     };
@@ -696,38 +732,148 @@ async function start() {
   }
 }
 
-function addDraft(record, fresh = false) {
-  let editor, card;
-  const open = () => (editor ??= createDraftEditor(record, fresh, shelve, unshelve)).show();
+async function drawingId(bytes) {
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  return Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+// The storage key belongs to a local edit. The content hash identifies the
+// drawing across handoffs, the public archive and individual claim reads.
+async function addDraft(record, fresh = false) {
+  const id = await drawingId(record.bytes);
+  const known = localDrawings.get(id);
+  if (known) {
+    if (fresh) known.open();
+    return;
+  }
+  let editor, entry, item, reading, polling = false;
+  const local = { open, confirm, check, restore, resume, state: 'DRAFT', setState,
+    needsRead: () => !polling && (!!item || (!done && local.state === 'DRAFT')),
+  };
+  localDrawings.set(id, local);
+
+  function open() {
+    if (item) return openDetail(item);
+    (editor ??= createDraftEditor(record, fresh, shelve, unshelve, local)).show();
+  }
   function shelve(focus = false) {
+    if (item) return;
     const handle = record.handle.trim() || 'Untitled draft';
-    if (!card) {
-      card = drawingCard({ handle, bytes: record.bytes }, open);
-      markCard(card, 'DRAFT');
-      draftCards.add(card);
-      ui.drawings.prepend(card.element);
+    if (!entry) {
+      entry = drawingCard({ handle, bytes: record.bytes }, open);
+      draftCards.add(entry);
+      ui.drawings.prepend(entry.element);
     }
-    card.heading.textContent = handle;
-    card.element.setAttribute('aria-label', handle);
-    card.element.querySelector('svg').setAttribute('aria-label', `Preview of ${handle}`);
+    markCard(entry, local.state);
+    rename(handle);
     if (focus && !modalOpen()) {
       if (finding) showMine();
       else update();
-      card.element.focus();
+      entry.element.focus();
     } else update();
   }
+  function rename(handle) {
+    entry.heading.textContent = handle;
+    entry.element.setAttribute('aria-label', handle);
+    entry.element.querySelector('svg')?.setAttribute('aria-label', 'Preview of ' + handle);
+  }
   function unshelve() {
-    if (!card) return;
-    card.element.remove();
-    draftCards.delete(card);
-    card = undefined;
+    localDrawings.delete(id);
+    if (!entry) return;
+    entry.element.remove();
+    draftCards.delete(entry);
     update();
   }
+  function remember(mint) {
+    record.mint = mint;
+    const write = () => saveMint(record.id, mint);
+    if (editor) editor.enqueue(write);
+    else void write().catch(() => { /* Keep the in-memory state when storage is disabled. */ });
+  }
+  function setState(state) {
+    if (item || localDrawings.get(id) !== local) return;
+    local.state = state;
+    remember(state === 'DRAFT' ? null : { collection: collectionKey(), state });
+    if (entry) markCard(entry, state);
+    editor?.sync();
+  }
+  function confirm(next) {
+    if (next.id !== id || localDrawings.get(id) !== local) return;
+    if (!item) {
+      if (!entry) shelve();
+      draftCards.delete(entry);
+      cards.push(entry);
+      item = Object.assign(entry.item, next);
+      rename(item.handle);
+      markCard(entry, '');
+    } else {
+      Object.assign(item, next);
+      item.cached = false;
+      if (detailItem === item) offersButton.disabled = false;
+    }
+    const { handle, ownerKey, address } = item;
+    if (record.mint?.ownerKey !== ownerKey || record.mint?.address !== address ||
+        record.mint?.collection !== collectionKey()) {
+      remember({ collection: collectionKey(), handle, ownerKey, address });
+    }
+    editor?.confirmed(item);
+  }
+  async function readClaim() {
+    let result;
+    try { result = await reader.confirmedMint(BigInt('0x' + id)); }
+    catch { /* An RPC outage is not proof that a mint failed. */ }
+    finally { reading = null; }
+    if (result && localDrawings.get(id) === local) {
+      confirm(result);
+      update();
+    }
+  }
+  async function check(poll = false) {
+    if (!reader) return;
+    if (!poll) return reading ??= readClaim();
+    if (polling || item) return;
+    polling = true;
+    const until = Date.now() + 300_000;
+    try {
+      while (!item && localDrawings.get(id) === local && Date.now() < until) {
+        await check();
+        if (!item) await new Promise(resolve => setTimeout(resolve, 3500));
+      }
+      if (!item) setState('PENDING');
+    } finally {
+      polling = false;
+    }
+  }
+  function resume() {
+    if (!item && local.state !== 'DRAFT') void check(true);
+  }
+  function restore() {
+    if (!collection || item) return;
+    const existing = cards.find(card => card.item.id === id);
+    if (existing) {
+      cards.splice(cards.indexOf(existing), 1);
+      entry = existing;
+      confirm(existing.item);
+      update();
+      return;
+    }
+    const saved = record.mint;
+    if (saved?.collection === collectionKey()) {
+      if (saved.address) confirm({ ...saved, id, bytes: record.bytes, cached: true });
+      else if (saved.state) local.state = saved.state === 'APPROVING' ? 'PENDING' : saved.state;
+    }
+    if (!item && entry) markCard(entry, local.state);
+    editor?.sync();
+    update();
+    if (reader) resume();
+  }
+
+  restore();
   if (fresh) open();
-  else shelve();
+  else if (!item) shelve();
 }
 
-function createDraftEditor(record, fresh, shelveDraft, removeDraftCard) {
+function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
   const draft = document.getElementById('draft-editor').content.firstElementChild.cloneNode(true);
   const picture = draft.querySelector('#draft-picture');
   const note = draft.querySelector('#draft-note');
@@ -736,25 +882,45 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard) {
   const input = form.elements.namedItem('drawing-name');
   const continueButton = draft.querySelector('#draft-action');
   const discardButton = draft.querySelector('#discard-draft');
+  const info = draft.querySelector('#mint-info');
+  const retry = draft.querySelector('#check-mint');
+  const canvasNote = draft.querySelector('#canvas-note');
   const { bytes } = record;
+  let launching = false;
+  picture.setAttribute('aria-disabled', 'true');
+  bindPreview(picture, async () => {
+    if (launching) return;
+    launching = true;
+    try {
+      await sendDrawing(new URL('/canvas?from=vimmers', canvasSite), async () => ({
+        kind: 'vma', data: bytes.slice().buffer,
+      }));
+      if (draft.open) dismissDraft();
+    } catch {
+      canvasNote.textContent = 'Could not open this drawing. Allow pop-ups and try again.';
+    } finally {
+      launching = false;
+    }
+  });
   const svg = drawingSvg('Preview of drawing draft');
   picture.replaceChildren(svg);
   input.value = record.handle;
 
   let saved = !fresh, saving = Promise.resolve(), discarding = false;
+  function enqueue(write) {
+    saving = saving.then(write).catch(() => {
+      storageNote.textContent = 'Could not save this draft in this browser.';
+    });
+  }
   function persist() {
     if (discarding) return;
-    saving = saving.then(async () => {
-      try {
-        if (saved) await renameDraft(record.id, record.handle);
-        else {
-          await saveDraft(record);
-          saved = true;
-        }
-        storageNote.textContent = '';
-      } catch {
-        storageNote.textContent = 'Could not save this draft in this browser.';
+    enqueue(async () => {
+      if (saved) await renameDraft(record.id, record.handle);
+      else {
+        await saveDraft(record);
+        saved = true;
       }
+      storageNote.textContent = '';
     });
   }
 
@@ -768,7 +934,7 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard) {
     draft.append(walletWidget);
     walletObserver.observe(walletWidget, { childList: true, subtree: true, attributes: true, attributeFilter: ['inert'] });
     draft.showModal();
-    if (input.disabled) draft.focus({ preventScroll: true });
+    if (input.disabled) picture.focus({ preventScroll: true });
     else editName(false, true);
     if (!previewStarted) {
       previewStarted = true;
@@ -819,15 +985,12 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard) {
     finishName();
     (continueButton.disabled ? fallback : continueButton).focus();
   }
-  bindPointerFocus(form, 'button, #draft-name-input', canHoverFocus);
+  bindPointerFocus(draft, '.canvas-preview, #draft-mint button, #draft-name-input', canHoverFocus);
   input.addEventListener('blur', finishName);
   input.addEventListener('click', () => { if (input.readOnly) editName(); });
   draft.addEventListener('click', event => {
     const button = event.target.closest('button');
     if (button && form.contains(button) && !button.disabled) button.focus();
-    else if (!input.disabled && picture.contains(event.target)) {
-      finishNameAndFocus();
-    }
   });
   draft.addEventListener('keydown', event => {
     if (walletPicker()) {
@@ -868,25 +1031,44 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard) {
     if (!previous && !next) return;
     event.preventDefault();
     if (event.repeat) return;
-    const actions = [input, continueButton, discardButton].filter(control => !control.disabled);
+    const actions = [picture, input, continueButton, discardButton, retry].filter(control => !control.disabled && !control.hidden);
     const index = actions.indexOf(active);
     if (index >= 0) actions[index + (previous ? -1 : 1)]?.focus();
   });
 
   let previewStarted = false, previewReady = false, previewFailed = false;
-  let working = false, signing = false, submitted = false;
+  let working = false;
+  retry.addEventListener('click', async () => {
+    retry.disabled = true;
+    await local.check();
+    retry.disabled = false;
+  });
   let quote, draftEpoch = 0;
   const controls = () => {
     const connected = !!walletKey();
     continueButton.type = connected ? 'submit' : 'button';
     continueButton.textContent = !connected ? 'Connect' : quote ? 'Open wallet' : 'Mint';
-    continueButton.disabled = discarding || !walletReady || openingWallet || working || submitted || previewFailed ||
+    const pending = local.state !== 'DRAFT';
+    input.hidden = continueButton.hidden = discardButton.hidden = pending;
+    retry.disabled = !reader;
+    retry.hidden = local.state !== 'PENDING';
+    info.hidden = !pending;
+    info.querySelector('strong').textContent = record.handle;
+    info.querySelector('span').textContent = local.state;
+    continueButton.disabled = discarding || !walletReady || openingWallet || working || pending || previewFailed ||
       (connected && (!previewReady || archiveFailed || !reader || !input.value.trim()));
-    discardButton.disabled = discarding;
-    input.disabled = discarding || signing;
+    discardButton.disabled = input.disabled = discarding || pending;
   };
   const showDraftReadiness = () => {
-    if (working || submitted) return;
+    if (local.state !== 'DRAFT') {
+      note.textContent = {
+        APPROVING: 'Review the mint in your wallet.',
+        MINTING: 'Waiting for TON confirmation.',
+        PENDING: 'Not confirmed yet. Check your wallet history.',
+      }[local.state];
+      return;
+    }
+    if (working) return;
     note.textContent = previewFailed ? 'Could not open this drawing draft.'
       : !walletKey() ? walletNote.textContent : '';
   };
@@ -964,58 +1146,27 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard) {
       }
       return;
     }
-    const { id, message } = quote;
+    const { message } = quote;
     quote = undefined;
     let requested = false;
-    working = signing = true;
-    note.textContent = '';
-    controls();
+    closeDraft();
+    shelveDraft(true);
+    local.setState('APPROVING');
     try {
-      // Open the SDK from this click and let its own confirmation/deep link take focus.
-      closeDraft();
-      shelveDraft();
+      // Keep the wallet launch in the original click, before any storage waits.
       const response = wallet.send(message, payer);
       requested = true;
-      showMintStatus('Review the mint and amount in your wallet.');
       await response;
-      submitted = true;
-      signing = false;
-      controls();
-      if (!sameAccount()) return;
-      showMintStatus('Wallet submitted the mint. Waiting for testnet confirmation…');
-      const stopAt = Date.now() + 300_000;
-      while (sameAccount() && Date.now() < stopAt) {
-        let item;
-        try { item = await reader.confirmedMint(id); }
-        catch { /* An RPC outage is not proof that the mint failed. */ }
-        if (!sameAccount()) return;
-        if (item) {
-          card(item);
-          update();
-          if (item.ownerKey === payer && item.handle === handle) {
-            showMintStatus('Mint confirmed on TON testnet. ');
-            const itemLink = node('a', 'View NFT ↗');
-            itemLink.href = explorer(item.address);
-            mintStatus.append(itemLink);
-          } else showMintStatus('This drawing was claimed with a different name or owner.');
-          return;
-        }
-        await new Promise(resolve => setTimeout(resolve, 3500));
-      }
-      if (sameAccount()) showMintStatus('Mint not confirmed yet. Check your wallet history and refresh before trying again.');
+      local.setState('MINTING');
+      void local.check(true);
     } catch (error) {
       if (requested && error?.name !== 'UserRejectsError') {
-        submitted = true;
-        if (sameAccount()) showMintStatus('');
+        local.setState('PENDING');
+        void local.check(true);
       } else {
-        if (requested && sameAccount()) showMintStatus('');
-        if (!discarding) shelveDraft(true);
-        if (sameAccount()) note.textContent = requested ? 'Mint canceled in the wallet.' : error.message;
+        local.setState('DRAFT');
+        if (!requested) note.textContent = error.message;
       }
-    } finally {
-      working = signing = false;
-      if (!sameAccount()) sync();
-      else controls();
     }
   });
   async function preparePreview() {
@@ -1023,23 +1174,32 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard) {
       const dimensions = await renderDraftPreview(svg, bytes);
       picture.append(drawingSizeLabel(dimensions));
       previewReady = true;
+      picture.setAttribute('aria-disabled', 'false');
       if (fresh) persist();
     } catch {
       previewFailed = true;
     }
     sync();
   }
-  return { show: showDraft };
+  return { show: showDraft, sync, enqueue, confirmed(item) {
+    if (!draft.open) return;
+    closeDraft();
+    if (owns(item) || finding) openDetail(item);
+    else mine.focus();
+  } };
 }
 
 // A stored draft is a My card, not a received handoff that opens an editor.
-void loadDrafts().then(records => {
-  for (const record of records) addDraft(record);
+const restored = loadDrafts().then(async records => {
+  // Prefer a saved claim over an older duplicate with the same drawing bytes.
+  records.sort((a, b) => Number(!!b.mint) - Number(!!a.mint));
+  for (const record of records) await addDraft(record);
 }, () => { /* Storage can be disabled; fresh handoffs still work in memory. */ }).finally(() => {
   draftsLoading = false;
   update();
 });
-void receiveDrawing(canvasSite, ['vma']).then(drawing => {
+void receiveDrawing(canvasSite, ['vma']).then(async drawing => {
+  await restored;
   if (drawing) addDraft({ id: crypto.randomUUID(), handle: '', bytes: new Uint8Array(drawing.data) }, true);
 });
 void start();

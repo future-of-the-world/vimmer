@@ -53,7 +53,11 @@
   overflow: auto; overscroll-behavior: contain; padding: 1rem;
   background: #e1e3dd; border: 1px solid #757f71; border-radius: .4rem;
 }
-.drawing-card header { margin-bottom: .75rem; }
+.drawing-card header { display: flex; align-items: baseline; justify-content: space-between; gap: .75rem; margin-bottom: .75rem; }
+#detail-ton { color: inherit; white-space: nowrap; }
+.canvas-preview { cursor: pointer; }
+.canvas-preview:focus { outline: 2px solid #424940; outline-offset: 3px; border-radius: .4rem; }
+#mint-info { padding: 0 0 .75rem; overflow-wrap: anywhere; }
 .detail-actions {
   display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
   gap: .35rem; margin-top: .75rem;

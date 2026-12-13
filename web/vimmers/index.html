@@ -23,7 +23,6 @@
       </div>
     </header>
     <p id="wallet-note" role="status"></p>
-    <p id="mint-status" role="status" hidden></p>
     <p id="trade-status" role="status" hidden></p>
     <section aria-label="Vimmer drawings" class="vimmers-shelf">
       <div class="vimmers-filters" role="group" aria-label="Filter drawings">
@@ -43,10 +42,9 @@
     <div class="drawing-card">
       <header>
         <h2 id="detail-name"></h2>
+        <a id="detail-ton" target="_blank" rel="noopener">TON ↗</a>
       </header>
-      <div id="detail-preview">
-        <div id="detail-picture"></div>
-      </div>
+      <div id="detail-picture" class="canvas-preview" role="button" tabindex="0" aria-label="Open in Canvas"></div>
       <p id="draw-note" role="status"></p>
       <section id="drawing-offers" aria-label="TON offers" hidden>
         <p id="offer-note" role="status"></p>
@@ -60,19 +58,21 @@
         <button id="offer-send" type="button" hidden>Open wallet</button>
       </section>
       <footer class="detail-actions" role="group" aria-label="Drawing actions">
-        <button class="vimmers-button" id="draw" type="button">Draw<span class="selection-arrow" aria-hidden="true">→</span></button>
         <button class="vimmers-button" id="offers" type="button" aria-controls="drawing-offers" aria-expanded="false">Offers</button>
       </footer>
     </div>
   </dialog>
   <template id="draft-editor">
     <dialog id="drawing-draft" class="drawing-dialog" aria-label="Drawing draft" autofocus>
-      <div id="draft-picture" class="drawing-dialog-preview"></div>
+      <div id="draft-picture" class="drawing-dialog-preview canvas-preview" role="button" tabindex="0" aria-label="Open in Canvas"></div>
+      <p id="canvas-note" role="status"></p>
+      <div id="mint-info" class="vimmers-info" hidden><strong></strong><span class="drawing-mark"></span></div>
       <form id="draft-mint">
         <input id="draft-name-input" name="drawing-name" type="text" readonly required maxlength="64" autocomplete="off" aria-label="Name" title="1–64 ASCII letters, digits or underscores" aria-keyshortcuts="Enter I" placeholder="Name">
         <div id="draft-note" role="status"></div>
         <p id="draft-storage-note" role="status"></p>
         <button class="vimmers-button" id="draft-action" type="button" disabled>Connect</button>
+        <button class="vimmers-button" id="check-mint" type="button" hidden>Check again</button>
         <button class="vimmers-button" id="discard-draft" type="button">Discard</button>
       </form>
     </dialog>

@@ -18,7 +18,7 @@ try {
     await gallery.getByRole('textbox', { name: 'Find by name' }).fill('vimmy');
     await gallery.getByRole('listitem', { name: 'vimmy', exact: true }).tap();
     const [drawing] = await Promise.all([
-      gallery.waitForEvent('popup'), gallery.getByRole('button', { name: 'Draw', exact: true }).tap(),
+      gallery.waitForEvent('popup'), gallery.getByRole('button', { name: 'Open in Canvas', exact: true }).tap(),
     ]);
     assert.equal(new URL(drawing.url()).origin, base.origin);
     await checkMobilePlaybackSpeed(drawing);

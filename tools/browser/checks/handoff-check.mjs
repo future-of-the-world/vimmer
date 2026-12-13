@@ -85,7 +85,7 @@ async function openContext(options, {holdDraftChecks = false} = {}) {
           { id: 'diamond', handle: 'a small diamond', bytes: compile_vms('a;kl;a;jl;a;hj;a;hk;'), ownerKey: 'second' },
         ];
         const holdDraftChecks = ${holdDraftChecks};
-        let active = holdDraftChecks ? null : accounts[0];
+        let active = window.restoreWallet ? accounts[1] : holdDraftChecks ? null : accounts[0];
         let row = null, minted = null;
         const sends = window.offerSends = [];
         export const mintBudget = { bytes: 8192, strokes: 1024 };
@@ -97,18 +97,27 @@ async function openContext(options, {holdDraftChecks = false} = {}) {
           prepareMint: async (_bytes,handle) => {
             if (!holdDraftChecks) throw new Error('Unexpected mint review');
             await new Promise(resolve => { window.releaseDraftQuote = resolve; });
-            return {id:1n,price:50_000_000n,message:{amount:'250000000',payload:handle}};
+            const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', _bytes));
+            window.claimId = Array.from(hash, byte => byte.toString(16).padStart(2,'0')).join('');
+            return {id:BigInt('0x' + window.claimId),price:50_000_000n,message:{amount:'250000000',payload:handle}};
           },
           page: async cursor => {
             if (holdDraftChecks) await new Promise(resolve => { window.releaseArchivePage = resolve; });
+            if (window.archiveMint) items.push({...window.archiveMint, bytes:items[1].bytes});
             if (window.paginateArchive && cursor === -1n) {
               return { items: [], cursor: 1n, done: false, pending: 0 };
             }
             if (window.emptyWalletShelf) return { items: [], cursor: -1n, done: true, pending: 1 };
             return { items, cursor: -1n, done: true, pending: 0 };
           },
-          confirmedMint: async () => minted,
-          market: async item => ({ownerKey:item.ownerKey, owner:item.ownerKey, epoch:0n, lastSale:-1n}),
+          confirmedMint: async id => {
+            if (window.holdConfirmation) await new Promise(resolve => { window.releaseConfirmation = resolve; });
+            if (window.recoverMint && id === BigInt('0x' + window.recoverMint.id)) {
+              return {...window.recoverMint, bytes:items[1].bytes};
+            }
+            return minted && id === BigInt('0x' + minted.id) ? minted : null;
+          },
+          market: async item => ({ownerKey:window.transferredTo ?? item.ownerKey, owner:item.ownerKey, epoch:0n, lastSale:-1n}),
           offerPage: async () => {
             if (window.holdOfferPage) await new Promise(resolve => { window.releaseOfferPage = resolve; });
             return {offers:row ? [row] : [], cursor:-1n, done:true};
@@ -148,7 +157,8 @@ async function openContext(options, {holdDraftChecks = false} = {}) {
               if (payer !== active?.key) throw Error('Wrong wallet');
               if (holdDraftChecks) {
                 if (window.rejectMintSubmission) throw new Error('Wallet balance request failed: HTTP 403');
-                minted = { id: 'minted', handle: message.payload, bytes: items[1].bytes, ownerKey: payer, address: 'test-mint' };
+                await new Promise(resolve => { window.approveMint = resolve; });
+                minted = { id: window.claimId, handle: message.payload, bytes: items[1].bytes, ownerKey: payer, address: 'test-mint' };
                 return;
               }
               sends.push([message.payload,payer]);
@@ -249,8 +259,14 @@ try {
   await samples.getByText('Cancellation confirmed on TON testnet.').waitFor();
   assert.deepEqual(await samples.evaluate(() => window.offerSends), [['place','second'],['cancel','second']]);
   await vimmyCard.click();
+  const preview = samples.getByRole('button', { name: 'Open in Canvas' });
+  await samples.locator('#detail-picture[aria-disabled=false]').waitFor();
+  assert(await preview.evaluate(el => document.activeElement === el));
+  await samples.keyboard.press('j');
+  assert(await samples.locator('#offers').evaluate(el => document.activeElement === el));
+  await samples.keyboard.press('k');
   const [canvas] = await Promise.all([
-    samples.waitForEvent('popup'), samples.getByRole('button', { name: 'Draw', exact: true }).click(),
+    samples.waitForEvent('popup'), samples.keyboard.press('Enter'),
   ]);
   assert.equal(canvas.url(), desktop + '/canvas?from=vimmers');
   await canvas.locator('#canvas-loading').waitFor({ state: 'detached', timeout: 60000 });
@@ -312,7 +328,7 @@ try {
     await mobileGallery.getByRole('textbox', { name: 'Find by name' }).fill(name);
     await mobileGallery.getByRole('listitem', { name, exact: true }).tap();
     const [viewer] = await Promise.all([
-      mobileGallery.waitForEvent('popup'), mobileGallery.getByRole('button', { name: 'Draw', exact: true }).tap(),
+      mobileGallery.waitForEvent('popup'), mobileGallery.getByRole('button', { name: 'Open in Canvas', exact: true }).tap(),
     ]);
     assert.equal(viewer.url(), desktop + '/canvas?from=vimmers');
     return viewer;
@@ -431,6 +447,12 @@ try {
       await shelved.getByText('DRAFT', { exact: true }).waitFor();
       await shelved.click();
       await scaled.dialog.waitFor();
+      const [reopened] = await Promise.all([
+        scaled.page.waitForEvent('popup'), scaled.dialog.getByRole('button', {name:'Open in Canvas'}).click(),
+      ]);
+      await reopened.waitForFunction(() => window.receivedDrawing?.kind === 'vma');
+      assert.deepEqual(await receivedBytes(reopened), await receivedBytes(scaled.page));
+      await reopened.close();
       await scaled.page.close();
     }
     await test.page.close();
@@ -557,7 +579,7 @@ try {
   const connect = delayed.dialog.getByRole('button', { name: 'Connect', exact: true });
   await connect.and(delayed.dialog.locator('button:enabled')).waitFor();
   assert(await delayed.name.isEditable(), 'the draft name is editable without a verified collection');
-  assert.equal(await delayed.dialog.getByRole('button').count(), 2, 'Connect is shown alongside Discard');
+  assert.equal(await delayed.dialog.getByRole('button').count(), 3, 'preview, Connect and Discard');
   assert(await delayed.dialog.locator('#draft-note').isHidden(), 'no testnet notice above Connect');
   await delayed.name.fill('   ');
   assert(await connect.isEnabled(), 'connecting does not require a valid draft name or verified collection');
@@ -656,11 +678,53 @@ try {
   }), 'quote numbers and TON units align independently');
   assert.equal(await delayed.dialog.locator('#draft-note > *').count(), 1, 'the fee breakdown has no trailing note');
   await waitForSavedName(delayed.page, 'During_quote');
+  await delayed.page.evaluate(() => { window.holdConfirmation = true; });
+  const original = await delayed.page.locator('li[aria-label="Before_TON"]').elementHandle();
   await openWallet.click();
-  await delayed.page.getByText('Mint confirmed on TON testnet.', {exact:false}).waitFor();
-  await delayed.page.getByRole('listitem', {name:'During_quote', exact:true})
-    .filter({hasText:'DRAFT'}).waitFor();
+  const confirmed = delayed.page.getByRole('listitem', {name:'During_quote', exact:true});
+  await confirmed.getByText('APPROVING', {exact:true}).waitFor();
+  await delayed.page.evaluate(() => window.approveMint());
+  await confirmed.getByText('MINTING', {exact:true}).waitFor();
+  await delayed.page.waitForFunction(() => !!window.releaseConfirmation);
+  await delayed.page.evaluate(() => window.releaseConfirmation());
+  await confirmed.locator('.drawing-mark[hidden]').waitFor({state:'attached'});
+  assert.equal(await confirmed.count(), 1);
+  assert(await original.evaluate(el => el.isConnected), 'minting promotes the original card');
+  await confirmed.click();
+  assert.match(await delayed.page.locator('#detail-ton').getAttribute('href'), /testnet\.tonviewer\.com\/test-mint$/);
+  await delayed.page.keyboard.press('Escape');
   assert.deepEqual(await savedNames(delayed.page), ['During_quote'], 'a verified mint leaves its saved draft intact');
+
+  // Recreate a pre-refactor local copy with no mint metadata.
+  const claimId = await delayed.page.evaluate(async url => {
+    const { loadDrafts, saveDraft } = await import(url);
+    const [record] = await loadDrafts();
+    await saveDraft({ ...record, mint: null });
+    return window.claimId;
+  }, draftStore);
+  await delayed.page.addInitScript(id => {
+    window.restoreWallet = true;
+    window.archiveMint = {id, handle:'During_quote', ownerKey:'second', address:'test-mint'};
+  }, claimId);
+  async function resumeArchive(page) {
+    await page.reload();
+    await page.waitForFunction(() => !!window.releaseDraftProtocol);
+    await page.evaluate(() => window.releaseDraftProtocol());
+    await page.waitForFunction(() => !!window.releaseArchivePage);
+    await page.evaluate(() => window.releaseArchivePage());
+  }
+  await resumeArchive(delayed.page);
+  await confirmed.locator('.drawing-mark[hidden]').waitFor({state:'attached'});
+  assert.equal(await confirmed.count(), 1, 'legacy local and archive copies share a card');
+  await confirmed.click();
+  await delayed.page.evaluate(() => { window.transferredTo = 'first'; });
+  await delayed.page.getByRole('button', {name:'Offers', exact:true}).click();
+  await delayed.page.keyboard.press('Escape');
+  await confirmed.waitFor({state:'hidden'});
+  await delayed.page.getByRole('button', {name:'Find', exact:true}).click();
+  await delayed.page.getByRole('textbox', {name:'Find by name'}).fill('During_quote');
+  await confirmed.waitFor();
+  assert.deepEqual(await savedNames(delayed.page), ['During_quote']);
 
   const failed = await openFixtureDraft('Send scaled diamond', slowSender);
   await failed.name.fill('Unverified_mint');
@@ -677,12 +741,22 @@ try {
   await failed.page.waitForFunction(() => typeof window.releaseDraftQuote === 'function');
   await failed.page.evaluate(() => window.releaseDraftQuote());
   await failed.dialog.getByRole('button', {name:'Open wallet', exact:true}).click();
-  await failed.page.locator('#mint-status').waitFor({state:'hidden'});
+  assert.equal(await failed.page.locator('#mint-status').count(), 0);
   const unverifiedDraft = failed.page.getByRole('listitem', {name:'Unverified_mint', exact:true});
-  await unverifiedDraft.getByText('DRAFT', {exact:true}).waitFor();
+  await unverifiedDraft.getByText('PENDING', {exact:true}).waitFor();
   await unverifiedDraft.click();
-  assert(await failed.mint.isDisabled(), 'an unverified submission does not enable another attempt in this editor');
+  assert(await failed.mint.isHidden(), 'an unverified submission cannot be repeated');
+  await failed.dialog.getByRole('button', {name:'Check again'}).waitFor();
   assert((await savedNames(failed.page)).includes('Unverified_mint'), 'the failure preserves the saved draft');
+  await failed.page.waitForFunction(async url =>
+    (await (await import(url)).loadDrafts()).some(record => record.mint?.state === 'PENDING'), draftStore);
+  await failed.page.addInitScript(id => {
+    window.restoreWallet = true;
+    window.recoverMint = {id, handle:'Unverified_mint', ownerKey:'second', address:'recovered'};
+  }, await failed.page.evaluate(() => window.claimId));
+  await resumeArchive(failed.page);
+  await unverifiedDraft.locator('.drawing-mark[hidden]').waitFor({state:'attached'});
+  assert.equal(await unverifiedDraft.count(), 1, 'a pending claim resolves after reload without another send');
   await slow.close();
   console.log('Drawing handoff, same-tab wallet switching, testnet offer UI, responsive drafts and mint limits passed.');
 } finally {
