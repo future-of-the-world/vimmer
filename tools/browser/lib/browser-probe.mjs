@@ -198,7 +198,7 @@ export function installProbe({ gpuTimers = false, admissionDiagnostic = false } 
   } });
   // Keep fixture pastes local rather than reading or modifying the system clipboard.
   document.addEventListener('keydown', event => {
-    if (event.target?.id !== 'vimmer' || event.key?.toLowerCase() !== 'v' ||
+    if (event.defaultPrevented || event.target?.id !== 'vimmer' || event.key?.toLowerCase() !== 'v' ||
         event.altKey || event.shiftKey || Boolean(event.metaKey) === Boolean(event.ctrlKey)) return;
     event.preventDefault();
     const paste = new Event('paste', { bubbles: true, cancelable: true });

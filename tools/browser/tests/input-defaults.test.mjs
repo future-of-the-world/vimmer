@@ -205,6 +205,29 @@ test('ownership follows the press across mode and modifier changes, and clears o
   assert.match(html, /canvas\s*\{[^}]*touch-action: none;[^}]*user-select: none;/);
 });
 
+test('held paste reads once per physical press, not once per keyboard repeat', () => {
+  const { canvas, document, pastes } = fixture();
+  for (const modifier of ['metaKey', 'ctrlKey']) {
+    const chord = { code: 'KeyV', key: 'v', [modifier]: true };
+    const press = repeat => {
+      if (!canvas.emit('keydown', { ...chord, repeat })) {
+        document.emit('paste', { clipboardData: { getData: () => 'fl' } });
+      }
+    };
+    for (let i = 0; i < 2; i++) {
+      press(false);
+      for (let n = 0; n < 30; n++) press(true);
+      assert(!canvas.emit('keyup', chord));
+    }
+    assert(!canvas.emit('keydown', { ...chord, key: 'x', repeat: true }));
+    assert(!canvas.emit('keydown', { ...chord, altKey: true, repeat: true }));
+    document.activeElement = null;
+    assert(!canvas.emit('keydown', { ...chord, repeat: true }));
+    document.activeElement = canvas;
+  }
+  assert.deepEqual(pastes, ['fl', 'fl', 'fl', 'fl']);
+});
+
 test('browser paste shortcuts stay native and only focused canvas text is forwarded', () => {
   const { canvas, document, pastes } = fixture();
   for (const modifier of ['ctrlKey', 'metaKey']) {

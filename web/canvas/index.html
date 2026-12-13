@@ -223,6 +223,13 @@
         // Pair a release with its original press, including when the modifier
         // comes up first or the app enters/leaves Doom while the key is held.
         const focused = canvasFocused();
+        // Let the browser deliver the first paste, but don't reread or parse
+        // the clipboard on every keyboard repeat during playback.
+        if (focused && event.repeat && event.key?.toLowerCase() === "v" &&
+            Boolean(event.metaKey) !== Boolean(event.ctrlKey) && !event.altKey && !event.isComposing) {
+          event.preventDefault();
+          return;
+        }
         const scope = focused ? keyboardScope() : 0;
         if (code === "Escape" && (scope & 16) && !event.defaultPrevented && !event.repeat &&
             !event.isComposing && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
