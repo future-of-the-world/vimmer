@@ -1373,7 +1373,9 @@ fn paint(
     {
         ortho.scale = scale;
     }
-    let (bounds, anchor) = grid_frame(center, size, scale, prefs.mobile_viewer);
+    let recycle =
+        cfg!(target_arch = "wasm32") && game.as_ref().is_some_and(|g| g.mode == Mode::Canvas);
+    let (bounds, anchor) = grid_frame(center, size, scale, recycle);
     #[cfg(target_arch = "wasm32")]
     let quad = grid.mobile.as_ref().filter(|_| scale >= 20.0);
     #[cfg(target_arch = "wasm32")]
@@ -1415,7 +1417,7 @@ fn paint(
             }
         }
     }
-    // Mobile pans translate the existing mesh; only a new view size changes its bounds.
+    // Web Canvas camera moves translate the existing mesh; only a new view size changes its bounds.
     if !fullmap && use_mesh && grid.bounds != Some(bounds) {
         *meshes
             .get_mut(&grid.mesh)
@@ -1869,9 +1871,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn mobile_grid_reuses_its_mesh_without_exposing_edges_as_the_camera_pans() {
-        let size = Vec2::new(390.0, 844.0);
-        for scale in [1.0, 5.0, 10.0, 20.0, 30.0] {
+    fn web_grid_reuses_its_mesh_without_exposing_edges_as_the_camera_pans() {
+        let phone = Vec2::new(390.0, 844.0);
+        for (size, scale) in [
+            (Vec2::new(1920.0, 1080.0), 1.0),
+            (Vec2::new(961.0, 641.0), 1.0),
+            (phone, 1.0),
+            (phone, 5.0),
+            (phone, 10.0),
+            (phone, 20.0),
+            (phone, 30.0),
+        ] {
             let (initial, _) = grid_frame(Vec2::ZERO, size, scale, true);
             for center in [
                 Vec2::new(39.9, -40.0),
