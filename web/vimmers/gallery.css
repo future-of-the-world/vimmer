@@ -55,8 +55,8 @@
 }
 .drawing-card header { display: flex; align-items: baseline; justify-content: space-between; gap: .75rem; margin-bottom: .75rem; }
 #detail-ton { color: inherit; white-space: nowrap; }
-.canvas-preview { cursor: pointer; }
-.canvas-preview:focus { outline: 2px solid #424940; outline-offset: 3px; border-radius: .4rem; }
+.canvas-preview { cursor: pointer; border-radius: .4rem; overflow: hidden; }
+.canvas-preview:focus { outline: 2px solid #424940; outline-offset: 3px; }
 #mint-info { padding: 0 0 .75rem; overflow-wrap: anywhere; }
 .detail-actions {
   display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
