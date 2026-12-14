@@ -530,14 +530,10 @@ try {
   const isFocused = locator => locator.evaluate(element => document.activeElement === element);
   assert(await isFocused(secondStored.mint), 'finishing name entry focuses the non-destructive action');
   await keyboard.press('j');
-  assert(await isFocused(secondStored.dialog.getByRole('button', {name:/Switch wallet/})));
-  await keyboard.press('j');
   assert(await isFocused(discard), 'j reaches Discard');
   assert.equal(await discard.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(121, 63, 56)');
   await keyboard.press('k');
-  await keyboard.press('k');
-  assert(await isFocused(secondStored.mint), 'k twice returns to Mint');
-  await keyboard.press('j');
+  assert(await isFocused(secondStored.mint), 'k returns to Mint');
   await keyboard.press('j');
   await keyboard.press('Enter');
   await secondStored.dialog.waitFor({state:'hidden'});
@@ -644,11 +640,7 @@ try {
   await picker.getByRole('button', { name: 'Choose test wallet' }).click();
   await picker.waitFor({ state: 'hidden' });
   assert(await delayed.dialog.isVisible(), 'connecting keeps the draft open');
-  const switchWallet = delayed.dialog.getByRole('button', {name:/Switch wallet/});
-  await switchWallet.press('Enter');
-  await picker.waitFor();
-  await picker.getByRole('button', { name: 'Choose test wallet' }).click();
-  await picker.waitFor({ state: 'hidden' });
+  assert.equal(await delayed.dialog.getByRole('button', {name:/Switch wallet/}).count(), 0);
   assert.equal(await delayed.name.inputValue(), 'Before_TON');
   assert(await delayed.mint.isDisabled(), 'a connected wallet does not bypass protocol verification');
   assert(await delayed.dialog.locator('#draft-note').isHidden(), 'draft verification runs without a note');

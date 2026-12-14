@@ -30,7 +30,6 @@ const cards = [];
 const draftCards = new Set();
 let draftsLoading = true;
 let reader, mintBudget, wallet, account, walletReady = false, openingWallet = false, archiveFailed = false;
-let changeWallet;
 let accountEpoch = 0, hasConnected = false, syncDraft = () => {};
 const localDrawings = new Map();
 let collection;
@@ -675,10 +674,10 @@ async function enableWallet(backend, network) {
     try { await initialize(); }
     catch (error) { failed(error); }
   }
-  changeWallet = async (reconnect = false) => {
+  walletButton.addEventListener('click', async () => {
     if (walletButton.disabled) return;
     walletButton.disabled = true;
-    openingWallet = reconnect || !account;
+    openingWallet = !account;
     if (openingWallet) {
       walletNote.textContent = '';
       syncDraft();
@@ -690,7 +689,7 @@ async function enableWallet(backend, network) {
         if (account) return;
       }
       if (account) await wallet.disconnect();
-      if (openingWallet) await wallet.open();
+      else await wallet.open();
     } catch (error) {
       failed(error);
     } finally {
@@ -701,8 +700,7 @@ async function enableWallet(backend, network) {
       updateWalletButton(network);
       walletButton.disabled = false;
     }
-  };
-  walletButton.addEventListener('click', () => changeWallet());
+  });
   walletReady = true;
   walletButton.disabled = false;
   syncDraft();
@@ -900,8 +898,6 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
   const continueButton = draft.querySelector('#draft-action');
   const discardButton = draft.querySelector('#discard-draft');
   const info = draft.querySelector('#mint-info');
-  const switchWallet = draft.querySelector('#switch-wallet');
-  switchWallet.addEventListener('click', () => changeWallet(true));
   const review = draft.querySelector('#review-mint');
   let expiryTimer;
   const canvasNote = draft.querySelector('#canvas-note');
@@ -1065,7 +1061,7 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
     if (!previous && !next) return;
     event.preventDefault();
     if (event.repeat) return;
-    const actions = [picture, input, continueButton, switchWallet, discardButton, review].filter(control => !control.disabled && !control.hidden);
+    const actions = [picture, input, continueButton, discardButton, review].filter(control => !control.disabled && !control.hidden);
     const index = actions.indexOf(active);
     if (index >= 0) actions[index + (previous ? -1 : 1)]?.focus();
     else if (active === draft) actions[0]?.focus();
@@ -1088,9 +1084,6 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
     continueButton.textContent = !connected ? 'Connect' : quote ? 'Open wallet' : 'Mint';
     const pending = local.state !== 'DRAFT';
     input.hidden = continueButton.hidden = discardButton.hidden = pending;
-    switchWallet.hidden = pending || !connected;
-    switchWallet.disabled = discarding || working || openingWallet;
-    if (connected) switchWallet.textContent = 'Switch wallet · ' + shortWallet(account.address);
     const mint = record.mint;
     review.hidden = local.state !== 'PENDING' || mint.submitted || !expired(mint);
     review.disabled = review.hidden || !reader || working || !walletReady || openingWallet ||
