@@ -12,6 +12,7 @@ mod convert;
 mod covered_render_tests;
 #[cfg(feature = "doom")]
 mod doom;
+mod drawing_image;
 #[cfg(test)]
 mod fullmap_tests;
 mod game;

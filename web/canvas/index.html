@@ -109,9 +109,8 @@
     <p role="status"></p>
     <footer hidden>
       <div id="drawing-formats">
-        <a download="drawing.vms" hidden>VMS</a>
-        <a download="drawing.svg">SVG</a>
-        <button id="download-png" type="button">PNG</button>
+        <button id="copy-vms" type="button" title="Copy Vimmerscript">COPY</button>
+        <button id="download-webp" type="button" title="Download WebP">DOWNLOAD</button>
       </div>
       <button id="open-vimmers-draft" type="button" aria-label="Open in Vimmers (new tab)" hidden>Open in Vimmers<span class="selection-arrow" aria-hidden="true">→</span></button>
     </footer>
@@ -295,43 +294,15 @@
       document.addEventListener("visibilitychange", clear);
     }
 
-    async function rasterizeDrawing(svg) {
-      const [, viewWidth, viewHeight] = /^<svg [^>]+viewBox="\S+ \S+ (\S+) (\S+)"/.exec(svg) ?? [];
-      const scale = 2048 / Math.max(viewWidth, viewHeight);
-      const width = Math.max(1, Math.round(viewWidth * scale));
-      const height = Math.max(1, Math.round(viewHeight * scale));
-      if (!Number.isFinite(width) || !Number.isFinite(height)) throw new Error("Invalid drawing bounds");
-
-      // Give the SVG an explicit viewport for drawImage without changing the SVG download.
-      const source = svg.replace("<svg ", `<svg width="${width}" height="${height}" `);
-      const url = URL.createObjectURL(new Blob([source], { type: "image/svg+xml" }));
-      try {
-        const image = new Image();
-        image.src = url;
-        await image.decode();
-        const raster = document.createElement("canvas");
-        raster.width = width;
-        raster.height = height;
-        raster.getContext("2d").drawImage(image, 0, 0);
-        const blob = await new Promise(resolve => raster.toBlob(resolve, "image/png"));
-        if (!blob) throw new Error("Image encoding failed");
-        return blob;
-      } finally {
-        URL.revokeObjectURL(url);
-      }
-    }
-
-    function installDrawingExport(setRequested, takeExport, keyboardScope) {
+    function installDrawingExport(setRequested, takeExport, encodeWebp, keyboardScope) {
       const status = drawingExport.querySelector("[role=status]");
       const preview = drawingExport.querySelector("#drawing-preview");
       const footer = drawingExport.querySelector("footer");
-      const vmsDownload = footer.querySelector('[download="drawing.vms"]');
-      const svgDownload = footer.querySelector('[download="drawing.svg"]');
-      const png = footer.querySelector("#download-png");
+      const copy = footer.querySelector("#copy-vms");
+      const download = footer.querySelector("#download-webp");
       const draftLink = footer.querySelector("#open-vimmers-draft");
       let frame = 0;
-      let svg, vma;
-      let svgUrl, vmsUrl;
+      let svg, vma, vms;
       const showExport = () => {
         const drawing = takeExport();
         if (!drawing) {
@@ -344,14 +315,8 @@
             status.textContent = "There is no ink to export yet";
             return;
           }
-          svgUrl = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
-          svgDownload.href = svgUrl;
-          const vms = drawing.take_vms();
-          if (vms) {
-            vmsUrl = URL.createObjectURL(new Blob([vms], { type: "text/plain;charset=utf-8" }));
-            vmsDownload.href = vmsUrl;
-            vmsDownload.hidden = false;
-          }
+          vms = drawing.take_vms();
+          copy.disabled = !vms;
           footer.hidden = false;
           // Render the generated vector inline; a dimensionless SVG blob need not decode as an image.
           const vector = new DOMParser().parseFromString(svg, "image/svg+xml").documentElement;
@@ -366,7 +331,7 @@
           draftLink.hidden = !vma.length;
           status.textContent = [canPreview ? "" : "Could not preview this drawing.", drawing.take_draft_note()]
             .filter(Boolean).join(" ");
-          if (document.activeElement === drawingExport) (vms ? vmsDownload : svgDownload).focus();
+          if (document.activeElement === drawingExport) (vms ? copy : download).focus();
         } finally {
           drawing.free();
         }
@@ -386,15 +351,10 @@
       const dismissExport = () => {
         cancelAnimationFrame(frame);
         setRequested(false);
-        preview.hidden = footer.hidden = vmsDownload.hidden = draftLink.hidden = true;
-        svg = vma = undefined;
+        preview.hidden = footer.hidden = draftLink.hidden = true;
+        svg = vma = vms = undefined;
         preview.replaceChildren();
-        svgDownload.removeAttribute("href");
-        vmsDownload.removeAttribute("href");
         draftLink.removeAttribute("aria-busy");
-        if (svgUrl) URL.revokeObjectURL(svgUrl);
-        if (vmsUrl) URL.revokeObjectURL(vmsUrl);
-        svgUrl = vmsUrl = undefined;
         drawingExport.close();
         canvas.focus();
       };
@@ -407,21 +367,27 @@
       bindBackdropDismiss(drawingExport, dismissExport);
       // Some browsers don't focus buttons on click, including when there was no hover.
       drawingExport.addEventListener("click", event => event.target.closest("button, a")?.focus());
-      png.addEventListener("click", async () => {
-        const snapshotUrl = svgUrl;
-        const isCurrent = () => drawingExport.open && svgUrl === snapshotUrl;
+      copy.addEventListener("click", async () => {
+        const snapshot = vma;
         try {
-          const blob = await rasterizeDrawing(svg);
-          if (!isCurrent()) return;
+          await navigator.clipboard.writeText(vms);
+          if (vma === snapshot) status.textContent = "VMS copied.";
+        } catch {
+          if (vma === snapshot) status.textContent = "Could not copy VMS. Check clipboard permissions.";
+        }
+      });
+      download.addEventListener("click", () => {
+        try {
+          const bytes = encodeWebp(vma, vma.length ? "" : svg);
+          const url = URL.createObjectURL(new Blob([bytes], { type: "image/webp" }));
           const link = document.createElement("a");
-          const url = URL.createObjectURL(blob);
           link.href = url;
-          link.download = "drawing.png";
+          link.download = "drawing.webp";
           link.click();
-          // The browser may not start reading the download until after click returns.
+          // The browser may start reading the download after click returns.
           setTimeout(() => URL.revokeObjectURL(url), 30_000);
         } catch {
-          if (isCurrent()) status.textContent = "Could not export PNG. Try SVG instead.";
+          status.textContent = "Could not download WebP.";
         }
       });
       drawingExport.addEventListener("keydown", event => {
@@ -431,7 +397,7 @@
         if (event.key !== "h" && event.key !== "l") return;
         event.preventDefault();
         if (event.repeat || footer.hidden) return;
-        const actions = [vmsDownload, svgDownload, png, draftLink].filter(action => !action.hidden);
+        const actions = [copy, download, draftLink].filter(action => !action.hidden && !action.disabled);
         const index = actions.indexOf(document.activeElement);
         if (index >= 0) actions[index + (event.key === "h" ? -1 : 1)]?.focus();
       });
@@ -570,7 +536,7 @@
       // Instantiate asynchronously: browsers limit synchronous Wasm module size.
       const { default: init, start, set_startup_audio_ready, gallery_script, admit_fullmap_menu, clear_web_input, queue_paste,
         begin_image_paste, finish_image_paste, canvas_key_scope, set_playback_visibility, canvas_has_frame,
-        set_canvas_export_requested, take_canvas_export, queue_text_drawing, text_drawing_limits, canvas_fullmap_grid_top,
+        set_canvas_export_requested, take_canvas_export, canvas_webp, queue_text_drawing, text_drawing_limits, canvas_fullmap_grid_top,
         set_mobile_canvas_view, mobile_zoom_out_factors,
         observe_mobile_playback_speed, speed_up_mobile_playback,
         update_mobile_fullmap, observe_mobile_fullmap } = await import(canvas.dataset.module);
@@ -578,7 +544,7 @@
       readCanvasKeyScope = canvas_key_scope;
       if (!readOnly) {
         installInputDefaults(admit_fullmap_menu, clear_web_input, queue_paste, begin_image_paste, finish_image_paste, canvas_key_scope);
-        installDrawingExport(set_canvas_export_requested, take_canvas_export, canvas_key_scope);
+        installDrawingExport(set_canvas_export_requested, take_canvas_export, canvas_webp, canvas_key_scope);
         installTextDrawing(canvas, textHud, canvas_key_scope, text_drawing_limits(), queue_text_drawing, canvas_fullmap_grid_top);
       }
       installPlaybackVisibility(set_playback_visibility);

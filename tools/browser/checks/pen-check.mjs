@@ -126,26 +126,26 @@ for (const name of names) {
     assert.equal(await copied(), initial, 'scoped script round-trip');
     await tap('e');
     const exportCard = page.locator('#drawing-export');
-    await page.waitForFunction(() => document.activeElement?.getAttribute('download') === 'drawing.vms');
-    const formats = await page.evaluate(() =>
+    await page.waitForFunction(() => document.activeElement?.id === 'copy-vms');
+    const actions = await page.evaluate(() =>
       [...document.querySelector('#drawing-formats').children].map(action => action.textContent));
-    assert.deepEqual(formats, ['VMS', 'SVG', 'PNG']);
-    const script = await page.evaluate(async () => {
-      const link = document.querySelector('[download="drawing.vms"]');
-      return (await fetch(link.href)).text();
-    });
-    assert.equal(script, 'j\n', 'VMS redraws the visible vertical stroke from the top, omitting the original inkless travel');
+    assert.deepEqual(actions, ['COPY', 'DOWNLOAD']);
+    await tap('Enter');
+    assert.equal(await page.evaluate(() => window.__vimmerClipboard), 'j\n',
+      'COPY redraws visible ink without the original inkless travel');
+    await tap('l');
+    await page.waitForFunction(() => document.activeElement?.id === 'download-webp');
     if (name === 'chrome') {
       const [download] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Enter')]);
-      assert.equal(download.suggestedFilename(), 'drawing.vms');
-      assert.equal(await readFile(await download.path(), 'utf8'), script);
+      assert.equal(download.suggestedFilename(), 'drawing.webp');
+      const file = path.join(output, 'drawing.webp');
+      await download.saveAs(file);
+      const bytes = await readFile(file);
+      assert.equal(bytes.toString('ascii', 8, 16), 'WEBPVP8X');
+      assert(bytes.includes(Buffer.from('VMA ')), 'WebP embeds the compiled drawing');
     }
-    await tap('l');
-    await page.waitForFunction(() => document.activeElement?.getAttribute('download') === 'drawing.svg');
-    await tap('l');
-    await page.waitForFunction(() => document.activeElement?.id === 'download-png');
-    await tap('h'); await tap('h');
-    await page.waitForFunction(() => document.activeElement?.getAttribute('download') === 'drawing.vms');
+    await tap('h');
+    await page.waitForFunction(() => document.activeElement?.id === 'copy-vms');
     await tap('Escape');
     assert(await exportCard.isHidden());
     assert(await page.evaluate(() => document.activeElement?.id === 'vimmer'));

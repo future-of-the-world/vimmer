@@ -1,11 +1,55 @@
-//! A top-level VMA chunk carries drawing bytes, never executable VMS source.
-use super::{Result, SIZE, drawing_svg, raster};
-use image::{ImageDecoder, codecs::webp::WebPDecoder};
+//! Render the same drawing and recoverable WebP on desktop and Canvas.
+use image::{DynamicImage, ImageFormat, Rgba, RgbaImage};
+use resvg::{tiny_skia, usvg};
 use std::io::Cursor;
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+const SIZE: u32 = 512;
+
+pub(crate) fn webp(bytes: &[u8]) -> Result<Vec<u8>> {
+    embed(encode(&drawing_svg(bytes)?, ImageFormat::WebP)?, bytes)
+}
+
+pub(crate) fn drawing_svg(bytes: &[u8]) -> Result<String> {
+    let strokes = vimmer_script::decode_vma(bytes, 100_000)?;
+    let svg = crate::ink_svg::draw(|segment| {
+        // VMA coordinates count half-cells. Keep large coordinates local for rasterization.
+        let origin = strokes.first().map_or([0, 0], |s| s.start);
+        let local =
+            |p: vimmer_script::Point| std::array::from_fn(|i| (p[i] - origin[i]) as f64 / 2.0);
+        for stroke in strokes {
+            segment(local(stroke.start), local(stroke.end()));
+        }
+    })
+    .ok_or("cannot export an empty drawing")?;
+    Ok(svg)
+}
+
+fn raster(svg: &str) -> Result<RgbaImage> {
+    let tree = usvg::Tree::from_str(svg, &usvg::Options::default())?;
+    let (w, h) = (tree.size().width(), tree.size().height());
+    let scale = SIZE as f32 / w.max(h);
+    let center = |extent| (SIZE as f32 - extent * scale) / 2.0;
+    let transform = tiny_skia::Transform::from_row(scale, 0., 0., scale, center(w), center(h));
+    let mut pixmap = tiny_skia::Pixmap::new(SIZE, SIZE).ok_or("could not allocate raster")?;
+    resvg::render(&tree, transform, &mut pixmap.as_mut());
+    let rgba = RgbaImage::from_fn(SIZE, SIZE, |x, y| {
+        let c = pixmap.pixel(x, y).unwrap().demultiply();
+        Rgba([c.red(), c.green(), c.blue(), c.alpha()])
+    });
+    Ok(rgba)
+}
+
+pub(crate) fn encode(svg: &str, format: ImageFormat) -> Result<Vec<u8>> {
+    let rgba = raster(svg)?;
+    let mut out = Cursor::new(Vec::new());
+    DynamicImage::ImageRgba8(rgba).write_to(&mut out, format)?;
+    Ok(out.into_inner())
+}
 
 const TAG: &[u8; 4] = b"VMA ";
 
-pub(super) fn embed(mut image: Vec<u8>, vma: &[u8]) -> Result<Vec<u8>> {
+fn embed(mut image: Vec<u8>, vma: &[u8]) -> Result<Vec<u8>> {
     // The encoder produces a simple lossless file. Use extended WebP for
     // extra chunks, retaining the original VP8L frame and its alpha channel.
     if image.get(12..16) != Some(b"VP8L") {
@@ -30,11 +74,14 @@ pub(super) fn embed(mut image: Vec<u8>, vma: &[u8]) -> Result<Vec<u8>> {
     Ok(image)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn length(bytes: &[u8]) -> usize {
     u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize
 }
 
-pub(super) fn extract(image: &[u8]) -> Result<Option<&[u8]>> {
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn extract(image: &[u8]) -> Result<Option<&[u8]>> {
+    use image::{ImageDecoder, codecs::webp::WebPDecoder};
     if !image.starts_with(b"RIFF") || image.get(8..12) != Some(b"WEBP") {
         return Ok(None);
     }

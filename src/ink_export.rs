@@ -80,10 +80,11 @@ fn drawing_vma(
         BROWSER_VMA_BYTES, BROWSER_VMA_STROKES, Stroke, canonical_strokes, encode_strokes,
     };
 
-    const RANGE: DraftError =
-        DraftError::Note("This drawing spans too far for VMS or Vimmers. Try SVG or PNG.");
+    const RANGE: DraftError = DraftError::Note(
+        "This drawing spans too far for VMS or Vimmers. Download saves only the image.",
+    );
     const SIZE: DraftError = DraftError::Note(
-        "This drawing has too many strokes or bytes for VMS or Vimmers. Try SVG or PNG.",
+        "This drawing has too many strokes or bytes for VMS or Vimmers. Download saves only the image.",
     );
     let mut min = [i64::MAX; 2];
     let mut max = [i64::MIN; 2];
@@ -148,6 +149,16 @@ pub(crate) mod browser {
     use bevy::prelude::Res;
     use std::cell::RefCell;
     use wasm_bindgen::prelude::wasm_bindgen;
+
+    #[wasm_bindgen]
+    pub fn canvas_webp(vma: &[u8], svg: &str) -> Result<Vec<u8>, String> {
+        if vma.is_empty() {
+            crate::drawing_image::encode(svg, image::ImageFormat::WebP)
+        } else {
+            crate::drawing_image::webp(vma)
+        }
+        .map_err(|e| e.to_string())
+    }
 
     #[derive(Default)]
     #[wasm_bindgen]
@@ -224,9 +235,9 @@ pub(crate) mod browser {
                     }
                     Err(DraftError::OffGrid) => {
                         let message = if growing.is_some() {
-                            "Let Vimmy finish, then press E to export again."
+                            "Download saves only the image. Let Vimmy finish, then press E for editable ink."
                         } else {
-                            "Some ink is off the half-cell grid and can’t be exported as VMS or sent to Vimmers. Try SVG or PNG."
+                            "Some ink is off the half-cell grid. Download saves only the image."
                         };
                         drawing.draft_note = Some(message.into());
                     }

@@ -1,11 +1,7 @@
-mod webp;
 use super::{Command, Op, Result};
-use crate::motion::vma;
-use image::{DynamicImage, ImageFormat, Rgba, RgbaImage};
-use resvg::{tiny_skia, usvg};
-use std::{io::Cursor, path::Path};
+use crate::{drawing_image, motion::vma};
+use std::path::Path;
 
-const SIZE: u32 = 512;
 const CONVERT: Command = Command::Data(Op::Convert);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -95,7 +91,7 @@ impl Output {
     }
 
     pub fn restore(self, image: &[u8]) -> Result<Option<Vec<u8>>> {
-        let Some(bytes) = webp::extract(image)? else {
+        let Some(bytes) = drawing_image::extract(image)? else {
             return Ok(None);
         };
         match self {
@@ -106,52 +102,14 @@ impl Output {
     }
 
     pub fn export(self, bytes: &[u8]) -> Result<Vec<u8>> {
-        if self == Self::Vms {
-            return Ok(vma::decompile(bytes)?.into_bytes());
-        }
-        let svg = drawing_svg(bytes)?;
         match self {
-            Self::Svg => Ok(svg.into_bytes()),
-            Self::Png => encode(&svg, ImageFormat::Png),
-            Self::Webp => webp::embed(encode(&svg, ImageFormat::WebP)?, bytes),
-            _ => unreachable!("only image exports need SVG"),
+            Self::Vms => Ok(vma::decompile(bytes)?.into_bytes()),
+            Self::Svg => Ok(drawing_image::drawing_svg(bytes)?.into_bytes()),
+            Self::Png => {
+                drawing_image::encode(&drawing_image::drawing_svg(bytes)?, image::ImageFormat::Png)
+            }
+            Self::Webp => drawing_image::webp(bytes),
+            Self::Vma => unreachable!("VMA input cannot target VMA"),
         }
     }
-}
-
-fn drawing_svg(bytes: &[u8]) -> Result<String> {
-    let strokes = vimmer_script::decode_vma(bytes, 100_000)?;
-    let svg = crate::ink_svg::draw(|segment| {
-        // VMA coordinates count half-cells. Keep large coordinates local for rasterization.
-        let origin = strokes.first().map_or([0, 0], |s| s.start);
-        let local =
-            |p: vimmer_script::Point| std::array::from_fn(|i| (p[i] - origin[i]) as f64 / 2.0);
-        for stroke in strokes {
-            segment(local(stroke.start), local(stroke.end()));
-        }
-    })
-    .ok_or("cannot export an empty drawing")?;
-    Ok(svg)
-}
-
-fn raster(svg: &str) -> Result<RgbaImage> {
-    let tree = usvg::Tree::from_str(svg, &usvg::Options::default())?;
-    let (w, h) = (tree.size().width(), tree.size().height());
-    let scale = SIZE as f32 / w.max(h);
-    let center = |extent| (SIZE as f32 - extent * scale) / 2.0;
-    let transform = tiny_skia::Transform::from_row(scale, 0., 0., scale, center(w), center(h));
-    let mut pixmap = tiny_skia::Pixmap::new(SIZE, SIZE).ok_or("could not allocate raster")?;
-    resvg::render(&tree, transform, &mut pixmap.as_mut());
-    let rgba = RgbaImage::from_fn(SIZE, SIZE, |x, y| {
-        let c = pixmap.pixel(x, y).unwrap().demultiply();
-        Rgba([c.red(), c.green(), c.blue(), c.alpha()])
-    });
-    Ok(rgba)
-}
-
-fn encode(svg: &str, format: ImageFormat) -> Result<Vec<u8>> {
-    let rgba = raster(svg)?;
-    let mut out = Cursor::new(Vec::new());
-    DynamicImage::ImageRgba8(rgba).write_to(&mut out, format)?;
-    Ok(out.into_inner())
 }
