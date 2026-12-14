@@ -732,6 +732,10 @@ async function start() {
   }
 }
 
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) for (const local of localDrawings.values()) local.resume();
+});
+
 const walletExpiry = () => Math.floor(Date.now() / 1000) + 300;
 const expired = mint => Date.now() >= mint.validUntil * 1000;
 const preflightErrors = new Set(['WalletNotConnectedError', 'WalletNotInjectedError',
@@ -797,11 +801,13 @@ async function addDraft(record, fresh = false) {
   }
   function setState(state, attempt = record.mint) {
     if (item || localDrawings.get(id) !== local) return;
+    clearTimeout(polling);
     polling = undefined;
     local.state = state;
     remember(state === 'DRAFT' ? null : { ...attempt, collection: collectionKey(), state });
     if (entry) markCard(entry, state);
     editor?.sync();
+    resume();
   }
   function confirm(next) {
     if (next.id !== id || localDrawings.get(id) !== local) return;
@@ -822,6 +828,8 @@ async function addDraft(record, fresh = false) {
         record.mint?.collection !== collectionKey()) {
       remember({ collection: collectionKey(), handle, ownerKey, address });
     }
+    clearTimeout(polling);
+    polling = undefined;
     editor?.confirmed(item);
   }
   async function readClaim() {
@@ -834,25 +842,19 @@ async function addDraft(record, fresh = false) {
       update();
     }
   }
-  async function check(poll = false) {
-    if (!reader) return;
-    if (!poll) return reading ??= readClaim();
-    if (polling || item) return;
-    // A previous poll must not overwrite the next wallet attempt.
-    const token = polling = {};
-    const until = Date.now() + 300_000;
-    try {
-      while (polling === token && !item && localDrawings.get(id) === local && Date.now() < until) {
-        await check();
-        if (!item) await new Promise(resolve => setTimeout(resolve, 3500));
-      }
-      if (polling === token && !item && local.state === 'MINTING') setState('PENDING');
-    } finally {
-      if (polling === token) polling = undefined;
-    }
+  function check() {
+    if (reader) return reading ??= readClaim();
   }
-  function resume() {
-    if (!item && local.state !== 'DRAFT') void check(true);
+  async function resume() {
+    if (!reader || item || local.state === 'DRAFT' || document.hidden) return;
+    clearTimeout(polling);
+    const attempt = record.mint;
+    await check();
+    if (item || record.mint !== attempt || document.hidden) return;
+    // Keep tracking slow confirmations, but back off after the wallet deadline.
+    const slow = Date.now() >= attempt.validUntil * 1000 + 60_000;
+    clearTimeout(polling);
+    polling = setTimeout(resume, slow ? 30_000 : 3500);
   }
   function restore() {
     if (!collection || item) return;
@@ -896,8 +898,7 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
   const discardButton = draft.querySelector('#discard-draft');
   const info = draft.querySelector('#mint-info');
   const reopen = draft.querySelector('#reopen-wallet');
-  const retry = draft.querySelector('#check-mint');
-  const resubmit = draft.querySelector('#resubmit-mint');
+  const review = draft.querySelector('#review-mint');
   let expiryTimer;
   const canvasNote = draft.querySelector('#canvas-note');
   const { bytes } = record;
@@ -950,6 +951,7 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
     walletObserver.observe(walletWidget, { childList: true, subtree: true, attributes: true, attributeFilter: ['inert'] });
     draft.showModal();
     scheduleExpiry();
+    local.resume();
     if (input.disabled) picture.focus({ preventScroll: true });
     else editName(false, true);
     if (!previewStarted) {
@@ -1049,28 +1051,13 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
     if (!previous && !next) return;
     event.preventDefault();
     if (event.repeat) return;
-    const actions = [picture, input, continueButton, discardButton, reopen, retry, resubmit].filter(control => !control.disabled && !control.hidden);
+    const actions = [picture, input, continueButton, discardButton, reopen, review].filter(control => !control.disabled && !control.hidden);
     const index = actions.indexOf(active);
     if (index >= 0) actions[index + (previous ? -1 : 1)]?.focus();
   });
 
   let previewStarted = false, previewReady = false, previewFailed = false;
-  let working = false, checking = false;
-  retry.addEventListener('click', async () => {
-    checking = true;
-    sync();
-    try {
-      await local.check();
-    } finally {
-      checking = false;
-      controls();
-      // Disabling a focused button can drop focus back to the document.
-      if (draft.open && !retry.hidden && !retry.disabled &&
-          (document.activeElement === document.body || document.activeElement === draft)) {
-        retry.focus({ preventScroll: true });
-      }
-    }
-  });
+  let working = false;
   let redirectWallet;
   reopen.addEventListener('click', async () => {
     const redirect = redirectWallet;
@@ -1084,16 +1071,10 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
   let quote, draftEpoch = 0;
   function scheduleExpiry() {
     clearTimeout(expiryTimer);
-    if (!draft.open || resubmit.hidden) return;
-    const remaining = record.mint.validUntil * 1000 - Date.now();
-    if (remaining <= 0) return;
-    const seconds = Math.ceil(remaining / 1000);
-    const time = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
-    resubmit.textContent = 'Submit again (' + time + ')';
-    expiryTimer = setTimeout(() => {
-      if (expired(record.mint)) sync();
-      else scheduleExpiry();
-    }, remaining - (seconds - 1) * 1000);
+    const mint = record.mint;
+    if (draft.open && local.state === 'PENDING' && !mint.submitted && !expired(mint)) {
+      expiryTimer = setTimeout(sync, mint.validUntil * 1000 - Date.now());
+    }
   }
   const controls = () => {
     const connected = !!walletKey();
@@ -1102,17 +1083,17 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
     const pending = local.state !== 'DRAFT';
     input.hidden = continueButton.hidden = discardButton.hidden = pending;
     reopen.hidden = !redirectWallet?.active();
-    retry.disabled = !reader || checking || working;
-    retry.textContent = checking ? 'Checking…' : 'Check again';
-    retry.hidden = local.state !== 'PENDING';
-    resubmit.hidden = retry.hidden || !!record.mint?.submitted;
-    resubmit.disabled = resubmit.hidden || !reader || checking || working || !walletReady || openingWallet ||
-      !previewReady || !expired(record.mint) || (connected && !!record.mint.payer && record.mint.payer !== walletKey());
-    resubmit.textContent = working ? 'Checking…' : !connected ? 'Connect' : quote ? 'Open wallet' : 'Submit again';
+    const mint = record.mint;
+    review.hidden = local.state !== 'PENDING' || mint.submitted || !expired(mint);
+    review.disabled = review.hidden || !reader || working || !walletReady || openingWallet ||
+      !previewReady || (connected && !!mint.payer && mint.payer !== walletKey());
+    review.textContent = working ? 'Checking…' : !connected ? 'Connect' : quote ? 'Open wallet' : 'Review mint';
     scheduleExpiry();
     info.hidden = !pending;
     info.querySelector('strong').textContent = record.handle;
-    info.querySelector('span').textContent = local.state;
+    info.querySelector('span').textContent = {
+      APPROVING: 'Awaiting approval', MINTING: 'Minting', PENDING: 'Checking TON',
+    }[local.state] ?? '';
     continueButton.disabled = discarding || !walletReady || openingWallet || working || pending || previewFailed ||
       (connected && (!previewReady || archiveFailed || !reader || !input.value.trim()));
     discardButton.disabled = input.disabled = discarding || pending;
@@ -1132,10 +1113,10 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
   };
   function pendingNote() {
     const mint = record.mint;
-    if (!mint || mint.submitted) return 'Not confirmed yet. Check your wallet history.';
-    if (!expired(mint)) return '';
+    if (mint.submitted) return 'Waiting for TON confirmation.';
+    if (!expired(mint)) return 'Checking TON automatically. You can close this window.';
     if (walletKey() && mint.payer && mint.payer !== walletKey()) return 'Reconnect the wallet used for this mint.';
-    return 'Submit again only if you didn’t approve the previous request.';
+    return 'No confirmation yet. Check your wallet history. Only start a new mint if you didn’t approve the previous request.';
   }
   function sync() {
     draftEpoch++;
@@ -1186,8 +1167,8 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
     note.replaceChildren(breakdown);
   }
 
-  resubmit.addEventListener('click', async () => {
-    if (resubmit.disabled || local.state !== 'PENDING') return;
+  review.addEventListener('click', async () => {
+    if (review.disabled || local.state !== 'PENDING' || record.mint.submitted || !expired(record.mint)) return;
     if (!walletKey()) return walletButton.click();
     const previous = record.mint;
     const payer = walletKey(), epoch = draftEpoch;
@@ -1202,9 +1183,7 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
       // prepareMint rejects both pending and confirmed claims, unlike confirmedMint.
       const prepared = await reader.prepareMint(bytes, record.handle);
       if (!current()) return;
-      const price = reviewed?.price ?? previous.price;
-      const amount = reviewed?.message.amount ?? previous.amount;
-      if (price !== prepared.price || amount !== prepared.message.amount) {
+      if (!reviewed || reviewed.price !== prepared.price || reviewed.message.amount !== prepared.message.amount) {
         quote = prepared;
         showQuote(prepared);
         return;
@@ -1226,7 +1205,7 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
     } finally {
       working = false;
       controls();
-      if (draft.open && quote) resubmit.focus();
+      if (draft.open && quote) review.focus();
     }
   });
 
@@ -1268,6 +1247,7 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
   }
 
   async function requestMint(message, attempt) {
+    const bill = quote;
     quote = undefined;
     let requested = false, sent = false;
     const epoch = accountEpoch;
@@ -1278,7 +1258,6 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
     const timeout = setTimeout(() => {
       if (!current()) return;
       local.setState('PENDING');
-      void local.check(true);
     }, attempt.validUntil * 1000 - Date.now());
     try {
       const response = wallet.send(message, attempt.payer, {
@@ -1296,15 +1275,21 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
       await response;
       if (!current()) return;
       local.setState('MINTING', { ...attempt, submitted: true });
-      void local.check(true);
     } catch (error) {
       if (!current()) return;
       // A missing callback alone cannot prove that the bridge failed to deliver.
       if (!requested || error?.name === 'UserRejectsError' || (!sent && preflightErrors.has(error?.name))) {
         local.setState('DRAFT');
+        if (draft.open && bill && epoch === accountEpoch && error?.name === 'UserRejectsError') {
+          quote = bill;
+          showQuote(bill);
+          controls();
+          continueButton.focus();
+        } else if (draft.open && error?.name !== 'UserRejectsError') {
+          note.textContent = 'Could not reach your wallet. Check the connection and try again.';
+        }
       } else {
         local.setState('PENDING');
-        void local.check(true);
       }
     } finally {
       if (current()) redirectWallet = undefined;

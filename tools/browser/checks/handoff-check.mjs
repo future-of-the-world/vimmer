@@ -113,6 +113,7 @@ async function openContext(options, {holdDraftChecks = false} = {}) {
             return { items, cursor: -1n, done: true, pending: 0 };
           },
           confirmedMint: async id => {
+            window.claimReads = (window.claimReads ?? 0) + 1;
             if (window.holdConfirmation) await new Promise(resolve => { window.releaseConfirmation = resolve; });
             if (window.recoverMint && id === BigInt('0x' + window.recoverMint.id)) {
               return {...window.recoverMint, bytes:items[1].bytes};
@@ -159,6 +160,7 @@ async function openContext(options, {holdDraftChecks = false} = {}) {
               if (payer !== active?.key) throw Error('Wrong wallet');
               if (holdDraftChecks) {
                 if (window.failBeforeSend) throw Object.assign(new Error(), {name:'WalletNotConnectedError'});
+                if (window.declineMint) throw Object.assign(new Error(), {name:'UserRejectsError'});
                 (window.mintSends ??= []).push([message.payload, message.amount, options.validUntil]);
                 options.onRequestSent(() => { window.walletReopens = (window.walletReopens ?? 0) + 1; });
                 if (window.rejectMintSubmission) throw new Error('Wallet balance request failed: HTTP 403');
@@ -757,67 +759,51 @@ try {
   await failed.mint.waitFor();
   await failed.page.evaluate(() => {
     window.failBeforeSend = false;
-    window.rejectMintSubmission = window.autoQuote = true;
+    window.declineMint = window.autoQuote = true;
   });
   await failed.mint.click();
   const openAgain = failed.dialog.getByRole('button', {name:'Open wallet', exact:true});
   await openAgain.click();
-  await failed.dialog.getByText('PENDING', {exact:true}).waitFor();
-  assert(await failed.mint.isHidden(), 'a pending card cannot mint through the draft controls');
-  const submitAgain = failed.dialog.getByRole('button', {name:/^Submit again/});
-  assert.match(await submitAgain.textContent(), /^Submit again \(\d+:\d{2}\)$/);
-  assert(await failed.dialog.locator('#draft-note').isHidden());
-  assert(await submitAgain.isDisabled(), 'a live wallet request blocks resubmission');
-  const retry = failed.dialog.getByRole('button', {name:'Check again'});
-  await failed.page.evaluate(() => { window.holdConfirmation = true; });
-  await retry.click();
-  const checking = failed.dialog.getByRole('button', {name:'Checking…'});
-  await checking.waitFor();
-  assert(await checking.isDisabled(), 'a manual check cannot be repeated while awaiting TON');
+  await failed.dialog.locator('#draft-note dl').waitFor();
   await failed.page.evaluate(() => {
-    window.holdConfirmation = false;
-    window.releaseConfirmation();
+    window.declineMint = false;
+    window.rejectMintSubmission = true;
   });
-  await retry.waitFor();
-  assert(await retry.isEnabled(), 'an unconfirmed result restores Check again');
-  assert(await isFocused(retry), 'Check again recovers focus when the request finishes');
-  await failed.page.evaluate(() => { window.holdConfirmation = true; });
-  await retry.press('Enter');
-  await checking.waitFor();
-  const pendingPreview = failed.dialog.getByRole('button', {name:'Open in Canvas'});
-  await pendingPreview.focus();
-  await failed.page.evaluate(() => {
-    window.holdConfirmation = false;
-    window.releaseConfirmation();
-  });
-  await retry.waitFor();
-  assert(await isFocused(pendingPreview), 'a completed check respects focus moved to the preview');
+  await openAgain.click();
+  const tracking = failed.dialog.getByText('Checking TON automatically.', {exact:false});
+  await tracking.waitFor();
+  const review = failed.dialog.getByRole('button', {name:'Review mint'});
+  assert(await failed.mint.isHidden() && await review.isHidden());
+  assert.equal(await failed.dialog.getByRole('button', {name:/Check again|Submit again/}).count(), 0);
+  const reads = await failed.page.evaluate(() => window.claimReads);
+  await failed.page.waitForFunction(count => window.claimReads > count, reads);
+  assert.equal(await failed.page.evaluate(() => window.mintSends.length), 1, 'tracking never resends');
   assert((await savedNames(failed.page)).includes('Unverified_mint'), 'the failure preserves the saved draft');
   await failed.page.waitForFunction(async url =>
     (await (await import(url)).loadDrafts()).some(record => record.mint?.state === 'PENDING'), draftStore);
   async function expireRequest() {
     const expiry = await failed.page.evaluate(() => window.mintSends.at(-1)[2]);
-    await failed.page.clock.setFixedTime(new Date((expiry - 65) * 1000));
-    await failed.dialog.getByText('Submit again (1:05)', {exact:true}).waitFor();
     await failed.page.clock.setFixedTime(new Date((expiry + 1) * 1000));
-    await submitAgain.and(failed.dialog.locator('button:enabled')).waitFor();
-    assert.equal(await submitAgain.textContent(), 'Submit again');
+    await failed.page.keyboard.press('Escape');
+    await unverifiedDraft.click();
+    await review.waitFor();
   }
   await expireRequest();
   await failed.page.evaluate(() => { window.blockedClaim = true; });
-  await submitAgain.click();
+  await review.click();
   await failed.dialog.getByText('This drawing already has an on-chain claim.').waitFor();
   assert.equal(await failed.page.evaluate(() => window.mintSends.length), 1);
   await failed.page.evaluate(() => { window.blockedClaim = false; });
-  await submitAgain.click();
+  await review.click();
+  await openAgain.waitFor();
+  assert.equal(await failed.page.evaluate(() => window.mintSends.length), 1, 'review never sends a payment');
+  await openAgain.click();
   await failed.page.waitForFunction(() => window.mintSends.length === 2);
-  await failed.dialog.getByText('PENDING', {exact:true}).waitFor();
-  await failed.page.keyboard.press('Escape');
-  await unverifiedDraft.click();
-  assert(await submitAgain.isDisabled(), 'the new attempt has its own expiration');
+  await tracking.waitFor();
+  assert(await review.isHidden(), 'the new attempt has its own expiration');
   await expireRequest();
   await failed.page.evaluate(() => { window.newPrice = 60_000_000n; });
-  await submitAgain.click();
+  await review.click();
   await failed.dialog.locator('#draft-note dl').getByText('0.26', {exact:true}).waitFor();
   assert.equal(await failed.page.evaluate(() => window.mintSends.length), 2, 'changed price requires review');
   await openAgain.click();
@@ -838,12 +824,12 @@ try {
   await failed.page.addInitScript(() => { window.restoreWallet = window.autoQuote = true; });
   await resumeArchive(failed.page);
   await unverifiedDraft.click();
-  await submitAgain.waitFor();
-  assert(await submitAgain.isDisabled(), 'a legacy pending card waits a full request window');
+  await tracking.waitFor();
+  assert(await review.isHidden(), 'a legacy pending card waits a full request window');
   await failed.page.keyboard.press('Escape');
   await failed.page.clock.setFixedTime(new Date(await failed.page.evaluate(() => Date.now() + 301000)));
   await unverifiedDraft.click();
-  await submitAgain.click();
+  await review.click();
   await openAgain.waitFor();
   assert.equal(await failed.page.evaluate(() => window.mintSends), undefined, 'unknown old prices require review');
   await failed.page.addInitScript(id => {
