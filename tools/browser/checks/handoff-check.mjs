@@ -318,7 +318,7 @@ try {
   });
   const exportSize = await fittedSize(exportSvg);
   const [vimmyDraft] = await Promise.all([
-    canvas.waitForEvent('popup'), canvas.getByRole('button', { name: 'Open in Vimmers (new tab)' }).click(),
+    canvas.waitForEvent('popup'), canvas.getByRole('button', { name: 'Make it yours (opens Vimmers in a new tab)' }).click(),
   ]);
   const vimmyName = vimmyDraft.getByRole('textbox', { name: 'Name' });
   await vimmyName.waitFor();
