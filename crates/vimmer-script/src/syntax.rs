@@ -130,11 +130,25 @@ fn ignored(c: char) -> bool {
 #[derive(Debug, Default)]
 pub struct LinkState {
     cycles: Vec<usize>,
-    charged: bool,
+    charge_halves: Option<u32>,
     reverse: bool,
 }
 
+fn charge_amount(c: char) -> u32 {
+    match c {
+        'a' => 1,
+        's' => 3,
+        'd' => 5,
+        _ => unreachable!(),
+    }
+}
+
 impl LinkState {
+    /// Pending distance inside the current link, in half-cells.
+    pub fn distance_halves(&self) -> u32 {
+        self.charge_halves.unwrap_or(2)
+    }
+
     pub fn active(&self) -> bool {
         !self.cycles.is_empty()
     }
@@ -144,10 +158,15 @@ impl LinkState {
         if ignored(c) {
             return false;
         }
-        let prefixed = self.charged || self.reverse;
+        let prefixed = self.charge_halves.is_some() || self.reverse;
         match c {
-            'a' | 's' | 'd' | 'f' => {
-                self.charged = true;
+            'a' | 's' | 'd' => {
+                self.charge_halves =
+                    Some(self.distance_halves().saturating_add(2 * charge_amount(c)));
+                return false;
+            }
+            'f' => {
+                self.charge_halves = Some((self.distance_halves() - 1).max(1));
                 return false;
             }
             '\'' => {
@@ -156,7 +175,7 @@ impl LinkState {
             }
             _ => {}
         }
-        self.charged = false;
+        self.charge_halves = None;
         self.reverse = false;
         match c {
             ';' if !prefixed && self.cycles.last() == Some(&0) => {
@@ -217,9 +236,7 @@ pub(crate) fn parse_mode(text: &str, live: bool) -> Result<Vec<Token>, Diagnosti
         let end = start + c.len_utf8();
         let close = links.feed(c);
         let action = match c {
-            'a' => Action::Charge(1),
-            's' => Action::Charge(3),
-            'd' => Action::Charge(5),
+            'a' | 's' | 'd' => Action::Charge(charge_amount(c)),
             'f' => Action::MinusHalf,
             '\'' => Action::ReverseInk,
             'g' => Action::Cycle,

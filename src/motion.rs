@@ -681,8 +681,12 @@ impl Motion {
     }
 
     pub fn distance_label(&self) -> String {
-        let whole = self.charge_halves / 2;
-        if self.charge_halves.is_multiple_of(2) {
+        Self::format_distance(self.charge_halves)
+    }
+
+    pub(crate) fn format_distance(halves: u32) -> String {
+        let whole = halves / 2;
+        if halves.is_multiple_of(2) {
             whole.to_string()
         } else {
             format!("{whole}.5")

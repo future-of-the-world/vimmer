@@ -62,6 +62,14 @@ impl TypedDirections {
         self.links.active()
     }
 
+    pub(crate) fn counter_label(&self, motion: &crate::motion::Motion) -> String {
+        if self.capturing() {
+            crate::motion::Motion::format_distance(self.links.distance_halves())
+        } else {
+            motion.distance_label()
+        }
+    }
+
     pub(crate) fn take_move(&mut self) -> Option<Command> {
         self.moves.pop_front()
     }

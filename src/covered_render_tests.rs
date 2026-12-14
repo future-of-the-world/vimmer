@@ -4,7 +4,10 @@ use crate::tests::{advance, mode_app};
 use bevy::{camera::visibility::VisibilityPlugin, mesh::skinning::SkinnedMeshInverseBindposes};
 
 fn app(mode: Mode) -> App {
-    let mut app = mode_app(mode);
+    with_rendering(mode_app(mode))
+}
+
+pub(super) fn with_rendering(mut app: App) -> App {
     app.init_resource::<Assets<Mesh>>()
         .init_resource::<Assets<ColorMaterial>>()
         .init_resource::<Assets<AudioSource>>()

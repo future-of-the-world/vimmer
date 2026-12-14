@@ -1332,6 +1332,7 @@ fn canvas_framing(pose: &motion::Pose) -> (Vec2, f32) {
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn paint(
     motion: Res<Motion>,
+    chords: Res<DirectionChords>,
     mission: Res<Mission>,
     prefs: Res<Preferences>,
     keys: Res<ButtonInput<KeyCode>>,
@@ -1463,7 +1464,7 @@ fn paint(
             }
             SceneNode::Counter => {
                 if let Some(mut text) = text {
-                    let label = motion.distance_label();
+                    let label = chords.typed.counter_label(&motion);
                     if text.0 != label {
                         text.0 = label;
                     }

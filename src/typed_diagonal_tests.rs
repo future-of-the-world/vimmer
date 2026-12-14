@@ -46,6 +46,7 @@ fn text_key(letter: char) -> KeyCode {
         'l' => KeyCode::KeyL,
         'g' => KeyCode::KeyG,
         'd' => KeyCode::KeyD,
+        'f' => KeyCode::KeyF,
         'c' => KeyCode::KeyC,
         '\'' => KeyCode::Quote,
         '9' => KeyCode::Digit9,
@@ -74,6 +75,30 @@ fn type_text(app: &mut App, text: &str) {
 
 fn motion(app: &App) -> &Motion {
     app.world().resource::<Motion>()
+}
+
+#[test]
+fn link_counter_shows_pending_distance_without_charging_the_outer_move() {
+    let mut app = covered_render_tests::with_rendering(canvas());
+    for (keys, expected) in [
+        ("d", "6"),
+        (";", "1"),
+        ("f", "0.5"),
+        ("d", "5.5"),
+        ("l", "1"),
+        ("k;", "1"),
+    ] {
+        type_text(&mut app, keys);
+        let world = app.world_mut();
+        let (_, text) = world
+            .query::<(&SceneNode, &Text2d)>()
+            .iter(world)
+            .find(|(node, _)| matches!(node, SceneNode::Counter))
+            .unwrap();
+        assert_eq!(text.0, expected, "after {keys}");
+    }
+    assert_eq!(motion(&app).moves(), 1);
+    assert_eq!(motion(&app).cell, [33, 6]);
 }
 
 #[test]
