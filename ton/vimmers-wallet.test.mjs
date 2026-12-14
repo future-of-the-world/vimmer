@@ -64,16 +64,23 @@ test('testnet wallet refuses stale senders and switches signing accounts in the 
     change(account) { this.account = account; this.status(account && { account }); }
     openModal() { this.change(testnet); }
     disconnect() { this.change(null); }
-    sendTransaction(tx, options) { sends.push(tx); options.onRequestSent?.(); }
+    sendTransaction(tx, options) {
+      sends.push(tx);
+      this.options = options;
+      options.onRequestSent?.(redirect);
+    }
   }
   const wallet = await connectWallet(a => accounts.push(a), assert.fail, 'testnet', async () => ({ TonConnectUI: StubUI }));
   const message = { address: 'testnet contract', amount: '130000000', payload: 'mint payload' };
   assert.throws(() => wallet.send(message, address), /active testnet wallet changed/);
   await wallet.open();
-  let sent = false;
+  const redirect = () => {};
+  ui.wallet = { universalLink: 'https://wallet.example', openMethod: 'universal-link' };
+  let reopen;
   const validUntil = Math.floor(Date.now() / 1000) + 300;
-  await wallet.send(message, address, { validUntil, onRequestSent: () => { sent = true; } });
-  assert.equal(sent, true);
+  await wallet.send(message, address, { validUntil, onRequestSent: open => { reopen = open; } });
+  assert.equal(reopen, redirect);
+  assert.deepEqual(ui.options.modals, []);
   assert.equal(sends[0].validUntil, validUntil);
   await wallet.disconnect();
   assert.throws(() => wallet.send(message, address), /active testnet wallet changed/);
@@ -81,6 +88,7 @@ test('testnet wallet refuses stale senders and switches signing accounts in the 
   assert.throws(() => wallet.send(message, address), /active testnet wallet changed/);
   const offer = {...message, payload:'offer payload'};
   await wallet.send(offer, second.address);
+  assert.equal(ui.options.modals, undefined);
   assert.deepEqual(accounts, [{ wrongNetwork: true }, walletAccount(testnet), null, walletAccount(second)]);
   assert.deepEqual(sends.map(({ from, network, messages }) => ({ from, network, messages })), [
     { from: address, network: '-3', messages: [message] },

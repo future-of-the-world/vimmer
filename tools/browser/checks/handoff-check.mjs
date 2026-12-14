@@ -160,7 +160,7 @@ async function openContext(options, {holdDraftChecks = false} = {}) {
               if (holdDraftChecks) {
                 if (window.failBeforeSend) throw Object.assign(new Error(), {name:'WalletNotConnectedError'});
                 (window.mintSends ??= []).push([message.payload, message.amount, options.validUntil]);
-                options.onRequestSent();
+                options.onRequestSent(() => { window.walletReopens = (window.walletReopens ?? 0) + 1; });
                 if (window.rejectMintSubmission) throw new Error('Wallet balance request failed: HTTP 403');
                 await new Promise(resolve => { window.approveMint = resolve; });
                 minted = { id: window.claimId, handle: message.payload, bytes: items[1].bytes, ownerKey: payer, address: 'test-mint' };
@@ -689,8 +689,12 @@ try {
   const confirmed = delayed.page.getByRole('listitem', {name:'During_quote', exact:true});
   await delayed.dialog.getByText('Review the mint in your wallet.').waitFor();
   assert.equal(await delayed.dialog.locator('#tc-widget-root').count(), 1);
+  await openWallet.click();
+  await openWallet.click();
+  assert.deepEqual(await delayed.page.evaluate(() => [window.walletReopens, window.mintSends.length]), [2, 1]);
   await delayed.page.evaluate(() => window.approveMint());
   await delayed.dialog.getByText('Waiting for TON confirmation.').waitFor();
+  assert(await openWallet.isHidden(), 'submitted requests cannot reopen the wallet');
   await delayed.page.waitForFunction(() => !!window.releaseConfirmation);
   await delayed.page.evaluate(() => window.releaseConfirmation());
   await delayed.dialog.waitFor({state:'hidden'});

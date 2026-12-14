@@ -895,6 +895,7 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
   const continueButton = draft.querySelector('#draft-action');
   const discardButton = draft.querySelector('#discard-draft');
   const info = draft.querySelector('#mint-info');
+  const reopen = draft.querySelector('#reopen-wallet');
   const retry = draft.querySelector('#check-mint');
   const resubmit = draft.querySelector('#resubmit-mint');
   let expiryTimer;
@@ -1048,7 +1049,7 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
     if (!previous && !next) return;
     event.preventDefault();
     if (event.repeat) return;
-    const actions = [picture, input, continueButton, discardButton, retry, resubmit].filter(control => !control.disabled && !control.hidden);
+    const actions = [picture, input, continueButton, discardButton, reopen, retry, resubmit].filter(control => !control.disabled && !control.hidden);
     const index = actions.indexOf(active);
     if (index >= 0) actions[index + (previous ? -1 : 1)]?.focus();
   });
@@ -1068,6 +1069,16 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
           (document.activeElement === document.body || document.activeElement === draft)) {
         retry.focus({ preventScroll: true });
       }
+    }
+  });
+  let redirectWallet;
+  reopen.addEventListener('click', async () => {
+    const redirect = redirectWallet;
+    if (!redirect || !redirect.active()) return;
+    try {
+      await redirect.open();
+    } catch {
+      if (redirect.active()) note.textContent = 'Open your wallet app to review this mint.';
     }
   });
   let quote, draftEpoch = 0;
@@ -1090,6 +1101,7 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
     continueButton.textContent = !connected ? 'Connect' : quote ? 'Open wallet' : 'Mint';
     const pending = local.state !== 'DRAFT';
     input.hidden = continueButton.hidden = discardButton.hidden = pending;
+    reopen.hidden = !redirectWallet?.active();
     retry.disabled = !reader || checking || working;
     retry.textContent = checking ? 'Checking…' : 'Check again';
     retry.hidden = local.state !== 'PENDING';
@@ -1258,6 +1270,7 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
   async function requestMint(message, attempt) {
     quote = undefined;
     let requested = false, sent = false;
+    const epoch = accountEpoch;
     // Keep TON Connect inside the active dialog while the wallet handles the request.
     shelveDraft();
     local.setState('APPROVING', attempt);
@@ -1270,7 +1283,14 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
     try {
       const response = wallet.send(message, attempt.payer, {
         validUntil: attempt.validUntil,
-        onRequestSent: () => { sent = true; },
+        onRequestSent: open => {
+          sent = true;
+          const active = () => current() && local.state === 'APPROVING' &&
+            epoch === accountEpoch && walletKey() === attempt.payer && !expired(attempt);
+          if (!open || !active()) return;
+          redirectWallet = { open, active };
+          controls();
+        },
       });
       requested = true;
       await response;
@@ -1287,6 +1307,7 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
         void local.check(true);
       }
     } finally {
+      if (current()) redirectWallet = undefined;
       clearTimeout(timeout);
     }
   }
