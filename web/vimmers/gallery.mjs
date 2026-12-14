@@ -1258,8 +1258,8 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
   async function requestMint(message, attempt) {
     quote = undefined;
     let requested = false, sent = false;
-    closeDraft();
-    shelveDraft(true);
+    // Keep TON Connect inside the active dialog while the wallet handles the request.
+    shelveDraft();
     local.setState('APPROVING', attempt);
     const current = () => record.mint?.attempt === attempt.attempt;
     const timeout = setTimeout(() => {

@@ -687,17 +687,19 @@ try {
   const original = await delayed.page.locator('li[aria-label="Before_TON"]').elementHandle();
   await openWallet.click();
   const confirmed = delayed.page.getByRole('listitem', {name:'During_quote', exact:true});
-  await confirmed.getByText('APPROVING', {exact:true}).waitFor();
+  await delayed.dialog.getByText('Review the mint in your wallet.').waitFor();
+  assert.equal(await delayed.dialog.locator('#tc-widget-root').count(), 1);
   await delayed.page.evaluate(() => window.approveMint());
-  await confirmed.getByText('MINTING', {exact:true}).waitFor();
+  await delayed.dialog.getByText('Waiting for TON confirmation.').waitFor();
   await delayed.page.waitForFunction(() => !!window.releaseConfirmation);
   await delayed.page.evaluate(() => window.releaseConfirmation());
-  await confirmed.locator('.drawing-mark[hidden]').waitFor({state:'attached'});
-  assert.equal(await confirmed.count(), 1);
+  await delayed.dialog.waitFor({state:'hidden'});
+  await delayed.page.locator('#drawing-detail[open]').waitFor();
   assert(await original.evaluate(el => el.isConnected), 'minting promotes the original card');
-  await confirmed.click();
   assert.match(await delayed.page.locator('#detail-ton').getAttribute('href'), /testnet\.tonviewer\.com\/test-mint$/);
   await delayed.page.keyboard.press('Escape');
+  await confirmed.locator('.drawing-mark[hidden]').waitFor({state:'attached'});
+  assert.equal(await confirmed.count(), 1);
   assert.deepEqual(await savedNames(delayed.page), ['During_quote'], 'a verified mint leaves its saved draft intact');
 
   // Recreate a pre-refactor local copy with no mint metadata.
@@ -748,17 +750,15 @@ try {
   await failed.dialog.getByRole('button', {name:'Open wallet', exact:true}).click();
   assert.equal(await failed.page.locator('#mint-status').count(), 0);
   const unverifiedDraft = failed.page.getByRole('listitem', {name:'Unverified_mint', exact:true});
-  await unverifiedDraft.getByText('DRAFT', {exact:true}).waitFor();
+  await failed.mint.waitFor();
   await failed.page.evaluate(() => {
     window.failBeforeSend = false;
     window.rejectMintSubmission = window.autoQuote = true;
   });
-  await unverifiedDraft.click();
   await failed.mint.click();
   const openAgain = failed.dialog.getByRole('button', {name:'Open wallet', exact:true});
   await openAgain.click();
-  await unverifiedDraft.getByText('PENDING', {exact:true}).waitFor();
-  await unverifiedDraft.click();
+  await failed.dialog.getByText('PENDING', {exact:true}).waitFor();
   assert(await failed.mint.isHidden(), 'a pending card cannot mint through the draft controls');
   const submitAgain = failed.dialog.getByRole('button', {name:/^Submit again/});
   assert.match(await submitAgain.textContent(), /^Submit again \(\d+:\d{2}\)$/);
@@ -807,7 +807,8 @@ try {
   await failed.page.evaluate(() => { window.blockedClaim = false; });
   await submitAgain.click();
   await failed.page.waitForFunction(() => window.mintSends.length === 2);
-  await unverifiedDraft.getByText('PENDING', {exact:true}).waitFor();
+  await failed.dialog.getByText('PENDING', {exact:true}).waitFor();
+  await failed.page.keyboard.press('Escape');
   await unverifiedDraft.click();
   assert(await submitAgain.isDisabled(), 'the new attempt has its own expiration');
   await expireRequest();
