@@ -3,11 +3,13 @@
 ## Communication
 
 - Keep responses short. Share only a small amount of information per turn, without long reports or unnecessary explanations.
-- Work incrementally. Present one design decision at a time and wait for feedback before moving to the next.
+- Keep the proposed scope to the user's request. If you mention optional improvements, separate them from the plan and leave them out unless explicitly requested.
 
 ## Approval
 
 - Read screenshots the user provides before explaining what you understand they want; no approval is needed to read those screenshots. Then explain your understanding and wait for explicit approval. Do not inspect other files, run commands, or make changes for the request until approved. If the approval also changes the scope, confirm the revised scope before proceeding.
+- Once approved, complete the smallest sufficient change autonomously. Make implementation decisions, run checks, and finish the approved work without asking at each step. Respect explicit limits such as read-only investigation.
+- Preserve existing UI and behavior outside the requested change. Approval of a goal is not permission to invent new controls, copy, or workflows. If a new product decision is necessary, ask about that specific decision before implementing it.
 - A standalone request to rebuild and restart or relaunch Vimmer is explicit approval to build and relaunch the app, including taking desktop focus.
 - A standalone “Launch the web” request is explicit approval to start the local web build and open it in a browser, including taking desktop focus.
 - A standalone request to deploy to a named site (such as vimmer.dev or vimmers.dev) is explicit approval to build, deploy, and verify the release for that site only.
