@@ -65,7 +65,7 @@ class DeployTest(unittest.TestCase):
         self.write("index.html.br", "sidecar")
         # Capture the Wrangler invocation without installing anything or reaching Cloudflare.
         stub = self.root / "npx"
-        stub.write_text('#!/bin/sh\nset -eu\ntest -f tonconnect-manifest.json\nprintf "%s\\n" "$@" > "$UPLOAD"\n')
+        stub.write_text('#!/bin/sh\nset -eu\ncp wrangler.json "$UPLOAD.json"\nprintf "%s\\n" "$@" > "$UPLOAD"\n')
         stub.chmod(0o755)
 
     def write(self, name, text):
@@ -73,7 +73,7 @@ class DeployTest(unittest.TestCase):
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text(text)
 
-    def deploy(self, *args, origin=ORIGIN, site="vimmers"):
+    def deploy(self, *args, origin=None, site="vimmers"):
         env = {**os.environ, "PATH": f"{self.root}:{os.environ['PATH']}", "UPLOAD": str(self.upload)}
         env.pop("SITE_ORIGIN", None)
         target = ["--origin", origin] if origin else []
@@ -106,7 +106,7 @@ class DeployTest(unittest.TestCase):
         self.assertTrue((self.stage / POINTER_URL[1:]).is_file())
 
     def test_dry_run_stages_only_current_files_and_rewrites_wallet_origin(self):
-        result = self.deploy("--dry-run", "--stage-dir", self.stage)
+        result = self.deploy("--dry-run", "--stage-dir", self.stage, origin=ORIGIN)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(self.upload.exists())
         self.assertFalse((self.stage / "collection").exists())
@@ -133,17 +133,34 @@ class DeployTest(unittest.TestCase):
         self.assertEqual(len([f for f in self.stage.rglob("*") if f.is_file()]), 14)
         self.assertIn("Access-Control-Allow-Origin: *", (self.stage / "_headers").read_text())
 
-    def test_upload_calls_wrangler_in_the_staged_release(self):
-        result = self.deploy("--project", "vimmer-wallet", "--branch", "wallet-test")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        args = self.upload.read_text().splitlines()
-        self.assertEqual(args[0], "--yes")
-        self.assertTrue(args[1].startswith("wrangler@"))
-        self.assertEqual(args[2:], ["pages", "deploy", ".", "--project-name=vimmer-wallet", "--branch=wallet-test"])
+    def test_upload_only_targets_static_dev_workers(self):
+        for site in ("vimmer", "vimmers"):
+            stage = self.stage / site
+            result = self.deploy("--stage-dir", stage, site=site)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            args = self.upload.read_text().splitlines()
+            self.assertEqual(args[0], "--yes")
+            self.assertTrue(args[1].startswith("wrangler@"))
+            self.assertEqual(args[2:], ["deploy", "--config", "wrangler.json"])
+            config = json.loads(self.upload.with_suffix(".json").read_text())
+            self.assertEqual(config["name"], site + "-dev")
+            self.assertNotIn("main", config)
+            self.assertFalse(config["workers_dev"])
+            self.assertFalse(config["preview_urls"])
+            self.assertEqual(config["routes"], [{"pattern": site + ".dev", "custom_domain": True}])
+            self.assertEqual(config["assets"]["directory"], str(stage.resolve()))
+            self.assertEqual(config["assets"]["not_found_handling"], "404-page")
+            self.assertFalse((stage / "wrangler.json").exists())
+            self.assertIn(f"X-Vimmer-Site: {site}-dev", (stage / "_headers").read_text())
+
+    def test_cannot_upload_to_a_different_origin(self):
+        result = self.deploy(origin="https://vimmers.lol")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.upload.exists())
 
     def test_gallery_refuses_upload_without_a_live_ton_build(self):
         self.write("vimmers/index.html", '<body data-mode="preview" data-ton-module="">gallery home</body>')
-        result = self.deploy("--project", "vimmer-wallet", "--branch", "wallet-test")
+        result = self.deploy()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("require a configured TON testnet build", result.stderr)
         self.assertFalse(self.upload.exists())
@@ -163,7 +180,7 @@ class DeployTest(unittest.TestCase):
 
     def test_canvas_gestures_reject_stale_glue_before_upload(self):
         self.mobile_canvas_release()
-        result = self.deploy("--project", "vimmer-test", "--branch", "develop", site="vimmer")
+        result = self.deploy(site="vimmer")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("missing the set_mobile_canvas_view export", result.stderr)
         self.assertFalse(self.upload.exists())
@@ -201,7 +218,7 @@ class DeployTest(unittest.TestCase):
 
     def test_rejects_invalid_asset_urls_without_uploading(self):
         self.write("asset-manifest.json", json.dumps({ICON: "/_immutable/../private.png"}))
-        result = self.deploy("--project", "vimmer-wallet", "--branch", "wallet-test", "--stage-dir", self.stage)
+        result = self.deploy("--stage-dir", self.stage)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("invalid asset URL", result.stderr)
         self.assertFalse(self.stage.exists())

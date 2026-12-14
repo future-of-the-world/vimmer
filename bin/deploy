@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Publish an existing Vimmer web build to Cloudflare Pages."""
+"""Publish a static web build to a development-only Cloudflare Worker."""
 
 import argparse
 import json
@@ -106,7 +106,7 @@ def stage(build, output, site, origin):
         if not source.is_file() or not source.is_relative_to(build):
             raise ValueError(f"not a file inside the build directory: {name}")
         if source.stat().st_size > MAX_ASSET_BYTES:
-            raise ValueError(f"exceeds the Cloudflare Pages 25 MiB asset limit: {name}")
+            raise ValueError(f"exceeds the Workers 25 MiB asset limit: {name}")
 
     output.mkdir(parents=True)
     for dest_name, source_name in files.items():
@@ -118,8 +118,25 @@ def stage(build, output, site, origin):
     if wallet_site:
         (output / WALLET_MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n")
     (output / "asset-manifest.json").write_text(json.dumps(selected, indent=2) + "\n")
-    (output / "_headers").write_text(HEADERS + (WALLET_HEADERS if wallet_site else ""))
+    headers = f"/*\n  X-Vimmer-Site: {site}-dev\n" + HEADERS
+    (output / "_headers").write_text(headers + (WALLET_HEADERS if wallet_site else ""))
     print(f"Staged {len(files) + 2} files for {origin} in {output}", flush=True)
+
+
+def worker_config(site, output):
+    # No main script: all requests, including misses, use static asset routing.
+    return {
+        "name": f"{site}-dev",
+        "compatibility_date": "2026-01-01",
+        "workers_dev": False,
+        "preview_urls": False,
+        "routes": [{"pattern": urlsplit(ORIGINS[site]).hostname, "custom_domain": True}],
+        "assets": {
+            "directory": str(output.resolve()),
+            "html_handling": "auto-trailing-slash",
+            "not_found_handling": "404-page",
+        },
+    }
 
 
 def publish(args, output):
@@ -132,42 +149,32 @@ def publish(args, output):
         gallery = (output / "index.html").read_text()
         if not (ton and 'data-mode="live"' in gallery and f'data-ton-module="{ton}"' in gallery):
             raise ValueError("Vimmers uploads require a configured TON testnet build")
-    # Use the staged directory as cwd so Wrangler only sees this static release.
-    subprocess.run(
-        ["npx", "--yes", WRANGLER, "pages", "deploy", ".",
-         f"--project-name={args.project}", f"--branch={args.branch}"],
-        cwd=output, check=True,
-    )
+    # Keep Wrangler configuration and local state outside the public directory.
+    with TemporaryDirectory(prefix="vimmer-worker-") as tmp:
+        config = Path(tmp) / "wrangler.json"
+        config.write_text(json.dumps(worker_config(args.site, output)))
+        subprocess.run(["npx", "--yes", WRANGLER, "deploy", "--config", config.name],
+                       cwd=tmp, check=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build-dir", type=Path, default=os.environ.get("WEB_BUILD", str(ROOT / "target/web")),
                         help="existing web output directory (default: $WEB_BUILD or target/web)")
-    parser.add_argument("--site", choices=ORIGINS, default="vimmer", help="select the desktop site or the Vimmers gallery")
+    parser.add_argument("--site", choices=ORIGINS, required=True, help="select vimmer.dev or vimmers.dev")
     parser.add_argument("--origin", type=https_origin,
-                        help="public HTTPS site origin (defaults to the selected site's domain)")
-    parser.add_argument("--project", help="existing Pages project (required explicitly for Vimmers uploads)")
-    parser.add_argument("--branch", default=os.environ.get("CLOUDFLARE_PAGES_BRANCH"),
-                        help="Pages deploy branch (default: $CLOUDFLARE_PAGES_BRANCH)")
+                        help="override the site origin for a dry run only")
     parser.add_argument("--dry-run", action="store_true", help="stage and validate without running Wrangler")
     parser.add_argument("--stage-dir", type=Path, help="keep staged files in this new directory instead of a temporary directory")
     args = parser.parse_args()
-    if args.site == "vimmer":
-        args.project = args.project or os.environ.get("CLOUDFLARE_PAGES_PROJECT")
-        if not args.origin and os.environ.get("SITE_ORIGIN"):
-            try:
-                args.origin = https_origin(os.environ["SITE_ORIGIN"])
-            except argparse.ArgumentTypeError as error:
-                parser.error(str(error))
+    if args.origin and not args.dry_run:
+        parser.error("--origin is only available with --dry-run")
     args.origin = args.origin or ORIGINS[args.site]
-    if not args.dry_run and not (args.project and args.branch):
-        parser.error("upload requires both --project and --branch (or their environment variables)")
     try:
         if args.stage_dir:
             publish(args, args.stage_dir.resolve())
         else:
-            with TemporaryDirectory(prefix="vimmer-pages-") as tmp:
+            with TemporaryDirectory(prefix="vimmer-assets-") as tmp:
                 publish(args, Path(tmp) / "site")
     except subprocess.CalledProcessError as error:
         print(f"deploy: Wrangler exited with status {error.returncode}", file=sys.stderr)
