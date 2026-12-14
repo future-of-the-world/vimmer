@@ -110,8 +110,8 @@
     <p role="status"></p>
     <footer hidden>
       <div id="drawing-formats">
-        <button id="download-webp" type="button" title="Download WebP">DOWNLOAD</button>
-        <button id="copy-vms" type="button" title="Copy Vimmerscript" aria-live="polite">COPY</button>
+        <button id="download-webp" type="button" title="Download WebP">Download</button>
+        <button id="copy-vms" type="button" title="Copy Vimmerscript" aria-live="polite">Copy</button>
       </div>
       <button id="open-vimmers-draft" type="button" aria-label="Make it yours (opens Vimmers in a new tab)" hidden>Make it yours<span class="selection-arrow" aria-hidden="true">→</span></button>
     </footer>
@@ -353,7 +353,7 @@
       const copyError = "Could not copy VMS. Check clipboard permissions.";
       const resetCopy = () => {
         clearTimeout(copyTimer);
-        copy.textContent = "COPY";
+        copy.textContent = "Copy";
       };
       const dismissExport = () => {
         resetCopy();
@@ -382,7 +382,7 @@
           if (vma !== snapshot) return;
           if (status.textContent === copyError) status.textContent = "";
           clearTimeout(copyTimer);
-          copy.textContent = "COPIED";
+          copy.textContent = "Copied";
           copyTimer = setTimeout(resetCopy, 1500);
         } catch {
           if (vma !== snapshot) return;

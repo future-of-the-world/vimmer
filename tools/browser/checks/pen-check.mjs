@@ -129,7 +129,7 @@ for (const name of names) {
     await page.waitForFunction(() => document.activeElement?.id === 'download-webp');
     const actions = await page.evaluate(() =>
       [...document.querySelector('#drawing-formats').children].map(action => action.textContent));
-    assert.deepEqual(actions, ['DOWNLOAD', 'COPY']);
+    assert.deepEqual(actions, ['Download', 'Copy']);
     if (name === 'chrome') {
       const [download] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Enter')]);
       assert.equal(download.suggestedFilename(), 'drawing.webp');
@@ -145,11 +145,11 @@ for (const name of names) {
     const width = await copyWidth();
     await tap('Enter');
     assert.equal(await page.evaluate(() => window.__vimmerClipboard), 'j\n',
-      'COPY redraws visible ink without the original inkless travel');
-    assert.equal(await page.evaluate(() => document.querySelector('#copy-vms').textContent), 'COPIED');
+      'Copy redraws visible ink without the original inkless travel');
+    assert.equal(await page.evaluate(() => document.querySelector('#copy-vms').textContent), 'Copied');
     assert.equal(await copyWidth(), width);
     assert(await page.locator('#drawing-export [role=status]').isHidden());
-    await page.waitForFunction(() => document.querySelector('#copy-vms').textContent === 'COPY');
+    await page.waitForFunction(() => document.querySelector('#copy-vms').textContent === 'Copy');
     await tap('h');
     await page.waitForFunction(() => document.activeElement?.id === 'download-webp');
     await tap('Escape');
