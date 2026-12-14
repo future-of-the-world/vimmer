@@ -69,6 +69,7 @@
     #drawing-export > p { margin-block-start: 0; }
     #drawing-export > p:has(+ footer[hidden]) { margin-block-end: 0; }
     #drawing-formats { display: flex; gap: .5em; }
+    #copy-vms { box-sizing: content-box; width: 6ch; }
     #canvas-text {
       position: fixed; left: 50%; transform: translateX(-50%);
       box-sizing: border-box; width: min(25rem, calc(100% - 24px)); padding: .6rem .7rem;
@@ -109,8 +110,8 @@
     <p role="status"></p>
     <footer hidden>
       <div id="drawing-formats">
-        <button id="copy-vms" type="button" title="Copy Vimmerscript">COPY</button>
         <button id="download-webp" type="button" title="Download WebP">DOWNLOAD</button>
+        <button id="copy-vms" type="button" title="Copy Vimmerscript" aria-live="polite">COPY</button>
       </div>
       <button id="open-vimmers-draft" type="button" aria-label="Make it yours (opens Vimmers in a new tab)" hidden>Make it yours<span class="selection-arrow" aria-hidden="true">→</span></button>
     </footer>
@@ -331,7 +332,7 @@
           draftLink.hidden = !vma.length;
           status.textContent = [canPreview ? "" : "Could not preview this drawing.", drawing.take_draft_note()]
             .filter(Boolean).join(" ");
-          if (document.activeElement === drawingExport) (vms ? copy : download).focus();
+          if (document.activeElement === drawingExport) download.focus();
         } finally {
           drawing.free();
         }
@@ -348,7 +349,14 @@
           if (vma === snapshot) draftLink.removeAttribute("aria-busy");
         }
       });
+      let copyTimer;
+      const copyError = "Could not copy VMS. Check clipboard permissions.";
+      const resetCopy = () => {
+        clearTimeout(copyTimer);
+        copy.textContent = "COPY";
+      };
       const dismissExport = () => {
+        resetCopy();
         cancelAnimationFrame(frame);
         setRequested(false);
         preview.hidden = footer.hidden = draftLink.hidden = true;
@@ -371,9 +379,15 @@
         const snapshot = vma;
         try {
           await navigator.clipboard.writeText(vms);
-          if (vma === snapshot) status.textContent = "VMS copied.";
+          if (vma !== snapshot) return;
+          if (status.textContent === copyError) status.textContent = "";
+          clearTimeout(copyTimer);
+          copy.textContent = "COPIED";
+          copyTimer = setTimeout(resetCopy, 1500);
         } catch {
-          if (vma === snapshot) status.textContent = "Could not copy VMS. Check clipboard permissions.";
+          if (vma !== snapshot) return;
+          resetCopy();
+          status.textContent = copyError;
         }
       });
       download.addEventListener("click", () => {
@@ -397,7 +411,7 @@
         if (event.key !== "h" && event.key !== "l") return;
         event.preventDefault();
         if (event.repeat || footer.hidden) return;
-        const actions = [copy, download, draftLink].filter(action => !action.hidden && !action.disabled);
+        const actions = [download, copy, draftLink].filter(action => !action.hidden && !action.disabled);
         const index = actions.indexOf(document.activeElement);
         if (index >= 0) actions[index + (event.key === "h" ? -1 : 1)]?.focus();
       });

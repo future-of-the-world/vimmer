@@ -126,15 +126,10 @@ for (const name of names) {
     assert.equal(await copied(), initial, 'scoped script round-trip');
     await tap('e');
     const exportCard = page.locator('#drawing-export');
-    await page.waitForFunction(() => document.activeElement?.id === 'copy-vms');
+    await page.waitForFunction(() => document.activeElement?.id === 'download-webp');
     const actions = await page.evaluate(() =>
       [...document.querySelector('#drawing-formats').children].map(action => action.textContent));
-    assert.deepEqual(actions, ['COPY', 'DOWNLOAD']);
-    await tap('Enter');
-    assert.equal(await page.evaluate(() => window.__vimmerClipboard), 'j\n',
-      'COPY redraws visible ink without the original inkless travel');
-    await tap('l');
-    await page.waitForFunction(() => document.activeElement?.id === 'download-webp');
+    assert.deepEqual(actions, ['DOWNLOAD', 'COPY']);
     if (name === 'chrome') {
       const [download] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Enter')]);
       assert.equal(download.suggestedFilename(), 'drawing.webp');
@@ -144,8 +139,19 @@ for (const name of names) {
       assert.equal(bytes.toString('ascii', 8, 16), 'WEBPVP8X');
       assert(bytes.includes(Buffer.from('VMA ')), 'WebP embeds the compiled drawing');
     }
-    await tap('h');
+    await tap('l');
     await page.waitForFunction(() => document.activeElement?.id === 'copy-vms');
+    const copyWidth = () => page.evaluate(() => document.querySelector('#copy-vms').offsetWidth);
+    const width = await copyWidth();
+    await tap('Enter');
+    assert.equal(await page.evaluate(() => window.__vimmerClipboard), 'j\n',
+      'COPY redraws visible ink without the original inkless travel');
+    assert.equal(await page.evaluate(() => document.querySelector('#copy-vms').textContent), 'COPIED');
+    assert.equal(await copyWidth(), width);
+    assert(await page.locator('#drawing-export [role=status]').isHidden());
+    await page.waitForFunction(() => document.querySelector('#copy-vms').textContent === 'COPY');
+    await tap('h');
+    await page.waitForFunction(() => document.activeElement?.id === 'download-webp');
     await tap('Escape');
     assert(await exportCard.isHidden());
     assert(await page.evaluate(() => document.activeElement?.id === 'vimmer'));
