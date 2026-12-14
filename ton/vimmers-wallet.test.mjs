@@ -80,7 +80,8 @@ test('testnet wallet refuses stale senders and switches signing accounts in the 
   const validUntil = Math.floor(Date.now() / 1000) + 300;
   await wallet.send(message, address, { validUntil, onRequestSent: open => { reopen = open; } });
   assert.equal(reopen, redirect);
-  assert.deepEqual(ui.options.modals, []);
+  assert.equal(ui.options.modals, undefined, 'mint uses the standard TON Connect signing dialog');
+  assert.equal(ui.options.notifications, undefined);
   assert.equal(sends[0].validUntil, validUntil);
   await wallet.disconnect();
   assert.throws(() => wallet.send(message, address), /active testnet wallet changed/);

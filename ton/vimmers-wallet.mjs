@@ -52,15 +52,9 @@ export async function connectWallet(onAccount, onError, network, loadUi = () => 
     if (ui.connected === false || current?.network !== 'testnet' || current.key !== expectedKey) {
       throw new Error('The active testnet wallet changed. Review the transaction again.');
     }
-    // TON Connect's redirect callback is a no-op for QR and injected sessions.
-    // Keep its standard prompts there, and for offers without a mint dialog.
-    const session = ui.wallet;
-    const canRedirect = onRequestSent && session?.universalLink &&
-      ['universal-link', 'custom-deeplink'].includes(session.openMethod);
     return ui.sendTransaction({
       network: '-3', from: current.key, validUntil, messages: [message],
-    }, canRedirect ? { modals: [], notifications: ['error'], onRequestSent }
-      : { onRequestSent: onRequestSent && (() => onRequestSent()) });
+    }, { onRequestSent });
   }
   return { open: () => ui.openModal(), disconnect: () => ui.disconnect(), send };
 }

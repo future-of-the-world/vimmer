@@ -30,6 +30,7 @@ const cards = [];
 const draftCards = new Set();
 let draftsLoading = true;
 let reader, mintBudget, wallet, account, walletReady = false, openingWallet = false, archiveFailed = false;
+let changeWallet;
 let accountEpoch = 0, hasConnected = false, syncDraft = () => {};
 const localDrawings = new Map();
 let collection;
@@ -674,12 +675,10 @@ async function enableWallet(backend, network) {
     try { await initialize(); }
     catch (error) { failed(error); }
   }
-  walletReady = true;
-  walletButton.disabled = false;
-  syncDraft();
-  walletButton.addEventListener('click', async () => {
+  changeWallet = async (reconnect = false) => {
+    if (walletButton.disabled) return;
     walletButton.disabled = true;
-    openingWallet = !account;
+    openingWallet = reconnect || !account;
     if (openingWallet) {
       walletNote.textContent = '';
       syncDraft();
@@ -691,7 +690,7 @@ async function enableWallet(backend, network) {
         if (account) return;
       }
       if (account) await wallet.disconnect();
-      else await wallet.open();
+      if (openingWallet) await wallet.open();
     } catch (error) {
       failed(error);
     } finally {
@@ -702,7 +701,11 @@ async function enableWallet(backend, network) {
       updateWalletButton(network);
       walletButton.disabled = false;
     }
-  });
+  };
+  walletButton.addEventListener('click', () => changeWallet());
+  walletReady = true;
+  walletButton.disabled = false;
+  syncDraft();
 }
 
 async function start() {
@@ -897,7 +900,8 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
   const continueButton = draft.querySelector('#draft-action');
   const discardButton = draft.querySelector('#discard-draft');
   const info = draft.querySelector('#mint-info');
-  const reopen = draft.querySelector('#reopen-wallet');
+  const switchWallet = draft.querySelector('#switch-wallet');
+  switchWallet.addEventListener('click', () => changeWallet(true));
   const review = draft.querySelector('#review-mint');
   let expiryTimer;
   const canvasNote = draft.querySelector('#canvas-note');
@@ -963,6 +967,7 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
     clearTimeout(expiryTimer);
     draftEpoch++;
     walletObserver.disconnect();
+    form.inert = false;
     syncDraft = () => {};
     document.body.append(walletWidget);
     draft.close();
@@ -987,8 +992,17 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
     if (picker) {
       picker.tabIndex = -1;
       if (!picker.contains(document.activeElement)) picker.focus();
-    } else editName(false, true);
+    } else restoreActionFocus();
   });
+
+  function restoreActionFocus() {
+    if (!draft.open || walletPicker() || form.inert) return;
+    const active = document.activeElement;
+    if (active !== document.body && active !== draft && draft.contains(active) &&
+        !active.hidden && !active.disabled && !walletWidget.contains(active)) return;
+    const action = [continueButton, review].find(button => !button.hidden && !button.disabled);
+    (action ?? (input.disabled || working || openingWallet ? draft : input)).focus({ preventScroll: true });
+  }
 
   let enteredWithI = false;
   function editName(fromShortcut = false, preventScroll = false) {
@@ -1051,23 +1065,15 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
     if (!previous && !next) return;
     event.preventDefault();
     if (event.repeat) return;
-    const actions = [picture, input, continueButton, discardButton, reopen, review].filter(control => !control.disabled && !control.hidden);
+    const actions = [picture, input, continueButton, switchWallet, discardButton, review].filter(control => !control.disabled && !control.hidden);
     const index = actions.indexOf(active);
     if (index >= 0) actions[index + (previous ? -1 : 1)]?.focus();
+    else if (active === draft) actions[0]?.focus();
   });
 
   let previewStarted = false, previewReady = false, previewFailed = false;
   let working = false;
-  let redirectWallet;
-  reopen.addEventListener('click', async () => {
-    const redirect = redirectWallet;
-    if (!redirect || !redirect.active()) return;
-    try {
-      await redirect.open();
-    } catch {
-      if (redirect.active()) note.textContent = 'Open your wallet app to review this mint.';
-    }
-  });
+  let deliveryNote;
   let quote, draftEpoch = 0;
   function scheduleExpiry() {
     clearTimeout(expiryTimer);
@@ -1082,7 +1088,9 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
     continueButton.textContent = !connected ? 'Connect' : quote ? 'Open wallet' : 'Mint';
     const pending = local.state !== 'DRAFT';
     input.hidden = continueButton.hidden = discardButton.hidden = pending;
-    reopen.hidden = !redirectWallet?.active();
+    switchWallet.hidden = pending || !connected;
+    switchWallet.disabled = discarding || working || openingWallet;
+    if (connected) switchWallet.textContent = 'Switch wallet · ' + shortWallet(account.address);
     const mint = record.mint;
     review.hidden = local.state !== 'PENDING' || mint.submitted || !expired(mint);
     review.disabled = review.hidden || !reader || working || !walletReady || openingWallet ||
@@ -1097,11 +1105,12 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
     continueButton.disabled = discarding || !walletReady || openingWallet || working || pending || previewFailed ||
       (connected && (!previewReady || archiveFailed || !reader || !input.value.trim()));
     discardButton.disabled = input.disabled = discarding || pending;
+    restoreActionFocus();
   };
   const showDraftReadiness = () => {
     if (local.state !== 'DRAFT') {
       note.textContent = {
-        APPROVING: 'Review the mint in your wallet.',
+        APPROVING: deliveryNote,
         MINTING: 'Waiting for TON confirmation.',
         PENDING: pendingNote(),
       }[local.state];
@@ -1205,7 +1214,6 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
     } finally {
       working = false;
       controls();
-      if (draft.open && quote) review.focus();
     }
   });
 
@@ -1231,10 +1239,8 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
         if (sameDraft()) note.textContent = error.message;
       } finally {
         working = false;
-        if (sameDraft() && draft.open) {
-          controls();
-          if (quote) continueButton.focus();
-        } else sync();
+        if (sameDraft() && draft.open) controls();
+        else sync();
       }
       return;
     }
@@ -1253,8 +1259,14 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
     const epoch = accountEpoch;
     // Keep TON Connect inside the active dialog while the wallet handles the request.
     shelveDraft();
+    deliveryNote = 'Sending request to your wallet…';
     local.setState('APPROVING', attempt);
     const current = () => record.mint?.attempt === attempt.attempt;
+    const stalled = setTimeout(() => {
+      if (!current() || sent || local.state !== 'APPROVING') return;
+      deliveryNote = 'Still sending. Check your connection and keep your wallet open.';
+      showDraftReadiness();
+    }, 15_000);
     const timeout = setTimeout(() => {
       if (!current()) return;
       local.setState('PENDING');
@@ -1262,13 +1274,12 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
     try {
       const response = wallet.send(message, attempt.payer, {
         validUntil: attempt.validUntil,
-        onRequestSent: open => {
+        onRequestSent: () => {
           sent = true;
-          const active = () => current() && local.state === 'APPROVING' &&
-            epoch === accountEpoch && walletKey() === attempt.payer && !expired(attempt);
-          if (!open || !active()) return;
-          redirectWallet = { open, active };
-          controls();
+          clearTimeout(stalled);
+          if (!current() || local.state !== 'APPROVING') return;
+          deliveryNote = 'Request sent. Check your connected wallet for approval.';
+          showDraftReadiness();
         },
       });
       requested = true;
@@ -1284,7 +1295,6 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
           quote = bill;
           showQuote(bill);
           controls();
-          continueButton.focus();
         } else if (draft.open && error?.name !== 'UserRejectsError') {
           note.textContent = 'Could not reach your wallet. Check the connection and try again.';
         }
@@ -1292,7 +1302,7 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
         local.setState('PENDING');
       }
     } finally {
-      if (current()) redirectWallet = undefined;
+      clearTimeout(stalled);
       clearTimeout(timeout);
     }
   }
