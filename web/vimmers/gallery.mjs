@@ -1091,9 +1091,9 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
     scheduleExpiry();
     info.hidden = !pending;
     info.querySelector('strong').textContent = record.handle;
-    info.querySelector('span').textContent = {
-      APPROVING: 'Awaiting approval', MINTING: 'Minting', PENDING: 'Checking TON',
-    }[local.state] ?? '';
+    const status = info.querySelector('span');
+    status.textContent = { MINTING: 'Minting', PENDING: 'Checking TON' }[local.state] ?? '';
+    status.hidden = !status.textContent;
     continueButton.disabled = discarding || !walletReady || openingWallet || working || pending || previewFailed ||
       (connected && (!previewReady || archiveFailed || !reader || !input.value.trim()));
     discardButton.disabled = input.disabled = discarding || pending;
