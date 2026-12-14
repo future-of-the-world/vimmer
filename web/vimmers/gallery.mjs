@@ -1095,13 +1095,10 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
     review.hidden = local.state !== 'PENDING' || mint.submitted || !expired(mint);
     review.disabled = review.hidden || !reader || working || !walletReady || openingWallet ||
       !previewReady || (connected && !!mint.payer && mint.payer !== walletKey());
-    review.textContent = working ? 'Checking…' : !connected ? 'Connect' : quote ? 'Open wallet' : 'Review mint';
+    review.textContent = working ? 'Checking…' : !connected ? 'Connect' : quote ? 'Open wallet' : 'Review';
     scheduleExpiry();
     info.hidden = !pending;
     info.querySelector('strong').textContent = record.handle;
-    const status = info.querySelector('span');
-    status.textContent = { MINTING: 'Minting', PENDING: 'Checking TON' }[local.state] ?? '';
-    status.hidden = !status.textContent;
     continueButton.disabled = discarding || !walletReady || openingWallet || working || pending || previewFailed ||
       (connected && (!previewReady || archiveFailed || !reader || !input.value.trim()));
     discardButton.disabled = input.disabled = discarding || pending;
@@ -1125,7 +1122,7 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
     if (mint.submitted) return 'Waiting for TON confirmation.';
     if (!expired(mint)) return 'Checking TON automatically. You can close this window.';
     if (walletKey() && mint.payer && mint.payer !== walletKey()) return 'Reconnect the wallet used for this mint.';
-    return 'No confirmation yet. Check your wallet history. Only start a new mint if you didn’t approve the previous request.';
+    return 'Not confirmed. Check your wallet history.';
   }
   function sync() {
     draftEpoch++;

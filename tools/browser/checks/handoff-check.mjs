@@ -796,7 +796,8 @@ try {
   await openAgain.click();
   const tracking = failed.dialog.getByText('Checking TON automatically.', {exact:false});
   await tracking.waitFor();
-  const review = failed.dialog.getByRole('button', {name:'Review mint'});
+  assert.equal(await failed.dialog.locator('#mint-info .drawing-mark').count(), 0);
+  const review = failed.dialog.getByRole('button', {name:'Review', exact:true});
   assert(await failed.mint.isHidden() && await review.isHidden());
   assert.equal(await failed.dialog.getByRole('button', {name:/Check again|Submit again/}).count(), 0);
   const reads = await failed.page.evaluate(() => window.claimReads);
@@ -811,6 +812,7 @@ try {
     await failed.page.keyboard.press('Escape');
     await unverifiedDraft.click();
     await review.waitFor();
+    assert.equal(await failed.dialog.locator('#draft-note').textContent(), 'Not confirmed. Check your wallet history.');
   }
   await expireRequest();
   await failed.page.evaluate(() => { window.blockedClaim = true; });
