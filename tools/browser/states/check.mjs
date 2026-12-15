@@ -22,16 +22,28 @@ try {
     const paths = await page.locator('section a').evaluateAll(links=>links.map(link=>link.pathname));
     assert(paths.includes('/mint/invalid-drawing') && paths.includes('/export/unfinished'));
     assert.equal(new Set(paths).size, paths.length);
-    await page.getByRole('searchbox').fill('not canonical');
+    await page.getByRole('searchbox').fill('Drawing exceeds');
     assert.equal(await page.locator('section a:visible').count(), 1);
     for (const path of paths) {
       await page.goto(origin + path);
       await page.waitForFunction(()=>document.documentElement.dataset.snapshot);
       assert.equal(await page.locator('html').getAttribute('data-snapshot'), 'ready', path);
       assert.deepEqual(errors, [], path);
-      if (path==='/mint/invalid-drawing') {
+      if (path.startsWith('/mint/')) {
+        for (const note of await page.locator('#draft-note:visible:not(:has(dl)), #draft-storage-note:visible, #canvas-note:visible').all()) {
+          assert.doesNotMatch(await note.innerText(), /\.$/, path);
+          assert(await note.evaluate(el => {
+            const range = document.createRange();
+            range.selectNodeContents(el);
+            return range.getClientRects().length <= 1 && el.scrollWidth <= el.clientWidth;
+          }), path);
+        }
+      }
+      if (['/mint/rpc','/mint/getter','/mint/stack'].includes(path)) {
+        assert.equal(await page.locator('#draft-note').innerText(), 'Could not check mint on TON');
+      } else if (path==='/mint/invalid-drawing') {
         assert.equal(await page.locator('#draft-note').innerText(),
-          'This drawing exceeds the current testnet mint limits or is not canonical.');
+          'Drawing exceeds 1 byte');
       } else if (path==='/export/unfinished') {
         assert(await page.locator('#drawing-preview svg').isVisible());
         assert.equal(await page.locator('#drawing-export button:visible').count(), 0);

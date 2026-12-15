@@ -93,7 +93,7 @@ async function openContext(options, {holdDraftChecks = false} = {}) {
           address: 'test-handoff', network: 'testnet',
           prepareMint: async (_bytes,handle) => {
             if (!holdDraftChecks) throw new Error('Unexpected mint review');
-            if (window.blockedClaim) throw new Error('This drawing already has an on-chain claim.');
+            if (window.blockedClaim) throw Object.assign(new Error(), {mintMessage:'Drawing already claimed'});
             if (!window.autoQuote) await new Promise(resolve => { window.releaseDraftQuote = resolve; });
             const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', _bytes));
             window.claimId = Array.from(hash, byte => byte.toString(16).padStart(2,'0')).join('');
@@ -445,7 +445,7 @@ try {
   assert(await mint.isDisabled(), 'whitespace alone cannot advance the draft');
   await name.fill('Large_drawing');
   await mint.click();
-  await draft.getByText('This drawing exceeds the current testnet mint limits or is not canonical.').waitFor();
+  await draft.getByText('Drawing exceeds 8192 bytes').waitFor();
   assert(await draft.isVisible(), 'preflight rejection leaves the draft open');
   assert.equal(await name.inputValue(), 'Large_drawing');
   await target.close();
@@ -717,7 +717,7 @@ try {
   assert(await isFocused(signing), 'the SDK owns focus during signing');
   assert.equal(await delayed.page.evaluate(() => window.mintSends.length), 1);
   await delayed.page.evaluate(() => window.approveMint());
-  await delayed.dialog.getByText('Waiting for TON confirmation.').waitFor();
+  await delayed.dialog.getByText('Waiting for TON confirmation').waitFor();
   assert(await openWallet.isHidden(), 'submitted requests cannot reopen the wallet');
   assert(await isFocused(delayed.dialog), 'focus returns after the signing dialog closes');
   await delayed.page.keyboard.press('j');
@@ -816,7 +816,7 @@ try {
   await expireRequest();
   await failed.page.evaluate(() => { window.blockedClaim = true; });
   await failed.mint.click();
-  await failed.dialog.getByText('This drawing already has an on-chain claim.').waitFor();
+  await failed.dialog.getByText('Drawing already claimed').waitFor();
   assert.equal(await failed.page.evaluate(() => window.mintSends.length), 1);
   await failed.page.evaluate(() => { window.blockedClaim = false; });
   await failed.mint.click();

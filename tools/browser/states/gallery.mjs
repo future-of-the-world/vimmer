@@ -80,7 +80,10 @@ export const reader = {
   confirmedMint:()=>held,
   async prepareMint() {
     if (is('checking')) return held;
-    if (['invalid-name','duplicate-name','duplicate-drawing','paused','rpc','getter','stack'].includes(state)) fail(label);
+    if (['rpc','getter','stack'].includes(state)) fail(label);
+    if (['invalid-name','duplicate-name','duplicate-drawing','paused'].includes(state)) {
+      throw Object.assign(new Error(), {mintMessage:label});
+    }
     return {price:1_000_000_000n,message:{amount:'1200000000'}};
   },
   async market(item) {

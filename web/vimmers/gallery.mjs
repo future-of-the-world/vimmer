@@ -16,6 +16,7 @@ const ui = Object.fromEntries(['mobile-address', 'desktop-address', 'wallet-butt
   'shelf-status', 'drawings', 'retry-page'].map(id => [id, document.getElementById(id)]));
 const walletButton = ui['wallet-button'];
 const walletNote = ui['wallet-note'];
+let draftWalletNote = '';
 const walletWidget = document.getElementById('tc-widget-root');
 const mine = ui['my-items'];
 const find = document.getElementById('find-items');
@@ -662,6 +663,8 @@ function setAccount(next, network) {
     element.hidden = !address;
   }
   updateWalletButton(network);
+  draftWalletNote = account?.wrongNetwork ? `Select a ${networkName(network)} wallet`
+    : account?.invalid ? 'Wallet details unavailable' : '';
   walletNote.textContent = account?.wrongNetwork ? wrongNetwork(network)
     : account?.invalid ? 'Wallet address or network unavailable.' : '';
   syncDraft();
@@ -679,6 +682,8 @@ function setAccount(next, network) {
 async function enableWallet(backend, network) {
   setAccount(null, network);
   const failed = error => {
+    draftWalletNote = error?.name === 'WalletWrongNetworkError' ? `Select a ${networkName(network)} wallet`
+      : error?.name === 'UserRejectsError' ? 'Connection canceled' : 'Could not connect wallet';
     switch (error?.name) {
       case 'WalletWrongNetworkError':
         walletNote.textContent = wrongNetwork(network);
@@ -711,7 +716,7 @@ async function enableWallet(backend, network) {
     walletButton.disabled = true;
     openingWallet = !account;
     if (openingWallet) {
-      walletNote.textContent = '';
+      walletNote.textContent = draftWalletNote = '';
       syncDraft();
     }
     updateWalletButton(network);
@@ -763,6 +768,18 @@ async function start() {
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) for (const local of localDrawings.values()) local.resume();
 });
+
+function drawingError(error, {bytes, strokes}) {
+  // The Wasm validator throws Rust error strings.
+  switch (error?.message ?? error) {
+    case 'mint VMA too large': return `Drawing exceeds ${bytes} byte${bytes === 1 ? '' : 's'}`;
+    case 'too many strokes': return `Drawing exceeds ${strokes} strokes`;
+    case 'mint VMA dot work exceeds limit': return 'Dot pattern too complex';
+    case 'noncanonical VMA': return 'Nonstandard drawing format';
+    case 'empty scratch': return 'Drawing is empty';
+    default: return 'Could not validate drawing';
+  }
+}
 
 const walletExpiry = () => Math.floor(Date.now() / 1000) + 300;
 const expired = mint => Date.now() >= mint.validUntil * 1000;
@@ -947,7 +964,7 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
       }));
       if (draft.open) dismissDraft();
     } catch {
-      canvasNote.textContent = 'Could not open this drawing. Allow pop-ups and try again.';
+      canvasNote.textContent = 'Allow pop-ups to open Canvas';
     } finally {
       launching = false;
     }
@@ -959,7 +976,7 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
   let saved = !fresh, saving = Promise.resolve(), discarding = false;
   function enqueue(write) {
     saving = saving.then(write).catch(() => {
-      storageNote.textContent = 'Could not save this draft in this browser.';
+      storageNote.textContent = 'Could not save draft';
     });
   }
   function persist() {
@@ -1131,15 +1148,15 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
   };
   const showDraftReadiness = () => {
     if (local.state === 'MINTING') {
-      note.textContent = 'Waiting for TON confirmation.';
+      note.textContent = 'Waiting for TON confirmation';
       return;
     }
     if (working) return;
     const mint = record.mint;
-    note.textContent = previewFailed ? 'Could not open this drawing draft.'
-      : !walletKey() ? walletNote.textContent
+    note.textContent = previewFailed ? 'Could not open draft'
+      : !walletKey() ? draftWalletNote
       : local.state === 'PENDING' && expired(mint) && mint.payer && mint.payer !== walletKey()
-        ? 'Reconnect the wallet used for this mint.' : '';
+        ? 'Reconnect the original wallet' : '';
   };
   function sync() {
     draftEpoch++;
@@ -1160,7 +1177,7 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
     try {
       if (saved) await deleteDraft(record.id);
     } catch {
-      storageNote.textContent = 'Could not discard this draft. Try again.';
+      storageNote.textContent = 'Could not discard draft';
       discarding = false;
       controls();
       discardButton.focus();
@@ -1179,7 +1196,7 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
     const total = BigInt(prepared.message.amount);
     const breakdown = node('dl');
     for (const [label, amount] of [
-      ['Attached (testnet)', total],
+      [`Attached (${reader.network})`, total],
       ['Mint fee', prepared.price],
       ['Execution + storage', total - prepared.price],
     ]) {
@@ -1205,10 +1222,16 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
     quote = undefined;
     working = true;
     controls();
-    note.textContent = 'Checking the drawing, name and mint price on testnet…';
+    note.textContent = `Checking mint on ${reader.network}…`;
     try {
       try { await validateMintVma(bytes, mintBudget); }
-      catch { throw new Error('This drawing exceeds the current testnet mint limits or is not canonical.'); }
+      catch (error) {
+        if (current()) {
+          note.textContent = drawingError(error, mintBudget);
+          if (previous) void local.check();
+        }
+        return;
+      }
       // prepareMint rejects both pending and confirmed claims, unlike confirmedMint.
       const prepared = await reader.prepareMint(bytes, handle);
       if (!current()) return;
@@ -1221,7 +1244,7 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
       await saving;
       if (!current()) return;
       if (!await reserveRetry(record.id, previous, attempt)) {
-        if (current()) note.textContent = 'This mint changed. Reload before trying again.';
+        if (current()) note.textContent = 'Mint changed — reload';
         return;
       }
       if (!current()) return;
@@ -1229,7 +1252,7 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
       quote = prepared;
     } catch (error) {
       if (current()) {
-        note.textContent = error.message;
+        note.textContent = error?.mintMessage ?? 'Could not check mint on TON';
         if (previous) void local.check();
       }
     } finally {
@@ -1279,7 +1302,7 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
           showQuote(bill);
           controls();
         } else if (draft.open && error?.name !== 'UserRejectsError') {
-          note.textContent = 'Could not reach your wallet. Check the connection and try again.';
+          note.textContent = 'Wallet unreachable — retry';
         }
       } else {
         local.setState('PENDING');

@@ -127,7 +127,10 @@ test('mint preflight rejects pending and completed claims before quoting a retry
       assert.equal(JSON.parse(body).method, 'claim_status');
       return result(status);
     } });
-    await assert.rejects(reader.prepareMint(Uint8Array.of(1), 'compass_needle'), /already has an on-chain claim/);
+    await assert.rejects(reader.prepareMint(Uint8Array.of(1), 'bad name'), {mintMessage:'Use 1–64: A–Z, a–z, 0–9, _'});
+    await assert.rejects(reader.prepareMint(Uint8Array.of(1), 'compass_needle'), {
+      message:/already has an on-chain claim/, mintMessage:'Drawing already claimed',
+    });
   }
 });
 

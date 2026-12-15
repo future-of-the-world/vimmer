@@ -140,16 +140,21 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
       owner: format(owner), ownerKey: owner.toRawString(), bytes };
   }
 
+  // Keep contract and transport diagnostics out of the mint dialog.
+  function mintError(message, mintMessage) {
+    return Object.assign(new Error(message), { mintMessage });
+  }
+
   async function prepareMint(bytes, handle) {
-    if (!validName(handle)) throw new Error(nameRule);
+    if (!validName(handle)) throw mintError(nameRule, 'Use 1–64: A–Z, a–z, 0–9, _');
     const art = packVma(bytes);
     const id = BigInt(`0x${sha256_sync(Buffer.from(bytes)).toString('hex')}`);
-    if (await claimStatus(id) !== 0n) throw new Error('This drawing already has an on-chain claim.');
+    if (await claimStatus(id) !== 0n) throw mintError('This drawing already has an on-chain claim.', 'Drawing already claimed');
     const name = beginCell().storeStringTail(handle).endCell();
     const resolved = stackValue(await get(vimmersContract, 'resolve_handle', [cellArg(name)]), 0, 'num');
-    if (resolved !== noClaim) throw new Error('This name is already claimed (names are case-insensitive).');
+    if (resolved !== noClaim) throw mintError('This name is already claimed (names are case-insensitive).', 'Name taken regardless of case');
     const {revision,mintFee:price,mintPaused} = await economics();
-    if (mintPaused) throw new Error('Minting is paused on the contract.');
+    if (mintPaused) throw mintError('Minting is paused on the contract.', 'Minting is paused');
     return { id, price, message:message(vimmersContract, price + mintAllowance(bytes.length), mintBody(art,{revision,handle})) };
   }
 
