@@ -1,0 +1,47 @@
+// With server.mjs running, check all routes without a live chain or wallet.
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright';
+
+const origin = `http://127.0.0.1:${Number(process.argv[2] || 4173)}`;
+const browser = await chromium.launch({ channel: 'chrome', headless: true });
+try {
+  for (const mobile of [false, true]) {
+    const page = await browser.newPage(mobile ? {
+      viewport: {width:390, height:844}, isMobile:true, hasTouch:true,
+      userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) Mobile/15E148 Safari/604.1',
+    } : {viewport:{width:1280, height:900}});
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('request', request => {
+      if (!request.url().startsWith(origin + '/')) errors.push(request.url());
+    });
+    page.on('response', response => {
+      if (!response.ok() && response.status() !== 304) errors.push(response.url());
+    });
+    await page.goto(origin);
+    const paths = await page.locator('section a').evaluateAll(links=>links.map(link=>link.pathname));
+    assert(paths.includes('/mint/invalid-drawing') && paths.includes('/export/unfinished'));
+    assert.equal(new Set(paths).size, paths.length);
+    await page.getByRole('searchbox').fill('not canonical');
+    assert.equal(await page.locator('section a:visible').count(), 1);
+    for (const path of paths) {
+      await page.goto(origin + path);
+      await page.waitForFunction(()=>document.documentElement.dataset.snapshot);
+      assert.equal(await page.locator('html').getAttribute('data-snapshot'), 'ready', path);
+      assert.deepEqual(errors, [], path);
+      if (path==='/mint/invalid-drawing') {
+        assert.equal(await page.locator('#draft-note').innerText(),
+          'This drawing exceeds the current testnet mint limits or is not canonical.');
+      } else if (path==='/export/unfinished') {
+        assert(await page.locator('#drawing-preview svg').isVisible());
+        assert.equal(await page.locator('#drawing-export button:visible').count(), 0);
+      } else if (path==='/tour/wrong') {
+        assert.match(await page.locator('.practice:visible .practice-status').innerText(), /Not quite/);
+      }
+    }
+    console.log(`${mobile?'Phone':'Desktop'}: ${paths.length} snapshots passed`);
+    await page.close();
+  }
+} finally {
+  await browser.close();
+}

@@ -1,0 +1,131 @@
+// Run after building the web app: node tools/browser/states/server.mjs [port]
+import { createServer } from 'node:http';
+import { readFileSync } from 'node:fs';
+import { extname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { gallery, site } from './catalog.mjs';
+
+const root = resolve(process.env.WEB_BUILD || fileURLToPath(new URL('../../../target/web/', import.meta.url)));
+// Pin HTML to the same manifest even if a new build is published during review.
+const files = new Map();
+function read(name) {
+  if (!files.has(name)) files.set(name, readFileSync(join(root, name), 'utf8'));
+  return files.get(name);
+}
+const assets = JSON.parse(read('asset-manifest.json'));
+const paths = new Set(Object.values(assets));
+const pages = new Map();
+const preview = assets['vimmer-preview-core.mjs'];
+const galleryJS = assets['vimmers/gallery.mjs'];
+const store = assets['vimmers/draft-store.mjs'];
+const tour = read('tour/index.html');
+for (const [i, [,heading]] of [...tour.matchAll(/<h2>(.*?)<\/h2>/g)].entries()) {
+  site.tour[`lesson-${i+1}`] = `${i+1} · ${heading}`;
+  site.tour[`practice-${i+1}`] = `${i+1} · ${heading} · Try the keys`;
+}
+for (const sections of [gallery, site]) {
+  for (const [group, entries] of Object.entries(sections)) {
+    for (const [state, label] of Object.entries(entries)) {
+      pages.set(`/${group}/${state}`, {group, state, label, gallery:sections === gallery});
+    }
+  }
+}
+const escape = value => value.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+function section([group, entries]) {
+  const links = Object.entries(entries).map(([key,label]) => {
+    const path = `/${group}/${key}`;
+    return `<a href="${path}"><b>${path}</b> ${escape(label)}</a>`;
+  });
+  return `<section><h3>${group}</h3>${links.join('')}</section>`;
+}
+const index = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vimmer · UI states</title><link rel="icon" href="${assets['assets/vimmy.svg']}"><link rel="stylesheet" href="${assets['typography.css']}">
+<style>
+body{max-width:78rem;margin:auto;padding:2rem 5%;font:16px/1.5 monospace;color:#303532;background:#edf0e8}
+h1{margin:0}h2{font-weight:normal;border-bottom:1px solid #879081}h3{margin:1.4rem 0 .4rem}
+input{font:inherit;width:100%;box-sizing:border-box;padding:.75rem;background:white;border:1px solid #879081;border-radius:5px}
+a{display:grid;grid-template-columns:minmax(14rem,28%) 1fr;gap:.7rem;text-decoration:none;color:inherit;padding:.42rem .6rem;border-radius:4px;overflow-wrap:anywhere}
+a:visited b{color:#72537b}a:hover,a:focus{background:#d4d6d1}b{color:#23624d;font-weight:normal}small{color:#596257}
+[hidden],section:not(:has(a:not([hidden]))),article:not(:has(a:not([hidden]))){display:none}
+@media(max-width:46rem){a{display:block}b{display:block}}
+</style><h1>Vimmer · ${pages.size} UI states</h1>
+<p>Local snapshots · ${['vimmers.dev','vimmer.dev'].map((s,i)=>`<a style="display:inline;padding:0;text-decoration:underline" href="#site${i}">${s}</a>`).join(' / ')}</p>
+<p><small>Each page shows one state. Use Back to return. Names, amounts and dynamic errors are examples. No live wallet, transactions or external apps.</small></p>
+<input type="search" aria-label="Filter states" placeholder="Filter by route or message…">
+${[gallery,site].map((groups,i) => `<article id="site${i}">
+  <h2>${i?'vimmer.dev':'vimmers.dev'}</h2>${Object.entries(groups).map(section).join('')}
+</article>`).join('')}
+<script>
+const search=document.querySelector('input');
+function filter(){
+  const text=search.value.toLowerCase().trim();
+  for(const a of document.querySelectorAll('section a')) a.hidden=!a.textContent.toLowerCase().includes(text);
+}
+search.oninput=filter;
+onpageshow=filter;
+</script></html>`;
+
+// Keep production HTML and assets intact. Only the loopback server swaps the
+// backends and mounts a driver after the real page's modules have started.
+function snapshot(info) {
+  const {group,state} = info;
+  const canvas = !info.gallery && !['home','tour'].includes(group);
+  const file = info.gallery ? 'vimmers/index.html' : canvas ? 'canvas/index.html' :
+    group === 'tour' ? 'tour/index.html' : state === 'missing' ? '404.html' : 'index.html';
+  let html = read(file).replace(' data-phone-redirect','');
+  if (info.gallery) {
+    html = html.replace(/data-ton-module="[^"]*"/, 'data-ton-module="/mock/gallery.mjs"')
+      .replace(/data-mode="[^"]*"/, `data-mode="${state==='unconfigured'?'preview':'live'}"`);
+    if (state === 'unavailable') html = html.replace('data-ton-module="/mock/gallery.mjs"','data-ton-module="/mock/unavailable.mjs"');
+    if (group === 'wallet' && ['picker','draft-picker','all','signing'].includes(state)) {
+      html = html.replace('</head>','<script src="/mock/wallet.js"></script></head>');
+    }
+    if (state === 'noscript') html = html.replace(/<script[^>]*>[\s\S]*?<\/script>/g,'').replace(/<\/?noscript>/g,'');
+  } else if (canvas) {
+    // Keep a loading frame or a failed startup still instead of booting Wasm.
+    if (['loading','error','missing'].includes(state)) html = html.replace(/<script type="module">[\s\S]*?<\/script>/,'');
+    else html = html.replace(/const readOnly = [^;]+;/,`const readOnly = ${group==='playback' && !['key','tap'].includes(state)};`);
+  }
+  return html.replace('<head>',`<head><script>window.opener=null; window.open=()=>null;
+    const localFetch=window.fetch.bind(window);
+    window.fetch=(resource,options)=>new URL(resource.url||resource,location.href).origin===location.origin
+      ?localFetch(resource,options):Promise.resolve(new Response(null,{status:404}));
+    window.fixture=${JSON.stringify({...info,preview,vimmy:assets['assets/vimmy.vms']}).replaceAll('<','\\u003c')};
+    for(const event of ['pointerdown','pointermove','mousedown','click','keydown','keyup','beforeinput','cancel'])
+      addEventListener(event,e=>{if(e.isTrusted&&!e.metaKey&&!e.ctrlKey&&!e.altKey){e.stopImmediatePropagation();if(!['pointermove','pointerdown'].includes(event))e.preventDefault()}},true);
+    </script>`).replace('</body>','<script type="module" src="/mock/page.mjs"></script></body>');
+}
+
+for (const name of ['index.html','404.html','vimmers/index.html','canvas/index.html',galleryJS]) read(name);
+const types = {'.css':'text/css','.js':'text/javascript','.mjs':'text/javascript','.wasm':'application/wasm',
+  '.svg':'image/svg+xml','.png':'image/png','.webp':'image/webp','.ttf':'font/ttf','.woff2':'font/woff2'};
+const scripts = new Set(['gallery','page','canvas']);
+const server = createServer((req,res) => {
+  const pathname = req.url.split('?')[0];
+  const send = (body,type='text/html',code=200,immutable=false) => {
+    res.writeHead(code,{'Content-Type':type+(type.startsWith('text/')?'; charset=utf-8':''),
+      'Cache-Control':immutable?'private, max-age=3600':'no-store',
+      'Content-Security-Policy':"default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; connect-src 'self'; form-action 'none'; object-src 'none'; base-uri 'self'"});
+    res.end(body);
+  };
+  try {
+    if (pathname === '/') return send(index);
+    if (pathname === '/favicon.ico') return send('', 'image/x-icon', 204);
+    if (pages.has(pathname)) return send(snapshot(pages.get(pathname)));
+    // The picker preloads an optional wallet image before a choice is made.
+    if (pathname === '/wallet/undefined') return send('', 'image/svg+xml', 204);
+    if (pathname === '/mock/wallet.js') {
+      const sdk = new URL('../../../ton/node_modules/@tonconnect/ui/dist/tonconnect-ui.min.js',import.meta.url);
+      return send(readFileSync(sdk),types['.js']);
+    }
+    const mock = /^\/mock\/(\w+)\.mjs$/.exec(pathname)?.[1];
+    if (mock==='unavailable') return send('throw Error("Failed to fetch dynamically imported module: /vimmers/ton-live.mjs")',types['.mjs']);
+    if (scripts.has(mock)) return send(readFileSync(new URL(`./${mock}.mjs`,import.meta.url)),types['.mjs']);
+    if (pathname === galleryJS) return send(read(pathname).replace(store,'/mock/gallery.mjs'),types['.mjs']);
+    if (paths.has(pathname) && ![store,assets['vimmers/ton-live.mjs']].includes(pathname)) {
+      return send(readFileSync(join(root,pathname)), types[extname(pathname)] || 'text/plain',200,true);
+    }
+    send('Not found','text/plain',404);
+  } catch (error) { console.error(error); send('Snapshot unavailable','text/plain',500); }
+});
+server.listen(Number(process.argv[2] || 4173),'127.0.0.1',()=>console.log(`http://127.0.0.1:${server.address().port}/ · ${pages.size} states`));
