@@ -65,28 +65,38 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
   const format = address => address.toString({ testOnly, bounceable: false });
   let nextRequest = 0;
 
+  // Search, archive reads and transaction checks share the public request budget.
+  let queue = Promise.resolve();
+  function request(url, options, method) {
+    const task = queue.then(async () => {
+      for (let attempt = 0; ; attempt++) {
+        const delay = nextRequest - now();
+        if (delay > 0) await wait(delay);
+        nextRequest = now() + 1100;
+        const response = await fetcher(url, {
+          credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(12000), ...options,
+        });
+        if (response.status === 429 && attempt < 2) {
+          nextRequest = now() + 1500 * (attempt + 1);
+          continue;
+        }
+        if (!response.ok) throw new Error(`TON RPC HTTP ${response.status} (${method})`);
+        return response.json();
+      }
+    });
+    queue = task.catch(() => {});
+    return task;
+  }
+
   async function get(address, method, stack = []) {
-    for (let attempt = 0; ; attempt++) {
-      const delay = nextRequest - now();
-      if (delay > 0) await wait(delay);
-      nextRequest = now() + 1100;
-      const response = await fetcher(config.rpc, {
-        method: 'POST', credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(12000),
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ address: address.toRawString(), method, stack }),
-      });
-      // Pace requests for the public TON Center tier. Retry only explicit rate limits.
-      if (response.status === 429 && attempt < 2) {
-        nextRequest = now() + 1500 * (attempt + 1);
-        continue;
-      }
-      if (!response.ok) throw new Error(`TON RPC HTTP ${response.status} (${method})`);
-      const { ok, result } = await response.json();
-      if (!ok || ![0, 1].includes(result?.exit_code) || !Array.isArray(result.stack)) {
-        throw new Error(`The contract did not return ${method}`);
-      }
-      return result.stack;
+    const { ok, result } = await request(config.rpc, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ address: address.toRawString(), method, stack }),
+    }, method);
+    if (!ok || ![0, 1].includes(result?.exit_code) || !Array.isArray(result.stack)) {
+      throw new Error(`The contract did not return ${method}`);
     }
+    return result.stack;
   }
 
   function message(address, amount, body) {
@@ -107,9 +117,11 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
   }
   const claimStatus = async id => stackValue(await get(vimmersContract, 'claim_status', [numberArg(id)]), 0, 'num');
 
-  async function readItem(id) {
-    const args = [numberArg(id)];
-    const address = stackValue(await get(vimmersContract, 'get_nft_address_by_index', args), 0, 'address');
+  const itemAddress = async id => stackValue(await get(vimmersContract, 'get_nft_address_by_index', [numberArg(id)]), 0, 'address');
+  const matchesId = (bytes, id) => bytes instanceof Uint8Array && bytes.length > 0 && bytes.length <= 8192 &&
+    sha256_sync(Buffer.from(bytes)).toString('hex') === id;
+
+  async function readArt(address, id) {
     const data = await get(address, 'get_nft_data');
     if (stackValue(data, 0, 'num') !== -1n || stackValue(data, 1, 'num') !== id || !stackValue(data, 2, 'address').equals(vimmersContract)) {
       throw new Error('Item does not match its claim');
@@ -117,8 +129,14 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
     const owner = stackValue(data, 3, 'address');
     const art = stackValue(data, 4, 'cell');
     const bytes = readDrawing(art);
-    if (sha256_sync(Buffer.from(bytes)).toString('hex') !== hexId(id)) throw new Error('Drawing does not match its on-chain ID');
-    const metadata = await get(vimmersContract, 'get_nft_content', [...args, cellArg(art)]);
+    if (!matchesId(bytes, hexId(id))) throw new Error('Drawing does not match its on-chain ID');
+    return { owner, art, bytes };
+  }
+
+  async function readItem(id) {
+    const address = await itemAddress(id);
+    const { owner, art, bytes } = await readArt(address, id);
+    const metadata = await get(vimmersContract, 'get_nft_content', [numberArg(id), cellArg(art)]);
     return { id: hexId(id), handle: readName(stackValue(metadata, 0, 'cell')), address: format(address),
       owner: format(owner), ownerKey: owner.toRawString(), bytes };
   }
@@ -138,28 +156,43 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
 
   const confirmedMint = async id => await claimStatus(id) === 2n ? readItem(id) : null;
 
-  async function page(after = noClaim) {
-    let cursor = after;
+  async function page(offset = 0, ownerKey) {
+    const url = new URL('https://testnet.toncenter.com/api/v3/nft/items');
+    const limit = 100;
+    url.searchParams.set('collection_address', vimmersContract.toRawString());
+    if (ownerKey) url.searchParams.set('owner_address', ownerKey);
+    url.searchParams.set('limit', limit);
+    url.searchParams.set('offset', offset);
+    const { nft_items: rows } = await request(url.href, { method: 'GET' }, 'nft/items');
+    if (!Array.isArray(rows)) throw new Error('Invalid TON index response');
     const items = [];
-    let pending = 0;
-    // Limit claims scanned, not items returned: a run of pending claims is still pageable.
-    for (let i = 0; i < 3; i++) {
-      const id = stackValue(await get(vimmersContract, 'next_claim_id', [numberArg(cursor)]), 0, 'num');
-      if (id === noClaim) return { items, cursor, pending, done: true };
-      if (id <= cursor || id > maxId) throw new Error('Invalid Vimmers cursor');
-      cursor = id;
-      const status = await claimStatus(id);
-      if (status === 1n) {
-        pending++;
-        continue;
-      }
-      if (status !== 2n) throw new Error('Claim changed; refresh Vimmers');
-      items.push(await readItem(id));
+    for (const row of rows) {
+      if (!row.init || !row.owner_address || !validName(row.content?.name)) continue;
+      const owner = Address.parse(row.owner_address);
+      // Drawing IDs are unsigned 256-bit hashes, never JavaScript numbers.
+      if (!Address.parse(row.collection_address).equals(vimmersContract) ||
+          typeof row.index !== 'string' || !/^\d{1,78}$/.test(row.index) || BigInt(row.index) > maxId ||
+          (ownerKey && owner.toRawString() !== ownerKey)) throw new Error('Invalid Vimmers index entry');
+      items.push({ id: hexId(BigInt(row.index)), handle: row.content.name, address: format(Address.parse(row.address)),
+        owner: format(owner), ownerKey: owner.toRawString() });
     }
-    return { items, cursor, pending, done: false };
+    return { items, offset: offset + rows.length, done: rows.length < limit };
+  }
+
+  async function drawing(item, cache) {
+    // Only the content is immutable. Never trust a stored owner or an unchecked blob.
+    const key = [config.network, format(vimmersContract), item.address, item.id];
+    const cached = await cache.get(key).catch(() => undefined);
+    if (matchesId(cached, item.id)) return { ...item, bytes: cached };
+    const { owner, bytes } = await readArt(Address.parse(item.address), BigInt('0x' + item.id));
+    await cache.put(key, bytes).catch(() => {});
+    return { ...item, bytes, owner: format(owner), ownerKey: owner.toRawString() };
   }
 
   async function market(item) {
+    // An indexed address is a discovery hint, not authority for an offer.
+    const canonical = await itemAddress(BigInt('0x' + item.id));
+    if (!canonical.equals(Address.parse(item.address))) throw new Error('Item does not match its claim');
     const data = await get(Address.parse(item.address),'get_market');
     const owner = stackValue(data,0,'address');
     return { ownerKey:owner.toRawString(), owner:format(owner), epoch:stackValue(data,1,'num'), lastSale:stackValue(data,3,'num') };
@@ -206,6 +239,6 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
   function prepareOfferAction(item,key,accept) {
     return message(Address.parse(item.address),actionAllowance,accept ? acceptOfferBody(key) : cancelOfferBody(key));
   }
-  return { page, prepareMint, confirmedMint, verifyProtocol, market, prepareOffer, offerPage, getOffer,
+  return { page, drawing, prepareMint, confirmedMint, verifyProtocol, market, prepareOffer, offerPage, getOffer,
     prepareOfferAction, address: format(vimmersContract), network: config.network };
 }

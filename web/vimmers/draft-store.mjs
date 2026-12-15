@@ -1,7 +1,7 @@
 // Store binary drafts on this origin only, independently of wallet connections.
-function run(mode, operation) {
+function run(mode, operation, database = 'vimmers-drafts') {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open('vimmers-drafts', 1);
+    const request = indexedDB.open(database, 1);
     request.onupgradeneeded = () => request.result.createObjectStore('drawings', { keyPath: 'id' });
     request.onerror = () => reject(request.error);
     request.onsuccess = () => {
@@ -18,6 +18,12 @@ function run(mode, operation) {
     };
   });
 }
+
+// A separate disposable database keeps cached artwork out of draft recovery.
+export const drawingCache = {
+  get: key => run('readonly', store => store.get(key), 'vimmers-art').then(row => row?.bytes),
+  put: (id, bytes) => run('readwrite', store => store.put({ id, bytes }), 'vimmers-art'),
+};
 
 export const loadDrafts = () => run('readonly', store => store.getAll());
 export const saveDraft = drawing => run('readwrite', store => store.put(drawing));

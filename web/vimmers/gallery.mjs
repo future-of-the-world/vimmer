@@ -2,7 +2,7 @@ import { renderVmaPreview, renderDraftPreview, validateMintVma } from '../vimmer
 import { bindPointerFocus } from '../pointer-focus.mjs';
 import { bindBackdropDismiss, drawingSizeLabel } from '../drawing-dialog.mjs';
 import { canvasSite, receiveDrawing, sendDrawing } from '../drawing-handoff.mjs';
-import { deleteDraft, loadDrafts, renameDraft, reserveRetry, saveDraft, saveMint } from './draft-store.mjs';
+import { deleteDraft, drawingCache, loadDrafts, renameDraft, reserveRetry, saveDraft, saveMint } from './draft-store.mjs';
 
 // Old mock links carried an optional build marker. Leave other gallery URLs alone.
 const galleryUrl = new URL(location.href);
@@ -30,11 +30,12 @@ const cards = [];
 const draftCards = new Set();
 let draftsLoading = true;
 let reader, mintBudget, wallet, account, walletReady = false, openingWallet = false, archiveFailed = false;
-let accountEpoch = 0, hasConnected = false, syncDraft = () => {};
+let accountEpoch = 0, syncDraft = () => {};
 const localDrawings = new Map();
 let collection;
 const collectionKey = () => collection && collection.network + ':' + collection.address;
-let cursor = -1n, pending = 0, done = false, busy = false, refreshQueued = false, scanError;
+let archive;
+const indexes = new Map();
 const networkName = network => network === 'testnet' ? 'Testnet' : 'Mainnet';
 const explorer = address => `https://${collection.network === 'testnet' ? 'testnet.' : ''}tonviewer.com/${encodeURIComponent(address)}`;
 const shortWallet = address => `${address.slice(0, 4)}...${address.slice(-4)}`;
@@ -403,9 +404,9 @@ function update() {
     if (name === prefix) exact ??= element;
   }
   if (exact && ui.drawings.firstElementChild !== exact) ui.drawings.prepend(exact);
-  status.textContent = scanError ? `Could not read Vimmers. ${scanError}`
-    : done && prefix && !first ? `No names start with ${nameQuery}` : '';
-  ui['retry-page'].hidden = !scanError;
+  status.textContent = archive?.error ? `Could not read Vimmers. ${archive.error}`
+    : archive?.complete && prefix && !first ? `No names start with ${nameQuery}` : '';
+  ui['retry-page'].hidden = !archive?.error;
 }
 
 function renderShelf() {
@@ -416,61 +417,83 @@ function renderShelf() {
     markCard(entry, '');
     if (!entry.element.hidden) hasOwnedDrawing = true;
   }
-  ui['retry-page'].hidden = !scanError || !walletKey;
-  const skipped = pending ? ` ${pending} pending ${pending === 1 ? 'claim' : 'claims'} skipped.` : '';
-  if (!walletKey || busy) status.textContent = '';
-  else if (scanError) status.textContent = `Could not read Vimmers. ${scanError}`;
-  else if (done && !hasOwnedDrawing && !draftsLoading && !draftCards.size) {
-    status.textContent = `No drawings found for this wallet.${skipped}`;
-  } else status.textContent = skipped.trimStart();
+  ui['retry-page'].hidden = !archive?.error || !walletKey;
+  if (!walletKey) status.textContent = '';
+  else if (archive?.error) status.textContent = `Could not read Vimmers. ${archive.error}`;
+  else if (archive?.complete && !hasOwnedDrawing && !draftsLoading && !draftCards.size) {
+    status.textContent = 'No drawings found for this wallet.';
+  } else status.textContent = '';
 }
 
-async function scan(refresh = false) {
-  if (!reader || (done && !refresh)) return;
-  if (busy) {
-    refreshQueued ||= refresh;
+// Keep the collection name index separate from the connected wallet's shelf.
+// Changing a prefix reuses the same metadata without fetching unrelated drawings.
+function scan() {
+  const owner = finding ? undefined : walletKey();
+  if (!reader || (!finding && !owner)) {
+    archive = undefined;
+    update();
     return;
   }
-  if (refresh) {
-    cursor = -1n;
-    pending = 0;
-    done = false;
-    for (let i = cards.length - 1; i >= 0; i--) {
-      if (localDrawings.has(cards[i].item.id)) continue;
-      cards[i].element.remove();
-      cards.splice(i, 1);
-    }
+  let view = indexes.get(owner);
+  if (!view) {
+    view = { offset: 0, rows: new Map() };
+    indexes.set(owner, view);
   }
-  scanError = undefined;
-  busy = true;
-  do {
-    update();
-    const firstPage = cursor === -1n;
-    let pageIds;
-    try {
-      const page = await reader.page(cursor);
-      if (firstPage) pageIds = new Set(page.items.map(item => item.id));
-      page.items.forEach(card);
-      ({ cursor, done } = page);
-      pending += page.pending;
-    } catch (error) {
-      scanError = error instanceof Error && error.message || 'TON RPC unavailable.';
-    }
-    if (firstPage && !refreshQueued) {
-      update();
-      // Older drawings may not appear on the first archive page.
-      await restored;
-      for (const [id, local] of localDrawings) {
-        if (!pageIds?.has(id) && local.needsRead()) await local.check();
+  archive = view;
+  view.error = undefined;
+  view.complete = false;
+  update();
+  if (!view.loading) void loadMatches(view, owner);
+}
+
+async function loadMatches(view, owner) {
+  view.loading = true;
+  try {
+    await restored;
+    while (archive === view) {
+      const prefix = finding ? query.value.trim().toLowerCase() : '';
+      let row;
+      if (!finding || prefix) {
+        for (const item of view.rows.values()) {
+          if (item.handle.toLowerCase().startsWith(prefix)) {
+            row = item;
+            break;
+          }
+        }
+      }
+      if (row) {
+        // Local attempts are confirmed by the contract, never by a delayed index.
+        const local = localDrawings.get(row.id);
+        if (local) await local.match(row);
+        else {
+          const item = await reader.drawing(row, drawingCache);
+          if (archive !== view) return;
+          if (!localDrawings.has(item.id)) card(item);
+        }
+        view.rows.delete(row.id);
+        update();
+      } else if (!view.done) {
+        const page = await reader.page(view.offset, owner);
+        for (const item of page.items) view.rows.set(item.id, item);
+        view.offset = page.offset;
+        view.done = page.done;
+      } else {
+        // A saved drawing absent from My may have changed hands since the last visit.
+        if (owner) {
+          for (const local of localDrawings.values()) {
+            if (local.stale(owner)) void local.check();
+          }
+        }
+        view.complete = true;
+        break;
       }
     }
-  } while (!done && !scanError && !refreshQueued);
-  busy = false;
-  if (refreshQueued) {
-    refreshQueued = false;
-    return scan(true);
+  } catch (error) {
+    view.error = error.message || 'TON RPC unavailable.';
+  } finally {
+    view.loading = false;
+    if (archive === view) update();
   }
-  update();
 }
 
 mine.addEventListener('click', showMine);
@@ -479,20 +502,20 @@ function enterFind(from, edit) {
   if (!finding) {
     returnFocus = from === find || from === document.body ? mine : from;
     finding = true;
-    update();
+    scan();
   }
   if (edit) query.focus();
 }
 find.addEventListener('focus', event => enterFind(event.relatedTarget ?? find, false));
 find.addEventListener('click', () => enterFind(find, true));
-query.addEventListener('input', update);
+query.addEventListener('input', scan);
 query.addEventListener('keydown', event => {
   if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
       !['Enter', 'ArrowDown'].includes(event.key)) return;
   event.preventDefault();
   if (!event.repeat) ui.drawings.querySelector('li:not([hidden])')?.focus();
 });
-ui['retry-page'].addEventListener('click', () => { void scan(); });
+ui['retry-page'].addEventListener('click', scan);
 
 const activeFilter = () => finding ? find : mine;
 function navigateDrawings(key, active) {
@@ -528,7 +551,7 @@ function showMine() {
   finding = false;
   // Restore shelf order after promoting an exact name in the results.
   for (const { element } of cards) ui.drawings.append(element);
-  update();
+  scan();
 }
 
 // Check before the wallet's Escape handler can dismiss its modal.
@@ -639,9 +662,15 @@ function setAccount(next, network) {
   walletNote.textContent = account?.wrongNetwork ? wrongNetwork(network)
     : account?.invalid ? 'Wallet address or network unavailable.' : '';
   syncDraft();
-  if (changed && walletKey() && hasConnected) void scan(true);
-  else update();
-  hasConnected ||= !!walletKey();
+  if (changed) {
+    indexes.clear();
+    for (let i = cards.length - 1; i >= 0; i--) {
+      if (localDrawings.has(cards[i].item.id)) continue;
+      cards[i].element.remove();
+      cards.splice(i, 1);
+    }
+    scan();
+  } else update();
 }
 
 async function enableWallet(backend, network) {
@@ -723,7 +752,7 @@ async function start() {
       ({ reader, mintBudget } = live);
       for (const local of localDrawings.values()) local.resume();
       syncDraft();
-      await scan();
+      scan();
     };
     await Promise.all([enableWallet(live, live.reader.network), openArchive()]);
   } catch (error) {
@@ -758,7 +787,12 @@ async function addDraft(record, fresh = false) {
   }
   let editor, entry, item, reading, polling;
   const local = { open, confirm, check, restore, resume, state: 'DRAFT', setState,
-    needsRead: () => !polling && (!!item || (!done && local.state === 'DRAFT')),
+    stale: owner => item?.cached && item.ownerKey === owner,
+    match(row) {
+      // Restored bytes were hashed above. Refresh only ownership for a known mint.
+      if (!item || item.address !== row.address) return check();
+      if (item.cached) confirm({ ...item, owner: row.owner, ownerKey: row.ownerKey });
+    },
   };
   localDrawings.set(id, local);
 

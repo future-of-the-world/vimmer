@@ -103,17 +103,26 @@ async function openContext(options, {holdDraftChecks = false} = {}) {
             const price = window.newPrice ?? 50_000_000n;
             return {id:BigInt('0x' + window.claimId), price, message:{amount:String(price + 200_000_000n),payload:handle}};
           },
-          page: async cursor => {
+          page: async (offset,owner) => {
+            (window.archiveRequests ??= []).push([offset, owner ?? null]);
             if (holdDraftChecks) await new Promise(resolve => { window.releaseArchivePage = resolve; });
-            if (window.archiveMint) items.push({...window.archiveMint, bytes:items[1].bytes});
-            if (window.paginateArchive && cursor === -1n) {
-              return { items: [], cursor: 1n, done: false, pending: 0 };
-            }
-            if (window.emptyWalletShelf) return { items: [], cursor: -1n, done: true, pending: 1 };
-            return { items, cursor: -1n, done: true, pending: 0 };
+            if (window.paginateArchive && offset === 0) return { items: [], offset: 100, done: false };
+            const rows = window.emptyWalletShelf ? [] : items.filter(item => !owner || item.ownerKey === owner);
+            if (window.archiveMint) rows.push({...window.archiveMint, bytes:items[1].bytes});
+            return { items:rows, done:true };
+          },
+          drawing: async (item,cache) => {
+            (window.artRequests ??= []).push(item.id);
+            const key = ['test', item.id];
+            const bytes = await cache.get(key);
+            if (!bytes) await cache.put(key, item.bytes);
+            else window.artCacheHit = true;
+            return {...item, bytes:bytes ?? item.bytes};
           },
           confirmedMint: async id => {
             window.claimReads = (window.claimReads ?? 0) + 1;
+            if (window.archiveMint && BigInt('0x'+window.archiveMint.id) === id)
+              return {...window.archiveMint, bytes:items[1].bytes};
             if (window.holdConfirmation) await new Promise(resolve => { window.releaseConfirmation = resolve; });
             if (window.recoverMint && id === BigInt('0x' + window.recoverMint.id)) {
               return {...window.recoverMint, bytes:items[1].bytes};
@@ -249,6 +258,9 @@ try {
   await samples.getByRole('textbox', { name: 'Find by name' }).fill('vimmy');
   const vimmyCard = samples.getByRole('listitem', { name: 'vimmy', exact: true });
   await vimmyCard.click();
+  assert.deepEqual(await samples.evaluate(() => window.archiveRequests), [[0,'first'],[0,'second'],[0,null]]);
+  assert.deepEqual(await samples.evaluate(() => window.artRequests), ['vimmy','diamond','vimmy']);
+  assert(await samples.evaluate(() => window.artCacheHit), 'verified bytes can be reused across views');
   await samples.evaluate(() => { window.holdOfferPage = true; });
   await samples.getByRole('button', { name: 'Offers', exact: true }).click();
   await samples.waitForFunction(() => typeof window.releaseOfferPage === 'function');
@@ -516,7 +528,8 @@ try {
   await draftsOnly.addInitScript(() => { window.emptyWalletShelf = true; });
   await draftsOnly.goto(gallery);
   await draftsOnly.getByRole('listitem', {name:'Saved_Scaled', exact:true}).waitFor();
-  await draftsOnly.getByText('1 pending claim skipped.', {exact:true}).waitFor();
+  await draftsOnly.waitForFunction(() => window.archiveRequests?.length);
+  assert.equal(await draftsOnly.locator('#shelf-status').textContent(), '');
   // A stale editor from before deletion cannot recreate the discarded draft by renaming it.
   await firstStored.name.fill('Stale_name');
   const savedNames = async page => page.evaluate(async url =>
@@ -542,7 +555,7 @@ try {
   assert.deepEqual(await savedNames(secondStored.page), [], 'click and keyboard deletions survive a reload');
   assert(await scaledCard.isHidden());
   await draftsOnly.reload();
-  await draftsOnly.getByText('No drawings found for this wallet. 1 pending claim skipped.', {exact:true}).waitFor();
+  await draftsOnly.getByText('No drawings found for this wallet.', {exact:true}).waitFor();
   await storedContext.close();
 
   const slow = await openContext({viewport:{width:390,height:640}}, {holdDraftChecks:true});
@@ -578,6 +591,8 @@ try {
   assert(await loadingGallery.locator('#retry-page').isHidden(), 'no retry during automatic loading');
   await loadingGallery.evaluate(() => window.releaseArchivePage());
   await loadingGallery.getByRole('listitem', { name: 'vimmy', exact: true }).waitFor();
+  assert.deepEqual(await loadingGallery.evaluate(() => window.archiveRequests), [[0,null],[100,null]]);
+  assert.deepEqual(await loadingGallery.evaluate(() => window.artRequests), ['vimmy'], 'only matching artwork is read');
   await findName.fill('missing');
   await loadingGallery.getByText('No names start with missing', {exact:true}).waitFor();
   assert.equal(await loadingGallery.getByRole('link', { name: 'Testnet contract', exact: false }).count(), 0);
