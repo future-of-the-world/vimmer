@@ -318,7 +318,7 @@
           }
           vms = drawing.take_vms();
           copy.disabled = !vms;
-          footer.hidden = false;
+          footer.hidden = drawing.unfinished;
           // Render the generated vector inline; a dimensionless SVG blob need not decode as an image.
           const vector = new DOMParser().parseFromString(svg, "image/svg+xml").documentElement;
           const canPreview = vector.localName === "svg" && vector.namespaceURI === "http://www.w3.org/2000/svg";
@@ -332,7 +332,7 @@
           draftLink.hidden = !vma.length;
           status.textContent = [canPreview ? "" : "Could not preview this drawing.", drawing.take_draft_note()]
             .filter(Boolean).join(" ");
-          if (document.activeElement === drawingExport) download.focus();
+          if (!footer.hidden && document.activeElement === drawingExport) download.focus();
         } finally {
           drawing.free();
         }

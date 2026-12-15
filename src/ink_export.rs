@@ -167,6 +167,8 @@ pub(crate) mod browser {
         vms: Option<String>,
         vma: Vec<u8>,
         draft_note: Option<String>,
+        #[wasm_bindgen(readonly)]
+        pub unfinished: bool,
     }
 
     #[wasm_bindgen]
@@ -234,8 +236,9 @@ pub(crate) mod browser {
                         drawing.vma = bytes;
                     }
                     Err(DraftError::OffGrid) => {
-                        let message = if growing.is_some() {
-                            "Download saves only the image. Let Vimmy finish, then press E for editable ink."
+                        drawing.unfinished = growing.is_some();
+                        let message = if drawing.unfinished {
+                            "Let Vimmy finish, then press E for export"
                         } else {
                             "Some ink is off the half-cell grid. Download saves only the image."
                         };
