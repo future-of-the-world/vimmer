@@ -699,7 +699,9 @@ try {
   const original = await delayed.page.locator('li[aria-label="Before_TON"]').elementHandle();
   await openWallet.click();
   const confirmed = delayed.page.getByRole('listitem', {name:'During_quote', exact:true});
-  await delayed.dialog.getByText('Sending request to your wallet…').waitFor();
+  await delayed.dialog.locator('#mint-info:not([hidden])').waitFor();
+  assert.equal(await confirmed.locator('.drawing-mark').textContent(), 'MINTING');
+  assert.equal(await delayed.dialog.locator('#draft-note').textContent(), '');
   assert(await isFocused(delayed.dialog), 'waiting keeps keyboard navigation inside the draft');
   await delayed.page.evaluate(() => window.deliver());
   const signing = delayed.dialog.getByRole('dialog', {name:'TON signing'});
@@ -786,12 +788,14 @@ try {
     window.rejectMintSubmission = true;
   });
   await openAgain.click();
-  const tracking = failed.dialog.getByText('Checking TON automatically.', {exact:false});
-  await tracking.waitFor();
-  assert.equal(await failed.dialog.locator('#mint-info .drawing-mark').count(), 0);
-  const review = failed.dialog.getByRole('button', {name:'Review', exact:true});
-  assert(await failed.mint.isHidden() && await review.isHidden());
-  assert.equal(await failed.dialog.getByRole('button', {name:/Check again|Submit again/}).count(), 0);
+  async function expectTracking() {
+    await failed.dialog.locator('#mint-info:not([hidden])').waitFor();
+    assert.equal(await unverifiedDraft.locator('.drawing-mark').textContent(), 'MINTING');
+    assert.equal(await failed.dialog.locator('#draft-note').textContent(), '');
+    assert(await failed.mint.isHidden() && await openAgain.isHidden());
+    assert.equal(await failed.dialog.getByRole('button', {name:/Review|Check again|Submit again/}).count(), 0);
+  }
+  await expectTracking();
   const reads = await failed.page.evaluate(() => window.claimReads);
   await failed.page.waitForFunction(count => window.claimReads > count, reads);
   assert.equal(await failed.page.evaluate(() => window.mintSends.length), 1, 'tracking never resends');
@@ -803,25 +807,24 @@ try {
     await failed.page.clock.setFixedTime(new Date((expiry + 1) * 1000));
     await failed.page.keyboard.press('Escape');
     await unverifiedDraft.click();
-    await review.waitFor();
-    assert.equal(await failed.dialog.locator('#draft-note').textContent(), 'Not confirmed. Check your wallet history.');
+    await failed.mint.waitFor();
+    assert.equal(await failed.dialog.locator('#draft-note').textContent(), '');
   }
   await expireRequest();
   await failed.page.evaluate(() => { window.blockedClaim = true; });
-  await review.click();
+  await failed.mint.click();
   await failed.dialog.getByText('This drawing already has an on-chain claim.').waitFor();
   assert.equal(await failed.page.evaluate(() => window.mintSends.length), 1);
   await failed.page.evaluate(() => { window.blockedClaim = false; });
-  await review.click();
+  await failed.mint.click();
   await openAgain.waitFor();
   assert.equal(await failed.page.evaluate(() => window.mintSends.length), 1, 'review never sends a payment');
   await openAgain.click();
   await failed.page.waitForFunction(() => window.mintSends.length === 2);
-  await tracking.waitFor();
-  assert(await review.isHidden(), 'the new attempt has its own expiration');
+  await expectTracking();
   await expireRequest();
   await failed.page.evaluate(() => { window.newPrice = 60_000_000n; });
-  await review.click();
+  await failed.mint.click();
   await failed.dialog.locator('#draft-note dl').getByText('0.26', {exact:true}).waitFor();
   assert.equal(await failed.page.evaluate(() => window.mintSends.length), 2, 'changed price requires review');
   await openAgain.click();
@@ -842,12 +845,11 @@ try {
   await failed.page.addInitScript(() => { window.restoreWallet = window.autoQuote = true; });
   await resumeArchive(failed.page);
   await unverifiedDraft.click();
-  await tracking.waitFor();
-  assert(await review.isHidden(), 'a legacy pending card waits a full request window');
+  await expectTracking();
   await failed.page.keyboard.press('Escape');
   await failed.page.clock.setFixedTime(new Date(await failed.page.evaluate(() => Date.now() + 301000)));
   await unverifiedDraft.click();
-  await review.click();
+  await failed.mint.click();
   await openAgain.waitFor();
   assert.equal(await failed.page.evaluate(() => window.mintSends), undefined, 'unknown old prices require review');
   await failed.page.addInitScript(id => {
