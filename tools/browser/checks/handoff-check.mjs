@@ -565,19 +565,17 @@ try {
   assert.equal(await findName.inputValue(), 'vimmy');
   await loadingGallery.evaluate(() => window.releaseDraftProtocol());
   await loadingGallery.waitForFunction(() => typeof window.releaseArchivePage === 'function');
-  const more = loadingGallery.locator('#more');
   assert.equal(await archiveStatus.textContent(), '', 'no loading note or premature empty result in Find');
-  assert(await more.isHidden(), 'no scan button while the first page loads');
+  assert.equal(await loadingGallery.getByText('Scan next page', {exact:false}).count(), 0);
   await loadingGallery.evaluate(() => {
     const resolve = window.releaseArchivePage;
     delete window.releaseArchivePage;
     resolve();
   });
   assert(await findName.isEditable(), 'Find stays usable while pages load');
-  await more.click();
   await loadingGallery.waitForFunction(() => typeof window.releaseArchivePage === 'function');
   assert.equal(await archiveStatus.textContent(), '', 'no note while the next page loads');
-  assert(await more.isHidden(), 'the scan button hides again while the next page loads');
+  assert(await loadingGallery.locator('#retry-page').isHidden(), 'no retry during automatic loading');
   await loadingGallery.evaluate(() => window.releaseArchivePage());
   await loadingGallery.getByRole('listitem', { name: 'vimmy', exact: true }).waitFor();
   await findName.fill('missing');

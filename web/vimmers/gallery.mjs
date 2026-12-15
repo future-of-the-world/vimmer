@@ -13,7 +13,7 @@ if (galleryUrl.searchParams.has('offers', 'demo')) {
 }
 
 const ui = Object.fromEntries(['mobile-address', 'desktop-address', 'wallet-button', 'wallet-note', 'my-items',
-  'shelf-status', 'drawings', 'more'].map(id => [id, document.getElementById(id)]));
+  'shelf-status', 'drawings', 'retry-page'].map(id => [id, document.getElementById(id)]));
 const walletButton = ui['wallet-button'];
 const walletNote = ui['wallet-note'];
 const walletWidget = document.getElementById('tc-widget-root');
@@ -404,13 +404,11 @@ function update() {
   }
   if (exact && ui.drawings.firstElementChild !== exact) ui.drawings.prepend(exact);
   status.textContent = scanError ? `Could not read Vimmers. ${scanError}`
-    : !busy && prefix && !first ? `No names start with ${nameQuery}${!done ? ' on pages scanned' : ''}` : '';
-  ui.more.hidden = busy || done;
-  ui.more.textContent = scanError ? 'Retry page' : 'Scan next page ↓';
+    : done && prefix && !first ? `No names start with ${nameQuery}` : '';
+  ui['retry-page'].hidden = !scanError;
 }
 
 function renderShelf() {
-  const { more } = ui;
   const walletKey = account?.key;
   let hasOwnedDrawing = false;
   for (const entry of cards) {
@@ -418,8 +416,7 @@ function renderShelf() {
     markCard(entry, '');
     if (!entry.element.hidden) hasOwnedDrawing = true;
   }
-  more.hidden = busy || done || !walletKey;
-  more.textContent = scanError ? 'Retry page' : 'Scan next page ↓';
+  ui['retry-page'].hidden = !scanError || !walletKey;
   const skipped = pending ? ` ${pending} pending ${pending === 1 ? 'claim' : 'claims'} skipped.` : '';
   if (!walletKey || busy) status.textContent = '';
   else if (scanError) status.textContent = `Could not read Vimmers. ${scanError}`;
@@ -444,33 +441,36 @@ async function scan(refresh = false) {
       cards.splice(i, 1);
     }
   }
-  const firstPage = cursor === -1n;
-  let pageIds;
   scanError = undefined;
   busy = true;
-  update();
-  try {
-    const page = await reader.page(cursor);
-    pageIds = new Set(page.items.map(item => item.id));
-    page.items.forEach(card);
-    ({ cursor, done } = page);
-    pending += page.pending;
-  } catch (error) {
-    scanError = error instanceof Error ? error.message : 'TON RPC unavailable.';
-  }
+  do {
+    update();
+    const firstPage = cursor === -1n;
+    let pageIds;
+    try {
+      const page = await reader.page(cursor);
+      if (firstPage) pageIds = new Set(page.items.map(item => item.id));
+      page.items.forEach(card);
+      ({ cursor, done } = page);
+      pending += page.pending;
+    } catch (error) {
+      scanError = error instanceof Error && error.message || 'TON RPC unavailable.';
+    }
+    if (firstPage && !refreshQueued) {
+      update();
+      // Older drawings may not appear on the first archive page.
+      await restored;
+      for (const [id, local] of localDrawings) {
+        if (!pageIds?.has(id) && local.needsRead()) await local.check();
+      }
+    }
+  } while (!done && !scanError && !refreshQueued);
   busy = false;
   if (refreshQueued) {
     refreshQueued = false;
     return scan(true);
   }
   update();
-  if (firstPage) {
-    // Older drawings may not appear on the first archive page.
-    await restored;
-    for (const [id, local] of localDrawings) {
-      if (!pageIds?.has(id) && local.needsRead()) await local.check();
-    }
-  }
 }
 
 mine.addEventListener('click', showMine);
@@ -492,7 +492,7 @@ query.addEventListener('keydown', event => {
   event.preventDefault();
   if (!event.repeat) ui.drawings.querySelector('li:not([hidden])')?.focus();
 });
-ui.more.addEventListener('click', () => { void scan(); });
+ui['retry-page'].addEventListener('click', () => { void scan(); });
 
 const activeFilter = () => finding ? find : mine;
 function navigateDrawings(key, active) {
