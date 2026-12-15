@@ -452,25 +452,28 @@ async function loadMatches(view, owner) {
     await restored;
     while (archive === view) {
       const prefix = finding ? query.value.trim().toLowerCase() : '';
-      let row;
-      if (!finding || prefix) {
-        for (const item of view.rows.values()) {
-          if (item.handle.toLowerCase().startsWith(prefix)) {
-            row = item;
-            break;
+      const matches = !finding || prefix ? [...view.rows.values()].filter(item =>
+        item.handle.toLowerCase().startsWith(prefix)) : [];
+      if (matches.length) {
+        const remote = [];
+        for (const row of matches) {
+          // Local attempts are confirmed by the contract, never by a delayed index.
+          const local = localDrawings.get(row.id);
+          if (!local) remote.push(row);
+          else {
+            await local.match(row);
+            if (archive !== view) return;
+            view.rows.delete(row.id);
           }
         }
-      }
-      if (row) {
-        // Local attempts are confirmed by the contract, never by a delayed index.
-        const local = localDrawings.get(row.id);
-        if (local) await local.match(row);
-        else {
-          const item = await reader.drawing(row, drawingCache);
+        if (remote.length) {
+          const items = await reader.drawings(remote, drawingCache);
           if (archive !== view) return;
-          if (!localDrawings.has(item.id)) card(item);
+          for (const item of items) {
+            if (!localDrawings.has(item.id)) card(item);
+            view.rows.delete(item.id);
+          }
         }
-        view.rows.delete(row.id);
         update();
       } else if (!view.done) {
         const page = await reader.page(view.offset, owner);
@@ -745,16 +748,11 @@ async function start() {
     const live = await import(moduleUrl);
     collection = live.reader;
     for (const local of localDrawings.values()) local.restore();
-    // TON Connect only needs the configured network. Archive validation guards
-    // chain actions, not the wallet connection or the local editor.
-    const openArchive = async () => {
-      await live.reader.verifyProtocol();
-      ({ reader, mintBudget } = live);
-      for (const local of localDrawings.values()) local.resume();
-      syncDraft();
-      scan();
-    };
-    await Promise.all([enableWallet(live, live.reader.network), openArchive()]);
+    ({ reader, mintBudget } = live);
+    for (const local of localDrawings.values()) local.resume();
+    syncDraft();
+    scan();
+    await enableWallet(live, reader.network);
   } catch (error) {
     archiveFailed = true;
     status.textContent = `Vimmers could not load. ${error.message}`;

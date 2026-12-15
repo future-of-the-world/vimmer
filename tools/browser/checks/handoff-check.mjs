@@ -91,9 +91,7 @@ async function openContext(options, {holdDraftChecks = false} = {}) {
         export const mintBudget = { bytes: 8192, strokes: 1024 };
         export const reader = {
           address: 'test-handoff', network: 'testnet',
-          verifyProtocol: async () => {
-            if (holdDraftChecks) await new Promise(resolve => { window.releaseDraftProtocol = resolve; });
-          },
+          verifyProtocol: async () => { throw new Error('Unexpected eager protocol check'); },
           prepareMint: async (_bytes,handle) => {
             if (!holdDraftChecks) throw new Error('Unexpected mint review');
             if (window.blockedClaim) throw new Error('This drawing already has an on-chain claim.');
@@ -111,14 +109,14 @@ async function openContext(options, {holdDraftChecks = false} = {}) {
             if (window.archiveMint) rows.push({...window.archiveMint, bytes:items[1].bytes});
             return { items:rows, done:true };
           },
-          drawing: async (item,cache) => {
+          drawings: async (matches,cache) => Promise.all(matches.map(async item => {
             (window.artRequests ??= []).push(item.id);
             const key = ['test', item.id];
             const bytes = await cache.get(key);
             if (!bytes) await cache.put(key, item.bytes);
             else window.artCacheHit = true;
             return {...item, bytes:bytes ?? item.bytes};
-          },
+          })),
           confirmedMint: async id => {
             window.claimReads = (window.claimReads ?? 0) + 1;
             if (window.archiveMint && BigInt('0x'+window.archiveMint.id) === id)
@@ -562,7 +560,8 @@ try {
   const loadingGallery = await slow.newPage();
   await loadingGallery.addInitScript(() => { window.paginateArchive = true; });
   await loadingGallery.goto(gallery);
-  await loadingGallery.waitForFunction(() => typeof window.releaseDraftProtocol === 'function');
+  await loadingGallery.locator('#wallet-button:enabled').waitFor();
+  assert.equal(await loadingGallery.evaluate(() => window.archiveRequests), undefined, 'disconnected My skips discovery');
   const myFilter = loadingGallery.getByRole('button', { name: 'My', exact: true });
   const findFilter = loadingGallery.getByRole('button', { name: 'Find', exact: true });
   const findName = loadingGallery.getByRole('textbox', { name: 'Find by name' });
@@ -570,13 +569,12 @@ try {
   assert.equal(await archiveStatus.textContent(), '', 'My starts without a loading note');
   await findFilter.click();
   await findName.fill('vimmy');
-  assert.equal(await archiveStatus.textContent(), '', 'Find stays quiet before archive verification');
+  assert.equal(await archiveStatus.textContent(), '', 'Find stays quiet during index loading');
   await myFilter.click();
-  assert(await findName.isHidden(), 'My and Find work before archive verification');
+  assert(await findName.isHidden(), 'My and Find work during index loading');
   assert.equal(await archiveStatus.textContent(), '');
   await findFilter.click();
   assert.equal(await findName.inputValue(), 'vimmy');
-  await loadingGallery.evaluate(() => window.releaseDraftProtocol());
   await loadingGallery.waitForFunction(() => typeof window.releaseArchivePage === 'function');
   assert.equal(await archiveStatus.textContent(), '', 'no loading note or premature empty result in Find');
   assert.equal(await loadingGallery.getByText('Scan next page', {exact:false}).count(), 0);
@@ -602,7 +600,6 @@ try {
   const slowSender = await slow.newPage();
   await slowSender.goto(desktop + '/large-drawing-test');
   const delayed = await openFixtureDraft('Send diamond', slowSender);
-  await delayed.page.waitForFunction(() => typeof window.releaseDraftProtocol === 'function');
   await checkDrawingSize(delayed.dialog, 5, 5);
   const connect = delayed.dialog.getByRole('button', { name: 'Connect', exact: true });
   await connect.and(delayed.dialog.locator('button:enabled')).waitFor();
@@ -655,25 +652,24 @@ try {
   assert(await delayed.dialog.isVisible(), 'connecting keeps the draft open');
   assert.equal(await delayed.dialog.getByRole('button', {name:/Switch wallet/}).count(), 0);
   assert.equal(await delayed.name.inputValue(), 'Before_TON');
-  assert(await delayed.mint.isDisabled(), 'a connected wallet does not bypass protocol verification');
-  assert(await delayed.dialog.locator('#draft-note').isHidden(), 'draft verification runs without a note');
+  assert(await delayed.mint.isEnabled(), 'mint can request a quote while the archive loads');
+  assert(await delayed.dialog.locator('#draft-note').isHidden(), 'the draft opens without a note');
   await delayed.name.press('Escape');
-  assert(await isFocused(delayedDiscard), 'Escape skips the disabled primary action');
-  assert.equal(await background(delayedDiscard), 'rgb(121, 63, 56)');
+  assert(await isFocused(delayed.mint), 'Escape reaches Mint while the archive loads');
   assert.equal(await delayed.dialog.evaluate(element => getComputedStyle(element).outlineStyle), 'none');
   await delayed.page.keyboard.press('Escape');
   await delayed.dialog.waitFor({state:'hidden'});
   assert(await isFocused(draftCard), 'Escape closes the draft without activating Discard');
   await delayed.page.keyboard.press('Enter');
   await delayed.name.waitFor();
-  await delayed.page.evaluate(() => window.releaseDraftProtocol());
   await delayed.page.waitForFunction(() => typeof window.releaseArchivePage === 'function');
   await delayed.page.evaluate(() => window.releaseArchivePage());
   await delayed.mint.and(delayed.dialog.locator('button:enabled')).waitFor();
   await delayed.name.fill('');
   assert(await delayed.mint.isDisabled(), 'a blank name disables mint even after verification');
   await delayed.name.press('Escape');
-  assert(await isFocused(delayedDiscard), 'a blank name also skips the disabled button');
+  assert(await isFocused(delayedDiscard), 'a blank name skips the disabled button');
+  assert.equal(await background(delayedDiscard), 'rgb(121, 63, 56)');
   await delayed.name.click();
   await delayed.name.fill('Before_TON');
   await delayed.name.press('Escape');
@@ -751,8 +747,6 @@ try {
   }, claimId);
   async function resumeArchive(page) {
     await page.reload();
-    await page.waitForFunction(() => !!window.releaseDraftProtocol);
-    await page.evaluate(() => window.releaseDraftProtocol());
     await page.waitForFunction(() => !!window.releaseArchivePage);
     await page.evaluate(() => window.releaseArchivePage());
   }
@@ -774,10 +768,7 @@ try {
   await waitForSavedName(failed.page, 'Unverified_mint');
   await failed.dialog.getByRole('button', {name:'Connect', exact:true}).click();
   await failed.dialog.getByRole('button', {name:'Choose test wallet'}).click();
-  await failed.page.evaluate(() => {
-    window.failBeforeSend = true;
-    window.releaseDraftProtocol();
-  });
+  await failed.page.evaluate(() => { window.failBeforeSend = true; });
   await failed.page.waitForFunction(() => typeof window.releaseArchivePage === 'function');
   await failed.page.evaluate(() => window.releaseArchivePage());
   await failed.mint.click();

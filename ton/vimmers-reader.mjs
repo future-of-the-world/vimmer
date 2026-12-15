@@ -5,6 +5,9 @@ import { acceptOfferBody, actionAllowance, cancelOfferBody, mintAllowance, mintB
   offerAllowance, offerKey, offerStorage, packVma, placeOfferBody, protocolVersion, validName } from './client.mjs';
 
 const noClaim = -1n;
+// Only decode the ItemData layout compiled from contracts/nft/item.tolk.
+// A different template can retain the getter ABI without retaining this layout.
+const itemCodeHash = 'qUtlbrpLaR0OSO5GT9bpTRsWmSVtVR6GYkWYwdVag5w=';
 const maxId = (1n << 256n) - 1n;
 const nameKey = BigInt(`0x${sha256_sync('name').toString('hex')}`);
 const hexId = id => id.toString(16).padStart(64, '0');
@@ -88,7 +91,7 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
     return task;
   }
 
-  async function get(address, method, stack = []) {
+  async function runGet(address, method, stack = []) {
     const { ok, result } = await request(config.rpc, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ address: address.toRawString(), method, stack }),
@@ -103,10 +106,22 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
     return { address:address.toString({testOnly,bounceable:true}), amount:amount.toString(),
       payload:body.toBoc().toString('base64') };
   }
-  async function verifyProtocol() {
-    if (!testOnly || stackValue(await get(vimmersContract, 'get_protocol'), 0, 'num') !== protocolVersion) {
-      throw new Error('Unsupported TON testnet collection. Check the configured deployment.');
-    }
+  // Index and cache reads need no contract calls. Share the first protocol check
+  // across concurrent getters, but allow a later attempt after a network failure.
+  let verification;
+  function verifyProtocol() {
+    return verification ??= runGet(vimmersContract, 'get_protocol').then(stack => {
+      if (!testOnly || stackValue(stack, 0, 'num') !== protocolVersion) {
+        throw new Error('Unsupported TON testnet collection. Check the configured deployment.');
+      }
+    }).catch(error => {
+      verification = undefined;
+      throw error;
+    });
+  }
+  async function get(...args) {
+    await verifyProtocol();
+    return runGet(...args);
   }
   async function economics() {
     const data = await get(vimmersContract, 'get_config');
@@ -174,19 +189,67 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
           typeof row.index !== 'string' || !/^\d{1,78}$/.test(row.index) || BigInt(row.index) > maxId ||
           (ownerKey && owner.toRawString() !== ownerKey)) throw new Error('Invalid Vimmers index entry');
       items.push({ id: hexId(BigInt(row.index)), handle: row.content.name, address: format(Address.parse(row.address)),
-        owner: format(owner), ownerKey: owner.toRawString() });
+        owner: format(owner), ownerKey: owner.toRawString(), codeHash: row.code_hash, dataHash: row.data_hash });
     }
     return { items, offset: offset + rows.length, done: rows.length < limit };
   }
 
-  async function drawing(item, cache) {
-    // Only the content is immutable. Never trust a stored owner or an unchecked blob.
-    const key = [config.network, format(vimmersContract), item.address, item.id];
-    const cached = await cache.get(key).catch(() => undefined);
-    if (matchesId(cached, item.id)) return { ...item, bytes: cached };
-    const { owner, bytes } = await readArt(Address.parse(item.address), BigInt('0x' + item.id));
-    await cache.put(key, bytes).catch(() => {});
-    return { ...item, bytes, owner: format(owner), ownerKey: owner.toRawString() };
+  function decodeArtwork(item, state) {
+    if (state?.status !== 'active' || state.code_hash !== itemCodeHash || item.codeHash !== itemCodeHash ||
+        state.data_hash !== item.dataHash) return;
+    const root = Cell.fromBase64(state.data_boc);
+    if (root.isExotic || root.hash().toString('base64') !== item.dataHash ||
+        Cell.fromBase64(state.code_boc).hash().toString('base64') !== itemCodeHash) return;
+    const data = root.beginParse();
+    if (hexId(data.loadUintBig(256)) !== item.id || !data.loadAddress().equals(vimmersContract) ||
+        data.loadAddress().toRawString() !== item.ownerKey || !data.loadBit()) return;
+    data.skip(64); // epoch
+    data.loadCoins(); // escrow
+    if (data.loadRef().beginParse().loadStringTail() !== item.handle) return;
+    const bytes = readDrawing(data.loadRef());
+    data.loadMaybeRef(); // offers
+    data.loadMaybeRef(); // lastSale
+    data.endParse();
+    if (matchesId(bytes, item.id)) return bytes;
+  }
+
+  async function accountStates(items) {
+    const url = new URL('https://testnet.toncenter.com/api/v3/accountStates');
+    url.searchParams.set('include_boc', 'true');
+    for (const item of items) url.searchParams.append('address', item.address);
+    const { accounts } = await request(url.href, { method: 'GET' }, 'accountStates');
+    return new Map(accounts.map(state => [format(Address.parse(state.address)), state]));
+  }
+
+  async function drawings(items, cache) {
+    const rows = await Promise.all(items.map(async item => {
+      const key = [config.network, format(vimmersContract), item.address, item.id];
+      const bytes = await cache.get(key).catch(() => undefined);
+      return { item, key, bytes: matchesId(bytes, item.id) ? bytes : undefined };
+    }));
+    const missing = rows.filter(row => !row.bytes);
+    // Bound URL length and response size; cache hits never consume batch slots.
+    for (let i = 0; i < missing.length; i += 50) {
+      const batch = missing.slice(i, i + 50);
+      const known = batch.filter(row => row.item.codeHash === itemCodeHash);
+      let states;
+      if (known.length) {
+        try { states = await accountStates(known.map(row => row.item)); }
+        catch { /* The V2 getter can still be available when the index is down. */ }
+      }
+      for (const row of batch) {
+        const { item, key } = row;
+        try { row.bytes = decodeArtwork(item, states?.get(item.address)); }
+        catch { /* Fall back only for this malformed or incompatible item. */ }
+        if (!row.bytes) {
+          const { owner, bytes } = await readArt(Address.parse(item.address), BigInt('0x' + item.id));
+          row.item = { ...item, owner: format(owner), ownerKey: owner.toRawString() };
+          row.bytes = bytes;
+        }
+        await cache.put(key, row.bytes).catch(() => {});
+      }
+    }
+    return rows.map(({item, bytes}) => ({ ...item, bytes }));
   }
 
   async function market(item) {
@@ -239,6 +302,6 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
   function prepareOfferAction(item,key,accept) {
     return message(Address.parse(item.address),actionAllowance,accept ? acceptOfferBody(key) : cancelOfferBody(key));
   }
-  return { page, drawing, prepareMint, confirmedMint, verifyProtocol, market, prepareOffer, offerPage, getOffer,
+  return { page, drawings, prepareMint, confirmedMint, verifyProtocol, market, prepareOffer, offerPage, getOffer,
     prepareOfferAction, address: format(vimmersContract), network: config.network };
 }

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Address, beginCell } from '@ton/core';
 import { createHash } from 'node:crypto';
+import { code } from './testnet.mjs';
 import { createReader, readDrawing } from './vimmers-reader.mjs';
 
 const config = { vimmersAddress: `0:${'f'.repeat(64)}`, network: 'testnet', rpc: 'https://rpc.invalid' };
@@ -42,12 +43,58 @@ test('rejects unrelated collections and lossy numeric IDs', async () => {
   }
 });
 
+test('batch uncached state reads by address, verify ItemData, and fall back only for incompatible rows', async () => {
+  const template = await code('item');
+  const codeHash = template.hash().toString('base64');
+  const states = new Map();
+  const rows = Array.from({length: 53}, (_, i) => {
+    const address = '0:' + (i+10).toString(16).padStart(64, '0');
+    const content = Buffer.from([i]);
+    const id = BigInt('0x' + createHash('sha256').update(content).digest('hex'));
+    const data = beginCell().storeUint(id, 256).storeAddress(Address.parse(config.vimmersAddress))
+      .storeAddress(Address.parse(owner)).storeBit(true).storeUint(0, 64).storeCoins(0)
+      .storeRef(beginCell().storeStringTail('Compass')).storeRef(beginCell().storeBuffer(content))
+      .storeBit(false).storeBit(false).endCell();
+    const dataHash = data.hash().toString('base64');
+    states.set(address, {address, status:'active', code_hash:codeHash, data_hash:dataHash,
+      code_boc:template.toBoc().toString('base64'), data_boc:data.toBoc().toString('base64')});
+    return {...row, address, index:id.toString(), code_hash:codeHash, data_hash:dataHash};
+  });
+  const batches = [], methods = [];
+  const reader = createReader(config, {wait:async () => {}, fetcher:async (url,{body}) => {
+    if (body) {
+      methods.push(JSON.parse(body).method);
+      return result(1); // a failed protocol check must prevent the fallback getter
+    }
+    const request = new URL(url);
+    if (request.pathname.endsWith('/nft/items')) return Response.json({nft_items:rows});
+    assert.equal(request.pathname, '/api/v3/accountStates');
+    const addresses = request.searchParams.getAll('address').map(a => Address.parse(a).toRawString());
+    batches.push(addresses.length);
+    return Response.json({accounts:addresses.reverse().map(address => states.get(address))});
+  }});
+  const {items} = await reader.page();
+  const saved = new Map([[items[0].id, Uint8Array.of(0)]]);
+  const cache = {get:async key => saved.get(key.at(-1)), put:async (key, data) => saved.set(key.at(-1), data)};
+  const loaded = await reader.drawings(items, cache);
+  assert.deepEqual(loaded.map(item => item.bytes[0]), items.map((_, i) => i));
+  await reader.drawings(items, cache);
+  assert.deepEqual(batches, [50,2]);
+  assert.deepEqual(methods, []);
+  saved.clear();
+  states.get(rows[1].address).data_boc = states.get(rows[0].address).data_boc;
+  await assert.rejects(reader.drawings(items.slice(0,2), cache), /Unsupported TON/);
+  assert.deepEqual(methods, ['get_protocol']);
+  assert(saved.has(items[0].id) && !saved.has(items[1].id));
+});
+
 test('only hash-verified artwork is cached; cache failures never block chain reads', async () => {
   let reads = 0, stored, bytes = art;
   const cell = c => ['cell', {bytes:c.endCell().toBoc().toString('base64')}];
   const address = a => cell(beginCell().storeAddress(Address.parse(a)));
   const reader = createReader(config, {wait:async () => {}, fetcher:async (url,{body}) => {
     if (!body) return Response.json({nft_items:[row]});
+    if (JSON.parse(body).method === 'get_protocol') return result(2);
     assert.equal(JSON.parse(body).method, 'get_nft_data');
     reads++;
     return Response.json({ok:true,result:{exit_code:0,stack:[
@@ -57,26 +104,28 @@ test('only hash-verified artwork is cached; cache failures never block chain rea
   }});
   const [item] = (await reader.page()).items;
   const cache = {get:async () => stored, put:async (key, data) => { stored = data; }};
-  assert.deepEqual((await reader.drawing(item, cache)).bytes, art);
+  const drawing = async (row, store) => (await reader.drawings([row], store))[0];
+  assert.deepEqual((await drawing(item, cache)).bytes, art);
   assert.deepEqual(stored, art);
   const changed = {...item, ownerKey:'changed'};
-  assert.equal((await reader.drawing(changed, cache)).ownerKey, 'changed');
+  assert.equal((await drawing(changed, cache)).ownerKey, 'changed');
   assert.equal(reads, 1);
   stored = Uint8Array.of(9);
-  await reader.drawing(item, cache);
+  await drawing(item, cache);
   assert.equal(reads, 2);
   const disabled = async () => { throw Error('storage disabled'); };
-  await reader.drawing(item, {get:disabled,put:disabled});
+  await drawing(item, {get:disabled,put:disabled});
   assert.equal(reads, 3);
   bytes = Uint8Array.of(4);
   stored = undefined;
-  await assert.rejects(reader.drawing(item, cache), /does not match/);
+  await assert.rejects(drawing(item, cache), /does not match/);
   assert.equal(stored, undefined);
 });
 
 test('mint preflight rejects pending and completed claims before quoting a retry', async () => {
   for (const status of [1, 2]) {
     const reader = createReader(config, { fetcher: async (_url, { body }) => {
+      if (JSON.parse(body).method === 'get_protocol') return result(2);
       assert.equal(JSON.parse(body).method, 'claim_status');
       return result(status);
     } });
@@ -94,6 +143,21 @@ test('rate limits retry the same index page with backoff', async () => {
   assert.equal((await reader.page(100)).done, true);
   assert.equal(calls, 3);
   assert.deepEqual(delays, [1500, 3000]);
+});
+
+test('concurrent recovery and offer checks share lazy verification and retry after failure', async () => {
+  const methods = [];
+  const reader = createReader(config, { wait:async () => {}, fetcher:async (_url,{body}) => {
+    const {method} = JSON.parse(body);
+    methods.push(method);
+    if (methods.length === 1) throw Error('offline');
+    return result(method === 'get_protocol' ? 2 : 0);
+  }});
+  await Promise.all([assert.rejects(reader.confirmedMint(1n), /offline/),
+    assert.rejects(reader.market({id:hash}), /offline/)]);
+  await reader.confirmedMint(1n);
+  await reader.confirmedMint(2n);
+  assert.deepEqual(methods, ['get_protocol','get_protocol','claim_status','claim_status']);
 });
 
 test('rejects a gallery configured for the pre-market protocol', async () => {
