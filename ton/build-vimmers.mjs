@@ -1,5 +1,6 @@
 import { Address } from '@ton/core';
 import { build } from 'esbuild';
+import { protocolVersion } from './client.mjs';
 import { fileURLToPath } from 'node:url';
 
 const [outfile] = process.argv.slice(2);
@@ -31,5 +32,7 @@ await build({
   target: 'es2022',
   legalComments: 'inline',
   inject: ['./vimmers-buffer.mjs'],
-  define: { VIMMER_TON_CONFIG: JSON.stringify(liveConfig()) },
+  // The deploy check reads the same configuration the gallery uses, without
+  // executing the staged bundle or relying on the deploy shell's environment.
+  banner: { js: `const VIMMER_TON_CONFIG = ${JSON.stringify({...liveConfig(), protocol: String(protocolVersion)})};` },
 });

@@ -1,4 +1,7 @@
-import { Cell } from '@ton/core';
+import { Address, Cell } from '@ton/core';
+import { readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+import { code } from './testnet.mjs';
 import { protocolVersion } from './client.mjs';
 import { createTestnetRpc, deploymentReview } from './testnet-local-sign.mjs';
 
@@ -13,6 +16,36 @@ function integer(entry) {
 function address(entry) {
   if (!['cell','slice'].includes(entry?.[0]) || typeof entry[1]?.bytes !== 'string') throw Error('Invalid address from collection getter');
   return Cell.fromBase64(entry[1].bytes).beginParse().loadAddress();
+}
+
+// Website releases target an existing collection. Unlike a fresh deployment,
+// its validator, fees and item template may legitimately have changed.
+export async function verifyGallery(bundle, rpc = createTestnetRpc({apiKey:null})) {
+  const header = /^const VIMMER_TON_CONFIG = (\{[^\n]+\});\n/.exec(bundle);
+  if (!header) throw Error('Missing staged Vimmers configuration');
+  const config = JSON.parse(header[1]);
+  if (config.network !== 'testnet' || config.protocol !== String(protocolVersion)) {
+    throw Error('Staged gallery does not target the supported testnet protocol');
+  }
+  const collection = Address.parseRaw(config.vimmersAddress);
+  const expected = await code('collection');
+  const deadline = Date.now() + 60_000;
+  const state = await rpc.getState(collection,deadline);
+  if (state.state !== 'active' || !state.code || !Cell.fromBase64(state.code).hash().equals(expected.hash())) {
+    throw Error('Testnet collection is inactive or its code hash differs from the compiled contract');
+  }
+  const protocol = integer((await rpc.getMethod(collection,'get_protocol',deadline))[0]);
+  if (protocol !== protocolVersion) throw Error(`Unsupported collection protocol ${protocol}; expected ${protocolVersion}`);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try {
+    await verifyGallery(readFileSync(process.argv[2],'utf8'));
+    console.log(`Verified testnet collection code hash and protocol ${protocolVersion}.`);
+  } catch (error) {
+    console.error('Gallery verification failed:', error.message);
+    process.exitCode = 1;
+  }
 }
 
 async function compareCollection(review,target,rpc,deadline) {

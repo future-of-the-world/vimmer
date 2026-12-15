@@ -2,7 +2,7 @@ import { Address, beginCell, Cell, Dictionary } from '@ton/core';
 import { sha256_sync } from '@ton/crypto';
 import { Buffer } from 'buffer';
 import { acceptOfferBody, actionAllowance, cancelOfferBody, mintAllowance, mintBody, nameRule,
-  offerAllowance, offerKey, offerStorage, packVma, placeOfferBody, protocolVersion, validName } from './client.mjs';
+  offerAllowance, offerKey, offerStorage, packVma, placeOfferBody, validName } from './client.mjs';
 
 const noClaim = -1n;
 // Only decode the ItemData layout compiled from contracts/nft/item.tolk.
@@ -65,6 +65,7 @@ function readName(content) {
 export function createReader(config, { fetcher = fetch, wait = ms => new Promise(resolve => setTimeout(resolve, ms)), now = Date.now } = {}) {
   const vimmersContract = Address.parse(config.vimmersAddress);
   const testOnly = config.network === 'testnet';
+  if (!testOnly) throw new Error('Unsupported TON network');
   const format = address => address.toString({ testOnly, bounceable: false });
   let nextRequest = 0;
 
@@ -91,7 +92,7 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
     return task;
   }
 
-  async function runGet(address, method, stack = []) {
+  async function get(address, method, stack = []) {
     const { ok, result } = await request(config.rpc, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ address: address.toRawString(), method, stack }),
@@ -105,23 +106,6 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
   function message(address, amount, body) {
     return { address:address.toString({testOnly,bounceable:true}), amount:amount.toString(),
       payload:body.toBoc().toString('base64') };
-  }
-  // Index and cache reads need no contract calls. Share the first protocol check
-  // across concurrent getters, but allow a later attempt after a network failure.
-  let verification;
-  function verifyProtocol() {
-    return verification ??= runGet(vimmersContract, 'get_protocol').then(stack => {
-      if (!testOnly || stackValue(stack, 0, 'num') !== protocolVersion) {
-        throw new Error('Unsupported TON testnet collection. Check the configured deployment.');
-      }
-    }).catch(error => {
-      verification = undefined;
-      throw error;
-    });
-  }
-  async function get(...args) {
-    await verifyProtocol();
-    return runGet(...args);
   }
   async function economics() {
     const data = await get(vimmersContract, 'get_config');
@@ -302,6 +286,6 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
   function prepareOfferAction(item,key,accept) {
     return message(Address.parse(item.address),actionAllowance,accept ? acceptOfferBody(key) : cancelOfferBody(key));
   }
-  return { page, drawings, prepareMint, confirmedMint, verifyProtocol, market, prepareOffer, offerPage, getOffer,
+  return { page, drawings, prepareMint, confirmedMint, market, prepareOffer, offerPage, getOffer,
     prepareOfferAction, address: format(vimmersContract), network: config.network };
 }

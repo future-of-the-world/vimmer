@@ -149,6 +149,8 @@ def publish(args, output):
         gallery = (output / "index.html").read_text()
         if not (ton and 'data-mode="live"' in gallery and f'data-ton-module="{ton}"' in gallery):
             raise ValueError("Vimmers uploads require a configured TON testnet build")
+        subprocess.run(["node", str(ROOT / "ton/testnet-deploy-verify.mjs"), str(output / ton[1:])],
+                       check=True)
     # Keep Wrangler configuration and local state outside the public directory.
     with TemporaryDirectory(prefix="vimmer-worker-") as tmp:
         config = Path(tmp) / "wrangler.json"
@@ -177,7 +179,8 @@ def main():
             with TemporaryDirectory(prefix="vimmer-assets-") as tmp:
                 publish(args, Path(tmp) / "site")
     except subprocess.CalledProcessError as error:
-        print(f"deploy: Wrangler exited with status {error.returncode}", file=sys.stderr)
+        step = "collection verification" if error.cmd[0] == "node" else "Wrangler"
+        print(f"deploy: {step} exited with status {error.returncode}", file=sys.stderr)
         return 1
     except (OSError, ValueError) as error:
         print(f"deploy: {error}", file=sys.stderr)

@@ -91,7 +91,6 @@ async function openContext(options, {holdDraftChecks = false} = {}) {
         export const mintBudget = { bytes: 8192, strokes: 1024 };
         export const reader = {
           address: 'test-handoff', network: 'testnet',
-          verifyProtocol: async () => { throw new Error('Unexpected eager protocol check'); },
           prepareMint: async (_bytes,handle) => {
             if (!holdDraftChecks) throw new Error('Unexpected mint review');
             if (window.blockedClaim) throw new Error('This drawing already has an on-chain claim.');

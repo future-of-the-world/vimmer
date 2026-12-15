@@ -7,10 +7,40 @@ import { Blockchain } from '@ton/sandbox';
 import { WalletContractV4, WalletContractV5R1 } from '@ton/ton';
 import { activeSigner, adminReview, checkAdminTarget, checkTargets, checkValidatorRollout, createTestnetRpc, deploymentReview,
   readRecoveryWords, runValidatorRollout, signedPlan, testnetAddress, validatorRolloutReview, verifyAdmin } from './testnet-local-sign.mjs';
-import { deploymentOptions, plan, planValidatorRollout } from './testnet.mjs';
-import { verifyDeployment } from './testnet-deploy-verify.mjs';
+import { code, deploymentOptions, plan, planValidatorRollout } from './testnet.mjs';
+import { verifyDeployment, verifyGallery } from './testnet-deploy-verify.mjs';
 
 const friendly = address => address.toString({testOnly:true,bounceable:false});
+
+test('gallery release verifies the staged testnet collection code and protocol, not mutable terms', async () => {
+  const address = new Address(0, Buffer.alloc(32, 1));
+  const config = {network:'testnet', vimmersAddress:address.toRawString(), protocol:'2'};
+  const bundle = (overrides = {}) => `const VIMMER_TON_CONFIG = ${JSON.stringify({...config,...overrides})};\nthrow Error("never execute staged code");`;
+  const active = {state:'active',code:(await code('collection')).toBoc().toString('base64')};
+  let state = active, protocol = '0x2';
+  const rpc = {
+    async getState(target) {
+      assert(target.equals(address));
+      return state;
+    },
+    async getMethod(target,method) {
+      assert(target.equals(address));
+      assert.equal(method, 'get_protocol');
+      return [['num',protocol]];
+    },
+  };
+  await verifyGallery(bundle(),rpc);
+  await assert.rejects(verifyGallery('unconfigured',rpc), /Missing staged/);
+  await assert.rejects(verifyGallery(bundle({network:'mainnet'}),rpc), /Staged gallery/);
+  await assert.rejects(verifyGallery(bundle({protocol:'1'}),rpc), /Staged gallery/);
+  protocol = '1';
+  await assert.rejects(verifyGallery(bundle(),rpc), /Unsupported collection protocol/);
+  state = {...active,state:'frozen'};
+  await assert.rejects(verifyGallery(bundle(),rpc), /inactive/);
+  state = {...active,code:beginCell().endCell().toBoc().toString('base64')};
+  await assert.rejects(verifyGallery(bundle(),rpc), /code hash/);
+  await assert.rejects(verifyGallery(bundle(),{getState:async () => {throw Error('offline')}}), /offline/);
+});
 
 test('local signing requires explicit confirmation flags and a testnet-only address', () => {
   const addr = new Address(0,Buffer.alloc(32));

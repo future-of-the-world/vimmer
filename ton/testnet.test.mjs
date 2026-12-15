@@ -72,7 +72,6 @@ test('offline plans replay a mint, admin and validator rotation, and a funded sa
         ? ['num',x.value.toString()] : [x.type,{bytes:x.cell.toBoc().toString('base64')}])}});
     },
   });
-  await reader.verifyProtocol();
   const drawing = await reader.confirmedMint(BigInt(drawingId));
   assert.equal(drawing.handle,'First_Dot');
   assert.equal(drawing.ownerKey,buyer.address.toRawString());

@@ -67,6 +67,10 @@ class DeployTest(unittest.TestCase):
         stub = self.root / "npx"
         stub.write_text('#!/bin/sh\nset -eu\ncp wrangler.json "$UPLOAD.json"\nprintf "%s\\n" "$@" > "$UPLOAD"\n')
         stub.chmod(0o755)
+        verifier = self.root / "node"
+        verifier.write_text('#!/bin/sh\nset -eu\ntest "$(basename "$1")" = testnet-deploy-verify.mjs\n'
+                            'printf "%s" "$2" > "$UPLOAD.check"\ngrep -qx "wallet bundle" "$2"\n')
+        verifier.chmod(0o755)
 
     def write(self, name, text):
         file = self.build / name
@@ -138,6 +142,11 @@ class DeployTest(unittest.TestCase):
             stage = self.stage / site
             result = self.deploy("--stage-dir", stage, site=site)
             self.assertEqual(result.returncode, 0, result.stderr)
+            check = self.upload.with_suffix(".check")
+            if site == "vimmers":
+                self.assertEqual(Path(check.read_text()), (stage / TON_URL[1:]).resolve())
+            else:
+                self.assertFalse(check.exists())
             args = self.upload.read_text().splitlines()
             self.assertEqual(args[0], "--yes")
             self.assertTrue(args[1].startswith("wrangler@"))
@@ -152,6 +161,13 @@ class DeployTest(unittest.TestCase):
             self.assertEqual(config["assets"]["not_found_handling"], "404-page")
             self.assertFalse((stage / "wrangler.json").exists())
             self.assertIn(f"X-Vimmer-Site: {site}-dev", (stage / "_headers").read_text())
+
+    def test_failed_collection_check_prevents_upload(self):
+        self.write(TON_URL[1:], "unverified")
+        result = self.deploy()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("collection verification", result.stderr)
+        self.assertFalse(self.upload.exists())
 
     def test_cannot_upload_to_a_different_origin(self):
         result = self.deploy(origin="https://vimmers.lol")

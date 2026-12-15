@@ -64,7 +64,7 @@ test('batch uncached state reads by address, verify ItemData, and fall back only
   const reader = createReader(config, {wait:async () => {}, fetcher:async (url,{body}) => {
     if (body) {
       methods.push(JSON.parse(body).method);
-      return result(1); // a failed protocol check must prevent the fallback getter
+      return result(1); // invalid item data must not populate the cache
     }
     const request = new URL(url);
     if (request.pathname.endsWith('/nft/items')) return Response.json({nft_items:rows});
@@ -83,8 +83,8 @@ test('batch uncached state reads by address, verify ItemData, and fall back only
   assert.deepEqual(methods, []);
   saved.clear();
   states.get(rows[1].address).data_boc = states.get(rows[0].address).data_boc;
-  await assert.rejects(reader.drawings(items.slice(0,2), cache), /Unsupported TON/);
-  assert.deepEqual(methods, ['get_protocol']);
+  await assert.rejects(reader.drawings(items.slice(0,2), cache), /Item does not match/);
+  assert.deepEqual(methods, ['get_nft_data']);
   assert(saved.has(items[0].id) && !saved.has(items[1].id));
 });
 
@@ -94,7 +94,6 @@ test('only hash-verified artwork is cached; cache failures never block chain rea
   const address = a => cell(beginCell().storeAddress(Address.parse(a)));
   const reader = createReader(config, {wait:async () => {}, fetcher:async (url,{body}) => {
     if (!body) return Response.json({nft_items:[row]});
-    if (JSON.parse(body).method === 'get_protocol') return result(2);
     assert.equal(JSON.parse(body).method, 'get_nft_data');
     reads++;
     return Response.json({ok:true,result:{exit_code:0,stack:[
@@ -125,7 +124,6 @@ test('only hash-verified artwork is cached; cache failures never block chain rea
 test('mint preflight rejects pending and completed claims before quoting a retry', async () => {
   for (const status of [1, 2]) {
     const reader = createReader(config, { fetcher: async (_url, { body }) => {
-      if (JSON.parse(body).method === 'get_protocol') return result(2);
       assert.equal(JSON.parse(body).method, 'claim_status');
       return result(status);
     } });
@@ -145,27 +143,18 @@ test('rate limits retry the same index page with backoff', async () => {
   assert.deepEqual(delays, [1500, 3000]);
 });
 
-test('concurrent recovery and offer checks share lazy verification and retry after failure', async () => {
+test('recovery and offer reads go straight to the contract without protocol requests', async () => {
   const methods = [];
   const reader = createReader(config, { wait:async () => {}, fetcher:async (_url,{body}) => {
     const {method} = JSON.parse(body);
     methods.push(method);
     if (methods.length === 1) throw Error('offline');
-    return result(method === 'get_protocol' ? 2 : 0);
+    return result(0);
   }});
-  await Promise.all([assert.rejects(reader.confirmedMint(1n), /offline/),
-    assert.rejects(reader.market({id:hash}), /offline/)]);
+  await assert.rejects(reader.market({id:hash}), /offline/);
   await reader.confirmedMint(1n);
-  await reader.confirmedMint(2n);
-  assert.deepEqual(methods, ['get_protocol','get_protocol','claim_status','claim_status']);
-});
-
-test('rejects a gallery configured for the pre-market protocol', async () => {
-  const reader = createReader(config, {fetcher:async (_url,{body}) => {
-    assert.equal(JSON.parse(body).method,'get_protocol');
-    return result(1);
-  }});
-  await assert.rejects(reader.verifyProtocol(),/Unsupported TON testnet collection/);
+  assert.deepEqual(methods, ['get_nft_address_by_index','claim_status']);
+  assert.throws(() => createReader({...config,network:'mainnet'}), /Unsupported TON network/);
 });
 
 test('drawing chains preserve byte order and reject branching or unaligned cells', () => {
