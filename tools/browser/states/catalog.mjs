@@ -5,7 +5,7 @@ export const gallery = {
     draft: 'Draft · edit name', blank: 'Blank name · Mint disabled', connect: 'Connect · disconnected draft',
     discard: 'Discard focused', checking: 'Checking…',
     bill: 'Attached (testnet) · Mint fee · Execution + storage · Open wallet',
-    'invalid-name': 'Use letters, numbers or _',
+    'invalid-name': 'Letters, numbers and underscores only',
     'duplicate-name': 'Name already taken',
     'duplicate-drawing': 'Drawing already claimed',
     paused: 'Minting paused', rpc: 'Mint unavailable — try again',

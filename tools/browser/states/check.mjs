@@ -36,16 +36,17 @@ try {
       assert.equal(await page.locator('html').getAttribute('data-snapshot'), 'ready', path);
       assert.deepEqual(errors, [], path);
       if (path.startsWith('/mint/')) {
+        const narrow = mobile && path === '/mint/invalid-name';
+        if (narrow) await page.setViewportSize({width:320, height:844});
         for (const note of await page.locator('#draft-note:visible:not(:has(dl)), #draft-storage-note:visible, #canvas-note:visible').all()) {
           assert.doesNotMatch(await note.innerText(), /\.$/, path);
           assert(await note.evaluate(el => {
             const range = document.createRange();
-            range.selectNodeContents(el);
+            range.selectNodeContents(el.querySelector('.name-hint') ?? el);
             return range.getClientRects().length <= 1 && el.scrollWidth <= el.clientWidth;
           }), path);
         }
-      }
-      if (path.startsWith('/mint/')) {
+        if (narrow) await page.setViewportSize({width:390, height:844});
         const key = path.slice(6);
         const diagnostic = {rpc:'HTTP 429', getter:'get_config', stack:'TON stack number',
           'invalid-drawing':'mint VMA too large', 'duplicate-name':'NAME_CLAIMED'}[key];
