@@ -80,10 +80,12 @@ export const reader = {
   confirmedMint:()=>held,
   async prepareMint() {
     if (is('checking')) return held;
-    if (['rpc','getter','stack'].includes(state)) fail(label);
-    if (['invalid-name','duplicate-name','duplicate-drawing','paused'].includes(state)) {
-      throw Object.assign(new Error(), {mintMessage:label});
-    }
+    if (is('rpc')) fail('TON RPC HTTP 429 (claim_status)');
+    if (is('getter')) fail('The contract did not return get_config');
+    if (is('stack')) fail('Expected a TON stack number');
+    const mintCode = {'invalid-name':'INVALID_NAME', 'duplicate-name':'NAME_CLAIMED',
+      'duplicate-drawing':'DRAWING_CLAIMED', paused:'MINT_PAUSED'}[state];
+    if (mintCode) throw Object.assign(new Error(mintCode), {mintCode});
     return {price:1_000_000_000n,message:{amount:'1200000000'}};
   },
   async market(item) {
@@ -119,6 +121,7 @@ export async function createWallet(update, failed) {
       failed({name});
     },
     send() {
+      if (mint && is('unreachable')) fail('WalletTransportError');
       if (is('unreachable') || is('changed') && trade) fail(label);
       if (is('declined')) return Promise.reject({name:'UserRejectsError'});
       if (is('unknown')) return Promise.reject(new Error('bridge'));

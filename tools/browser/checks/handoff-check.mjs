@@ -93,7 +93,7 @@ async function openContext(options, {holdDraftChecks = false} = {}) {
           address: 'test-handoff', network: 'testnet',
           prepareMint: async (_bytes,handle) => {
             if (!holdDraftChecks) throw new Error('Unexpected mint review');
-            if (window.blockedClaim) throw Object.assign(new Error(), {mintMessage:'Drawing already claimed'});
+            if (window.blockedClaim) throw Object.assign(new Error(), {mintCode:'DRAWING_CLAIMED'});
             if (!window.autoQuote) await new Promise(resolve => { window.releaseDraftQuote = resolve; });
             const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', _bytes));
             window.claimId = Array.from(hash, byte => byte.toString(16).padStart(2,'0')).join('');
@@ -445,7 +445,7 @@ try {
   assert(await mint.isDisabled(), 'whitespace alone cannot advance the draft');
   await name.fill('Large_drawing');
   await mint.click();
-  await draft.getByText('Drawing exceeds 8192 bytes').waitFor();
+  await draft.getByText('Drawing too complex').waitFor();
   assert(await draft.isVisible(), 'preflight rejection leaves the draft open');
   assert.equal(await name.inputValue(), 'Large_drawing');
   await target.close();
@@ -717,7 +717,7 @@ try {
   assert(await isFocused(signing), 'the SDK owns focus during signing');
   assert.equal(await delayed.page.evaluate(() => window.mintSends.length), 1);
   await delayed.page.evaluate(() => window.approveMint());
-  await delayed.dialog.getByText('Waiting for TON confirmation').waitFor();
+  await delayed.dialog.getByText('Waiting for confirmation').waitFor();
   assert(await openWallet.isHidden(), 'submitted requests cannot reopen the wallet');
   assert(await isFocused(delayed.dialog), 'focus returns after the signing dialog closes');
   await delayed.page.keyboard.press('j');
@@ -794,7 +794,7 @@ try {
   async function expectTracking() {
     await failed.dialog.locator('#mint-info:not([hidden])').waitFor();
     assert.equal(await unverifiedDraft.locator('.drawing-mark').textContent(), 'MINTING');
-    assert.equal(await failed.dialog.locator('#draft-note').textContent(), '');
+    assert.equal(await failed.dialog.locator('#draft-note').textContent(), 'Waiting for confirmation');
     assert(await failed.mint.isHidden() && await openAgain.isHidden());
     assert.equal(await failed.dialog.getByRole('button', {name:/Review|Check again|Submit again/}).count(), 0);
   }

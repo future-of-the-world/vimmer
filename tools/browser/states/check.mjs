@@ -1,6 +1,7 @@
 // With server.mjs running, check all routes without a live chain or wallet.
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
+import { gallery } from './catalog.mjs';
 
 const origin = `http://127.0.0.1:${Number(process.argv[2] || 4173)}`;
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
@@ -22,9 +23,14 @@ try {
     const paths = await page.locator('section a').evaluateAll(links=>links.map(link=>link.pathname));
     assert(paths.includes('/mint/invalid-drawing') && paths.includes('/export/unfinished'));
     assert.equal(new Set(paths).size, paths.length);
-    await page.getByRole('searchbox').fill('Drawing exceeds');
+    await page.getByRole('searchbox').fill('Drawing too complex');
     assert.equal(await page.locator('section a:visible').count(), 1);
-    for (const path of paths) {
+    const duplicates = ['getter','stack','uncertain','approving','declined'].map(key=>'/mint/'+key);
+    assert(duplicates.every(path=>!paths.includes(path)));
+    const warnings = [];
+    page.on('console', msg=>{ if (msg.type()==='warning') warnings.push(msg.text()); });
+    for (const path of [...paths,...duplicates]) {
+      warnings.length = 0;
       await page.goto(origin + path);
       await page.waitForFunction(()=>document.documentElement.dataset.snapshot);
       assert.equal(await page.locator('html').getAttribute('data-snapshot'), 'ready', path);
@@ -39,11 +45,16 @@ try {
           }), path);
         }
       }
-      if (['/mint/rpc','/mint/getter','/mint/stack'].includes(path)) {
-        assert.equal(await page.locator('#draft-note').innerText(), 'Could not check mint on TON');
-      } else if (path==='/mint/invalid-drawing') {
-        assert.equal(await page.locator('#draft-note').innerText(),
-          'Drawing exceeds 1 byte');
+      if (path.startsWith('/mint/')) {
+        const key = path.slice(6);
+        const diagnostic = {rpc:'HTTP 429', getter:'get_config', stack:'TON stack number',
+          'invalid-drawing':'mint VMA too large', 'duplicate-name':'NAME_CLAIMED'}[key];
+        if (diagnostic) assert(warnings.some(line=>line.includes(diagnostic)), path);
+        const example = {getter:'rpc', stack:'rpc', uncertain:'confirming', approving:'confirming'}[key] ?? key;
+        if (['invalid-drawing','checking','invalid-name','duplicate-name','duplicate-drawing','paused',
+          'rpc','changed','unreachable','confirming','preview-error'].includes(example)) {
+          assert.equal(await page.locator('#draft-note').innerText(), gallery.mint[example], path);
+        }
       } else if (path==='/export/unfinished') {
         assert(await page.locator('#drawing-preview svg').isVisible());
         assert.equal(await page.locator('#drawing-export button:visible').count(), 0);

@@ -769,15 +769,23 @@ document.addEventListener('visibilitychange', () => {
   if (!document.hidden) for (const local of localDrawings.values()) local.resume();
 });
 
-function drawingError(error, {bytes, strokes}) {
+function mintFeedback(error) {
+  switch (error?.mintCode) {
+    case 'INVALID_NAME': return 'Use letters, numbers or _';
+    case 'NAME_CLAIMED': return 'Name already taken';
+    case 'DRAWING_CLAIMED': return 'Drawing already claimed';
+    case 'MINT_PAUSED': return 'Minting paused';
+    default: return 'Mint unavailable — try again';
+  }
+}
+
+function drawingError(error) {
   // The Wasm validator throws Rust error strings.
   switch (error?.message ?? error) {
-    case 'mint VMA too large': return `Drawing exceeds ${bytes} byte${bytes === 1 ? '' : 's'}`;
-    case 'too many strokes': return `Drawing exceeds ${strokes} strokes`;
-    case 'mint VMA dot work exceeds limit': return 'Dot pattern too complex';
-    case 'noncanonical VMA': return 'Nonstandard drawing format';
-    case 'empty scratch': return 'Drawing is empty';
-    default: return 'Could not validate drawing';
+    case 'mint VMA too large':
+    case 'too many strokes':
+    case 'mint VMA dot work exceeds limit': return 'Drawing too complex';
+    default: return 'Invalid drawing';
   }
 }
 
@@ -963,7 +971,8 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
         kind: 'vma', data: bytes.slice().buffer,
       }));
       if (draft.open) dismissDraft();
-    } catch {
+    } catch (error) {
+      console.warn('[mint] open Canvas', error);
       canvasNote.textContent = 'Allow pop-ups to open Canvas';
     } finally {
       launching = false;
@@ -975,7 +984,8 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
 
   let saved = !fresh, saving = Promise.resolve(), discarding = false;
   function enqueue(write) {
-    saving = saving.then(write).catch(() => {
+    saving = saving.then(write).catch(error => {
+      console.warn('[mint] save draft', error);
       storageNote.textContent = 'Could not save draft';
     });
   }
@@ -1147,13 +1157,13 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
     restoreActionFocus();
   };
   const showDraftReadiness = () => {
-    if (local.state === 'MINTING') {
-      note.textContent = 'Waiting for TON confirmation';
+    if (local.state === 'MINTING' || (local.state === 'PENDING' && !expired(record.mint))) {
+      note.textContent = 'Waiting for confirmation';
       return;
     }
     if (working) return;
     const mint = record.mint;
-    note.textContent = previewFailed ? 'Could not open draft'
+    note.textContent = previewFailed ? 'Invalid drawing'
       : !walletKey() ? draftWalletNote
       : local.state === 'PENDING' && expired(mint) && mint.payer && mint.payer !== walletKey()
         ? 'Reconnect the original wallet' : '';
@@ -1176,7 +1186,8 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
     await saving;
     try {
       if (saved) await deleteDraft(record.id);
-    } catch {
+    } catch (error) {
+      console.warn('[mint] discard draft', error);
       storageNote.textContent = 'Could not discard draft';
       discarding = false;
       controls();
@@ -1222,12 +1233,13 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
     quote = undefined;
     working = true;
     controls();
-    note.textContent = `Checking mint on ${reader.network}…`;
+    note.textContent = 'Checking…';
     try {
       try { await validateMintVma(bytes, mintBudget); }
       catch (error) {
         if (current()) {
-          note.textContent = drawingError(error, mintBudget);
+          console.warn('[mint] validation', error, {bytes:bytes.length, limits:mintBudget});
+          note.textContent = drawingError(error);
           if (previous) void local.check();
         }
         return;
@@ -1244,7 +1256,10 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
       await saving;
       if (!current()) return;
       if (!await reserveRetry(record.id, previous, attempt)) {
-        if (current()) note.textContent = 'Mint changed — reload';
+        if (current()) {
+          console.warn('[mint] RETRY_CONFLICT');
+          note.textContent = 'Reload to continue';
+        }
         return;
       }
       if (!current()) return;
@@ -1252,7 +1267,8 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
       quote = prepared;
     } catch (error) {
       if (current()) {
-        note.textContent = error?.mintMessage ?? 'Could not check mint on TON';
+        console.warn('[mint]', error?.mintCode ?? 'PREFLIGHT_FAILED', error);
+        note.textContent = mintFeedback(error);
         if (previous) void local.check();
       }
     } finally {
@@ -1294,6 +1310,9 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
       local.setState('MINTING', { ...attempt, submitted: true });
     } catch (error) {
       if (!current()) return;
+      if (error?.name !== 'UserRejectsError') {
+        console.warn('[mint] wallet', error?.code, error?.name, error?.message);
+      }
       // A missing callback alone cannot prove that the bridge failed to deliver.
       if (!requested || error?.name === 'UserRejectsError' || (!sent && preflightErrors.has(error?.name))) {
         local.setState('DRAFT');
@@ -1302,7 +1321,7 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
           showQuote(bill);
           controls();
         } else if (draft.open && error?.name !== 'UserRejectsError') {
-          note.textContent = 'Wallet unreachable — retry';
+          note.textContent = 'Reconnect your wallet';
         }
       } else {
         local.setState('PENDING');
@@ -1318,7 +1337,8 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
       previewReady = true;
       picture.setAttribute('aria-disabled', 'false');
       if (fresh) persist();
-    } catch {
+    } catch (error) {
+      console.warn('[mint] preview', error);
       previewFailed = true;
     }
     sync();

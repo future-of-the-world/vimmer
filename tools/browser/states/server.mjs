@@ -30,6 +30,13 @@ for (const sections of [gallery, site]) {
     }
   }
 }
+// Keep diagnostic links working without listing duplicate mint screens.
+const visibleCount = pages.size;
+for (const [state, example] of Object.entries({
+  getter:'rpc', stack:'rpc', uncertain:'confirming', approving:'confirming', declined:'bill',
+})) {
+  pages.set('/mint/' + state, {...pages.get('/mint/' + example), state});
+}
 const escape = value => value.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
 function section([group, entries]) {
   const links = Object.entries(entries).map(([key,label]) => {
@@ -48,7 +55,7 @@ a{display:grid;grid-template-columns:minmax(14rem,28%) 1fr;gap:.7rem;text-decora
 a:visited b{color:#72537b}a:hover,a:focus{background:#d4d6d1}b{color:#23624d;font-weight:normal}small{color:#596257}
 [hidden],section:not(:has(a:not([hidden]))),article:not(:has(a:not([hidden]))){display:none}
 @media(max-width:46rem){a{display:block}b{display:block}}
-</style><h1>Vimmer · ${pages.size} UI states</h1>
+</style><h1>Vimmer · ${visibleCount} UI states</h1>
 <p>Local snapshots · ${['vimmers.dev','vimmer.dev'].map((s,i)=>`<a style="display:inline;padding:0;text-decoration:underline" href="#site${i}">${s}</a>`).join(' / ')}</p>
 <p><small>Each page shows one state. Use Back to return. Names, amounts and dynamic errors are examples. No live wallet, transactions or external apps.</small></p>
 <input type="search" aria-label="Filter states" placeholder="Filter by route or message…">
@@ -128,4 +135,4 @@ const server = createServer((req,res) => {
     send('Not found','text/plain',404);
   } catch (error) { console.error(error); send('Snapshot unavailable','text/plain',500); }
 });
-server.listen(Number(process.argv[2] || 4173),'127.0.0.1',()=>console.log(`http://127.0.0.1:${server.address().port}/ · ${pages.size} states`));
+server.listen(Number(process.argv[2] || 4173),'127.0.0.1',()=>console.log(`http://127.0.0.1:${server.address().port}/ · ${visibleCount} states`));
