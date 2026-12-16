@@ -23,7 +23,6 @@
       </div>
     </header>
     <p id="wallet-note" role="status"></p>
-    <p id="trade-status" role="status" hidden></p>
     <section aria-label="Vimmer drawings" class="vimmers-shelf">
       <div class="vimmers-filters" role="group" aria-label="Filter drawings">
         <button type="button" id="my-items" aria-pressed="true">My</button>
@@ -39,27 +38,13 @@
     </section>
   </main>
   <dialog id="drawing-detail" aria-labelledby="detail-name" autofocus>
-    <div class="drawing-card">
+    <div class="drawing-card drawing-dialog">
       <header>
         <h2 id="detail-name"></h2>
         <a id="detail-ton" target="_blank" rel="noopener">TON ↗</a>
       </header>
       <div id="detail-picture" class="canvas-preview" role="button" tabindex="0" aria-label="Open in Canvas"></div>
       <p id="draw-note" role="status"></p>
-      <section id="drawing-offers" aria-label="TON offers" hidden>
-        <p id="offer-note" role="status"></p>
-        <form id="offer-form" hidden>
-          <label>Offer in TON <input id="offer-amount" type="text" inputmode="decimal" maxlength="24" autocomplete="off" required></label>
-          <button type="submit">Review offer</button>
-        </form>
-        <ul id="offer-list"></ul>
-        <button id="offer-more" type="button" hidden>Read more offers</button>
-        <p id="offer-review" role="status"></p>
-        <button id="offer-send" type="button" hidden>Open wallet</button>
-      </section>
-      <footer class="detail-actions" role="group" aria-label="Drawing actions">
-        <button class="vimmers-button" id="offers" type="button" aria-controls="drawing-offers" aria-expanded="false">Offers</button>
-      </footer>
     </div>
   </dialog>
   <template id="draft-editor">

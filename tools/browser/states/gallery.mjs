@@ -4,7 +4,6 @@ const {group, state, label, preview, vimmy} = window.fixture;
 const is = name => state === name;
 const mint = group === 'mint';
 const draft = mint || ['draft-error','draft-picker','signing'].includes(state);
-const trade = group === 'trade';
 const held = new Promise(() => {});
 const fail = message => { throw new Error(message); };
 const account = {key:'mine',address:'0QAM35dKXt4ZWaQkzVLMgx15ykv_T7o5vYjr2cDKhFeDrQwB',network:'testnet'};
@@ -64,7 +63,7 @@ export const mintBudget = {bytes:is('invalid-drawing')?1:8192,strokes:1024};
 export const reader = {
   address:'mock', network:'testnet',
   async page(offset,owner) {
-    if (is('loading') && group !== 'offers') return held;
+    if (is('loading')) return held;
     if (label.startsWith('Could not read Vimmers. ')) fail(label.replace('Could not read Vimmers. ',''));
     const images = await art;
     const names = [is('long-name')?long:'Vimmy','Violet','Vi','North'];
@@ -88,26 +87,6 @@ export const reader = {
     if (mintCode) throw Object.assign(new Error(mintCode), {mintCode});
     return {price:1_000_000_000n,message:{amount:'1200000000'}};
   },
-  async market(item) {
-    if (is('loading')) return held;
-    if (is('error')) fail('network');
-    return {ownerKey:item.ownerKey,owner:item.owner,epoch:is('closed')?2n:1n,lastSale:is('sold')?1n:0n};
-  },
-  async offerPage() {
-    const incoming = ['incoming','accept','sold','more'].includes(state);
-    const mine = ['mine','cancel','refundable','canceled','closed'].includes(state);
-    const user = incoming ? other : account;
-    const offer = {key:1n,price:2_000_000_000n,saleFee:100_000_000n,buyerKey:user.key,buyer:user.address,
-      epoch:is('refundable') || is('closed') ? 0n : 1n};
-    return {offers:incoming || mine?[offer]:[],done:!['empty-page','more'].includes(state)};
-  },
-  async prepareOffer() {
-    if (is('checking')) return held;
-    if (['zero','self','paused','rpc-error','mismatch'].includes(state)) fail(label);
-    return {key:1n,message:{},placementFee:20_000_000n,allowance:120_000_000n,storage:20_000_000n,saleFee:100_000_000n};
-  },
-  prepareOfferAction:()=>({}),
-  getOffer:async () => is('submitted') ? held : is('recorded') ? {buyerKey:'mine'} : null,
 };
 export const hasWalletSession = () => connected;
 export async function createWallet(update, failed) {
@@ -122,7 +101,6 @@ export async function createWallet(update, failed) {
     },
     send() {
       if (mint && is('unreachable')) fail('WalletTransportError');
-      if (is('unreachable') || is('changed') && trade) fail(label);
       if (is('declined')) return Promise.reject({name:'UserRejectsError'});
       if (is('unknown')) return Promise.reject(new Error('bridge'));
       if (is('approval')) return held;
@@ -171,38 +149,15 @@ export async function show({$,wait,input}) {
     if (is('signing') || is('draft-picker')) await wait(()=>$('#tc-widget-root [aria-modal=true]'));
     return;
   }
-  const own = ['incoming','accept','sold','more','empty','empty-page','error','loading'].includes(state);
-  const search = group==='find' || group==='offers' && !own || trade && !own;
-  if (search) {
+  if (group==='find') {
     $('#find-items').click();
-    input($('#find-name'),group==='find'?({empty:'',prefix:'v',exact:'Vi',missing:'missing','long-query':long}[state]??'vi'):'Violet');
-    if (group==='find') {
-      if (['prefix','exact'].includes(state)) await wait(()=>$('#drawings li:not([hidden])'));
-      if (['missing','long-query','error'].includes(state)) await wait(()=>$('#shelf-status').textContent);
-      return;
-    }
+    input($('#find-name'),{empty:'',prefix:'v',exact:'Vi',missing:'missing','long-query':long}[state]??'vi');
+    if (['prefix','exact'].includes(state)) await wait(()=>$('#drawings li:not([hidden])'));
+    if (['missing','long-query','error'].includes(state)) await wait(()=>$('#shelf-status').textContent);
+    return;
   }
   const card = await wait(()=>$('#drawings li:not([hidden])'));
   card.click();
   await wait(()=>$('#detail-picture path') || $('#detail-picture span'));
   if (is('canvas-error')) $('#detail-picture').click();
-  if (group==='drawing') return;
-  $('#offers').click();
-  if (['loading','disconnected'].includes(state)) return;
-  await wait(()=>$('#offer-note').textContent || $('#offer-list li'));
-  if (['accept','cancel','sold','closed','canceled'].includes(state)) $('#offer-list button').click();
-  else if (trade || ['invalid','zero','self','paused','checking','quote','rpc-error','mismatch'].includes(state)) {
-    input($('#offer-amount'),is('invalid')?'2.1234567891':is('zero')?'0':'2');
-    $('#offer-form button').click();
-  }
-  if (trade) {
-    await wait(()=>!$('#offer-send').hidden);
-    if (is('timeout')) {
-      // Freeze at the end of the real polling loop without waiting two minutes.
-      const now = Date.now(); let ticks = 0;
-      Date.now = () => now + 121000 * ticks++;
-    }
-    $('#offer-send').click();
-    await wait(()=>$('#trade-status').textContent===label);
-  }
 }

@@ -86,8 +86,7 @@ async function openContext(options, {holdDraftChecks = false} = {}) {
         ];
         const holdDraftChecks = ${holdDraftChecks};
         let active = window.restoreWallet ? accounts[1] : holdDraftChecks ? null : accounts[0];
-        let row = null, minted = null;
-        const sends = window.offerSends = [];
+        let minted = null;
         export const mintBudget = { bytes: 8192, strokes: 1024 };
         export const reader = {
           address: 'test-handoff', network: 'testnet',
@@ -126,17 +125,6 @@ async function openContext(options, {holdDraftChecks = false} = {}) {
             }
             return minted && id === BigInt('0x' + minted.id) ? minted : null;
           },
-          market: async item => ({ownerKey:window.transferredTo ?? item.ownerKey, owner:item.ownerKey, epoch:0n, lastSale:-1n}),
-          offerPage: async () => {
-            if (window.holdOfferPage) await new Promise(resolve => { window.releaseOfferPage = resolve; });
-            return {offers:row ? [row] : [], cursor:-1n, done:true};
-          },
-          prepareOffer: async (_item,buyerKey,price) => ({
-            key:1n, price, placementFee:20_000_000n, saleFee:100_000_000n, allowance:120_000_000n, storage:20_000_000n,
-            message:{payload:'place', buyerKey, price:price.toString()},
-          }),
-          getOffer: async (_item,key) => row?.key === key ? row : null,
-          prepareOfferAction: (_item,_key,accept) => ({payload:accept ? 'accept' : 'cancel'}),
         };
         export const hasWalletSession = () => !!active;
         export const createWallet = async update => {
@@ -182,9 +170,7 @@ async function openContext(options, {holdDraftChecks = false} = {}) {
                 minted = { id: window.claimId, handle: message.payload, bytes: items[1].bytes, ownerKey: payer, address: 'test-mint' };
                 return;
               }
-              sends.push([message.payload,payer]);
-              row = message.payload === 'place'
-                ? {key:1n,buyerKey:payer,buyer:active.address,price:BigInt(message.price),saleFee:0n,epoch:0n} : null;
+              throw Error('Unexpected transaction');
             },
           };
         };
@@ -258,37 +244,13 @@ try {
   assert.deepEqual(await samples.evaluate(() => window.archiveRequests), [[0,'first'],[0,'second'],[0,null]]);
   assert.deepEqual(await samples.evaluate(() => window.artRequests), ['vimmy','diamond','vimmy']);
   assert(await samples.evaluate(() => window.artCacheHit), 'verified bytes can be reused across views');
-  await samples.evaluate(() => { window.holdOfferPage = true; });
-  await samples.getByRole('button', { name: 'Offers', exact: true }).click();
-  await samples.waitForFunction(() => typeof window.releaseOfferPage === 'function');
-  assert(await samples.locator('#offer-note').isHidden(), 'offers load without a note');
-  await samples.evaluate(() => {
-    window.holdOfferPage = false;
-    window.releaseOfferPage();
-  });
-  await samples.getByText('No offers for this wallet on this drawing.', {exact:true}).waitFor();
-  await samples.getByLabel('Offer in TON').fill('2');
-  await samples.getByRole('button', { name: 'Review offer', exact: true }).click();
-  const offerReview = samples.locator('#offer-review');
-  await samples.getByText(/Active until accepted or canceled/).waitFor();
-  assert.match(await offerReview.textContent(), /Escrow 2 TON; placement fee 0.02 TON/);
-  assert.deepEqual(await samples.evaluate(() => window.offerSends), []);
-  await samples.getByRole('button', { name: 'Open wallet' }).click();
-  await samples.getByText('Offer recorded on TON testnet.').waitFor();
-  await vimmyCard.click();
-  await samples.getByRole('button', { name: 'Offers', exact: true }).click();
-  await samples.getByRole('button', { name: 'Review cancellation' }).click();
-  assert.match(await offerReview.textContent(), /placement fee is not refunded/);
-  await samples.getByRole('button', { name: 'Open wallet' }).click();
-  await samples.getByText('Cancellation confirmed on TON testnet.').waitFor();
-  assert.deepEqual(await samples.evaluate(() => window.offerSends), [['place','second'],['cancel','second']]);
-  await vimmyCard.click();
+  assert.equal(await samples.locator('#offers, #drawing-offers, #trade-status').count(), 0);
   const preview = samples.getByRole('button', { name: 'Open in Canvas' });
   await samples.locator('#detail-picture[aria-disabled=false]').waitFor();
   assert(await preview.evaluate(el => document.activeElement === el));
-  await samples.keyboard.press('j');
-  assert(await samples.locator('#offers').evaluate(el => document.activeElement === el));
   await samples.keyboard.press('k');
+  assert(await samples.locator('#detail-ton').evaluate(el => document.activeElement === el));
+  await samples.keyboard.press('j');
   const [canvas] = await Promise.all([
     samples.waitForEvent('popup'), samples.keyboard.press('Enter'),
   ]);
@@ -723,9 +685,12 @@ try {
   await delayed.page.keyboard.press('j');
   assert(await isFocused(delayed.dialog.getByRole('button', {name:'Open in Canvas'})));
   await delayed.page.waitForFunction(() => !!window.releaseConfirmation);
+  const previewSize = el => [el.clientWidth, el.clientHeight, el.querySelector('svg').clientWidth, el.querySelector('svg').clientHeight];
+  const mintSize = await delayed.page.locator('#draft-picture').evaluate(previewSize);
   await delayed.page.evaluate(() => window.releaseConfirmation());
   await delayed.dialog.waitFor({state:'hidden'});
-  await delayed.page.locator('#drawing-detail[open]').waitFor();
+  await delayed.page.locator('#detail-picture[aria-disabled=false]').waitFor();
+  assert.deepEqual(await delayed.page.locator('#detail-picture').evaluate(previewSize), mintSize);
   assert(await original.evaluate(el => el.isConnected), 'minting promotes the original card');
   assert.match(await delayed.page.locator('#detail-ton').getAttribute('href'), /testnet\.tonviewer\.com\/test-mint$/);
   await delayed.page.keyboard.press('Escape');
@@ -752,10 +717,12 @@ try {
   await resumeArchive(delayed.page);
   await confirmed.locator('.drawing-mark[hidden]').waitFor({state:'attached'});
   assert.equal(await confirmed.count(), 1, 'legacy local and archive copies share a card');
-  await confirmed.click();
-  await delayed.page.evaluate(() => { window.transferredTo = 'first'; });
-  await delayed.page.getByRole('button', {name:'Offers', exact:true}).click();
-  await delayed.page.keyboard.press('Escape');
+  await delayed.page.reload();
+  await delayed.page.waitForFunction(() => !!window.releaseArchivePage);
+  await delayed.page.evaluate(() => {
+    window.archiveMint.ownerKey = 'first';
+    window.releaseArchivePage();
+  });
   await confirmed.waitFor({state:'hidden'});
   await delayed.page.getByRole('button', {name:'Find', exact:true}).click();
   await delayed.page.getByRole('textbox', {name:'Find by name'}).fill('During_quote');
@@ -862,7 +829,7 @@ try {
   await unverifiedDraft.locator('.drawing-mark[hidden]').waitFor({state:'attached'});
   assert.equal(await unverifiedDraft.count(), 1, 'a pending claim resolves after reload without another send');
   await slow.close();
-  console.log('Drawing handoff, same-tab wallet switching, testnet offer UI, responsive drafts and mint limits passed.');
+  console.log('Drawing handoff, same-tab wallet switching, preview sizing, responsive drafts and mint limits passed.');
 } finally {
   await browser.close();
 }

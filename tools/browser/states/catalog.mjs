@@ -47,30 +47,9 @@ export const gallery = {
     transport: 'Could not communicate with the wallet. Check your internet connection and try again.',
     manifest: 'The wallet could not read Vimmer’s connection information. Reload the page and try again.',
     error: 'Could not update the wallet connection. Try again.', 'draft-error': 'Wallet connection error inside draft' },
-  drawing: { detail: 'Drawing · TON ↗ · Offers', cached: 'Restored drawing · Offers disabled',
+  drawing: { detail: 'Drawing · TON ↗', cached: 'Restored drawing',
     'long-name': 'Long drawing title', preview: 'Preview unavailable',
     'canvas-error': 'Could not open this drawing. Allow pop-ups and try again.' },
-  offers: {
-    disconnected: 'Connect a testnet wallet to place or manage offers.', loading: 'Loading offers',
-    empty: 'No offers for this wallet on this drawing.', 'empty-page': 'No matching offers on this page.',
-    more: 'Read more offers', error: 'Could not read offers from testnet.',
-    place: 'Offer in TON · Review offer', invalid: 'Enter TON with up to 9 decimal places.',
-    zero: 'Enter a positive TON amount.', self: 'You cannot make an offer on your own item.',
-    paused: 'New offers are paused on the contract.', checking: 'Checking price and fees on testnet…',
-    mismatch: 'Item does not match its claim',
-    quote: 'Escrow 2 TON; placement fee 0.02 TON. Attach 0.12 TON for execution and storage (including 0.02 TON for item storage). On sale, 0.1 TON is deducted from the seller’s proceeds. Unused execution funding is returned. Active until accepted or canceled; an ownership change makes it refundable.',
-    mine: 'Your offer · Review cancellation', incoming: 'Incoming offer · Review acceptance',
-    refundable: 'Your offer (previous owner; refundable)', cancel: 'Cancel your offer and request a refund of 2 TON? The placement fee is not refunded. Your wallet also attaches execution funding.',
-    accept: 'Sell Vimmy for 2 TON? You receive 1.9 TON after the sale fee. Your wallet also attaches execution funding.', 'rpc-error': 'TON RPC HTTP 500 (get_config)',
-  },
-  trade: {
-    approval: 'Review the offer transaction in your wallet.', submitted: 'Wallet submitted the offer transaction. Waiting for testnet…',
-    recorded: 'Offer recorded on TON testnet.', sold: 'Sale confirmed on TON testnet.',
-    canceled: 'Cancellation confirmed on TON testnet.', closed: 'Offer no longer open. Check wallet history for settlement.',
-    timeout: 'Offer transaction not confirmed yet. Check wallet history before trying again.',
-    declined: 'Offer transaction canceled in the wallet.', unknown: 'Could not verify offer submission. Check wallet history before trying again.',
-    changed: 'The active testnet wallet changed. Review the transaction again.',
-  },
 };
 
 export const site = {
