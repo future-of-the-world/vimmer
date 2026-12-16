@@ -514,7 +514,7 @@ try {
   assert.deepEqual(await savedNames(secondStored.page), [], 'click and keyboard deletions survive a reload');
   assert(await scaledCard.isHidden());
   await draftsOnly.reload();
-  await draftsOnly.getByText('No drawings found for this wallet.', {exact:true}).waitFor();
+  await draftsOnly.getByText('No drawings found for this wallet', {exact:true}).waitFor();
   await storedContext.close();
 
   const slow = await openContext({viewport:{width:390,height:640}}, {holdDraftChecks:true});
@@ -547,7 +547,7 @@ try {
   assert(await findName.isEditable(), 'Find stays usable while pages load');
   await loadingGallery.waitForFunction(() => typeof window.releaseArchivePage === 'function');
   assert.equal(await archiveStatus.textContent(), '', 'no note while the next page loads');
-  assert(await loadingGallery.locator('#retry-page').isHidden(), 'no retry during automatic loading');
+  assert.equal(await loadingGallery.locator('#retry-page').count(), 0, 'no retry button');
   await loadingGallery.evaluate(() => window.releaseArchivePage());
   await loadingGallery.getByRole('listitem', { name: 'vimmy', exact: true }).waitFor();
   assert.deepEqual(await loadingGallery.evaluate(() => window.archiveRequests), [[0,null],[100,null]]);

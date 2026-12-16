@@ -1,6 +1,6 @@
 // Implements the two imports used by the gallery: local draft storage and TON.
 // There is deliberately no bridge, persistence, account access or real timer for payment.
-const {group, state, label, preview, vimmy} = window.fixture;
+const {group, state, loadError, preview, vimmy} = window.fixture;
 const is = name => state === name;
 const mint = group === 'mint';
 const draft = mint || ['draft-error','draft-picker','signing'].includes(state);
@@ -64,7 +64,7 @@ export const reader = {
   address:'mock', network:'testnet',
   async page(offset,owner) {
     if (is('loading')) return held;
-    if (label.startsWith('Could not read Vimmers. ')) fail(label.replace('Could not read Vimmers. ',''));
+    if (loadError) fail(loadError);
     const images = await art;
     const names = [is('long-name')?long:'Vimmy','Violet','Vi','North'];
     const items = names.map((handle,i) => {
@@ -122,7 +122,7 @@ export async function show({$,wait,input}) {
       const more = [...document.querySelectorAll('#tc-widget-root button')].find(b=>b.textContent.includes('View all'));
       more?.click();
     }
-    if (label.startsWith('Could not read Vimmers. ') || is('empty')) await wait(()=>$('#shelf-status').textContent);
+    if (loadError || is('empty')) await wait(()=>$('#shelf-status').textContent);
     if (connected && ['my','connected','long-name','preview'].includes(state)) await wait(()=>$('#drawings li'));
     return;
   }
@@ -131,7 +131,7 @@ export async function show({$,wait,input}) {
     card.closest('li').click();
     const name = $('#draft-name-input');
     const action = $('#draft-action');
-    await wait(()=>$('#draft-picture svg path') || $('#draft-note').textContent);
+    await wait(()=>$('#draft-picture svg path, #draft-picture .invalid-drawing') || $('#draft-note').textContent);
     if (is('discard')) $('#discard-draft').focus();
     if (is('save-error')) input(name,'string');
     if (is('discard-error')) $('#discard-draft').click();

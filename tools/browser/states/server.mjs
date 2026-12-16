@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { gallery, site } from './catalog.mjs';
+import { gallery, galleryErrors, site } from './catalog.mjs';
 
 const root = resolve(process.env.WEB_BUILD || fileURLToPath(new URL('../../../target/web/', import.meta.url)));
 // Pin HTML to the same manifest even if a new build is published during review.
@@ -26,7 +26,9 @@ for (const [i, [,heading]] of [...tour.matchAll(/<h2>(.*?)<\/h2>/g)].entries()) 
 for (const sections of [gallery, site]) {
   for (const [group, entries] of Object.entries(sections)) {
     for (const [state, label] of Object.entries(entries)) {
-      pages.set(`/${group}/${state}`, {group, state, label, gallery:sections === gallery});
+      const loadError = group === 'gallery' ? galleryErrors[state]
+        : group === 'find' && state === 'error' ? 'Failed to fetch' : undefined;
+      pages.set(`/${group}/${state}`, {group, state, label, loadError, gallery:sections === gallery});
     }
   }
 }

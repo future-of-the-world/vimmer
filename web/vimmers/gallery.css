@@ -59,6 +59,9 @@
 .canvas-preview:focus { outline: 2px solid #424940; outline-offset: 3px; }
 #mint-info { padding: 0 0 .75rem; overflow-wrap: anywhere; }
 #draw-note:empty { display: none; }
+#draft-picture .invalid-drawing {
+  display: grid; place-items: center; height: 100%; font-size: var(--text-small);
+}
 #detail-name { margin: 0; overflow-wrap: anywhere; }
 #drawing-draft { overscroll-behavior: contain; outline: none; }
 #draft-mint { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75em; }

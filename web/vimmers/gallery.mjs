@@ -13,7 +13,7 @@ if (galleryUrl.searchParams.has('offers', 'demo')) {
 }
 
 const ui = Object.fromEntries(['mobile-address', 'desktop-address', 'wallet-button', 'wallet-note', 'my-items',
-  'shelf-status', 'drawings', 'retry-page'].map(id => [id, document.getElementById(id)]));
+  'shelf-status', 'drawings'].map(id => [id, document.getElementById(id)]));
 const walletButton = ui['wallet-button'];
 const walletNote = ui['wallet-note'];
 let draftWalletNote = '';
@@ -24,6 +24,7 @@ const prompt = document.getElementById('find-prompt');
 const query = document.getElementById('find-name');
 let finding = false, returnFocus;
 const status = ui['shelf-status'];
+const loadError = 'Drawings unavailable — reload page';
 const { mode, tonModule: moduleUrl } = document.body.dataset;
 const hoverFocus = matchMedia('(any-hover: hover) and (any-pointer: fine)');
 const canHoverFocus = () => hoverFocus.matches && !document.documentElement.hasAttribute('data-phone');
@@ -85,7 +86,11 @@ const drawNote = document.getElementById('draw-note');
 const detailTon = document.getElementById('detail-ton');
 let detailItem, launchToken;
 
-function bindPreview(picture, launch) {
+function bindPreview(picture, warning, launch) {
+  const dialog = picture.closest('dialog');
+  const clearWarning = () => { warning.textContent = ''; };
+  dialog.addEventListener('focusin', clearWarning);
+  dialog.addEventListener('close', clearWarning);
   picture.addEventListener('keydown', event => {
     if (!['Enter', ' '].includes(event.key) || event.isComposing ||
         event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return;
@@ -113,7 +118,7 @@ detail.addEventListener('close', () => {
   detailPicture.replaceChildren();
 });
 
-bindPreview(detailPicture, async () => {
+bindPreview(detailPicture, drawNote, async () => {
   if (!detailItem || launchToken) return;
   const item = detailItem, token = launchToken = {};
   try {
@@ -123,7 +128,7 @@ bindPreview(detailPicture, async () => {
     if (launchToken === token && detail.open) detail.close();
   } catch {
     if (launchToken === token) drawNote.textContent =
-      'Could not open this drawing. Allow pop-ups and try again.';
+      'Allow pop-ups to open Canvas';
   } finally {
     if (launchToken === token) launchToken = null;
   }
@@ -216,9 +221,8 @@ function update() {
     if (name === prefix) exact ??= element;
   }
   if (exact && ui.drawings.firstElementChild !== exact) ui.drawings.prepend(exact);
-  status.textContent = archive?.error ? `Could not read Vimmers. ${archive.error}`
+  status.textContent = archive?.error ? loadError
     : archive?.complete && prefix && !first ? `No names start with ${nameQuery}` : '';
-  ui['retry-page'].hidden = !archive?.error;
 }
 
 function renderShelf() {
@@ -229,11 +233,10 @@ function renderShelf() {
     markCard(entry, '');
     if (!entry.element.hidden) hasOwnedDrawing = true;
   }
-  ui['retry-page'].hidden = !archive?.error || !walletKey;
   if (!walletKey) status.textContent = '';
-  else if (archive?.error) status.textContent = `Could not read Vimmers. ${archive.error}`;
+  else if (archive?.error) status.textContent = loadError;
   else if (archive?.complete && !hasOwnedDrawing && !draftsLoading && !draftCards.size) {
-    status.textContent = 'No drawings found for this wallet.';
+    status.textContent = 'No drawings found for this wallet';
   } else status.textContent = '';
 }
 
@@ -304,7 +307,8 @@ async function loadMatches(view, owner) {
       }
     }
   } catch (error) {
-    view.error = error.message || 'TON RPC unavailable.';
+    console.warn('[gallery] load drawings', error);
+    view.error = true;
   } finally {
     view.loading = false;
     if (archive === view) update();
@@ -330,7 +334,6 @@ query.addEventListener('keydown', event => {
   event.preventDefault();
   if (!event.repeat) ui.drawings.querySelector('li:not([hidden])')?.focus();
 });
-ui['retry-page'].addEventListener('click', scan);
 
 const activeFilter = () => finding ? find : mine;
 function navigateDrawings(key, active) {
@@ -446,7 +449,7 @@ document.addEventListener('keydown', event => {
   button.click();
 });
 
-const wrongNetwork = network => `Wrong network. Select a ${networkName(network)} account in your wallet, then reconnect.`;
+const wrongNetwork = network => `Select a ${networkName(network)} wallet and reconnect`;
 
 function updateWalletButton(network) {
   const opening = openingWallet && !account;
@@ -476,7 +479,7 @@ function setAccount(next, network) {
   draftWalletNote = account?.wrongNetwork ? `Select a ${networkName(network)} wallet`
     : account?.invalid ? 'Wallet details unavailable' : '';
   walletNote.textContent = account?.wrongNetwork ? wrongNetwork(network)
-    : account?.invalid ? 'Wallet address or network unavailable.' : '';
+    : account?.invalid ? 'Wallet address or network unavailable' : '';
   syncDraft();
   if (changed) {
     indexes.clear();
@@ -499,17 +502,17 @@ async function enableWallet(backend, network) {
         walletNote.textContent = wrongNetwork(network);
         break;
       case 'UserRejectsError':
-        walletNote.textContent = 'Connection canceled in the wallet. You can try again.';
+        walletNote.textContent = 'Connection canceled in the wallet';
         break;
       case 'WalletTransportError':
-        walletNote.textContent = 'Could not communicate with the wallet. Check your internet connection and try again.';
+        walletNote.textContent = 'Wallet unreachable — check your connection';
         break;
       case 'ManifestNotFoundError':
       case 'ManifestContentErrorError':
-        walletNote.textContent = 'The wallet could not read Vimmer’s connection information. Reload the page and try again.';
+        walletNote.textContent = 'Wallet setup failed — reload page';
         break;
       default:
-        walletNote.textContent = 'Could not update the wallet connection. Try again.';
+        walletNote.textContent = 'Wallet connection failed — try again';
     }
     syncDraft();
   };
@@ -556,7 +559,7 @@ async function enableWallet(backend, network) {
 async function start() {
   if (mode !== 'live') {
     walletButton.hidden = true;
-    status.textContent = 'TON testnet is not configured in this build.';
+    status.textContent = 'TON testnet is not configured in this build';
     return;
   }
   try {
@@ -570,7 +573,8 @@ async function start() {
     await enableWallet(live, reader.network);
   } catch (error) {
     archiveFailed = true;
-    status.textContent = `Vimmers could not load. ${error.message}`;
+    console.warn('[gallery] startup', error);
+    status.textContent = 'Gallery unavailable — reload page';
     syncDraft();
   }
 }
@@ -584,18 +588,18 @@ function mintFeedback(error) {
     case 'INVALID_NAME': return node('span', 'Letters, numbers and underscores only', 'name-hint');
     case 'NAME_CLAIMED': return 'Name already taken';
     case 'DRAWING_CLAIMED': return 'Drawing already claimed';
-    case 'MINT_PAUSED': return 'Minting paused';
+    case 'MINT_PAUSED': return 'Minting paused, try later';
     default: return 'Mint unavailable — try again';
   }
 }
 
-function drawingError(error) {
+function drawingTooComplex(error) {
   // The Wasm validator throws Rust error strings.
   switch (error?.message ?? error) {
     case 'mint VMA too large':
     case 'too many strokes':
-    case 'mint VMA dot work exceeds limit': return 'Drawing too complex';
-    default: return 'Invalid drawing';
+    case 'mint VMA dot work exceeds limit': return true;
+    default: return false;
   }
 }
 
@@ -772,7 +776,7 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
   const { bytes } = record;
   let launching = false;
   picture.setAttribute('aria-disabled', 'true');
-  bindPreview(picture, async () => {
+  bindPreview(picture, canvasNote, async () => {
     if (launching) return;
     launching = true;
     try {
@@ -972,7 +976,7 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
     }
     if (working) return;
     const mint = record.mint;
-    note.textContent = previewFailed ? 'Invalid drawing'
+    note.textContent = previewFailed ? ''
       : !walletKey() ? draftWalletNote
       : local.state === 'PENDING' && expired(mint) && mint.payer && mint.payer !== walletKey()
         ? 'Reconnect the original wallet' : '';
@@ -1048,7 +1052,11 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
       catch (error) {
         if (current()) {
           console.warn('[mint] validation', error, {bytes:bytes.length, limits:mintBudget});
-          note.textContent = drawingError(error);
+          if (drawingTooComplex(error)) note.textContent = 'Drawing too complex';
+          else {
+            showInvalidDrawing();
+            note.textContent = '';
+          }
           if (previous) void local.check();
         }
         return;
@@ -1067,7 +1075,7 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
       if (!await reserveRetry(record.id, previous, attempt)) {
         if (current()) {
           console.warn('[mint] RETRY_CONFLICT');
-          note.textContent = 'Reload to continue';
+          note.textContent = 'Mint changed — reload to sync';
         }
         return;
       }
@@ -1139,6 +1147,12 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
       clearTimeout(timeout);
     }
   }
+  function showInvalidDrawing() {
+    previewFailed = true;
+    picture.setAttribute('aria-disabled', 'true');
+    picture.setAttribute('aria-label', 'Invalid drawing');
+    picture.replaceChildren(node('span', 'Invalid drawing', 'invalid-drawing'));
+  }
   async function preparePreview() {
     try {
       const dimensions = await renderDraftPreview(svg, bytes);
@@ -1148,7 +1162,7 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
       if (fresh) persist();
     } catch (error) {
       console.warn('[mint] preview', error);
-      previewFailed = true;
+      showInvalidDrawing();
     }
     sync();
   }

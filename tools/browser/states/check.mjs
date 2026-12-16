@@ -1,7 +1,7 @@
 // With server.mjs running, check all routes without a live chain or wallet.
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
-import { gallery } from './catalog.mjs';
+import { gallery, galleryErrors } from './catalog.mjs';
 
 const origin = `http://127.0.0.1:${Number(process.argv[2] || 4173)}`;
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
@@ -35,6 +35,23 @@ try {
       await page.waitForFunction(()=>document.documentElement.dataset.snapshot);
       assert.equal(await page.locator('html').getAttribute('data-snapshot'), 'ready', path);
       assert.deepEqual(errors, [], path);
+      const [,group,state] = path.split('/');
+      if (Object.hasOwn(gallery,group)) {
+        for (const message of await page.locator('#wallet-note, #shelf-status, #draw-note, .shelf-content > p').allTextContents()) {
+          assert.doesNotMatch(message, /\.$/, path);
+        }
+        if ((group==='gallery' && (galleryErrors[state] || state==='unavailable')) || path==='/find/error') {
+          assert.equal(await page.locator('#shelf-status').innerText(), gallery[group][state], path);
+          assert.equal(await page.locator('#retry-page').count(), 0);
+        }
+        if (state==='canvas-error') {
+          const draft = group==='mint';
+          const warning = page.locator(draft?'#canvas-note':'#draw-note');
+          assert.equal(await warning.innerText(), 'Allow pop-ups to open Canvas');
+          await page.locator(draft?'#discard-draft':'#detail-ton').focus();
+          assert.equal(await warning.textContent(), '');
+        }
+      }
       if (path.startsWith('/mint/')) {
         const narrow = mobile && path === '/mint/invalid-name';
         if (narrow) await page.setViewportSize({width:320, height:844});
@@ -53,8 +70,13 @@ try {
         if (diagnostic) assert(warnings.some(line=>line.includes(diagnostic)), path);
         const example = {getter:'rpc', stack:'rpc', uncertain:'confirming', approving:'confirming'}[key] ?? key;
         if (['invalid-drawing','checking','invalid-name','duplicate-name','duplicate-drawing','paused',
-          'rpc','changed','unreachable','confirming','preview-error'].includes(example)) {
+          'rpc','changed','unreachable','confirming'].includes(example)) {
           assert.equal(await page.locator('#draft-note').innerText(), gallery.mint[example], path);
+        }
+        if (key==='preview-error') {
+          assert.equal(await page.locator('#draft-picture').innerText(), 'Invalid drawing');
+          assert.equal(await page.locator('#draft-note').textContent(), '');
+          assert(await page.locator('#draft-action').isDisabled());
         }
       } else if (path==='/export/unfinished') {
         assert(await page.locator('#drawing-preview svg').isVisible());
