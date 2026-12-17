@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
-import { Blockchain } from '@ton/sandbox';
+import { Blockchain, internal } from '@ton/sandbox';
 import { beginCell, contractAddress, Dictionary, toNano } from '@ton/core';
 import { code } from './testnet.mjs';
 import { artwork, upload } from './core-item.mjs';
@@ -36,7 +36,7 @@ const setup = async () => {
       .storeRef(descriptor).storeRef(chunks.get(0)).endCell();
     return {id,key,body,chunks};
   };
-  return {chain,admin,controller,owner,send,read,status,address,make};
+  return {chain,admin,controller,owner,send,read,status,address,make,to};
 };
 
 test('only the controller can issue; identities and metadata survive template and admin rotation',async()=>{
@@ -93,6 +93,24 @@ test('registered multipart issuance completes under original controller after ro
   const result = await send(owner,resume(id));
   assert.equal(await status(id),2);
   assert(result.some(t=>t.inMessage?.info.dest.equals(controller.address)));
+});
+
+test('an abandoned session cannot claim an identical reissue with a stale callback',async()=>{
+  const {chain,controller,owner,send,status,make,address,read,to} = await setup();
+  const {body,id} = make(randomBytes(8193));
+  await send(controller,body);
+  const first = await address(id);
+  const seq = (await read('get_issuance',arg(id))).readBigNumber();
+  chain.now += 3601;
+  await send(owner,resume(id));
+  await send(controller,body);
+  assert(!(await address(id)).equals(first));
+  for (const op of [0x53454144,0x564f4944]) {
+    const callback = beginCell().storeUint(op,32).storeUint(seq,64).storeUint(id,256).endCell();
+    const late = await chain.sendMessage(internal({from:first,to,body:callback,value:toNano('0.05')}));
+    assert.equal(late.transactions[0].description.computePhase.exitCode,413);
+  }
+  assert.equal(await status(id),1);
 });
 
 test('expiration requires item acknowledgement before releasing reserved identities',async()=>{

@@ -43,6 +43,35 @@ test('a complete authorized page seals on deployment; transfers cannot rewrite i
   assert.equal(nft.readCell().beginParse().loadStringTail(),'Test');
 });
 
+test('standard static-data and ownership callbacks preserve query IDs and forward payloads',async()=>{
+  const {chain,to,collection,alice,bob,id,chunks,send} = await fixture(Buffer.from('564d410100000000','hex'));
+  await send(collection,upload(7,0,chunks.get(0)),0,true);
+  const request = beginCell().storeUint(0x2fcb26a2,32).storeUint(19,64).endCell();
+  const info = await bob.send({to,body:request,value:toNano('0.1')});
+  const bodyFor = (receipt,dest) => receipt.transactions.find(t=>
+    t.inMessage?.info.src?.equals(to) && t.inMessage.info.dest.equals(dest)).inMessage.body.beginParse();
+  const data = bodyFor(info,bob.address);
+  assert.equal(data.loadUint(32),0x8b771735);
+  assert.equal(data.loadUint(64),19);
+  assert.equal(data.loadUintBig(256),id);
+  assert(data.loadAddress().equals(collection.address));
+  const before = (await chain.getContract(to)).balance;
+  const transfer = beginCell().storeUint(0x5fcc3d14,32).storeUint(20,64)
+    .storeAddress(bob.address).storeAddress(alice.address).storeMaybeRef(null).storeCoins(toNano('0.01'))
+    .storeBit(true).storeRef(beginCell().storeStringTail('gift').endCell()).endCell();
+  const sent = await alice.send({to,body:transfer,value:toNano('0.1')});
+  const assigned = bodyFor(sent,bob.address);
+  assert.equal(assigned.loadUint(32),0x05138d91);
+  assert.equal(assigned.loadUint(64),20);
+  assert(assigned.loadAddress().equals(alice.address));
+  assert(assigned.loadBit());
+  assert.equal(assigned.loadRef().beginParse().loadStringTail(),'gift');
+  const excess = bodyFor(sent,alice.address);
+  assert.equal(excess.loadUint(32),0xd53276db);
+  assert.equal(excess.loadUint(64),20);
+  assert.equal((await chain.getContract(to)).balance,before);
+});
+
 test('pending items reject forged seals, wrong sessions, gaps and corrupted content',async()=>{
   const {collection,alice,bob,id,chunks,get,send} = await fixture(randomBytes(8193));
   await send(collection,beginCell().endCell(),0,true);

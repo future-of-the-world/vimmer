@@ -113,13 +113,65 @@ test('controller retirement refunds validation not yet registered by the collect
   assert.equal(await escrow(),0n);
 });
 
+test('lost collection notification can be replayed without a second charge or payout',async()=>{
+  const {collection,treasury,alice,send,escrow,status,queued} = await setup();
+  const before = await treasury.getBalance();
+  const iter = await queued();
+  // Stop after the collection commits its record but before the controller sees Issued.
+  for await (const tx of iter) {
+    if (op(tx)===0x53454144) break;
+  }
+  assert.equal(await status(dot),2);
+  assert.equal(await escrow(),price);
+  assert.equal(await treasury.getBalance(),before);
+  success(await send(alice,resume(hash(dot)),collection));
+  assert.equal(await escrow(),0n);
+  const after = await treasury.getBalance();
+  assert(after>before);
+  success(await send(alice,resume(hash(dot)),collection));
+  assert.equal(await treasury.getBalance(),after);
+});
+
+test('an inactive validator bounces and returns the held fee',async()=>{
+  const {admin,escrow,mint,send,status} = await setup();
+  success(await send(admin,setValidatorBody(new Address(0,Buffer.alloc(32,91)))));
+  const receipt = await mint(dot,'Bounce',2);
+  assert.equal(rejected(receipt),price);
+  assert.equal(await escrow(),0n);
+  assert.equal(await status(dot),0);
+});
+
+test('two simultaneous claims for the same drawing settle exactly one mint',async()=>{
+  const {queued,mint,treasury,escrow,status} = await setup();
+  const iter = await queued();
+  await iter.next();
+  const first = await mint(dot,'Second');
+  success(first);
+  assert.equal(await escrow(),price);
+  const transactions = [];
+  for await (const tx of iter) transactions.push(tx);
+  assert.equal(rejected({transactions}),price);
+  assert.equal(transactions.filter(t=>t.inMessage?.info.dest.equals(treasury.address)).length,0);
+  assert.equal(await status(dot),2);
+  assert.equal(await escrow(),0n);
+});
+
 test('current validator boundary mints end-to-end at quoted funding',async t=>{
-  const {mint,status,escrow,alice} = await setup();
+  const {chain,mint,status,escrow,alice,collection,read} = await setup();
   const bytes = Buffer.concat([dot,...Array(1023).fill(Buffer.from([128,128,2,128,128,2,0,0]))]);
   const before = await alice.getBalance();
   const receipt = await mint(bytes);
   success(receipt);
   assert.equal(await status(bytes),2);
   assert.equal(await escrow(),0n);
+  const itemAddress = (await read(collection,'get_nft_address_by_index',arg(hash(bytes)))).readAddress();
+  const balance = (await chain.getContract(itemAddress)).balance;
   t.diagnostic(`${bytes.length} bytes: ${receipt.transactions.length} transactions, ${before-await alice.getBalance()-price} nanotons above mint fee`);
+  chain.now += 365*24*60*60;
+  const refill = await alice.send({to:itemAddress,value:toNano('0.01')});
+  success(refill);
+  const rent = refill.transactions.find(t=>t.inMessage?.info.dest.equals(itemAddress)).description.storagePhase.storageFeesCollected;
+  assert(rent > 0n && rent < balance);
+  t.diagnostic(`Sandbox year of item rent: ${rent} nanotons; initial balance ${balance}`);
+  assert.equal((await read(itemAddress,'get_nft_data')).readNumber(),-1);
 });
