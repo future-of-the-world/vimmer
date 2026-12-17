@@ -53,6 +53,7 @@ try {
       if (path==='/home/missing') {
         assert(await page.getByRole('img',{name:'Sad Vimmy'}).isVisible());
         assert.equal(await page.getByRole('link',{name:'Return home'}).getAttribute('href'), '/');
+        await Promise.all([page.waitForURL(origin+'/'),page.keyboard.press(mobile?'Escape':'Enter')]);
       }
       if (path==='/wallet/network') {
         const notice = page.locator('#wallet-note');
@@ -63,7 +64,7 @@ try {
       }
       if (group==='names') {
         const [variant,size] = state.split('-');
-        const name = page.locator('#mock-name');
+        const name = page.locator(variant==='adaptive'?'#mock-name':'#reveal-name');
         const full = await page.locator('#drawings li:visible h3').first().textContent();
         assert.equal(full.length, Number(size));
         const fits = () => name.evaluate(el => {
@@ -150,6 +151,22 @@ try {
           assert.equal(await page.locator('#draft-picture').innerText(), 'Invalid drawing');
           assert.equal(await page.locator('#draft-note').textContent(), '');
           assert(await page.locator('#draft-action').isDisabled());
+        }
+      } else if (path==='/export/image' || path==='/export/vms') {
+        const dialog = page.locator('#drawing-export');
+        assert(await dialog.locator('#download-webp').isVisible());
+        assert(await dialog.locator('#copy-vms').isHidden());
+        assert.equal(await dialog.locator('#open-vimmers-draft').isVisible(), state==='vms');
+        const note = dialog.locator('[role=status]');
+        assert.equal(await note.textContent(), state==='image'?'Only image export is available':'Script unavailable');
+        if (mobile) {
+          await page.setViewportSize({width:320,height:844});
+          assert(await note.evaluate(el=>{
+            const range = document.createRange();
+            range.selectNodeContents(el);
+            return range.getClientRects().length===1;
+          }),path);
+          await page.setViewportSize({width:390,height:844});
         }
       } else if (path==='/export/unfinished') {
         assert(await page.locator('#drawing-preview svg').isVisible());

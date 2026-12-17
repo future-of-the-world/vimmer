@@ -87,6 +87,35 @@ const detailPicture = document.getElementById('detail-picture');
 const drawNote = document.getElementById('draw-note');
 const detailTon = document.getElementById('detail-ton');
 let detailItem, launchToken;
+const title = document.getElementById('detail-name');
+const reveal = document.getElementById('reveal-name');
+function fitName() {
+  if (!detail.open || !detailItem || !title.isConnected) return;
+  const full = detailItem.handle;
+  // Names contain only ASCII characters in the same monospace face.
+  const width = title.getBoundingClientRect().width;
+  reveal.style.whiteSpace = 'nowrap';
+  reveal.textContent = full;
+  const natural = reveal.getBoundingClientRect().width;
+  reveal.disabled = natural <= width;
+  if (reveal.disabled) {
+    reveal.removeAttribute('aria-expanded');
+    return;
+  }
+  if (reveal.getAttribute('aria-expanded') === 'true') {
+    reveal.style.whiteSpace = 'normal';
+    return;
+  }
+  reveal.setAttribute('aria-expanded', 'false');
+  const count = Math.max(2, Math.floor((width - 1) * full.length / natural) - 1);
+  reveal.textContent = full.slice(0, Math.ceil(count / 2)) + '…' + full.slice(-Math.floor(count / 2));
+}
+reveal.addEventListener('click', () => {
+  reveal.setAttribute('aria-expanded', String(reveal.getAttribute('aria-expanded') !== 'true'));
+  fitName();
+});
+new ResizeObserver(fitName).observe(title);
+document.fonts.addEventListener('loadingdone', fitName);
 
 function bindPreview(picture, warning, launch) {
   const dialog = picture.closest('dialog');
@@ -108,7 +137,7 @@ bindPointerFocus(detail, '.canvas-preview, #detail-ton', canHoverFocus);
 detail.addEventListener('keydown', event => {
   if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.altKey ||
       event.shiftKey || event.metaKey || !['j','k'].includes(event.key)) return;
-  const actions = [detailTon, detailPicture];
+  const actions = reveal.disabled ? [detailTon, detailPicture] : [reveal, detailTon, detailPicture];
   const index = actions.indexOf(event.target);
   if (index < 0) return;
   event.preventDefault();
@@ -163,13 +192,15 @@ function openDetail(item) {
   drawNote.textContent = '';
   detailTon.href = explorer(item.address);
   detailPicture.setAttribute('aria-disabled', 'true');
-  document.getElementById('detail-name').textContent = item.handle;
+  reveal.setAttribute('aria-label', item.handle);
+  reveal.removeAttribute('aria-expanded');
   const stage = preview(item, 'drawing-dialog-preview', dimensions => {
     if (detailPicture.firstChild !== stage) return;
     detailPicture.setAttribute('aria-disabled', String(!dimensions));
   });
   detailPicture.replaceChildren(stage);
   detail.showModal();
+  fitName();
   detailPicture.focus({ preventScroll: true });
 }
 
@@ -561,7 +592,7 @@ async function enableWallet(backend, network) {
 async function start() {
   if (mode !== 'live') {
     walletButton.hidden = true;
-    status.textContent = 'TON testnet is not configured in this build';
+    status.textContent = 'TON is not configured in this build';
     return;
   }
   try {

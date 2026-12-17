@@ -37,5 +37,13 @@
     <p>Vimmy couldn’t find this page</p>
     <a href="/">Return home</a>
   </main>
+  <script>
+    document.addEventListener('keydown', event => {
+      if (event.defaultPrevented || event.repeat || event.isComposing || event.ctrlKey ||
+          event.metaKey || event.altKey || event.shiftKey || !['Enter', 'Escape'].includes(event.key)) return;
+      event.preventDefault();
+      document.querySelector('a').click();
+    });
+  </script>
 </body>
 </html>

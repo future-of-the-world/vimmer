@@ -78,8 +78,8 @@ export async function show({$,key,wait,sleep}) {
   preview.hidden=['preparing','preview'].includes(state);
   footer.hidden=['preparing','unfinished'].includes(state);
   if (footer.hidden) dialog.focus();
-  if (['grid','size','range','vms'].includes(state)) {
-    copy.disabled=true;
+  if (['image','grid','size','range','vms'].includes(state)) {
+    copy.hidden=copy.disabled=true;
     $('#open-vimmers-draft').hidden=state!=='vms';
   }
   if (state==='clipboard') copy.focus();

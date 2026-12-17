@@ -39,6 +39,9 @@ for (const [state, example] of Object.entries({
 })) {
   pages.set('/mint/' + state, {...pages.get('/mint/' + example), state});
 }
+for (const state of ['grid','range','size']) {
+  pages.set('/export/' + state, {...pages.get('/export/image'), state});
+}
 const escape = value => value.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
 function section([group, entries]) {
   const links = Object.entries(entries).map(([key,label]) => {
@@ -102,7 +105,8 @@ function snapshot(info) {
     window.fixture=${JSON.stringify({...info,preview,vimmy:assets['assets/vimmy.vms']}).replaceAll('<','\\u003c')};
     for(const event of ['pointerdown','pointermove','mousedown','click','keydown','keyup','beforeinput','cancel'])
       addEventListener(event,e=>{
-        if(window.fixture.group==='names' && e.target.closest?.('#mock-name') && (!e.key || ['Enter',' '].includes(e.key)))return;
+        if (window.fixture.group==='home' && window.fixture.state==='missing') return;
+        if (e.target.closest?.('#detail-name button') && (!e.key || ['Enter',' '].includes(e.key))) return;
         if(e.isTrusted&&!e.metaKey&&!e.ctrlKey&&!e.altKey){e.stopImmediatePropagation();if(!['pointermove','pointerdown'].includes(event))e.preventDefault()}
       },true);
     </script>`).replace('</body>','<script type="module" src="/mock/page.mjs"></script></body>');

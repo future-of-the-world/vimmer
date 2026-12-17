@@ -67,6 +67,9 @@
     #doom-status { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 48px); padding: 8px 12px; background: #d4d6d1; color: #424940; text-align: center; pointer-events: none; }
     #drawing-export:focus { outline: none; }
     #drawing-export > p { margin-block-start: 0; }
+    @media (max-width: 20.5rem) {
+      #drawing-export > p { letter-spacing: -.02em; }
+    }
     #drawing-export > p:has(+ footer[hidden]) { margin-block-end: 0; }
     #drawing-formats { display: flex; gap: .5em; }
     #copy-vms { box-sizing: content-box; width: 6ch; }
@@ -317,7 +320,7 @@
             return;
           }
           vms = drawing.take_vms();
-          copy.disabled = !vms;
+          copy.hidden = copy.disabled = !vms;
           footer.hidden = drawing.unfinished;
           // Render the generated vector inline; a dimensionless SVG blob need not decode as an image.
           const vector = new DOMParser().parseFromString(svg, "image/svg+xml").documentElement;
@@ -330,7 +333,12 @@
           }
           vma = drawing.take_vma();
           draftLink.hidden = !vma.length;
-          status.textContent = [canPreview ? "" : "Could not preview this drawing.", drawing.take_draft_note()]
+          const reason = drawing.take_draft_note();
+          if (reason && !drawing.unfinished) console.warn("[export]", reason);
+          // Script conversion can fail even when the binary draft is valid.
+          const note = drawing.unfinished ? reason : !vma.length ? "Only image export is available"
+            : !vms ? "Script unavailable" : "";
+          status.textContent = [canPreview ? "" : "Could not preview this drawing.", note]
             .filter(Boolean).join(" ");
           if (!footer.hidden && document.activeElement === drawingExport) download.focus();
         } finally {

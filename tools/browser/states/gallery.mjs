@@ -114,45 +114,22 @@ export async function createWallet(update, failed) {
   };
 }
 
-// Local comparison only. The real title and TON link stay in the production layout.
+// Keep the alternative adaptive example local; reveal examples use the live control.
 function compareName(title) {
-  const adaptive = variant==='adaptive';
-  const text = document.createElement(adaptive?'span':'button');
+  const sample = title.cloneNode(false);
+  const text = document.createElement('span');
   text.id = 'mock-name';
   text.textContent = sampleName;
-  // Keep TON beside the first line even when the button expands to several lines.
-  title.parentElement.style.alignItems = 'flex-start';
-  title.nextElementSibling.style.marginTop = '.2rem';
-  title.style.cssText = 'flex:1; min-width:0';
-  text.style.cssText = 'font:inherit; color:inherit; padding:0; border:0; background:none; text-align:left; vertical-align:middle; overflow-wrap:anywhere';
-  title.replaceChildren(text);
-  let expanded = false;
-  function fit() {
-    // Handles use only ASCII characters, all of equal width in Fira Mono.
-    const width = title.getBoundingClientRect().width;
-    const font = parseFloat(getComputedStyle(title).fontSize);
+  text.style.whiteSpace = 'nowrap';
+  sample.append(text);
+  title.replaceWith(sample);
+  const fit = () => {
     text.style.fontSize = 'inherit';
-    text.style.whiteSpace = 'nowrap';
-    text.textContent = sampleName;
-    const natural = text.getBoundingClientRect().width;
-    if (adaptive) {
-      text.style.fontSize = Math.min(font, font*(width-1)/natural)+'px';
-      return;
-    }
-    const fits = natural <= width;
-    text.disabled = fits;
-    text.style.cursor = fits?'auto':'pointer';
-    text.setAttribute('aria-label',sampleName);
-    text.setAttribute('aria-expanded',String(expanded || fits));
-    if (expanded) text.style.whiteSpace = 'normal';
-    else if (!fits) {
-      const count = Math.floor((width-1)*sampleName.length/natural)-1;
-      text.textContent = sampleName.slice(0,Math.ceil(count/2))+'…'+sampleName.slice(-Math.floor(count/2));
-    }
-  }
-  if (!adaptive) text.onclick = () => { expanded = !expanded; fit(); };
+    const scale = (sample.clientWidth-1)/text.getBoundingClientRect().width;
+    text.style.fontSize = parseFloat(getComputedStyle(sample).fontSize)*Math.min(1,scale)+'px';
+  };
   fit();
-  new ResizeObserver(fit).observe(title);
+  new ResizeObserver(fit).observe(sample);
 }
 
 export async function show({$,wait,input}) {
@@ -205,7 +182,7 @@ export async function show({$,wait,input}) {
   const card = await wait(()=>$('#drawings li:not([hidden])'));
   card.click();
   await wait(()=>$('#detail-picture path') || $('#detail-picture span'));
-  if (sampleName) {
+  if (sampleName && variant==='adaptive') {
     await document.fonts.ready;
     compareName($('#detail-name'));
   }
