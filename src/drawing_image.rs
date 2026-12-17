@@ -4,10 +4,19 @@ use resvg::{tiny_skia, usvg};
 use std::io::Cursor;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-const SIZE: u32 = 512;
+pub(crate) const SIZE: u32 = 512;
+#[cfg(test)]
+#[path = "../crates/vimmer-webp/src/hairline.rs"]
+mod hairline;
+type Renderer = fn(&usvg::Tree, tiny_skia::Transform, &mut tiny_skia::PixmapMut<'_>);
 
 pub(crate) fn webp(bytes: &[u8]) -> Result<Vec<u8>> {
-    embed(encode(&drawing_svg(bytes)?, ImageFormat::WebP)?, bytes)
+    webp_with(bytes, resvg::render)
+}
+
+pub(crate) fn webp_with(bytes: &[u8], render: Renderer) -> Result<Vec<u8>> {
+    let image = raster(&drawing_svg(bytes)?, render)?;
+    embed(encode_rgba(image, ImageFormat::WebP)?, bytes)
 }
 
 pub(crate) fn drawing_svg(bytes: &[u8]) -> Result<String> {
@@ -25,23 +34,25 @@ pub(crate) fn drawing_svg(bytes: &[u8]) -> Result<String> {
     Ok(svg)
 }
 
-fn raster(svg: &str) -> Result<RgbaImage> {
+fn raster(svg: &str, render: Renderer) -> Result<RgbaImage> {
     let tree = usvg::Tree::from_str(svg, &usvg::Options::default())?;
     let (w, h) = (tree.size().width(), tree.size().height());
     let scale = SIZE as f32 / w.max(h);
     let center = |extent| (SIZE as f32 - extent * scale) / 2.0;
     let transform = tiny_skia::Transform::from_row(scale, 0., 0., scale, center(w), center(h));
     let mut pixmap = tiny_skia::Pixmap::new(SIZE, SIZE).ok_or("could not allocate raster")?;
-    resvg::render(&tree, transform, &mut pixmap.as_mut());
-    let rgba = RgbaImage::from_fn(SIZE, SIZE, |x, y| {
+    render(&tree, transform, &mut pixmap.as_mut());
+    Ok(RgbaImage::from_fn(SIZE, SIZE, |x, y| {
         let c = pixmap.pixel(x, y).unwrap().demultiply();
         Rgba([c.red(), c.green(), c.blue(), c.alpha()])
-    });
-    Ok(rgba)
+    }))
 }
 
 pub(crate) fn encode(svg: &str, format: ImageFormat) -> Result<Vec<u8>> {
-    let rgba = raster(svg)?;
+    encode_rgba(raster(svg, resvg::render)?, format)
+}
+
+fn encode_rgba(rgba: RgbaImage, format: ImageFormat) -> Result<Vec<u8>> {
     let mut out = Cursor::new(Vec::new());
     DynamicImage::ImageRgba8(rgba).write_to(&mut out, format)?;
     Ok(out.into_inner())
@@ -116,7 +127,7 @@ pub(crate) fn extract(image: &[u8]) -> Result<Option<&[u8]>> {
     }
     let pixels = image::DynamicImage::from_decoder(decoder)?.into_rgba8();
     let svg = drawing_svg(bytes).map_err(|e| format!("invalid embedded VMA: {e}"))?;
-    if raster(&svg)? != pixels {
+    if raster(&svg, resvg::render)? != pixels {
         return Err("embedded VMA does not match preview; use --fit to import pixels".into());
     }
     Ok(Some(bytes))
