@@ -1,20 +1,19 @@
-//! Render the same drawing and recoverable WebP on desktop and Canvas.
+//! Shared drawing export for desktop, Canvas and the preview Worker.
 use image::{DynamicImage, ImageFormat, Rgba, RgbaImage};
 use resvg::{tiny_skia, usvg};
 use std::io::Cursor;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-pub(crate) const SIZE: u32 = 512;
-#[cfg(test)]
-#[path = "../crates/vimmer-webp/src/hairline.rs"]
-mod hairline;
+const SIZE: u32 = 512;
+#[path = "ink_raster.rs"]
+mod ink_raster;
 type Renderer = fn(&usvg::Tree, tiny_skia::Transform, tiny_skia::Pixmap) -> RgbaImage;
 
 pub(crate) fn webp(bytes: &[u8]) -> Result<Vec<u8>> {
-    webp_with(bytes, render_svg)
+    webp_with(bytes, ink_raster::render)
 }
 
-pub(crate) fn webp_with(bytes: &[u8], render: Renderer) -> Result<Vec<u8>> {
+fn webp_with(bytes: &[u8], render: Renderer) -> Result<Vec<u8>> {
     let image = raster(&drawing_svg(bytes)?, render)?;
     embed(encode_rgba(image, ImageFormat::WebP)?, bytes)
 }

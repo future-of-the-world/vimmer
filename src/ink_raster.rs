@@ -1,15 +1,15 @@
-//! Worker fast paths for dense dots and subpixel strokes. Keep the fixed-point coverage and
+//! VMA fast paths for dense dots and subpixel strokes. Keep the fixed-point coverage and
 //! premultiplied source-over rounding of tiny-skia 0.12: the importer compares
 //! every decoded pixel with the SVG render. No general-purpose shader dispatch
 //! is needed for one constant ink color.
-use crate::drawing_image::SIZE;
+use super::SIZE;
 use crate::ink_svg::BODY_RGB;
 use image::RgbaImage;
 use resvg::tiny_skia::PathSegment::{LineTo, MoveTo};
 use resvg::tiny_skia::{ColorU8, FillRule, Paint, Pixmap, PixmapMut, Point, Transform};
 use resvg::usvg::{Node, Tree};
 
-pub fn render(tree: &Tree, transform: Transform, mut pixmap: Pixmap) -> RgbaImage {
+pub(super) fn render(tree: &Tree, transform: Transform, mut pixmap: Pixmap) -> RgbaImage {
     if render_ink(tree, transform, &mut pixmap.as_mut()).is_none() {
         pixmap.data_mut().fill(0);
         resvg::render(tree, transform, &mut pixmap.as_mut());
@@ -241,7 +241,7 @@ impl Canvas<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::drawing_image::{webp, webp_with};
+    use crate::drawing_image::{render_svg, webp, webp_with};
     use vimmer_script::{Stroke, encode_strokes};
 
     // Require the fast path, not just a successful fallback.
@@ -285,7 +285,7 @@ mod tests {
             ];
             let bytes = encode_strokes(&strokes);
             assert!(
-                webp_with(&bytes, fast).unwrap() == webp(&bytes).unwrap(),
+                webp_with(&bytes, fast).unwrap() == webp_with(&bytes, render_svg).unwrap(),
                 "span {span}"
             );
         }
@@ -302,7 +302,7 @@ mod tests {
         for delta in [[0, 0], [23, 12]] {
             strokes[0].delta = delta;
             let bytes = encode_strokes(&strokes);
-            assert!(webp_with(&bytes, fast).unwrap() == webp(&bytes).unwrap());
+            assert!(webp_with(&bytes, fast).unwrap() == webp_with(&bytes, render_svg).unwrap());
         }
     }
 
@@ -319,7 +319,26 @@ mod tests {
             delta: [0, 0],
         });
         let bytes = encode_strokes(&strokes);
-        assert!(webp_with(&bytes, render).unwrap() == webp(&bytes).unwrap());
+        assert!(webp(&bytes).unwrap() == webp_with(&bytes, render_svg).unwrap());
+    }
+
+    #[test]
+    fn webp_matches_svg_for_reversed_and_negative_desktop_strokes() {
+        let bytes = encode_strokes(&[
+            Stroke {
+                start: [50, 20],
+                delta: [-1024, -800],
+            },
+            Stroke {
+                start: [-60, -30],
+                delta: [0, -900],
+            },
+            Stroke {
+                start: [-32, -40],
+                delta: [0, 0],
+            },
+        ]);
+        assert!(webp(&bytes).unwrap() == webp_with(&bytes, render_svg).unwrap());
     }
 
     #[test]
@@ -329,7 +348,7 @@ mod tests {
                 start: [0, 0],
                 delta,
             }]);
-            assert!(webp_with(&bytes, render).unwrap() == webp(&bytes).unwrap());
+            assert!(webp(&bytes).unwrap() == webp_with(&bytes, render_svg).unwrap());
         }
     }
 }
