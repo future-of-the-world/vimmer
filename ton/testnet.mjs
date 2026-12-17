@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Address, beginCell, Cell, contractAddress, storeStateInit, toNano } from '@ton/core';
 import { runTolkCompiler } from '@ton/tolk-js';
+import { tonNetwork } from './network.mjs';
 import { acceptAdminBody, acceptOfferBody, actionAllowance, cancelOfferBody, collectionData,
   mintAllowance, mintBody, nominateAdminBody, offerAllowance, packVma, placeOfferBody, reclaimBody,
   retryAckBody, setConfigBody, setItemTemplateBody, setValidatorBody, validName, nameRule } from './client.mjs';
@@ -39,23 +40,31 @@ The sale fee goes to the treasury (500 bps = 5% of a sale); it is not an NFT roy
 Validator entries are names such as validator-v2 (without .tolk) and must preserve Check/Verdict.
 An older collection without validator rotation needs a fresh deployment before using set-validator.
 Item templates must preserve the collection/item ABI; deploy a new release for breaking changes.
-Unsigned testnet plan by default. --send requests a wallet signature using your public
+VIMMER_TON_NETWORK selects testnet (default) or mainnet. Plans are unsigned by default.
+Mainnet requires mainnet-friendly addresses. --send uses real TON on mainnet.
+--send requests a wallet signature using your public
 HTTPS TONCONNECT_MANIFEST_URL and optional TONCONNECT_WALLET (default Tonkeeper).
-For deploy, deploy-validator, nominate-admin, accept-admin and set-validator:
+Testnet only: local signing for deploy, deploy-validator, nominate-admin, accept-admin and set-validator:
   --local-sign --signer TESTNET_ADDRESS [--wallet-version w5r1|v4r2] --broadcast
   Use testnet-only friendly addresses for signing and for collection admin commands.
   Review and confirm in the terminal, then enter the 24 recovery words one at a time (hidden).
   Requires an already active wallet. Default: w5r1 (default testnet wallet configuration).
   V4R2 signatures are not network-bound; use a dedicated testnet wallet.
   Never pass a phrase as an argument.
-deploy-and-set-validator is unsigned by default; to send, use the same local-sign flags.
+deploy-and-set-validator is testnet only; use the same local-sign flags to send.
   Both transactions come from the collection admin. If the expected validator is active,
   skip deployment. If verification fails, do not switch. --send is not supported.
 --only collection skips validator deployment; signing requires the expected validator to be active.
 A full deploy submits both messages together, then checks each contract separately for up to 60 seconds.
 Use --verify with the same deploy arguments (and no signing options) to check again without sending.`;
 const dir = fileURLToPath(new URL('.',import.meta.url));
-const str = (address, bounceable = true) => address.toString({testOnly:true,bounceable});
+const cliNetwork = () => tonNetwork(process.env.VIMMER_TON_NETWORK ?? 'testnet');
+function parseAddress(value, network) {
+  if (!network.testOnly && (!Address.isFriendly(value) || Address.parseFriendly(value).isTestOnly)) {
+    throw Error('Use a mainnet friendly address on mainnet');
+  }
+  return Address.parse(value);
+}
 const boc = c => c.toBoc().toString('base64');
 const uint = (value,bits) => {
   if (!/^(?:[0-9]+|0x[0-9a-f]+)$/i.test(value) || BigInt(value) >= 1n << BigInt(bits)) throw Error(`Expected uint${bits}`);
@@ -74,13 +83,16 @@ export async function code(name) {
   if (r.status !== 'ok') throw Error(r.message);
   return Cell.fromBase64(r.codeBoc64);
 }
-export async function plan([cmd,...args],{only}={}) {
+export async function plan([cmd,...args],{only,network='testnet'}={}) {
+  const target = tonNetwork(network);
+  const str = (address,bounceable=true) => address.toString({testOnly:target.testOnly,bounceable});
+  const parse = value => parseAddress(value,target);
   if (only !== undefined && (cmd !== 'deploy' || only !== 'collection')) throw Error('--only collection is supported only for deploy');
   const arity = { deploy:[2,3,4,5,6], config:[7], 'deploy-validator':[1,2], 'set-validator':[2], 'nominate-admin':[2], 'accept-admin':[1],
     'set-item-template':[1,2], mint:[5], 'reclaim-mint':[2], 'retry-ack':[2], offer:[7], accept:[2], cancel:[2] };
   if (!Object.hasOwn(arity,cmd) || !arity[cmd].includes(args.length)) throw Error(help);
   const [a,b,c,d,e,f,g] = args, messages = [], contracts = {};
-  const send = (body,value=actionAllowance) => messages.push({address:str(Address.parse(a)),amount:value.toString(),payload:boc(body)});
+  const send = (body,value=actionAllowance) => messages.push({address:str(parse(a)),amount:value.toString(),payload:boc(body)});
   function deploy(name,init,value) {
     const address = contractAddress(0,init);
     contracts[name] = {address:str(address),codeHash:init.code.hash().toString('hex')};
@@ -95,8 +107,8 @@ export async function plan([cmd,...args],{only}={}) {
       const release = uint(c ?? '1',32);
       const validator = deployValidator(validatorCode,release);
       // Bind the collection address to the release even when roles and fees stay the same.
-      const economics = {treasury:Address.parse(a), mintFee:coins(d ?? '1'), placementFee:coins(e ?? '0.02'), saleBps:uint(f ?? '500',16)};
-      deploy('collection',{code:collectionCode,data:collectionData(itemCode,validator,Address.parse(b),economics)},'0.4');
+      const economics = {treasury:parse(a), mintFee:coins(d ?? '1'), placementFee:coins(e ?? '0.02'), saleBps:uint(f ?? '500',16)};
+      deploy('collection',{code:collectionCode,data:collectionData(itemCode,validator,parse(b),economics)},'0.4');
       break;
     }
     case 'deploy-validator': {
@@ -106,14 +118,14 @@ export async function plan([cmd,...args],{only}={}) {
       break;
     }
     case 'set-validator': {
-      const next = Address.parse(b);
-      if (next.equals(Address.parse(a))) throw Error('Validator must be separate from the collection');
+      const next = parse(b);
+      if (next.equals(parse(a))) throw Error('Validator must be separate from the collection');
       send(setValidatorBody(next));
       break;
     }
-    case 'config': send(setConfigBody({treasury:Address.parse(b), mintFee:coins(c), placementFee:coins(d),
+    case 'config': send(setConfigBody({treasury:parse(b), mintFee:coins(c), placementFee:coins(d),
       saleBps:uint(e,16), mintPaused:flag(f), offersPaused:flag(g)})); break;
-    case 'nominate-admin': send(nominateAdminBody(Address.parse(b))); break;
+    case 'nominate-admin': send(nominateAdminBody(parse(b))); break;
     case 'accept-admin': send(acceptAdminBody()); break;
     case 'set-item-template': send(setItemTemplateBody(b ? Cell.fromBase64(readFileSync(b).toString('base64')) : await code('item'))); break;
     case 'mint': {
@@ -133,7 +145,7 @@ export async function plan([cmd,...args],{only}={}) {
     case 'accept': send(acceptOfferBody(uint(b,256))); break;
     case 'cancel': send(cancelOfferBody(uint(b,256))); break;
   }
-  return {contracts,transaction:{network:'-3',validUntil:Math.floor(Date.now()/1000)+600,
+  return {contracts,transaction:{network:target.chain,validUntil:Math.floor(Date.now()/1000)+600,
     messages:only === 'collection' ? messages.slice(1) : messages}};
 }
 
@@ -145,16 +157,18 @@ export async function planValidatorRollout([collection,release,entry,...extra],{
 }
 
 const num = n => ['num',n.toString()];
-const asAddress = cell => str(cell.beginParse().loadAddress(),false);
+const str = address => address.toString({testOnly:cliNetwork().testOnly,bounceable:false});
+const asAddress = cell => str(cell.beginParse().loadAddress());
 const hex = n => '0x'+n.toString(16).padStart(64,'0');
 async function getter(address,method,stack=[]) {
-  const res = await fetch('https://testnet.toncenter.com/api/v2/runGetMethod',{
-    method:'POST',signal:AbortSignal.timeout(15000),headers:{'content-type':'application/json',
+  const network = cliNetwork();
+  const res = await fetch(network.origin+'/api/v2/runGetMethod',{
+    method:'POST',redirect:'error',signal:AbortSignal.timeout(15000),headers:{'content-type':'application/json',
       ...(process.env.TONCENTER_API_KEY ? {'X-API-Key':process.env.TONCENTER_API_KEY} : {})},
-    body:JSON.stringify({address:Address.parse(address).toRawString(),method,stack})
+    body:JSON.stringify({address:parseAddress(address,network).toRawString(),method,stack})
   });
   const reply = await res.json();
-  if (!res.ok || !reply.ok || ![0,1].includes(reply.result.exit_code)) throw Error(`Testnet getter failed: ${method}`);
+  if (!res.ok || !reply.ok || ![0,1].includes(reply.result.exit_code)) throw Error(`${network.name} getter failed: ${method}`);
   return reply.result.stack.map(([type,v]) => type === 'num'
     ? (v.startsWith('-') ? -BigInt(v.slice(1)) : BigInt(v))
     : Cell.fromBase64(v.bytes));
@@ -162,21 +176,23 @@ async function getter(address,method,stack=[]) {
 async function sign(tx) {
   const manifestUrl = process.env.TONCONNECT_MANIFEST_URL;
   if (!manifestUrl || new URL(manifestUrl).protocol !== 'https:') throw Error('Set TONCONNECT_MANIFEST_URL to your public HTTPS manifest');
-  const {TonConnect,CHAIN,isWalletInfoRemote} = await import('@tonconnect/sdk');
+  const network = cliNetwork();
+  if (network.chain !== tx.network) throw Error('Transaction network mismatch');
+  const {TonConnect,isWalletInfoRemote} = await import('@tonconnect/sdk');
   const ram = new Map();
   const sdk = new TonConnect({manifestUrl,storage:{getItem:async k=>ram.get(k)??null,setItem:async(k,v)=>{ram.set(k,v)},removeItem:async k=>{ram.delete(k)}}});
-  sdk.setConnectionNetwork(CHAIN.TESTNET);
+  sdk.setConnectionNetwork(network.chain);
   const name = process.env.TONCONNECT_WALLET ?? 'Tonkeeper';
   const wallet = (await sdk.getWallets()).find(w=>isWalletInfoRemote(w) && w.name.toLowerCase()===name.toLowerCase());
   if (!wallet) throw Error(`No remote TON Connect wallet named ${name}`);
   let off;
   try {
     const ready = new Promise((resolve,reject)=>{off = sdk.onStatusChange(w=>{if(w) resolve(w)},reject)});
-    console.error('Open this link in your TESTNET wallet:',sdk.connect({universalLink:wallet.universalLink,bridgeUrl:wallet.bridgeUrl}));
+    console.error(`Open this link in your ${network.name.toUpperCase()} wallet:`,sdk.connect({universalLink:wallet.universalLink,bridgeUrl:wallet.bridgeUrl}));
     const {account} = await ready;
-    if (account.chain !== CHAIN.TESTNET) throw Error('Refusing non-testnet wallet');
+    if (account.chain !== network.chain) throw Error(`Refusing non-${network.name} wallet`);
     const receipt = await sdk.sendTransaction({...tx,from:account.address,validUntil:Math.floor(Date.now()/1000)+300});
-    console.log('Wallet submitted; verify execution on testnet. Signed message hash:',Cell.fromBase64(receipt.boc).hash().toString('hex'));
+    console.log(`Wallet submitted; verify execution on ${network.name}. Signed message hash:`,Cell.fromBase64(receipt.boc).hash().toString('hex'));
   } finally { off?.(); if(sdk.connected) await sdk.disconnect(); }
 }
 export function deploymentOptions(args) {
@@ -257,11 +273,15 @@ async function main(args) {
     const [key,cell] = await getter(args[1],'next_offer',[num(args.length === 2 ? -1n : uint(args[2],256))]);
     if (key === -1n) { console.log('No more offers.'); return; }
     const s = cell.beginParse();
-    console.log({key:hex(key),buyer:str(s.loadAddress(),false),treasury:str(s.loadAddress(),false),
+    console.log({key:hex(key),buyer:str(s.loadAddress()),treasury:str(s.loadAddress()),
       priceNano:s.loadCoins(),saleBps:s.loadUint(16),ownerEpoch:s.loadUintBig(64)});
     return;
   }
   const {command,options} = deploymentOptions(args);
+  const network = cliNetwork();
+  if (!network.testOnly && (options['local-sign'] || command[0] === validatorRolloutCommand)) {
+    throw Error('Local signing and combined validator rollout are testnet-only. Use TON Connect for mainnet.');
+  }
   if (command[0] === validatorRolloutCommand) {
     const rollout = await planValidatorRollout(command.slice(1),{only:options.only});
     if (options['local-sign']) {
@@ -271,7 +291,7 @@ async function main(args) {
     } else console.log(JSON.stringify(rollout,null,2));
     return;
   }
-  const result = await plan(command,{only:options.only});
+  const result = await plan(command,{only:options.only,network:network.name});
   if (options.verify) { await verify(result); return; }
   if (options['local-sign']) {
     const {signLocally} = await import('./testnet-local-sign.mjs');
@@ -283,9 +303,9 @@ async function main(args) {
   }
   console.log(JSON.stringify(result,null,2));
   if (options.send) {
-    if (options.only === 'collection') {
-      const {checkTargets,createTestnetRpc,deploymentReview} = await import('./testnet-local-sign.mjs');
-      await checkTargets(deploymentReview(result),createTestnetRpc().getState);
+    if (['deploy','deploy-validator'].includes(command[0])) {
+      const {checkTargets,createTonRpc,deploymentReview} = await import('./testnet-local-sign.mjs');
+      await checkTargets(deploymentReview(result,network.name),createTonRpc(network.name).getState);
     }
     await sign(result.transaction);
     if (['deploy','deploy-validator'].includes(command[0])) await verify(result);

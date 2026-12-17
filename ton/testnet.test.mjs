@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Address, Cell, loadStateInit, toNano } from '@ton/core';
@@ -8,6 +9,29 @@ import { Blockchain } from '@ton/sandbox';
 import { plan } from './testnet.mjs';
 import { offerKey } from './client.mjs';
 import { createReader } from './vimmers-reader.mjs';
+
+test('external mainnet configuration builds a gallery from an unsigned deployment plan', t => {
+  const cwd = new URL('.',import.meta.url);
+  const dir = mkdtempSync(join(tmpdir(),'vimmer-mainnet-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const env = {...process.env,VIMMER_TON_NETWORK:'mainnet'};
+  delete env.VIMMER_TON_RPC;
+  const run = (...args) => execFileSync(process.execPath,args,{env,cwd,encoding:'utf8',stdio:'pipe'});
+  const address = seed => new Address(0,Buffer.alloc(32,seed)).toString();
+  const plan = JSON.parse(run('testnet.mjs','deploy',address(1),address(2)));
+  assert.equal(plan.transaction.network,'-239');
+  assert.equal(plan.transaction.messages.length,2);
+  env.VIMMER_TON_VIMMERS_ADDRESS = plan.contracts.collection.address;
+  const bundle = join(dir,'gallery.mjs');
+  run('build-vimmers.mjs',bundle);
+  const header = /^const VIMMER_TON_CONFIG = (.+);\n/.exec(readFileSync(bundle,'utf8'));
+  const config = JSON.parse(header[1]);
+  assert.equal(config.network,'mainnet');
+  assert.equal(config.rpc,'https://toncenter.com/api/v2/runGetMethod');
+  assert.equal(config.vimmersAddress,Address.parse(env.VIMMER_TON_VIMMERS_ADDRESS).toRawString());
+  env.VIMMER_TON_RPC = 'https://testnet.toncenter.com/api/v2/runGetMethod';
+  assert.throws(()=>run('build-vimmers.mjs',bundle),/does not match/);
+});
 
 test('offline plans replay a mint, admin and validator rotation, and a funded sale', async t => {
   const net = await Blockchain.create();

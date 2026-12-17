@@ -1,6 +1,5 @@
 import { Address } from '@ton/core';
-
-const networks = { '-239': 'mainnet', '-3': 'testnet' };
+import { networkForChain, tonNetwork } from './network.mjs';
 
 export function hasWalletSession() {
   // Match the pinned TON Connect SDK's storage key so existing sessions can resume.
@@ -14,7 +13,7 @@ export function hasWalletSession() {
 
 export function walletAccount(account, network) {
   if (!account) return null;
-  const actual = networks[account.chain];
+  const actual = networkForChain(account.chain)?.name;
   if (!actual) return { invalid: true };
   if (network && actual !== network) return { wrongNetwork: true };
   let address;
@@ -31,13 +30,14 @@ export function walletAccount(account, network) {
 }
 
 export async function connectWallet(onAccount, onError, network, loadUi = () => import('@tonconnect/ui')) {
+  const {chain} = tonNetwork(network);
   const { TonConnectUI } = await loadUi();
   const ui = new TonConnectUI({
     manifestUrl: new URL('/tonconnect-manifest.json', location.origin).href,
     analytics: { mode: 'off' },
     widgetRootId: 'tc-widget-root',
   });
-  if (network) ui.setConnectionNetwork(network === 'testnet' ? '-3' : '-239');
+  ui.setConnectionNetwork(chain);
   const sync = account => onAccount(walletAccount(account, network));
   let restorationFailed = false;
   ui.onStatusChange(wallet => sync(wallet?.account), error => {
@@ -49,11 +49,11 @@ export async function connectWallet(onAccount, onError, network, loadUi = () => 
   if (ui.account || !restorationFailed) sync(ui.account);
   function send(message, expectedKey, { validUntil = Math.floor(Date.now() / 1000) + 300, onRequestSent } = {}) {
     const current = walletAccount(ui.account, network);
-    if (ui.connected === false || current?.network !== 'testnet' || current.key !== expectedKey) {
-      throw new Error('The active testnet wallet changed. Review the transaction again.');
+    if (ui.connected === false || current?.network !== network || current.key !== expectedKey) {
+      throw new Error(`The active ${network} wallet changed. Review the transaction again.`);
     }
     return ui.sendTransaction({
-      network: '-3', from: current.key, validUntil, messages: [message],
+      network: chain, from: current.key, validUntil, messages: [message],
     }, { onRequestSent });
   }
   return { open: () => ui.openModal(), disconnect: () => ui.disconnect(), send };

@@ -1,4 +1,5 @@
 import { Writable } from 'node:stream';
+import { tonNetwork } from './network.mjs';
 import { createInterface } from 'node:readline';
 import { Address, beginCell, Cell, contractAddress, external, fromNano, internal, loadStateInit, SendMode, storeMessage } from '@ton/core';
 import { mnemonicToPrivateKey, mnemonicValidate, mnemonicWordList } from '@ton/crypto';
@@ -9,8 +10,7 @@ export const walletVersions = ['w5r1','v4r2'];
 export const adminCommands = ['nominate-admin','accept-admin','set-validator'];
 export const validatorRolloutCommand = 'deploy-and-set-validator';
 
-const testnet = -3;
-const rpc = 'https://testnet.toncenter.com/api/v2/';
+const testnet = Number(tonNetwork('testnet').chain);
 const display = address => address.toString({testOnly:true,bounceable:false});
 const recoveryWordList = new Set(mnemonicWordList);
 
@@ -21,11 +21,19 @@ export function testnetAddress(value) {
   return parsed.address;
 }
 
-export function deploymentReview({contracts,transaction}) {
-  if (transaction.network !== String(testnet) || ![1,2].includes(transaction.messages.length)) throw Error('Expected a testnet deployment plan');
-  const targets = Object.entries(contracts).map(([name,contract]) => ({name, ...contract, address:testnetAddress(contract.address)}));
+// Local signing calls this without an override and remains testnet-only.
+export function deploymentReview({contracts,transaction}, network='testnet') {
+  const {chain,testOnly} = tonNetwork(network);
+  if (transaction.network !== chain || ![1,2].includes(transaction.messages.length)) throw Error(`Expected a ${network} deployment plan`);
+  const parse = value => {
+    if (testOnly) return testnetAddress(value);
+    const parsed = Address.parseFriendly(value);
+    if (parsed.isTestOnly || parsed.address.workChain !== 0) throw Error('Expected a mainnet basechain address');
+    return parsed.address;
+  };
+  const targets = Object.entries(contracts).map(([name,contract]) => ({name, ...contract, address:parse(contract.address)}));
   const messages = transaction.messages.map(message => {
-    const address = testnetAddress(message.address);
+    const address = parse(message.address);
     const target = targets.find(t => t.address.equals(address));
     if (!target || message.payload || !message.stateInit || !/^[0-9]+$/.test(message.amount) || BigInt(message.amount) <= 0n) {
       throw Error('Expected a deployment message with no payload');
@@ -63,23 +71,26 @@ export async function checkTargets(review, getState) {
   for (const {name,address} of review.messages) {
     const state = await getState(address);
     if (state.state !== 'uninitialized' || state.last_transaction_id?.lt !== '0') {
-      throw Error(`The ${name} address already has on-chain activity; verify its testnet state before retrying`);
+      throw Error(`The ${name} address already has on-chain activity; verify its state before retrying`);
     }
   }
 }
 
-export function createTestnetRpc({fetcher=fetch, apiKey=process.env.TONCENTER_API_KEY,
+export const createTestnetRpc = options => createTonRpc('testnet',options);
+
+export function createTonRpc(network,{fetcher=fetch, apiKey=process.env.TONCENTER_API_KEY,
   now=Date.now, wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))}={}) {
+  const rpc = tonNetwork(network).origin + '/api/v2/';
   let next = 0;
   async function request(path, {address,body,deadline=Infinity,broadcast=false}={}) {
     const url = new URL(path,rpc);
     if (address) url.searchParams.set('address',address.toRawString());
     for (let attempt=0; ; attempt++) {
       const delay = Math.max(0,next - now());
-      if (delay >= deadline - now()) throw Error('Testnet verification deadline reached');
+      if (delay >= deadline - now()) throw Error('TON verification deadline reached');
       if (delay > 0) await wait(delay);
       const remaining = deadline - now();
-      if (remaining <= 0) throw Error('Testnet verification deadline reached');
+      if (remaining <= 0) throw Error('TON verification deadline reached');
       next = now() + 1500;
       const res = await fetcher(url,{
         method:body ? 'POST' : 'GET', redirect:'error', signal:AbortSignal.timeout(Math.min(15000,Math.ceil(remaining))),
@@ -92,9 +103,9 @@ export function createTestnetRpc({fetcher=fetch, apiKey=process.env.TONCENTER_AP
         next = now() + Math.max(2000 * 2 ** attempt, Math.min(15000, retryAfter || 0));
         continue;
       }
-      if (!res.ok) throw Error(`Testnet RPC returned HTTP ${res.status} for ${path}`);
+      if (!res.ok) throw Error(`TON RPC returned HTTP ${res.status} for ${path}`);
       const data = await res.json();
-      if (data.ok !== true || !data.result) throw Error(`Testnet RPC did not accept ${path}`);
+      if (data.ok !== true || !data.result) throw Error(`TON RPC did not accept ${path}`);
       return data.result;
     }
   }
@@ -102,10 +113,10 @@ export function createTestnetRpc({fetcher=fetch, apiKey=process.env.TONCENTER_AP
     getState:(address,deadline)=>request('getAddressInformation',{address,deadline}),
     async getMethod(address,method,deadline) {
       const result = await request('runGetMethod',{body:{address:address.toRawString(),method,stack:[]},deadline});
-      if (![0,1].includes(result.exit_code) || !Array.isArray(result.stack)) throw Error(`Testnet getter did not succeed: ${method}`);
+      if (![0,1].includes(result.exit_code) || !Array.isArray(result.stack)) throw Error(`TON getter did not succeed: ${method}`);
       return result.stack;
     },
-    sendBoc:boc=>request('sendBoc',{body:{boc},broadcast:true}),
+    ...(network==='testnet' ? {sendBoc:boc=>request('sendBoc',{body:{boc},broadcast:true})} : {}),
   };
 }
 

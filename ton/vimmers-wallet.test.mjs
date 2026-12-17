@@ -44,6 +44,23 @@ test('normalizes wallet identities and rejects accounts on the wrong network', (
   assert.equal(walletAccount(null), null);
 });
 
+test('mainnet TON Connect binds both connection and approval to -239', async t => {
+  Object.defineProperty(globalThis, 'location', { value:{origin:'https://vimmers.dev'}, configurable:true });
+  t.after(()=>delete globalThis.location);
+  let ui;
+  class StubUI {
+    constructor() { ui=this; this.account=mainnet; }
+    setConnectionNetwork(chain) { assert.equal(chain,'-239'); }
+    onStatusChange() {}
+    sendTransaction(tx) { assert.equal(tx.network,'-239'); assert.equal(tx.from,address); return 'mock'; }
+  }
+  const wallet = await connectWallet(()=>{},assert.fail,'mainnet',async()=>({TonConnectUI:StubUI}));
+  const message = {address:Address.parse(address).toString(),amount:'1',payload:'mock'};
+  assert.equal(wallet.send(message,address),'mock');
+  ui.account = testnet;
+  assert.throws(()=>wallet.send(message,address),/active mainnet wallet changed/);
+});
+
 test('testnet wallet refuses stale senders and switches signing accounts in the same session', async t => {
   Object.defineProperty(globalThis, 'location', { value: { origin: 'https://vimmers.dev' }, configurable: true });
   t.after(() => delete globalThis.location);

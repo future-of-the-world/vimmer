@@ -1,6 +1,7 @@
 import { Address, beginCell, Cell, Dictionary } from '@ton/core';
 import { sha256_sync } from '@ton/crypto';
 import { Buffer } from 'buffer';
+import { collectionAddress, publicRpc, tonNetwork } from './network.mjs';
 import { acceptOfferBody, actionAllowance, cancelOfferBody, mintAllowance, mintBody, nameRule,
   offerAllowance, offerKey, offerStorage, packVma, placeOfferBody, validName } from './client.mjs';
 
@@ -63,9 +64,10 @@ function readName(content) {
 }
 
 export function createReader(config, { fetcher = fetch, wait = ms => new Promise(resolve => setTimeout(resolve, ms)), now = Date.now } = {}) {
-  const vimmersContract = Address.parse(config.vimmersAddress);
-  const testOnly = config.network === 'testnet';
-  if (!testOnly) throw new Error('Unsupported TON network');
+  const network = tonNetwork(config.network);
+  const {testOnly, origin} = network;
+  const vimmersContract = collectionAddress(config.vimmersAddress, network);
+  const rpc = publicRpc(network, config.rpc);
   const format = address => address.toString({ testOnly, bounceable: false });
   let nextRequest = 0;
 
@@ -93,7 +95,7 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
   }
 
   async function get(address, method, stack = []) {
-    const { ok, result } = await request(config.rpc, {
+    const { ok, result } = await request(rpc, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ address: address.toRawString(), method, stack }),
     }, method);
@@ -161,7 +163,7 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
   const confirmedMint = async id => await claimStatus(id) === 2n ? readItem(id) : null;
 
   async function page(offset = 0, ownerKey) {
-    const url = new URL('https://testnet.toncenter.com/api/v3/nft/items');
+    const url = new URL('/api/v3/nft/items', origin);
     const limit = 100;
     url.searchParams.set('collection_address', vimmersContract.toRawString());
     if (ownerKey) url.searchParams.set('owner_address', ownerKey);
@@ -203,7 +205,7 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
   }
 
   async function accountStates(items) {
-    const url = new URL('https://testnet.toncenter.com/api/v3/accountStates');
+    const url = new URL('/api/v3/accountStates', origin);
     url.searchParams.set('include_boc', 'true');
     for (const item of items) url.searchParams.append('address', item.address);
     const { accounts } = await request(url.href, { method: 'GET' }, 'accountStates');

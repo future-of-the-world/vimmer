@@ -178,7 +178,7 @@ class DeployTest(unittest.TestCase):
         self.write("vimmers/index.html", '<body data-mode="preview" data-ton-module="">gallery home</body>')
         result = self.deploy()
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("require a configured TON testnet build", result.stderr)
+        self.assertIn("require a configured TON build", result.stderr)
         self.assertFalse(self.upload.exists())
 
     def mobile_canvas_release(self):

@@ -5,14 +5,14 @@ import { Address, beginCell, Cell, toNano } from '@ton/core';
 import { keyPairFromSeed, mnemonicWordList } from '@ton/crypto';
 import { Blockchain } from '@ton/sandbox';
 import { WalletContractV4, WalletContractV5R1 } from '@ton/ton';
-import { activeSigner, adminReview, checkAdminTarget, checkTargets, checkValidatorRollout, createTestnetRpc, deploymentReview,
+import { activeSigner, adminReview, checkAdminTarget, checkTargets, checkValidatorRollout, createTestnetRpc, createTonRpc, deploymentReview,
   readRecoveryWords, runValidatorRollout, signedPlan, testnetAddress, validatorRolloutReview, verifyAdmin } from './testnet-local-sign.mjs';
 import { code, deploymentOptions, plan, planValidatorRollout } from './testnet.mjs';
 import { verifyDeployment, verifyGallery } from './testnet-deploy-verify.mjs';
 
 const friendly = address => address.toString({testOnly:true,bounceable:false});
 
-test('gallery release verifies the staged testnet collection code and protocol, not mutable terms', async () => {
+test('gallery release verifies the staged collection code and protocol, not mutable terms', async () => {
   const address = new Address(0, Buffer.alloc(32, 1));
   const config = {network:'testnet', vimmersAddress:address.toRawString(), protocol:'2'};
   const bundle = (overrides = {}) => `const VIMMER_TON_CONFIG = ${JSON.stringify({...config,...overrides})};\nthrow Error("never execute staged code");`;
@@ -31,7 +31,9 @@ test('gallery release verifies the staged testnet collection code and protocol, 
   };
   await verifyGallery(bundle(),rpc);
   await assert.rejects(verifyGallery('unconfigured',rpc), /Missing staged/);
-  await assert.rejects(verifyGallery(bundle({network:'mainnet'}),rpc), /Staged gallery/);
+  assert.equal(await verifyGallery(bundle({network:'mainnet'}),rpc),'mainnet');
+  await assert.rejects(verifyGallery(bundle({network:'other'}),rpc), /Unsupported TON/);
+  await assert.rejects(verifyGallery(bundle({network:'mainnet',rpc:'https://testnet.toncenter.com'}),rpc), /does not match/);
   await assert.rejects(verifyGallery(bundle({protocol:'1'}),rpc), /Staged gallery/);
   protocol = '1';
   await assert.rejects(verifyGallery(bundle(),rpc), /Unsupported collection protocol/);
@@ -211,6 +213,23 @@ test('an exact signed W5 deployment activates both contracts in Sandbox; collect
       return stack.map(x=>x.type === 'int' ? ['num',x.value.toString()] : [x.type,{bytes:x.cell.toBoc().toString('base64')}]);
     },
   };
+  // Mainnet uses the same StateInit, but a different chain and address flags.
+  // Reuse the sandbox contracts; never submit to an external wallet or RPC.
+  const main = await plan(args,{network:'mainnet'});
+  assert.equal(main.transaction.network,'-239');
+  assert.throws(()=>deploymentReview(main),/testnet deployment plan/);
+  assert.equal(deploymentReview(main,'mainnet').messages.length,2);
+  assert(main.transaction.messages.every(m=>!Address.parseFriendly(m.address).isTestOnly));
+  await assert.rejects(plan(['deploy',friendly(treasury.address),args[2]],{network:'mainnet'}),/mainnet friendly/);
+  const checked = await verifyDeployment(main,{rpc,...timebox});
+  assert.deepEqual(checked.map(row=>row.status),['verified','verified']);
+  assert(checked.every(row=>!Address.parseFriendly(row.address).isTestOnly));
+  const readOnly = createTonRpc('mainnet',{apiKey:null,fetcher:async url=>{
+    assert.equal(url.origin,'https://toncenter.com');
+    return Response.json({ok:true,result:absent});
+  }});
+  assert.equal(readOnly.sendBoc,undefined);
+  await readOnly.getState(collection);
   const verified = await verifyDeployment(full,{rpc,...timebox});
   assert.deepEqual(verified.map(row=>row.status),['verified','verified']);
   assert.deepEqual((await verifyDeployment(split,{rpc,...timebox})).map(row=>row.status),['verified','verified']);

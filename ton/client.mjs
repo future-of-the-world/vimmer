@@ -10,7 +10,7 @@ export const mintAllowance = byteLength => 200_000_000n + 600_000n * BigInt(byte
 export function packVma(bytes, chunkSize = 127) {
   if (!Number.isInteger(chunkSize) || chunkSize < 1 || chunkSize > 127 ||
       bytes.length === 0 || bytes.length > mintBudget.bytes || Math.ceil(bytes.length / chunkSize) > mintBudget.cells) {
-    throw new RangeError('outside the testnet mint byte budget');
+    throw new RangeError('outside the mint byte budget');
   }
   let next;
   for (let i = Math.floor((bytes.length - 1) / chunkSize) * chunkSize; i >= 0; i -= chunkSize) {

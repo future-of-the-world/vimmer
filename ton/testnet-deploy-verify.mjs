@@ -3,9 +3,8 @@ import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { code } from './testnet.mjs';
 import { protocolVersion } from './client.mjs';
-import { createTestnetRpc, deploymentReview } from './testnet-local-sign.mjs';
-
-const display = address => address.toString({testOnly:true,bounceable:false});
+import { createTonRpc, deploymentReview } from './testnet-local-sign.mjs';
+import { networkForChain, publicRpc, tonNetwork } from './network.mjs';
 const sleep = ms => new Promise(resolve=>setTimeout(resolve,ms));
 
 function integer(entry) {
@@ -20,28 +19,30 @@ function address(entry) {
 
 // Website releases target an existing collection. Unlike a fresh deployment,
 // its validator, fees and item template may legitimately have changed.
-export async function verifyGallery(bundle, rpc = createTestnetRpc({apiKey:null})) {
+export async function verifyGallery(bundle, rpc) {
   const header = /^const VIMMER_TON_CONFIG = (\{[^\n]+\});\n/.exec(bundle);
   if (!header) throw Error('Missing staged Vimmers configuration');
   const config = JSON.parse(header[1]);
-  if (config.network !== 'testnet' || config.protocol !== String(protocolVersion)) {
-    throw Error('Staged gallery does not target the supported testnet protocol');
-  }
+  if (config.protocol !== String(protocolVersion)) throw Error('Staged gallery does not target the supported protocol');
+  const network = tonNetwork(config.network);
+  publicRpc(network,config.rpc);
+  rpc ??= createTonRpc(network.name,{apiKey:null});
   const collection = Address.parseRaw(config.vimmersAddress);
   const expected = await code('collection');
   const deadline = Date.now() + 60_000;
   const state = await rpc.getState(collection,deadline);
   if (state.state !== 'active' || !state.code || !Cell.fromBase64(state.code).hash().equals(expected.hash())) {
-    throw Error('Testnet collection is inactive or its code hash differs from the compiled contract');
+    throw Error(`The ${network.name} collection is inactive or its code hash differs from the compiled contract`);
   }
   const protocol = integer((await rpc.getMethod(collection,'get_protocol',deadline))[0]);
   if (protocol !== protocolVersion) throw Error(`Unsupported collection protocol ${protocol}; expected ${protocolVersion}`);
+  return network.name;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    await verifyGallery(readFileSync(process.argv[2],'utf8'));
-    console.log(`Verified testnet collection code hash and protocol ${protocolVersion}.`);
+    const network = await verifyGallery(readFileSync(process.argv[2],'utf8'));
+    console.log(`Verified ${network} collection code hash and protocol ${protocolVersion}.`);
   } catch (error) {
     console.error('Gallery verification failed:', error.message);
     process.exitCode = 1;
@@ -69,8 +70,12 @@ async function compareCollection(review,target,rpc,deadline) {
   return checks.filter(([,matches])=>!matches).map(([field])=>field);
 }
 
-export async function verifyDeployment(plan,{now=Date.now, wait=sleep, timeoutMs=60_000, rpc=createTestnetRpc({now,wait})}={}) {
-  const review = deploymentReview(plan);
+export async function verifyDeployment(plan,{now=Date.now, wait=sleep, timeoutMs=60_000, rpc}={}) {
+  const network = networkForChain(plan.transaction.network);
+  if (!network) throw Error('Unsupported TON deployment network');
+  const review = deploymentReview(plan,network.name);
+  rpc ??= createTonRpc(network.name,{now,wait});
+  const display = address => address.toString({testOnly:network.testOnly,bounceable:false});
   const deadline = now()+timeoutMs;
   // With --only collection, the validator is not a message destination, but it still must match.
   const targets = [review.validator,...review.messages.filter(m=>m.name === 'collection')];
@@ -106,7 +111,7 @@ export async function verifyDeployment(plan,{now=Date.now, wait=sleep, timeoutMs
 }
 
 export async function printDeploymentVerification(plan) {
-  console.log('Checking TON testnet for up to 60 seconds…');
+  console.log(`Checking TON ${networkForChain(plan.transaction.network)?.name} for up to 60 seconds…`);
   const rows = await verifyDeployment(plan);
   const labels = {verified:'Verified',mismatch:'Unexpected state',pending:'Not confirmed yet'};
   for (const {name,address,status,detail} of rows) console.log(`${labels[status]} — ${name} ${address}: ${detail}`);

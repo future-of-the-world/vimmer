@@ -143,6 +143,7 @@ pub fn build(out: &Path) -> io::Result<()> {
             "ton/package.json",
             "ton/package-lock.json",
             "ton/build-vimmers.mjs",
+            "ton/network.mjs",
             "ton/vimmers-buffer.mjs",
             "ton/vimmers-live.mjs",
             "ton/client.mjs",

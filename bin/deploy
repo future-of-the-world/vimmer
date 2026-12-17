@@ -148,7 +148,7 @@ def publish(args, output):
         ton = json.loads((output / "asset-manifest.json").read_text()).get("vimmers/ton-live.mjs")
         gallery = (output / "index.html").read_text()
         if not (ton and 'data-mode="live"' in gallery and f'data-ton-module="{ton}"' in gallery):
-            raise ValueError("Vimmers uploads require a configured TON testnet build")
+            raise ValueError("Vimmers uploads require a configured TON build")
         subprocess.run(["node", str(ROOT / "ton/testnet-deploy-verify.mjs"), str(output / ton[1:])],
                        check=True)
     # Keep Wrangler configuration and local state outside the public directory.

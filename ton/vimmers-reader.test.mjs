@@ -157,7 +157,23 @@ test('recovery and offer reads go straight to the contract without protocol requ
   await assert.rejects(reader.market({id:hash}), /offline/);
   await reader.confirmedMint(1n);
   assert.deepEqual(methods, ['get_nft_address_by_index','claim_status']);
-  assert.throws(() => createReader({...config,network:'mainnet'}), /Unsupported TON network/);
+  assert.throws(() => createReader({...config,network:'unknown'}), /Unsupported TON network/);
+});
+
+test('mainnet uses the matching RPC, index and friendly address flags', async () => {
+  const reader = createReader({...config,network:'mainnet',rpc:undefined}, {wait:async()=>{},fetcher:async (url,{method}) => {
+    if (method === 'GET') {
+      assert.equal(new URL(url).origin,'https://toncenter.com');
+      return Response.json({nft_items:[row]});
+    }
+    assert.equal(url,'https://toncenter.com/api/v2/runGetMethod');
+    return result(0);
+  }});
+  const {items} = await reader.page(0);
+  assert.equal(Address.parseFriendly(items[0].address).isTestOnly,false);
+  await reader.confirmedMint(1n);
+  assert.throws(()=>createReader({...config,network:'mainnet',rpc:'https://testnet.toncenter.com/api/v2/runGetMethod'}),/does not match/);
+  assert.throws(()=>createReader({...config,network:'mainnet',vimmersAddress:Address.parse(config.vimmersAddress).toString({testOnly:true})}),/does not match/);
 });
 
 test('drawing chains preserve byte order and reject branching or unaligned cells', () => {
