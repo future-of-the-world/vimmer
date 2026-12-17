@@ -73,7 +73,7 @@ function preview(item, stageClass = 'vimmers-stage', ready = () => {}) {
       ready(dimensions);
     } catch {
       picture.setAttribute('hidden', '');
-      stage.append(node('span', 'Preview unavailable'));
+      stage.append(node('span', 'Preview unavailable', 'preview-message'));
       ready(null);
     }
   })();
@@ -1151,7 +1151,7 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
     previewFailed = true;
     picture.setAttribute('aria-disabled', 'true');
     picture.setAttribute('aria-label', 'Invalid drawing');
-    picture.replaceChildren(node('span', 'Invalid drawing', 'invalid-drawing'));
+    picture.replaceChildren(node('span', 'Invalid drawing', 'preview-message'));
   }
   async function preparePreview() {
     try {

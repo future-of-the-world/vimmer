@@ -27,6 +27,18 @@ try {
     assert.equal(await page.locator('section a:visible').count(), 1);
     const duplicates = ['getter','stack','uncertain','approving','declined'].map(key=>'/mint/'+key);
     assert(duplicates.every(path=>!paths.includes(path)));
+    const labelStyle = el => {
+      const s = getComputedStyle(el);
+      return [s.fontFamily, s.fontSize, s.fontWeight, s.lineHeight, s.color, s.backgroundColor, s.padding];
+    };
+    await page.goto(origin + '/canvas/loading');
+    const canvasLabel = await page.locator('#canvas-loading p').evaluate(labelStyle);
+    await page.goto(origin + '/gallery/unconfigured');
+    const shelf = page.locator('#shelf-status');
+    await shelf.waitFor({state:'visible'});
+    const noticeStyle = await shelf.evaluate(labelStyle);
+    const offset = el => el.getBoundingClientRect().top - el.parentElement.getBoundingClientRect().top;
+    const shelfOffset = await shelf.evaluate(offset);
     const warnings = [];
     page.on('console', msg=>{ if (msg.type()==='warning') warnings.push(msg.text()); });
     for (const path of [...paths,...duplicates]) {
@@ -37,8 +49,24 @@ try {
       assert.deepEqual(errors, [], path);
       const [,group,state] = path.split('/');
       if (Object.hasOwn(gallery,group)) {
-        for (const message of await page.locator('#wallet-note, #shelf-status, #draw-note, .shelf-content > p').allTextContents()) {
+        const notices = page.locator('.shelf-status, #wallet-note, #draw-note, #canvas-note, #draft-storage-note, #draft-note:not(:has(dl))');
+        for (const notice of await notices.all()) {
+          const message = await notice.textContent();
+          if (!message) continue;
           assert.doesNotMatch(message, /\.$/, path);
+          assert.deepEqual(await notice.evaluate(labelStyle), noticeStyle, path);
+        }
+        if (path==='/gallery/noscript') {
+          assert.equal(await page.locator('.shelf-status:visible').evaluate(offset), shelfOffset);
+        }
+        const preview = {'/gallery/preview':'#drawings', '/drawing/preview':'#detail-picture', '/mint/preview-error':'#draft-picture'}[path];
+        if (preview) {
+          const label = page.locator(preview+' .preview-message').first();
+          assert.deepEqual(await label.evaluate(labelStyle), canvasLabel, path);
+          assert(await label.evaluate(el => {
+            const r = el.getBoundingClientRect(), p = el.parentElement.getBoundingClientRect();
+            return Math.abs(r.left+r.right-p.left-p.right)<=1 && Math.abs(r.top+r.bottom-p.top-p.bottom)<=1;
+          }), path);
         }
         if ((group==='gallery' && (galleryErrors[state] || state==='unavailable')) || path==='/find/error') {
           assert.equal(await page.locator('#shelf-status').innerText(), gallery[group][state], path);

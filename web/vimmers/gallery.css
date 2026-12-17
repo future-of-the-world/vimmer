@@ -17,7 +17,9 @@
   html:not([data-phone]) #find-prompt:focus-within { outline: 2px solid currentColor; }
 }
 .vimmers-button.button { width: 5rem; height: 2.65rem; padding-inline: .35rem; font-size: .82rem; }
-#wallet-note, .shelf-status { font-size: var(--text-small); color: #50594d; overflow-wrap: anywhere; }
+#wallet-note, .shelf-status, #draw-note, #canvas-note, #draft-storage-note, #draft-note:not(:has(dl)) {
+  font-size: var(--text-small); line-height: 1.6; color: #50594d; overflow-wrap: anywhere;
+}
 #wallet-note { margin: .55rem 0 0; }
 #wallet-note:empty, .shelf-status:empty { margin: 0; }
 .vimmers-shelf { margin-top: .8rem; }
@@ -59,9 +61,6 @@
 .canvas-preview:focus { outline: 2px solid #424940; outline-offset: 3px; }
 #mint-info { padding: 0 0 .75rem; overflow-wrap: anywhere; }
 #draw-note:empty { display: none; }
-#draft-picture .invalid-drawing {
-  display: grid; place-items: center; height: 100%; font-size: var(--text-small);
-}
 #detail-name { margin: 0; overflow-wrap: anywhere; }
 #drawing-draft { overscroll-behavior: contain; outline: none; }
 #draft-mint { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75em; }
@@ -94,7 +93,12 @@
 }
 /* Match the desktop export inset: 10% of the short side on all four edges of the 16:9 stage. */
 .vimmers-stage svg { position: absolute; inset: 0; margin: auto; width: 88.75%; height: 80%; }
-.vimmers-stage span { grid-area: 1 / 1; font-size: var(--text-small); }
+/* Match the Canvas loading label without changing the preview's dotted surface. */
+.preview-message {
+  position: absolute; inset: 0; margin: auto; width: fit-content; height: fit-content;
+  padding: .5em .75em; font-size: var(--text-small); line-height: normal; text-align: center;
+  color: #424940; background: #d4d6d1;
+}
 .vimmers-info { display: flex; align-items: baseline; gap: .5rem; padding: .55rem .6rem; }
 .drawing-mark {
   flex: none; margin-inline-start: auto; font-size: var(--text-label); font-weight: 500; color: #50594d;
