@@ -15,7 +15,6 @@ from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 WALLET_MANIFEST = "tonconnect-manifest.json"
 WALLET_ICON = "assets/vimmy-wallet.png"
-ORIGINS = {"vimmer": "https://vimmer.dev", "vimmers": "https://vimmers.dev"}
 VIMMERS_SHARED = {
     WALLET_ICON, "assets/vimmy.svg", "assets/vimmy.vms", "assets/fonts/FiraMono-Medium.ttf",
     "assets/fonts/FiraMono-Regular.ttf", "assets/fonts/FiraMono-OFL.txt", "typography.css",
@@ -44,6 +43,9 @@ def https_origin(value):
     except ValueError:
         pass
     raise argparse.ArgumentTypeError("expected an HTTPS site origin, e.g. https://vimmer.dev")
+
+
+ORIGINS = {key: https_origin(value) for key, value in json.loads((ROOT / "deploy/origins.json").read_text()).items()}
 
 
 def validate_canvas_viewer(output, assets):
@@ -113,6 +115,9 @@ def stage(build, output, site, origin):
         dest = output / dest_name
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(build / source_name, dest)
+    # Both sites serve the same template. Keep the home URL root-relative.
+    missing = output / "404.html"
+    missing.write_text(missing.read_text().replace("<!-- SITE_DOMAIN -->Home", urlsplit(origin).hostname))
     if not wallet_site:
         validate_canvas_viewer(output, selected)
     if wallet_site:
@@ -163,7 +168,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build-dir", type=Path, default=os.environ.get("WEB_BUILD", str(ROOT / "target/web")),
                         help="existing web output directory (default: $WEB_BUILD or target/web)")
-    parser.add_argument("--site", choices=ORIGINS, required=True, help="select vimmer.dev or vimmers.dev")
+    parser.add_argument("--site", choices=ORIGINS, required=True, help="select the site to publish")
     parser.add_argument("--origin", type=https_origin,
                         help="override the site origin for a dry run only")
     parser.add_argument("--dry-run", action="store_true", help="stage and validate without running Wrangler")

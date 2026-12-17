@@ -1,7 +1,7 @@
 // With server.mjs running, check all routes without a live chain or wallet.
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
-import { gallery, galleryErrors } from './catalog.mjs';
+import { domains, gallery, galleryErrors } from './catalog.mjs';
 
 const origin = `http://127.0.0.1:${Number(process.argv[2] || 4173)}`;
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
@@ -50,10 +50,12 @@ try {
       assert.equal(await page.locator('html').getAttribute('data-snapshot'), 'ready', path);
       assert.deepEqual(errors, [], path);
       const [,group,state] = path.split('/');
-      if (path==='/home/missing') {
+      if (path==='/home/missing' || path==='/gallery/missing') {
         assert(await page.getByRole('img',{name:'Sad Vimmy'}).isVisible());
-        assert.equal(await page.getByRole('link',{name:'Return home'}).getAttribute('href'), '/');
+        const domain = group==='home'?domains.vimmer:domains.vimmers;
+        assert.equal(await page.getByRole('link',{name:domain+' →',exact:true}).getAttribute('href'), '/');
         await Promise.all([page.waitForURL(origin+'/'),page.keyboard.press(mobile?'Escape':'Enter')]);
+        continue;
       }
       if (path==='/wallet/network') {
         const notice = page.locator('#wallet-note');

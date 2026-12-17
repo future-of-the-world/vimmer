@@ -48,7 +48,7 @@ try {
   if (gallery) {
     if (state==='unavailable') {
       await wait(()=>$('#shelf-status').textContent);
-    } else if (state!=='noscript') {
+    } else if (state!=='noscript' && !(group==='gallery' && state==='missing')) {
       const {show} = await import('./gallery.mjs');
       await show({$,wait,input});
       await wait(()=>[...document.querySelectorAll('#drawings li:not([hidden]) svg:not([hidden])')].every(svg=>svg.firstChild));

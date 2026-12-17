@@ -38,8 +38,9 @@ class DeployTest(unittest.TestCase):
         self.build = self.root / "build"
         self.stage = self.root / "stage"
         self.upload = self.root / "upload"
-        for name in ("index.html", "404.html", "canvas/index.html", "tour/index.html", "vimmers/index.html"):
+        for name in ("index.html", "canvas/index.html", "tour/index.html", "vimmers/index.html"):
             self.write(name, "site")
+        self.write("404.html", (DEPLOY.parents[1] / "web/404.html").read_text())
         self.write("index.html", "desktop home")
         self.write("webp/vimmy.webp", "vimmy")
         self.write("vimmers/index.html", GALLERY_HTML)
@@ -85,6 +86,15 @@ class DeployTest(unittest.TestCase):
             [sys.executable, DEPLOY, "--site", site, "--build-dir", self.build, *target, *args],
             env=env, capture_output=True, text=True,
         )
+
+    def test_missing_page_uses_the_selected_domain_and_its_own_root(self):
+        for site, origin, domain in (("vimmer", None, "vimmer.dev"), ("vimmers", None, "vimmers.dev"),
+                                     ("vimmer", ORIGIN, ORIGIN.removeprefix("https://"))):
+            with self.subTest(site=site, domain=domain):
+                stage = self.root / domain
+                result = self.deploy("--dry-run", "--stage-dir", stage, site=site, origin=origin)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f'<a href="/">{domain} →</a>', (stage / "404.html").read_text())
 
     def test_default_origin_is_the_vimmers_apex(self):
         result = self.deploy("--dry-run", "--stage-dir", self.stage, origin=None)

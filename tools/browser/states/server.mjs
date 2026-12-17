@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { gallery, galleryErrors, site } from './catalog.mjs';
+import { domains, gallery, galleryErrors, site } from './catalog.mjs';
 
 const root = resolve(process.env.WEB_BUILD || fileURLToPath(new URL('../../../target/web/', import.meta.url)));
 // Pin HTML to the same manifest even if a new build is published during review.
@@ -61,11 +61,11 @@ a:visited b{color:#72537b}a:hover,a:focus{background:#d4d6d1}b{color:#23624d;fon
 [hidden],section:not(:has(a:not([hidden]))),article:not(:has(a:not([hidden]))){display:none}
 @media(max-width:46rem){a{display:block}b{display:block}}
 </style><h1>Vimmer · ${visibleCount} UI states</h1>
-<p>Local snapshots · ${['vimmers.dev','vimmer.dev'].map((s,i)=>`<a style="display:inline;padding:0;text-decoration:underline" href="#site${i}">${s}</a>`).join(' / ')}</p>
+<p>Local snapshots · ${[domains.vimmers,domains.vimmer].map((s,i)=>`<a style="display:inline;padding:0;text-decoration:underline" href="#site${i}">${s}</a>`).join(' / ')}</p>
 <p><small>Each page shows one state. Use Back to return. Names, amounts and dynamic errors are examples. No live wallet, transactions or external apps.</small></p>
 <input type="search" aria-label="Filter states" placeholder="Filter by route or message…">
 ${[gallery,site].map((groups,i) => `<article id="site${i}">
-  <h2>${i?'vimmer.dev':'vimmers.dev'}</h2>${Object.entries(groups).map(section).join('')}
+  <h2>${i?domains.vimmer:domains.vimmers}</h2>${Object.entries(groups).map(section).join('')}
 </article>`).join('')}
 <script>
 const search=document.querySelector('input');
@@ -82,10 +82,13 @@ onpageshow=filter;
 function snapshot(info) {
   const {group,state} = info;
   const canvas = !info.gallery && !['home','tour'].includes(group);
-  const file = info.gallery ? 'vimmers/index.html' : canvas ? 'canvas/index.html' :
-    group === 'tour' ? 'tour/index.html' : state === 'missing' ? '404.html' : 'index.html';
+  const missing = state==='missing' && (group==='home' || group==='gallery');
+  const file = missing ? '404.html' : info.gallery ? 'vimmers/index.html' : canvas ? 'canvas/index.html' :
+    group === 'tour' ? 'tour/index.html' : 'index.html';
   let html = read(file).replace(' data-phone-redirect','');
-  if (info.gallery) {
+  if (missing) {
+    html = html.replace('<!-- SITE_DOMAIN -->Home', info.gallery?domains.vimmers:domains.vimmer);
+  } else if (info.gallery) {
     html = html.replace(/data-ton-module="[^"]*"/, 'data-ton-module="/mock/gallery.mjs"')
       .replace(/data-mode="[^"]*"/, `data-mode="${state==='unconfigured'?'preview':'live'}"`);
     if (state === 'unavailable') html = html.replace('data-ton-module="/mock/gallery.mjs"','data-ton-module="/mock/unavailable.mjs"');
@@ -105,7 +108,7 @@ function snapshot(info) {
     window.fixture=${JSON.stringify({...info,preview,vimmy:assets['assets/vimmy.vms']}).replaceAll('<','\\u003c')};
     for(const event of ['pointerdown','pointermove','mousedown','click','keydown','keyup','beforeinput','cancel'])
       addEventListener(event,e=>{
-        if (window.fixture.group==='home' && window.fixture.state==='missing') return;
+        if (${missing}) return;
         if (e.target.closest?.('#detail-name button') && (!e.key || ['Enter',' '].includes(e.key))) return;
         if(e.isTrusted&&!e.metaKey&&!e.ctrlKey&&!e.altKey){e.stopImmediatePropagation();if(!['pointermove','pointerdown'].includes(event))e.preventDefault()}
       },true);

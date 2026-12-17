@@ -1,3 +1,8 @@
+import { readFileSync } from 'node:fs';
+
+const origins = JSON.parse(readFileSync(new URL('../../../deploy/origins.json', import.meta.url), 'utf8'));
+export const domains = {vimmer:new URL(origins.vimmer).hostname, vimmers:new URL(origins.vimmers).hostname};
+
 // Keys are stable review URLs. Labels double as searchable examples of dynamic errors.
 const loadError = 'Could not load drawings — reload page';
 export const galleryErrors = {
@@ -39,7 +44,7 @@ export const gallery = {
     ...Object.fromEntries(Object.keys(galleryErrors).map(key=>[key, loadError])),
     unconfigured: 'TON is not configured in this build',
     unavailable: loadError,
-    noscript: 'Enable JavaScript to view the drawings',
+    noscript: 'Enable JavaScript to view the drawings', missing: `Page not found · Sad Vimmy · ${domains.vimmers} →`,
   },
   find: { empty: 'Type or paste a name', loading: 'Searching · no results yet', prefix: 'Prefix matches · YOURS',
     exact: 'Exact match first', missing: 'No names start with missing',
@@ -61,7 +66,7 @@ export const gallery = {
 };
 
 export const site = {
-  home: { canvas: 'Canvas selected', tour: 'Interactive tour selected', gallery: 'Vimmers selected', missing: 'Page not found · Sad Vimmy · Return home' },
+  home: { canvas: 'Canvas selected', tour: 'Interactive tour selected', gallery: 'Vimmers selected', missing: `Page not found · Sad Vimmy · ${domains.vimmer} →` },
   canvas: { loading: 'Loading…', empty: 'Blank Canvas', drawing: 'Drawing on Canvas', fullmap: 'Fullmap',
     error: 'Could not start Vimmer. Use a WebGL2-capable browser with hardware acceleration enabled.',
     missing: 'No drawing received. Open it again from the sender.',
