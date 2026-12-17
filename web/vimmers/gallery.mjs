@@ -451,7 +451,7 @@ document.addEventListener('keydown', event => {
   button.click();
 });
 
-const wrongNetwork = network => `Select a ${networkName(network)} wallet and reconnect`;
+const wrongNetwork = network => `Switch to a ${network} wallet`;
 
 function updateWalletButton(network) {
   const opening = openingWallet && !account;
@@ -478,7 +478,7 @@ function setAccount(next, network) {
     element.hidden = !address;
   }
   updateWalletButton(network);
-  draftWalletNote = account?.wrongNetwork ? `Select a ${networkName(network)} wallet`
+  draftWalletNote = account?.wrongNetwork ? wrongNetwork(network)
     : account?.invalid ? 'Wallet details unavailable' : '';
   walletNote.textContent = account?.wrongNetwork ? wrongNetwork(network)
     : account?.invalid ? 'Wallet address or network unavailable' : '';
@@ -497,7 +497,7 @@ function setAccount(next, network) {
 async function enableWallet(backend, network) {
   setAccount(null, network);
   const failed = error => {
-    draftWalletNote = error?.name === 'WalletWrongNetworkError' ? `Select a ${networkName(network)} wallet`
+    draftWalletNote = error?.name === 'WalletWrongNetworkError' ? wrongNetwork(network)
       : error?.name === 'UserRejectsError' ? 'Connection canceled' : 'Could not connect wallet';
     switch (error?.name) {
       case 'WalletWrongNetworkError':

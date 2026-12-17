@@ -17,12 +17,12 @@
   <main>
     <header class="vimmers-header">
       <h1 id="vimmers-title"><span id="vimmers-name"><a href="https://vimmer.dev/">Vimmer</a>s</span><span id="mobile-address" hidden></span></h1>
+      <p id="wallet-note" role="status"></p>
       <div class="vimmers-wallet" role="group" aria-label="TON wallet">
         <span id="desktop-address" hidden></span>
-        <button class="vimmers-button button" id="wallet-button" type="button" disabled>Connect</button>
+        <button class="vimmers-button button" id="wallet-button" aria-describedby="wallet-note" type="button" disabled>Connect</button>
       </div>
     </header>
-    <p id="wallet-note" role="status"></p>
     <section aria-label="Vimmer drawings" class="vimmers-shelf">
       <div class="vimmers-filters" role="group" aria-label="Filter drawings">
         <button type="button" id="my-items" aria-pressed="true">My</button>

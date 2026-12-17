@@ -1,5 +1,41 @@
 <!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><title>Not found — Vimmer</title><link rel="stylesheet" href="/typography.css"></head>
-<body><h1>Page not found</h1><p><a href="/">Return to Vimmer</a></p></body>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#d4d6d1">
+  <title>Page not found — Vimmer</title>
+  <link rel="stylesheet" href="/typography.css">
+  <style>
+    body {
+      margin: 0; min-height: 100svh; display: grid; place-items: center; text-align: center;
+      color: #353b34; background: #d4d6d1; line-height: 1.6;
+    }
+    main { padding: 2rem 1rem; }
+    svg { width: clamp(7rem, 20vw, 10rem); display: block; margin: 0 auto 1rem; }
+    h1 { font-size: clamp(1.5rem, 5vw, 2.5rem); line-height: 1.12; margin: 0; }
+    p { margin: .75rem 0 1.5rem; }
+    a { display: inline-block; padding: .55rem .9rem; background: #353b34; color: #f2f3ee; text-decoration: none; }
+    a:focus-visible { outline: 2px solid #353b34; outline-offset: 4px; }
+  </style>
+</head>
+<body>
+  <main>
+    <svg viewBox="11 19 76 76" role="img" aria-label="Sad Vimmy">
+      <circle cx="49" cy="57" r="30" fill="#303532"/>
+      <g fill="#e5e8dc">
+        <ellipse cx="38" cy="52" rx="5" ry="6"/>
+        <ellipse cx="59" cy="52" rx="5" ry="6"/>
+      </g>
+      <g fill="#242b26">
+        <ellipse cx="38.6" cy="54" rx="2.1" ry="3"/>
+        <ellipse cx="59.6" cy="54" rx="2.1" ry="3"/>
+      </g>
+      <path d="M43 67 Q48.5 61 54 67" fill="none" stroke="#bbc5b1" stroke-width="1.7" stroke-linecap="round"/>
+    </svg>
+    <h1>Page not found</h1>
+    <p>Vimmy couldn’t find this page</p>
+    <a href="/">Return home</a>
+  </main>
+</body>
 </html>

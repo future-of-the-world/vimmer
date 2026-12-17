@@ -50,6 +50,42 @@ try {
       assert.equal(await page.locator('html').getAttribute('data-snapshot'), 'ready', path);
       assert.deepEqual(errors, [], path);
       const [,group,state] = path.split('/');
+      if (path==='/home/missing') {
+        assert(await page.getByRole('img',{name:'Sad Vimmy'}).isVisible());
+        assert.equal(await page.getByRole('link',{name:'Return home'}).getAttribute('href'), '/');
+      }
+      if (path==='/wallet/network') {
+        const notice = page.locator('#wallet-note');
+        assert.equal(await notice.textContent(), 'Switch to a testnet wallet');
+        const n = await notice.boundingBox(), button = await page.locator('#wallet-button').boundingBox();
+        assert(mobile ? Math.abs(n.x+n.width-button.x-button.width)<1 && n.y>=button.y+button.height
+          : Math.abs(n.y+n.height/2-button.y-button.height/2)<1 && n.x+n.width<button.x, path);
+      }
+      if (group==='names') {
+        const [variant,size] = state.split('-');
+        const name = page.locator('#mock-name');
+        const full = await page.locator('#drawings li:visible h3').first().textContent();
+        assert.equal(full.length, Number(size));
+        const fits = () => name.evaluate(el => {
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          return range.getClientRects().length===1 && el.parentElement.scrollWidth<=el.parentElement.clientWidth;
+        });
+        assert(await fits(), path);
+        const initial = await name.textContent();
+        if (variant==='reveal' && initial.includes('…')) {
+          const toggle = () => mobile?name.tap():name.click();
+          await toggle();
+          assert.equal(await name.textContent(), full);
+          assert(await name.evaluate(el=>el.scrollWidth<=el.parentElement.clientWidth), path);
+          await toggle();
+          assert.equal(await name.textContent(), initial);
+        } else {
+          assert.equal(initial, full);
+          assert(variant==='adaptive' || size!=='64', path);
+        }
+        assert(await page.locator('#detail-ton').isVisible());
+      }
       if (Object.hasOwn(gallery,group)) {
         const notices = page.locator('.shelf-status, #wallet-note, #draw-note, #canvas-note, #draft-storage-note, #draft-note:not(:has(dl))');
         for (const notice of await notices.all()) {

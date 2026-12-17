@@ -101,7 +101,10 @@ function snapshot(info) {
       ?localFetch(resource,options):Promise.resolve(new Response(null,{status:404}));
     window.fixture=${JSON.stringify({...info,preview,vimmy:assets['assets/vimmy.vms']}).replaceAll('<','\\u003c')};
     for(const event of ['pointerdown','pointermove','mousedown','click','keydown','keyup','beforeinput','cancel'])
-      addEventListener(event,e=>{if(e.isTrusted&&!e.metaKey&&!e.ctrlKey&&!e.altKey){e.stopImmediatePropagation();if(!['pointermove','pointerdown'].includes(event))e.preventDefault()}},true);
+      addEventListener(event,e=>{
+        if(window.fixture.group==='names' && e.target.closest?.('#mock-name') && (!e.key || ['Enter',' '].includes(e.key)))return;
+        if(e.isTrusted&&!e.metaKey&&!e.ctrlKey&&!e.altKey){e.stopImmediatePropagation();if(!['pointermove','pointerdown'].includes(event))e.preventDefault()}
+      },true);
     </script>`).replace('</body>','<script type="module" src="/mock/page.mjs"></script></body>');
 }
 

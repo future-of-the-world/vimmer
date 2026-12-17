@@ -11,6 +11,11 @@ const other = {key:'other',address:'0QCJSGuvcQgLErFjWBpkwV_RihkJr0Y0tjfuJ9m6LxUE
 const connected = !['disconnected','connect','retry-connect','opening','draft-error'].includes(state) &&
   (group !== 'wallet' || ['connected','invalid','network','signing'].includes(state));
 const long = 'North_'.repeat(10)+'Star';
+const [variant, length] = state.split('-');
+const sampleName = group==='names' ? {
+  16:'North_North_Star', 32:'North_'.repeat(4)+'Red_Star',
+  48:'North_'.repeat(6)+'Western_Star', 64:long,
+}[length] : null;
 const art = import(preview).then(async ({compileVmsToVma:compile}) => Promise.all([
   compile(await (await fetch(vimmy)).text()), compile('a;kl;a;jl;a;hj;a;hk;'), compile('dlskdhsj'), compile('ljhk'),
 ]));
@@ -66,7 +71,7 @@ export const reader = {
     if (is('loading')) return held;
     if (loadError) fail(loadError);
     const images = await art;
-    const names = [is('long-name')?long:'Vimmy','Violet','Vi','North'];
+    const names = [sampleName ?? (is('long-name')?long:'Vimmy'),'Violet','Vi','North'];
     const items = names.map((handle,i) => {
       const user = i===1 || i===2 ? other : account;
       return {id:String(i+1),handle,bytes:is('preview') && !i?new Uint8Array():images[i],
@@ -107,6 +112,47 @@ export async function createWallet(update, failed) {
       return Promise.resolve();
     },
   };
+}
+
+// Local comparison only. The real title and TON link stay in the production layout.
+function compareName(title) {
+  const adaptive = variant==='adaptive';
+  const text = document.createElement(adaptive?'span':'button');
+  text.id = 'mock-name';
+  text.textContent = sampleName;
+  // Keep TON beside the first line even when the button expands to several lines.
+  title.parentElement.style.alignItems = 'flex-start';
+  title.nextElementSibling.style.marginTop = '.2rem';
+  title.style.cssText = 'flex:1; min-width:0';
+  text.style.cssText = 'font:inherit; color:inherit; padding:0; border:0; background:none; text-align:left; vertical-align:middle; overflow-wrap:anywhere';
+  title.replaceChildren(text);
+  let expanded = false;
+  function fit() {
+    // Handles use only ASCII characters, all of equal width in Fira Mono.
+    const width = title.getBoundingClientRect().width;
+    const font = parseFloat(getComputedStyle(title).fontSize);
+    text.style.fontSize = 'inherit';
+    text.style.whiteSpace = 'nowrap';
+    text.textContent = sampleName;
+    const natural = text.getBoundingClientRect().width;
+    if (adaptive) {
+      text.style.fontSize = Math.min(font, font*(width-1)/natural)+'px';
+      return;
+    }
+    const fits = natural <= width;
+    text.disabled = fits;
+    text.style.cursor = fits?'auto':'pointer';
+    text.setAttribute('aria-label',sampleName);
+    text.setAttribute('aria-expanded',String(expanded || fits));
+    if (expanded) text.style.whiteSpace = 'normal';
+    else if (!fits) {
+      const count = Math.floor((width-1)*sampleName.length/natural)-1;
+      text.textContent = sampleName.slice(0,Math.ceil(count/2))+'…'+sampleName.slice(-Math.floor(count/2));
+    }
+  }
+  if (!adaptive) text.onclick = () => { expanded = !expanded; fit(); };
+  fit();
+  new ResizeObserver(fit).observe(title);
 }
 
 export async function show({$,wait,input}) {
@@ -159,5 +205,9 @@ export async function show({$,wait,input}) {
   const card = await wait(()=>$('#drawings li:not([hidden])'));
   card.click();
   await wait(()=>$('#detail-picture path') || $('#detail-picture span'));
+  if (sampleName) {
+    await document.fonts.ready;
+    compareName($('#detail-name'));
+  }
   if (is('canvas-error')) $('#detail-picture').click();
 }

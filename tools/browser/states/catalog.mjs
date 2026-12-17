@@ -46,18 +46,22 @@ export const gallery = {
     error: loadError, 'long-query': 'No names start with a long search query' },
   wallet: { picker:'Connect your TON wallet · Scan with your mobile wallet · Available wallets', all:'View all wallets · TON Connect', 'draft-picker':'Connect wallet inside draft',
     signing:'Confirm transaction in your wallet · TON Connect', opening: 'Opening…', connected: 'Connected · address and Reset',
-    network: 'Select a Testnet wallet and reconnect',
+    network: 'Switch to a testnet wallet',
     invalid: 'Wallet address or network unavailable', declined: 'Connection canceled in the wallet',
     transport: 'Wallet unreachable — check your connection',
     manifest: 'Wallet setup failed — reload page',
     error: 'Wallet connection failed — try again', 'draft-error': 'Wallet connection error inside draft' },
+  names: Object.fromEntries([16,32,48,64].flatMap(size=>[
+    [`reveal-${size}`, `A · ${size} characters · Tap shortened name to expand`],
+    [`adaptive-${size}`, `B · ${size} characters · Adaptive font size`],
+  ])),
   drawing: { detail: 'Drawing · TON ↗', cached: 'Restored drawing',
     'long-name': 'Long drawing title', preview: 'Preview unavailable',
     'canvas-error': 'Allow pop-ups to open Canvas' },
 };
 
 export const site = {
-  home: { canvas: 'Canvas selected', tour: 'Interactive tour selected', gallery: 'Vimmers selected', missing: 'Page not found · Return to Vimmer' },
+  home: { canvas: 'Canvas selected', tour: 'Interactive tour selected', gallery: 'Vimmers selected', missing: 'Page not found · Sad Vimmy · Return home' },
   canvas: { loading: 'Loading…', empty: 'Blank Canvas', drawing: 'Drawing on Canvas', fullmap: 'Fullmap',
     error: 'Could not start Vimmer. Use a WebGL2-capable browser with hardware acceleration enabled.',
     missing: 'No drawing received. Open it again from the sender.',
