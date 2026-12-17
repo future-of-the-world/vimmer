@@ -585,10 +585,10 @@ document.addEventListener('visibilitychange', () => {
 
 function mintFeedback(error) {
   switch (error?.mintCode) {
-    case 'INVALID_NAME': return node('span', 'Letters, numbers and underscores only', 'name-hint');
+    case 'INVALID_NAME': return node('span', 'Letters, numbers and underscores only', 'long-hint');
     case 'NAME_CLAIMED': return 'Name already taken';
     case 'DRAWING_CLAIMED': return 'Drawing already claimed';
-    case 'MINT_PAUSED': return 'Minting paused, try later';
+    case 'MINT_PAUSED': return node('span', 'Minting paused — try again later', 'long-hint');
     default: return 'Mint unavailable — try again';
   }
 }

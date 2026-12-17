@@ -22,7 +22,7 @@ export const gallery = {
     'invalid-name': 'Letters, numbers and underscores only',
     'duplicate-name': 'Name already taken',
     'duplicate-drawing': 'Drawing already claimed',
-    paused: 'Minting paused, try later', rpc: 'Mint unavailable — try again',
+    paused: 'Minting paused — try again later', rpc: 'Mint unavailable — try again',
     changed: 'Mint changed — reload to sync',
     unreachable: 'Reconnect your wallet',
     confirming: 'Waiting for confirmation',

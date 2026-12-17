@@ -66,10 +66,10 @@
 #draft-mint { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75em; }
 #draft-note, #draft-storage-note { margin: 0; overflow-wrap: anywhere; }
 @media (max-width: 24rem) {
-  #draft-note .name-hint { font-size: .8rem; }
+  #draft-note .long-hint { font-size: .8rem; }
 }
 @media (max-width: 22.5rem) {
-  #draft-note .name-hint { font-size: .75rem; letter-spacing: -.05em; }
+  #draft-note .long-hint { font-size: .75rem; letter-spacing: -.05em; }
 }
 #draft-note dl {
   display: grid; grid-template-columns: minmax(0, 1fr) max-content;

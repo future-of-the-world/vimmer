@@ -81,13 +81,13 @@ try {
         }
       }
       if (path.startsWith('/mint/')) {
-        const narrow = mobile && path === '/mint/invalid-name';
+        const narrow = mobile && ['/mint/invalid-name','/mint/paused'].includes(path);
         if (narrow) await page.setViewportSize({width:320, height:844});
         for (const note of await page.locator('#draft-note:visible:not(:has(dl)), #draft-storage-note:visible, #canvas-note:visible').all()) {
           assert.doesNotMatch(await note.innerText(), /\.$/, path);
           assert(await note.evaluate(el => {
             const range = document.createRange();
-            range.selectNodeContents(el.querySelector('.name-hint') ?? el);
+            range.selectNodeContents(el.querySelector('.long-hint') ?? el);
             return range.getClientRects().length <= 1 && el.scrollWidth <= el.clientWidth;
           }), path);
         }
