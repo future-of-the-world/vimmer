@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Publish a static web build to a development-only Cloudflare Worker."""
+"""Publish a web build to a development-only Cloudflare Worker."""
 
 import argparse
 import json
@@ -129,8 +129,7 @@ def stage(build, output, site, origin):
 
 
 def worker_config(site, output):
-    # No main script: all requests, including misses, use static asset routing.
-    return {
+    config = {
         "name": f"{site}-dev",
         "compatibility_date": "2026-01-01",
         "workers_dev": False,
@@ -142,6 +141,11 @@ def worker_config(site, output):
             "not_found_handling": "404-page",
         },
     }
+    if site == "vimmers":
+        config["main"] = "worker.mjs"
+        config["compatibility_flags"] = ["fetch_redirect_error"]
+        config["assets"].update(binding="ASSETS", run_worker_first=["/preview/*"])
+    return config
 
 
 def publish(args, output):
@@ -158,6 +162,9 @@ def publish(args, output):
                        check=True)
     # Keep Wrangler configuration and local state outside the public directory.
     with TemporaryDirectory(prefix="vimmer-worker-") as tmp:
+        if args.site == "vimmers":
+            subprocess.run(["node", str(ROOT / "ton/build-preview.mjs"), str(output / ton[1:]), tmp],
+                           check=True)
         config = Path(tmp) / "wrangler.json"
         config.write_text(json.dumps(worker_config(args.site, output)))
         subprocess.run(["npx", "--yes", WRANGLER, "deploy", "--config", config.name],

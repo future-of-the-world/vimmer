@@ -12,7 +12,7 @@ use std::{collections::VecDeque, f32::consts::PI};
 #[path = "vma.rs"]
 pub(crate) mod vma;
 
-pub const CELL: f32 = 80.0;
+pub(crate) use crate::ink_svg::CELL;
 pub const STEP_SECONDS: f32 = 0.140;
 pub const MAX_TRAVEL_SECONDS: f32 = 1.4;
 

@@ -121,6 +121,31 @@ test('only hash-verified artwork is cached; cache failures never block chain rea
   assert.equal(stored, undefined);
 });
 
+test('previews require a confirmed claim and hash-verified item bytes', async () => {
+  let status = 1, bytes = art;
+  const cell = builder => ['cell', {bytes:builder.endCell().toBoc().toString('base64')}];
+  const address = value => cell(beginCell().storeAddress(Address.parse(value)));
+  const reader = createReader(config, { wait:async () => {}, fetcher:async (_, {body}) => {
+    const { method, stack } = JSON.parse(body);
+    if (method === 'claim_status') return result(status);
+    if (method === 'get_nft_address_by_index') {
+      assert.deepEqual(stack, [['num',row.index]]);
+      return Response.json({ok:true,result:{exit_code:0,stack:[address(row.address)]}});
+    }
+    assert.equal(method, 'get_nft_data');
+    return Response.json({ok:true,result:{exit_code:0,stack:[
+      ['num','-1'], ['num',row.index], address(config.vimmersAddress), address(owner),
+      cell(beginCell().storeBuffer(Buffer.from(bytes))),
+    ]}});
+  }});
+  const read = () => reader.previewBytes(BigInt(row.index));
+  assert.equal(await read(), null);
+  status = 2;
+  assert.deepEqual(await read(), art);
+  bytes = Uint8Array.of(9);
+  await assert.rejects(read(), /on-chain ID/);
+});
+
 test('mint preflight rejects pending and completed claims before quoting a retry', async () => {
   for (const status of [1, 2]) {
     const reader = createReader(config, { fetcher: async (_url, { body }) => {

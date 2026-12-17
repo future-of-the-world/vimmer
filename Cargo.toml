@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/vimmer-script"]
+members = ["crates/vimmer-script", "crates/vimmer-webp"]
 resolver = "3"
 
 [package]
@@ -91,6 +91,12 @@ opt-level = "s"
 lto = "fat"
 codegen-units = 1
 strip = "debuginfo"
+
+# WebP encoding runs inside the Worker's request CPU budget.
+[profile.webp-release]
+inherits = "wasm-release"
+opt-level = 3
+panic = "abort"
 
 [profile.preview-release]
 inherits = "release"

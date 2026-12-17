@@ -134,6 +134,12 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
     return { owner, art, bytes };
   }
 
+  // No name or metadata lookup is needed to render the authenticated bytes.
+  async function previewBytes(id) {
+    if (await claimStatus(id) !== 2n) return null;
+    return (await readArt(await itemAddress(id), id)).bytes;
+  }
+
   async function readItem(id) {
     const address = await itemAddress(id);
     const { owner, art, bytes } = await readArt(address, id);
@@ -293,6 +299,6 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
   function prepareOfferAction(item,key,accept) {
     return message(Address.parse(item.address),actionAllowance,accept ? acceptOfferBody(key) : cancelOfferBody(key));
   }
-  return { page, drawings, prepareMint, confirmedMint, market, prepareOffer, offerPage, getOffer,
+  return { page, drawings, prepareMint, confirmedMint, previewBytes, market, prepareOffer, offerPage, getOffer,
     prepareOfferAction, address: format(vimmersContract), network: config.network };
 }

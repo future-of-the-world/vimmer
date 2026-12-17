@@ -22,8 +22,11 @@ use crate::SceneNode;
 mod primitives;
 
 const SVG: &str = include_str!("../assets/vimmy.svg");
-pub const INK_RADIUS: f32 = 30.0;
-pub const BODY_INK: Color = Color::srgb_u8(0x30, 0x35, 0x32);
+pub(crate) use crate::ink_svg::INK_RADIUS;
+pub const BODY_INK: Color = {
+    let [r, g, b] = crate::ink_svg::BODY_RGB;
+    Color::srgb_u8(r, g, b)
+};
 pub const GRID_COLOR: Color = Color::srgba_u8(0xC4, 0xC7, 0xC1, 166);
 pub const GRID_OFFSET: Vec2 = Vec2::new(40.0, -10.0);
 

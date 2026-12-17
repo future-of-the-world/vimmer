@@ -1,11 +1,14 @@
 //! Shared Canvas and CLI ink geometry in cells.
-use crate::{art, motion::CELL};
+// Shared by the native, Canvas and standalone WebP builds.
+pub(crate) const CELL: f32 = 80.0;
+pub(crate) const INK_RADIUS: f32 = 30.0;
+pub(crate) const BODY_RGB: [u8; 3] = [0x30, 0x35, 0x32];
 use std::fmt::Write;
 
 type Point = [f64; 2];
 
 pub(crate) fn draw(visit: impl FnOnce(&mut dyn FnMut(Point, Point))) -> Option<String> {
-    let radius = f64::from(art::INK_RADIUS / CELL);
+    let radius = f64::from(INK_RADIUS / CELL);
     let mut min = [f64::INFINITY; 2];
     let mut max = [f64::NEG_INFINITY; 2];
     let mut lines = String::new();
@@ -29,7 +32,8 @@ pub(crate) fn draw(visit: impl FnOnce(&mut dyn FnMut(Point, Point))) -> Option<S
     }
     let [x, y] = min.map(|v| v - radius);
     let [width, height] = std::array::from_fn(|i| (max[i] - min[i]) + radius * 2.0);
-    let color = art::BODY_INK.to_srgba().to_hex();
+    let [r, g, b] = BODY_RGB;
+    let color = format!("#{r:02X}{g:02X}{b:02X}");
     Some(format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"{x} {y} {width} {height}\"><g fill=\"{color}\">{dots}<path fill=\"none\" stroke=\"{color}\" stroke-width=\"{}\" stroke-linecap=\"round\" d=\"{lines}\"/></g></svg>",
         radius * 2.0,
