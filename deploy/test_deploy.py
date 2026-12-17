@@ -172,7 +172,7 @@ class DeployTest(unittest.TestCase):
                 self.assertEqual(art["name"], "vimmers-art-dev")
                 self.assertEqual(art["main"], "worker.mjs")
                 self.assertNotIn("assets", art)
-                self.assertEqual(art["routes"], [{"pattern": "art.vimmers.dev", "custom_domain": True}])
+                self.assertEqual(art["routes"], [{"pattern": "preview.vimmers.dev", "custom_domain": True}])
             else:
                 self.assertFalse(art_config.exists())
             self.assertFalse(config["workers_dev"])

@@ -164,7 +164,7 @@ def publish(args, output):
             subprocess.run(["node", str(ROOT / "ton/build-preview.mjs"), str(output / ton[1:]), tmp],
                            check=True)
             # Publish art first; never serve the gallery's assets on its domain.
-            art = worker_config("vimmers-art-dev", "art." + host)
+            art = worker_config("vimmers-art-dev", "preview." + host)
             art.update(main="worker.mjs", compatibility_flags=["fetch_redirect_error"])
             publish_worker(tmp, art)
         site = worker_config(f"{args.site}-dev", host)
