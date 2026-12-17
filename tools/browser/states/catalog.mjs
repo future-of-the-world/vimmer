@@ -1,5 +1,5 @@
 // Keys are stable review URLs. Labels double as searchable examples of dynamic errors.
-const loadError = 'Drawings unavailable — reload page';
+const loadError = 'Could not load drawings — reload page';
 export const galleryErrors = {
   error: 'TON RPC HTTP 429 (nft/items)',
   'invalid-response': 'Invalid TON index response',
@@ -38,7 +38,7 @@ export const gallery = {
     'long-name': '64-character drawing name', preview: 'Preview unavailable',
     ...Object.fromEntries(Object.keys(galleryErrors).map(key=>[key, loadError])),
     unconfigured: 'TON testnet is not configured in this build',
-    unavailable: 'Gallery unavailable — reload page',
+    unavailable: loadError,
     noscript: 'Enable JavaScript to view the drawings',
   },
   find: { empty: 'Type or paste a name', loading: 'Searching · no results yet', prefix: 'Prefix matches · YOURS',
@@ -58,7 +58,7 @@ export const gallery = {
 
 export const site = {
   home: { canvas: 'Canvas selected', tour: 'Interactive tour selected', gallery: 'Vimmers selected', missing: 'Page not found · Return to Vimmer' },
-  canvas: { loading: 'Loading Canvas…', empty: 'Blank Canvas', drawing: 'Drawing on Canvas', fullmap: 'Fullmap',
+  canvas: { loading: 'Loading…', empty: 'Blank Canvas', drawing: 'Drawing on Canvas', fullmap: 'Fullmap',
     error: 'Could not start Vimmer. Use a WebGL2-capable browser with hardware acceleration enabled.',
     missing: 'No drawing received. Open it again from the sender.',
     'doom-loading': 'Doom loading · Shift+Esc return', 'doom-error': 'Doom unavailable · R retry · Shift+Esc return' },

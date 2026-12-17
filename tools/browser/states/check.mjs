@@ -29,10 +29,12 @@ try {
     assert(duplicates.every(path=>!paths.includes(path)));
     const labelStyle = el => {
       const s = getComputedStyle(el);
-      return [s.fontFamily, s.fontSize, s.fontWeight, s.lineHeight, s.color, s.backgroundColor, s.padding];
+      return [s.fontFamily, s.fontSize, s.fontWeight, s.lineHeight, s.color, s.padding];
     };
     await page.goto(origin + '/canvas/loading');
-    const canvasLabel = await page.locator('#canvas-loading p').evaluate(labelStyle);
+    const loading = page.locator('#canvas-loading p');
+    assert.equal(await loading.textContent(), 'Loading…');
+    const canvasLabel = await loading.evaluate(labelStyle);
     await page.goto(origin + '/gallery/unconfigured');
     const shelf = page.locator('#shelf-status');
     await shelf.waitFor({state:'visible'});
@@ -64,6 +66,8 @@ try {
           const label = page.locator(preview+' .preview-message').first();
           assert.deepEqual(await label.evaluate(labelStyle), canvasLabel, path);
           assert(await label.evaluate(el => {
+            const style = getComputedStyle(el);
+            if (style.backgroundImage !== 'none' || style.backgroundColor !== getComputedStyle(el.parentElement).backgroundColor) return false;
             const r = el.getBoundingClientRect(), p = el.parentElement.getBoundingClientRect();
             return Math.abs(r.left+r.right-p.left-p.right)<=1 && Math.abs(r.top+r.bottom-p.top-p.bottom)<=1;
           }), path);
@@ -71,6 +75,11 @@ try {
         if ((group==='gallery' && (galleryErrors[state] || state==='unavailable')) || path==='/find/error') {
           assert.equal(await page.locator('#shelf-status').innerText(), gallery[group][state], path);
           assert.equal(await page.locator('#retry-page').count(), 0);
+          if (mobile && path==='/gallery/error') {
+            await page.setViewportSize({width:320,height:844});
+            assert.equal(await page.locator('#shelf-status .load-error').evaluate(el=>el.getClientRects().length), 1);
+            await page.setViewportSize({width:390,height:844});
+          }
         }
         if (state==='canvas-error') {
           const draft = group==='mint';

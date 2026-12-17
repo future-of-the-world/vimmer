@@ -24,7 +24,9 @@ const prompt = document.getElementById('find-prompt');
 const query = document.getElementById('find-name');
 let finding = false, returnFocus;
 const status = ui['shelf-status'];
-const loadError = 'Drawings unavailable — reload page';
+function showLoadError() {
+  status.replaceChildren(node('span', 'Could not load drawings — reload page', 'load-error'));
+}
 const { mode, tonModule: moduleUrl } = document.body.dataset;
 const hoverFocus = matchMedia('(any-hover: hover) and (any-pointer: fine)');
 const canHoverFocus = () => hoverFocus.matches && !document.documentElement.hasAttribute('data-phone');
@@ -221,8 +223,8 @@ function update() {
     if (name === prefix) exact ??= element;
   }
   if (exact && ui.drawings.firstElementChild !== exact) ui.drawings.prepend(exact);
-  status.textContent = archive?.error ? loadError
-    : archive?.complete && prefix && !first ? `No names start with ${nameQuery}` : '';
+  if (archive?.error) showLoadError();
+  else status.textContent = archive?.complete && prefix && !first ? `No names start with ${nameQuery}` : '';
 }
 
 function renderShelf() {
@@ -234,7 +236,7 @@ function renderShelf() {
     if (!entry.element.hidden) hasOwnedDrawing = true;
   }
   if (!walletKey) status.textContent = '';
-  else if (archive?.error) status.textContent = loadError;
+  else if (archive?.error) showLoadError();
   else if (archive?.complete && !hasOwnedDrawing && !draftsLoading && !draftCards.size) {
     status.textContent = 'No drawings found for this wallet';
   } else status.textContent = '';
@@ -574,7 +576,7 @@ async function start() {
   } catch (error) {
     archiveFailed = true;
     console.warn('[gallery] startup', error);
-    status.textContent = 'Gallery unavailable — reload page';
+    showLoadError();
     syncDraft();
   }
 }

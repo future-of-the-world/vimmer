@@ -151,7 +151,7 @@ async function checkCanvasLoading(browser) {
     assert.match(await backdrop.evaluate(element => getComputedStyle(element).backgroundImage), /linear-gradient/);
     const label = backdrop.getByRole('status');
     await label.waitFor();
-    assert.equal(await label.textContent(), 'Loading Canvas…');
+    assert.equal(await label.textContent(), 'Loading…');
     assert.equal(await label.evaluate(element => getComputedStyle(element).animationDelay), '0.2s');
     assert.equal(await page.evaluate(() => window.__vimmerProbe.firstDrawMs), null, 'the backdrop is visible while Wasm is held');
     release();
