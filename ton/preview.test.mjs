@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { preview } from './preview.mjs';
 
 const id = '0'.repeat(63) + 'a';
-const path = '/preview/' + id + '.webp';
-const request = (path, method = 'GET') => new Request('https://vimmers.dev' + path, { method });
+const path = '/' + id + '.webp';
+const request = (path, method = 'GET') => new Request('https://art.vimmers.dev' + path, { method });
 
 test('WebP responses share a cache across query strings and HEAD, but not collections', async () => {
   const entries = new Map();
@@ -36,7 +36,7 @@ test('invalid requests avoid RPC; unminted drawings are not cached', async () =>
   let reads = 0;
   const services = { cache: { match: () => undefined }, read() { reads++; return null; } };
   for (const [url, method, status] of [
-    ['/preview/a.webp', 'GET', 404], [path + '/extra', 'GET', 404], [path, 'POST', 405],
+    ['/a.webp', 'GET', 404], ['/preview' + path, 'GET', 404], [path + '/extra', 'GET', 404], [path, 'POST', 405],
     [path, 'GET', 404],
   ]) {
     const response = await preview(request(url, method), {}, services);

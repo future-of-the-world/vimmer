@@ -66,7 +66,7 @@ class DeployTest(unittest.TestCase):
         self.write("index.html.br", "sidecar")
         # Capture the Wrangler invocation without installing anything or reaching Cloudflare.
         stub = self.root / "npx"
-        stub.write_text('#!/bin/sh\nset -eu\ncp wrangler.json "$UPLOAD.json"\nprintf "%s\\n" "$@" > "$UPLOAD"\n')
+        stub.write_text('#!/bin/sh\nset -eu\nif [ -f worker.mjs ] && grep -q worker.mjs wrangler.json; then cp wrangler.json "$UPLOAD.art"; fi\ncp wrangler.json "$UPLOAD.json"\nprintf "%s\\n" "$@" > "$UPLOAD"\n')
         stub.chmod(0o755)
         verifier = self.root / "node"
         verifier.write_text('#!/bin/sh\nset -eu\n'
@@ -149,7 +149,7 @@ class DeployTest(unittest.TestCase):
         self.assertEqual(len([f for f in self.stage.rglob("*") if f.is_file()]), 14)
         self.assertIn("Access-Control-Allow-Origin: *", (self.stage / "_headers").read_text())
 
-    def test_upload_only_routes_gallery_previews_to_worker(self):
+    def test_upload_separates_art_from_static_sites(self):
         for site in ("vimmer", "vimmers"):
             stage = self.stage / site
             result = self.deploy("--stage-dir", stage, site=site)
@@ -165,12 +165,16 @@ class DeployTest(unittest.TestCase):
             self.assertEqual(args[2:], ["deploy", "--config", "wrangler.json"])
             config = json.loads(self.upload.with_suffix(".json").read_text())
             self.assertEqual(config["name"], site + "-dev")
+            self.assertNotIn("main", config)
+            art_config = self.upload.with_suffix(".art")
             if site == "vimmers":
-                self.assertEqual(config["main"], "worker.mjs")
-                self.assertEqual(config["assets"]["run_worker_first"], ["/preview/*"])
-                self.assertEqual(config["assets"]["binding"], "ASSETS")
+                art = json.loads(art_config.read_text())
+                self.assertEqual(art["name"], "vimmers-art-dev")
+                self.assertEqual(art["main"], "worker.mjs")
+                self.assertNotIn("assets", art)
+                self.assertEqual(art["routes"], [{"pattern": "art.vimmers.dev", "custom_domain": True}])
             else:
-                self.assertNotIn("main", config)
+                self.assertFalse(art_config.exists())
             self.assertFalse(config["workers_dev"])
             self.assertFalse(config["preview_urls"])
             self.assertEqual(config["routes"], [{"pattern": site + ".dev", "custom_domain": True}])

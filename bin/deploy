@@ -128,24 +128,21 @@ def stage(build, output, site, origin):
     print(f"Staged {len(files) + 2} files for {origin} in {output}", flush=True)
 
 
-def worker_config(site, output):
-    config = {
-        "name": f"{site}-dev",
+def worker_config(name, host):
+    return {
+        "name": name,
         "compatibility_date": "2026-01-01",
         "workers_dev": False,
         "preview_urls": False,
-        "routes": [{"pattern": urlsplit(ORIGINS[site]).hostname, "custom_domain": True}],
-        "assets": {
-            "directory": str(output.resolve()),
-            "html_handling": "auto-trailing-slash",
-            "not_found_handling": "404-page",
-        },
+        "routes": [{"pattern": host, "custom_domain": True}],
     }
-    if site == "vimmers":
-        config["main"] = "worker.mjs"
-        config["compatibility_flags"] = ["fetch_redirect_error"]
-        config["assets"].update(binding="ASSETS", run_worker_first=["/preview/*"])
-    return config
+
+
+def publish_worker(directory, settings):
+    config = Path(directory) / "wrangler.json"
+    config.write_text(json.dumps(settings))
+    subprocess.run(["npx", "--yes", WRANGLER, "deploy", "--config", config.name],
+                   cwd=directory, check=True)
 
 
 def publish(args, output):
@@ -162,13 +159,21 @@ def publish(args, output):
                        check=True)
     # Keep Wrangler configuration and local state outside the public directory.
     with TemporaryDirectory(prefix="vimmer-worker-") as tmp:
+        host = urlsplit(ORIGINS[args.site]).hostname
         if args.site == "vimmers":
             subprocess.run(["node", str(ROOT / "ton/build-preview.mjs"), str(output / ton[1:]), tmp],
                            check=True)
-        config = Path(tmp) / "wrangler.json"
-        config.write_text(json.dumps(worker_config(args.site, output)))
-        subprocess.run(["npx", "--yes", WRANGLER, "deploy", "--config", config.name],
-                       cwd=tmp, check=True)
+            # Publish art first; never serve the gallery's assets on its domain.
+            art = worker_config("vimmers-art-dev", "art." + host)
+            art.update(main="worker.mjs", compatibility_flags=["fetch_redirect_error"])
+            publish_worker(tmp, art)
+        site = worker_config(f"{args.site}-dev", host)
+        site["assets"] = {
+            "directory": str(output.resolve()),
+            "html_handling": "auto-trailing-slash",
+            "not_found_handling": "404-page",
+        }
+        publish_worker(tmp, site)
 
 
 def main():

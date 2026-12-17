@@ -2,7 +2,7 @@
 // original bytes, independent of the owner, display name and upload time.
 export async function preview(request, context, { cache, read, render, namespace }) {
   const url = new URL(request.url);
-  const match = /^\/preview\/([0-9a-f]{64})\.webp$/.exec(url.pathname);
+  const match = /^\/([0-9a-f]{64})\.webp$/.exec(url.pathname);
   const error = (status, headers) => new Response(null, {
     status, headers: { 'Cache-Control': 'no-store', ...headers },
   });
