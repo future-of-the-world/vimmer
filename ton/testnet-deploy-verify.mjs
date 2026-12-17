@@ -2,7 +2,6 @@ import { Address, Cell } from '@ton/core';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { code } from './testnet.mjs';
-import { protocolVersion } from './client.mjs';
 import { createTonRpc, deploymentReview } from './testnet-local-sign.mjs';
 import { networkForChain, publicRpc, tonNetwork } from './network.mjs';
 const sleep = ms => new Promise(resolve=>setTimeout(resolve,ms));
@@ -23,26 +22,35 @@ export async function verifyGallery(bundle, rpc) {
   const header = /^const VIMMER_TON_CONFIG = (\{[^\n]+\});\n/.exec(bundle);
   if (!header) throw Error('Missing staged Vimmers configuration');
   const config = JSON.parse(header[1]);
-  if (config.protocol !== String(protocolVersion)) throw Error('Staged gallery does not target the supported protocol');
   const network = tonNetwork(config.network);
   publicRpc(network,config.rpc);
   rpc ??= createTonRpc(network.name,{apiKey:null});
   const collection = Address.parseRaw(config.vimmersAddress);
-  const expected = await code('collection');
+  const expected = await code(config.controllerCodeHash ? 'core/collection' : 'collection');
+  if (config.collectionCodeHash !== expected.hash().toString('hex')) throw Error('Staged gallery collection code hash mismatch');
   const deadline = Date.now() + 60_000;
   const state = await rpc.getState(collection,deadline);
   if (state.state !== 'active' || !state.code || !Cell.fromBase64(state.code).hash().equals(expected.hash())) {
     throw Error(`The ${network.name} collection is inactive or its code hash differs from the compiled contract`);
   }
-  const protocol = integer((await rpc.getMethod(collection,'get_protocol',deadline))[0]);
-  if (protocol !== protocolVersion) throw Error(`Unsupported collection protocol ${protocol}; expected ${protocolVersion}`);
+  if (config.controllerCodeHash) {
+    const controller = address((await rpc.getMethod(collection,'get_mint_controller',deadline))[0]);
+    const service = await rpc.getState(controller,deadline);
+    const hash = (await code('core/controller')).hash().toString('hex');
+    if (config.controllerCodeHash !== hash || service.state !== 'active' || !service.code ||
+        Cell.fromBase64(service.code).hash().toString('hex') !== hash) throw Error('Unexpected controller code hash');
+    const terms = await rpc.getMethod(controller,'get_config',deadline);
+    if (!address(terms[6]).equals(collection)) throw Error('Controller is not bound to this collection');
+  } else {
+    address((await rpc.getMethod(collection,'get_validator',deadline))[0]);
+  }
   return network.name;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const network = await verifyGallery(readFileSync(process.argv[2],'utf8'));
-    console.log(`Verified ${network} collection code hash and protocol ${protocolVersion}.`);
+    console.log(`Verified ${network} collection code hash and getter interface.`);
   } catch (error) {
     console.error('Gallery verification failed:', error.message);
     process.exitCode = 1;
@@ -51,8 +59,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 
 async function compareCollection(review,target,rpc,deadline) {
   const collection = target.address;
-  const protocol = integer((await rpc.getMethod(collection,'get_protocol',deadline))[0]);
-  if (protocol !== protocolVersion) return ['protocol version'];
   const validator = address((await rpc.getMethod(collection,'get_validator',deadline))[0]);
   const data = await rpc.getMethod(collection,'get_config',deadline);
   const t = review.terms;
@@ -99,7 +105,7 @@ export async function verifyDeployment(plan,{now=Date.now, wait=sleep, timeoutMs
         const mismatches = target.name === 'collection' ? await compareCollection(review,target,rpc,deadline) : [];
         if (mismatches.length) Object.assign(row,{status:'mismatch',detail:`active, but differs from plan: ${mismatches.join(', ')}`});
         else Object.assign(row,{status:'verified',detail:target.name === 'collection'
-          ? `active; code hash, protocol ${protocolVersion}, validator and initial configuration match`
+          ? `active; code hash, validator and initial configuration match`
           : 'active; code hash matches'});
       } catch {
         row.detail = 'could not complete the on-chain reads';

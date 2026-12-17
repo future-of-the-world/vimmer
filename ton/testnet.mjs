@@ -5,12 +5,26 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Address, beginCell, Cell, contractAddress, storeStateInit, toNano } from '@ton/core';
 import { runTolkCompiler } from '@ton/tolk-js';
 import { tonNetwork } from './network.mjs';
+import { registryData, authorize, resume, setPreview } from './core-collection.mjs';
+import { controllerData, controllerAllowance, policy } from './core-controller.mjs';
 import { acceptAdminBody, acceptOfferBody, actionAllowance, cancelOfferBody, collectionData,
   mintAllowance, mintBody, nominateAdminBody, offerAllowance, packVma, placeOfferBody, reclaimBody,
   retryAckBody, setConfigBody, setItemTemplateBody, setValidatorBody, validName, nameRule } from './client.mjs';
 import { adminCommands, validatorRolloutCommand, walletVersions } from './testnet-local-sign.mjs';
 
 const help = `Usage: node ton/testnet.mjs COMMAND [OPTIONS]
+  plan-core TREASURY ADMIN VALIDATOR_RELEASE MINT_TON
+  plan-controller COLLECTION ADMIN VALIDATOR TREASURY MINT_TON
+  plan-authorize COLLECTION CONTROLLER
+  plan-policy CONTROLLER TREASURY MINT_TON MINT_PAUSED
+  plan-preview COLLECTION HTTPS_PREFIX EXTENSION
+  plan-mint CONTROLLER REVISION MINT_FEE_TON NAME FILE.vma
+  plan-resume COLLECTION DRAWING_ID
+  core-status COLLECTION
+  core-resolve COLLECTION NAME
+  plan-* commands are unsigned testnet plans only. Authorize after deployment.
+  Use the plan-core collection codeHash as VIMMER_TON_COLLECTION_CODE_HASH for a core gallery.
+  Legacy collection commands:
   deploy TREASURY ADMIN [VALIDATOR_RELEASE [MINT_TON [PLACEMENT_TON [SALE_BPS]]]] [--only collection]
   deploy-validator RELEASE [ENTRY]        Deploy only a validator; default entry is validator-v1
   deploy-and-set-validator COLLECTION RELEASE [ENTRY]
@@ -35,7 +49,7 @@ const help = `Usage: node ton/testnet.mjs COMMAND [OPTIONS]
   cancel ITEM OFFER_KEY
 Pause flags are 0 or 1. IDs/keys can be decimal or 0x-prefixed hex.
 Deploy defaults: validator release 1, mint fee 1 TON, placement fee 0.02 TON, sale fee 500 bps.
-The release selects the validator deployment address, not the collection protocol version.
+The release selects the validator deployment address.
 The sale fee goes to the treasury (500 bps = 5% of a sale); it is not an NFT royalty.
 Validator entries are names such as validator-v2 (without .tolk) and must preserve Check/Verdict.
 An older collection without validator rotation needs a fresh deployment before using set-validator.
@@ -88,7 +102,9 @@ export async function plan([cmd,...args],{only,network='testnet'}={}) {
   const str = (address,bounceable=true) => address.toString({testOnly:target.testOnly,bounceable});
   const parse = value => parseAddress(value,target);
   if (only !== undefined && (cmd !== 'deploy' || only !== 'collection')) throw Error('--only collection is supported only for deploy');
-  const arity = { deploy:[2,3,4,5,6], config:[7], 'deploy-validator':[1,2], 'set-validator':[2], 'nominate-admin':[2], 'accept-admin':[1],
+  if (cmd.startsWith('plan-') && !target.testOnly) throw Error('Core plans are testnet-only');
+  const arity = { 'plan-core':[4], 'plan-controller':[5], 'plan-authorize':[2], 'plan-policy':[4],
+    'plan-preview':[3], 'plan-mint':[5], 'plan-resume':[2], deploy:[2,3,4,5,6], config:[7], 'deploy-validator':[1,2], 'set-validator':[2], 'nominate-admin':[2], 'accept-admin':[1],
     'set-item-template':[1,2], mint:[5], 'reclaim-mint':[2], 'retry-ack':[2], offer:[7], accept:[2], cancel:[2] };
   if (!Object.hasOwn(arity,cmd) || !arity[cmd].includes(args.length)) throw Error(help);
   const [a,b,c,d,e,f,g] = args, messages = [], contracts = {};
@@ -102,6 +118,29 @@ export async function plan([cmd,...args],{only,network='testnet'}={}) {
   const deployValidator = (validatorCode,release) =>
     deploy('validator',{code:validatorCode,data:beginCell().storeUint(release,32).endCell()}, '0.15');
   switch (cmd) {
+    case 'plan-core': {
+      const [validatorCode,itemCode,registry,controller] = await Promise.all(
+        ['validator-v1','core/item','core/collection','core/controller'].map(code));
+      const validator = deployValidator(validatorCode,uint(c,32));
+      // No issuer until the admin explicitly authorizes the deployed controller.
+      const collection = deploy('collection',{code:registry,
+        data:registryData(parse(b),new Address(0,Buffer.alloc(32)),itemCode)},'0.4');
+      deploy('controller',{code:controller,
+        data:controllerData(collection,parse(b),validator,parse(a),coins(d))},'0.4');
+      break;
+    }
+    case 'plan-controller':
+      deploy('controller',{code:await code('core/controller'),
+        data:controllerData(parse(a),parse(b),parse(c),parse(d),coins(e))},'0.4');
+      break;
+    case 'plan-authorize': send(authorize(parse(b))); break;
+    case 'plan-policy': send(policy(parse(b),coins(c),flag(d))); break;
+    case 'plan-preview': {
+      if (!/^https:\/\/[!-~]+\/$/.test(b) || !/^\.[a-z0-9]+$/.test(c) || b.length+c.length>62) throw Error('Invalid preview URL');
+      send(setPreview(b,c));
+      break;
+    }
+    case 'plan-resume': send(resume(uint(b,256))); break;
     case 'deploy': {
       const [validatorCode, itemCode, collectionCode] = await Promise.all(['validator-v1','item','collection'].map(code));
       const release = uint(c ?? '1',32);
@@ -128,10 +167,12 @@ export async function plan([cmd,...args],{only,network='testnet'}={}) {
     case 'nominate-admin': send(nominateAdminBody(parse(b))); break;
     case 'accept-admin': send(acceptAdminBody()); break;
     case 'set-item-template': send(setItemTemplateBody(b ? Cell.fromBase64(readFileSync(b).toString('base64')) : await code('item'))); break;
+    case 'plan-mint':
     case 'mint': {
+      const allowance = cmd === 'plan-mint' ? controllerAllowance : mintAllowance;
       const bytes = readFileSync(e);
       contracts.drawingId = '0x'+createHash('sha256').update(bytes).digest('hex');
-      send(mintBody(packVma(bytes),{revision:uint(b,64),handle:d}),coins(c)+mintAllowance(bytes.length));
+      send(mintBody(packVma(bytes),{revision:uint(b,64),handle:d}),coins(c)+allowance(bytes.length));
       break;
     }
     case 'reclaim-mint': send(reclaimBody(uint(b,64))); break;
@@ -209,6 +250,7 @@ export function deploymentOptions(args) {
       options[key] = value;
     } else options[key] = true;
   }
+  if (command[0]?.startsWith('plan-') && Object.keys(options).length) throw Error('Core plans are unsigned only');
   const isDeployment = ['deploy','deploy-validator'].includes(command[0]);
   const isRollout = command[0] === validatorRolloutCommand;
   if (isRollout && options.send) throw Error('Use --local-sign to submit a validator rollout; --send is not supported');
@@ -231,12 +273,18 @@ async function verify(plan) {
 
 async function main(args) {
   if (!args.length || args.includes('--help')) { console.log(help); return; }
+  if (args[0] === 'core-status' && args.length === 2) {
+    const controller = asAddress((await getter(args[1],'get_mint_controller'))[0]);
+    const [revision,admin,treasury,mintFeeNano,paused,validator,collection] = await getter(controller,'get_config');
+    if (!Address.parse(asAddress(collection)).equals(Address.parse(args[1]))) throw Error('Controller for wrong collection');
+    console.log({controller,revision,admin:asAddress(admin),treasury:asAddress(treasury),mintFeeNano,
+      paused:paused!==0n,validator:asAddress(validator)});
+    return;
+  }
   if (args[0] === 'status' && args.length === 2) {
-    const [protocol] = await getter(args[1],'get_protocol');
-    if (protocol !== 2n) throw Error('Unsupported collection protocol');
     const [revision,admin,treasury,mintFeeNano,placementFeeNano,saleBps,mintPaused,offersPaused] = await getter(args[1],'get_config');
     const [itemTemplate] = await getter(args[1],'item_template_hash');
-    console.log({protocol,revision,admin:asAddress(admin),treasury:asAddress(treasury),mintFeeNano,placementFeeNano,saleBps,
+    console.log({revision,admin:asAddress(admin),treasury:asAddress(treasury),mintFeeNano,placementFeeNano,saleBps,
       mintPaused:mintPaused===1n,offersPaused:offersPaused===1n,itemTemplate:hex(itemTemplate)});
     return;
   }
@@ -252,9 +300,12 @@ async function main(args) {
     console.log({status:['absent or validating','pending item','minted'][Number(state)],item});
     return;
   }
-  if (args[0] === 'resolve' && args.length === 3) {
+  if (['resolve','core-resolve'].includes(args[0]) && args.length === 3) {
     if (!validName(args[2])) throw Error(nameRule);
-    const [id] = await getter(args[1],'resolve_handle',[['tvm.Cell',boc(beginCell().storeStringTail(args[2]).endCell())]]);
+    const name = text => beginCell().storeStringTail(text).endCell();
+    const [id] = args[0] === 'core-resolve'
+      ? await getter(args[1],'resolve_name',[num(BigInt('0x'+name(args[2].toLowerCase()).hash().toString('hex')))])
+      : await getter(args[1],'resolve_handle',[['tvm.Cell',boc(name(args[2]))]]);
     console.log({drawingId:id === -1n ? null : hex(id)});
     return;
   }

@@ -68,7 +68,6 @@ test('offline plans replay a mint, admin and validator rotation, and a funded sa
   const get = async (target,method,args=[]) => (await net.runGetMethod(Address.parse(target),method,args)).stackReader;
   const args = [{type:'int',value:BigInt(drawingId)}];
   assert.equal((await get(collection,'claim_status',args)).readNumber(),2);
-  assert.equal((await get(collection,'get_protocol')).readBigNumber(),2n);
   assert((await get(collection,'get_validator')).readAddress().equals(Address.parse(replacement.validator.address)));
   const item = (await get(collection,'get_nft_address_by_index',args)).readAddress();
   const offers = (await plan(['offer',collection,drawingId,'11','0','2','1','0.02'])).transaction.messages;

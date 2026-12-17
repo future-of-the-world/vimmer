@@ -1,6 +1,7 @@
 import { Address, beginCell, Cell, Dictionary } from '@ton/core';
 import { sha256_sync } from '@ton/crypto';
 import { Buffer } from 'buffer';
+import { controllerAllowance } from './core-controller.mjs';
 import { collectionAddress, publicRpc, tonNetwork } from './network.mjs';
 import { acceptOfferBody, actionAllowance, cancelOfferBody, mintAllowance, mintBody, nameRule,
   offerAllowance, offerKey, offerStorage, packVma, placeOfferBody, validName } from './client.mjs';
@@ -65,6 +66,7 @@ function readName(content) {
 
 export function createReader(config, { fetcher = fetch, wait = ms => new Promise(resolve => setTimeout(resolve, ms)), now = Date.now } = {}) {
   const network = tonNetwork(config.network);
+  const core = Boolean(config.controllerCodeHash);
   const {testOnly, origin} = network;
   const vimmersContract = collectionAddress(config.vimmersAddress, network);
   const rpc = publicRpc(network, config.rpc);
@@ -116,11 +118,47 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
       saleBps:stackValue(data,5,'num'), mintPaused:stackValue(data,6,'num') === 1n,
       offersPaused:stackValue(data,7,'num') === 1n };
   }
+  async function controllerTerms() {
+    // Re-discover on every quote. A replaced controller may use different
+    // message layouts or allowances; never quote against unreviewed code.
+    const controller = stackValue(await get(vimmersContract,'get_mint_controller'),0,'address');
+    const url = new URL('/api/v2/getAddressInformation',origin);
+    url.searchParams.set('address',controller.toRawString());
+    const {ok,result} = await request(url.href,{method:'GET'},'getAddressInformation');
+    if (!ok || result?.state !== 'active' || !result.code ||
+        Cell.fromBase64(result.code).hash().toString('hex') !== config.controllerCodeHash) {
+      throw mintError('Unexpected mint controller','CONTROLLER_MISMATCH');
+    }
+    const data = await get(controller,'get_config');
+    if (!stackValue(data,6,'address').equals(vimmersContract)) throw mintError('Wrong collection','CONTROLLER_MISMATCH');
+    return {controller, revision:stackValue(data,0,'num'), mintFee:stackValue(data,3,'num'),
+      mintPaused:stackValue(data,4,'num') !== 0n};
+  }
+
   const claimStatus = async id => stackValue(await get(vimmersContract, 'claim_status', [numberArg(id)]), 0, 'num');
 
   const itemAddress = async id => stackValue(await get(vimmersContract, 'get_nft_address_by_index', [numberArg(id)]), 0, 'address');
-  const matchesId = (bytes, id) => bytes instanceof Uint8Array && bytes.length > 0 && bytes.length <= 8192 &&
+  const matchesId = (bytes, id) => bytes instanceof Uint8Array && bytes.length > 0 && bytes.length <= (core ? 256*1024 : 8192) &&
     sha256_sync(Buffer.from(bytes)).toString('hex') === id;
+
+  async function readPages(address,id,individual) {
+    const info = await get(address,'get_drawing_info');
+    const size = Number(stackValue(info,2,'num'));
+    const pages = Number(stackValue(info,3,'num'));
+    if (stackValue(info,0,'num') !== id || !stackValue(info,1,'cell').equals(individual) ||
+        size < 1 || size > 256*1024 || pages < 1 || pages > 32 || pages !== Number(stackValue(info,4,'num'))) {
+      throw Error('Invalid item drawing descriptor');
+    }
+    const bytes = new Uint8Array(size);
+    let offset = 0;
+    for (let index=0;index<pages;index++) {
+      const page = readDrawing(stackValue(await get(address,'get_drawing_chunk',[numberArg(index)]),0,'cell'));
+      bytes.set(page,offset);
+      offset += page.length;
+    }
+    if (offset !== size) throw Error('Incomplete item drawing');
+    return bytes;
+  }
 
   async function readArt(address, id) {
     const data = await get(address, 'get_nft_data');
@@ -129,7 +167,7 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
     }
     const owner = stackValue(data, 3, 'address');
     const art = stackValue(data, 4, 'cell');
-    const bytes = readDrawing(art);
+    const bytes = core ? await readPages(address,id,art) : readDrawing(art);
     if (!matchesId(bytes, hexId(id))) throw new Error('Drawing does not match its on-chain ID');
     return { owner, art, bytes };
   }
@@ -159,11 +197,15 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
     const id = BigInt(`0x${sha256_sync(Buffer.from(bytes)).toString('hex')}`);
     if (await claimStatus(id) !== 0n) throw mintError('This drawing already has an on-chain claim.', 'DRAWING_CLAIMED');
     const name = beginCell().storeStringTail(handle).endCell();
-    const resolved = stackValue(await get(vimmersContract, 'resolve_handle', [cellArg(name)]), 0, 'num');
+    const key = () => BigInt('0x'+beginCell().storeStringTail(handle.toLowerCase()).endCell().hash().toString('hex'));
+    const resolved = stackValue(core
+      ? await get(vimmersContract,'resolve_name',[numberArg(key())])
+      : await get(vimmersContract,'resolve_handle',[cellArg(name)]),0,'num');
     if (resolved !== noClaim) throw mintError('This name is already claimed (names are case-insensitive).', 'NAME_CLAIMED');
-    const {revision,mintFee:price,mintPaused} = await economics();
+    const {controller,revision,mintFee:price,mintPaused} = core ? await controllerTerms() : await economics();
     if (mintPaused) throw mintError('Minting is paused on the contract.', 'MINT_PAUSED');
-    return { id, price, message:message(vimmersContract, price + mintAllowance(bytes.length), mintBody(art,{revision,handle})) };
+    const allowance = core ? controllerAllowance : mintAllowance;
+    return { id, price, message:message(controller ?? vimmersContract, price + allowance(bytes.length), mintBody(art,{revision,handle})) };
   }
 
   const confirmedMint = async id => await claimStatus(id) === 2n ? readItem(id) : null;
@@ -228,7 +270,7 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
     // Bound URL length and response size; cache hits never consume batch slots.
     for (let i = 0; i < missing.length; i += 50) {
       const batch = missing.slice(i, i + 50);
-      const known = batch.filter(row => row.item.codeHash === itemCodeHash);
+      const known = core ? [] : batch.filter(row => row.item.codeHash === itemCodeHash);
       let states;
       if (known.length) {
         try { states = await accountStates(known.map(row => row.item)); }
@@ -299,6 +341,7 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
   function prepareOfferAction(item,key,accept) {
     return message(Address.parse(item.address),actionAllowance,accept ? acceptOfferBody(key) : cancelOfferBody(key));
   }
-  return { page, drawings, prepareMint, confirmedMint, previewBytes, market, prepareOffer, offerPage, getOffer,
-    prepareOfferAction, address: format(vimmersContract), network: config.network };
+  const gallery = { page, drawings, prepareMint, confirmedMint, previewBytes,
+    address:format(vimmersContract), network:config.network };
+  return core ? gallery : { ...gallery, market, prepareOffer, offerPage, getOffer, prepareOfferAction };
 }

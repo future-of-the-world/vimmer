@@ -129,6 +129,7 @@ pub fn build(out: &Path) -> io::Result<()> {
         "VIMMER_TON_VIMMERS_ADDRESS",
         "VIMMER_TON_NETWORK",
         "VIMMER_TON_RPC",
+        "VIMMER_TON_COLLECTION_CODE_HASH",
     ];
     for var in ton_vars {
         println!("cargo:rerun-if-env-changed={var}");
@@ -147,6 +148,8 @@ pub fn build(out: &Path) -> io::Result<()> {
             "ton/vimmers-buffer.mjs",
             "ton/vimmers-live.mjs",
             "ton/client.mjs",
+            "ton/core-controller.mjs",
+            "ton/contracts/nft",
             "ton/vimmers-reader.mjs",
             "ton/vimmers-wallet.mjs",
         ] {

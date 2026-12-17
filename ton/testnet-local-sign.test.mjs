@@ -12,12 +12,12 @@ import { verifyDeployment, verifyGallery } from './testnet-deploy-verify.mjs';
 
 const friendly = address => address.toString({testOnly:true,bounceable:false});
 
-test('gallery release verifies the staged collection code and protocol, not mutable terms', async () => {
+test('gallery release verifies the staged collection code and getter interface, not mutable terms', async () => {
   const address = new Address(0, Buffer.alloc(32, 1));
-  const config = {network:'testnet', vimmersAddress:address.toRawString(), protocol:'2'};
+  const config = {network:'testnet', vimmersAddress:address.toRawString(), collectionCodeHash:(await code('collection')).hash().toString('hex')};
   const bundle = (overrides = {}) => `const VIMMER_TON_CONFIG = ${JSON.stringify({...config,...overrides})};\nthrow Error("never execute staged code");`;
   const active = {state:'active',code:(await code('collection')).toBoc().toString('base64')};
-  let state = active, protocol = '0x2';
+  let state = active, validator = ['slice',{bytes:beginCell().storeAddress(address).endCell().toBoc().toString('base64')}];
   const rpc = {
     async getState(target) {
       assert(target.equals(address));
@@ -25,8 +25,8 @@ test('gallery release verifies the staged collection code and protocol, not muta
     },
     async getMethod(target,method) {
       assert(target.equals(address));
-      assert.equal(method, 'get_protocol');
-      return [['num',protocol]];
+      assert.equal(method, 'get_validator');
+      return [validator];
     },
   };
   await verifyGallery(bundle(),rpc);
@@ -34,9 +34,9 @@ test('gallery release verifies the staged collection code and protocol, not muta
   assert.equal(await verifyGallery(bundle({network:'mainnet'}),rpc),'mainnet');
   await assert.rejects(verifyGallery(bundle({network:'other'}),rpc), /Unsupported TON/);
   await assert.rejects(verifyGallery(bundle({network:'mainnet',rpc:'https://testnet.toncenter.com'}),rpc), /does not match/);
-  await assert.rejects(verifyGallery(bundle({protocol:'1'}),rpc), /Staged gallery/);
-  protocol = '1';
-  await assert.rejects(verifyGallery(bundle(),rpc), /Unsupported collection protocol/);
+  await assert.rejects(verifyGallery(bundle({collectionCodeHash:'wrong'}),rpc), /Staged gallery/);
+  validator = ['num','1'];
+  await assert.rejects(verifyGallery(bundle(),rpc), /Invalid address/);
   state = {...active,state:'frozen'};
   await assert.rejects(verifyGallery(bundle(),rpc), /inactive/);
   state = {...active,code:beginCell().endCell().toBoc().toString('base64')};

@@ -1097,7 +1097,9 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
       // prepareMint rejects both pending and confirmed claims, unlike confirmedMint.
       const prepared = await reader.prepareMint(bytes, handle);
       if (!current()) return;
-      if (!reviewed || reviewed.price !== prepared.price || reviewed.message.amount !== prepared.message.amount) {
+      // Rotation can change the recipient or policy revision without changing the price.
+      if (!reviewed || reviewed.price !== prepared.price || reviewed.message.amount !== prepared.message.amount ||
+          reviewed.message.address !== prepared.message.address || reviewed.message.payload !== prepared.message.payload) {
         quote = prepared;
         showQuote(prepared);
         return;

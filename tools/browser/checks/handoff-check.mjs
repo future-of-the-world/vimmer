@@ -97,7 +97,7 @@ async function openContext(options, {holdDraftChecks = false} = {}) {
             const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', _bytes));
             window.claimId = Array.from(hash, byte => byte.toString(16).padStart(2,'0')).join('');
             const price = window.newPrice ?? 50_000_000n;
-            return {id:BigInt('0x' + window.claimId), price, message:{amount:String(price + 200_000_000n),payload:handle}};
+            return {id:BigInt('0x' + window.claimId), price, message:{address:window.controller,amount:String(price + 200_000_000n),payload:handle}};
           },
           page: async (offset,owner) => {
             (window.archiveRequests ??= []).push([offset, owner ?? null]);
@@ -797,6 +797,10 @@ try {
   await failed.mint.click();
   await failed.dialog.locator('#draft-note dl').getByText('0.26', {exact:true}).waitFor();
   assert.equal(await failed.page.evaluate(() => window.mintSends.length), 2, 'changed price requires review');
+  await failed.page.evaluate(() => { window.controller = 'replacement'; });
+  await openAgain.click();
+  await failed.dialog.locator('#draft-note dl').getByText('0.26', {exact:true}).waitFor();
+  assert.equal(await failed.page.evaluate(() => window.mintSends.length), 2, 'changed controller requires review');
   await openAgain.click();
   await failed.page.waitForFunction(() => window.mintSends.length === 3);
   assert.deepEqual(await failed.page.evaluate(() => window.mintSends.map(row => row.slice(0, 2))), [

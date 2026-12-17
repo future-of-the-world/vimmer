@@ -1,6 +1,6 @@
 import { collectionAddress, publicRpc, tonNetwork } from './network.mjs';
 import { build } from 'esbuild';
-import { protocolVersion } from './client.mjs';
+import { code } from './testnet.mjs';
 import { fileURLToPath } from 'node:url';
 
 const [outfile] = process.argv.slice(2);
@@ -14,6 +14,17 @@ function liveConfig() {
   return { network, rpc: publicRpc(target, VIMMER_TON_RPC), vimmersAddress: address.toRawString() };
 }
 
+const config = liveConfig();
+// Existing deployments keep their compiled layout until a core collection
+// is explicitly selected by its deployment plan's code hash.
+const legacy = (await code('collection')).hash().toString('hex');
+config.collectionCodeHash = process.env.VIMMER_TON_COLLECTION_CODE_HASH ?? legacy;
+if (config.collectionCodeHash !== legacy) {
+  if (config.collectionCodeHash !== (await code('core/collection')).hash().toString('hex')) {
+    throw Error('Unrecognized collection code hash');
+  }
+  config.controllerCodeHash = (await code('core/controller')).hash().toString('hex');
+}
 await build({
   absWorkingDir: fileURLToPath(new URL('.', import.meta.url)),
   entryPoints: ['vimmers-live.mjs'],
@@ -26,5 +37,5 @@ await build({
   inject: ['./vimmers-buffer.mjs'],
   // The deploy check reads the same configuration the gallery uses, without
   // executing the staged bundle or relying on the deploy shell's environment.
-  banner: { js: `const VIMMER_TON_CONFIG = ${JSON.stringify({...liveConfig(), protocol: String(protocolVersion)})};` },
+  banner: { js: `const VIMMER_TON_CONFIG = ${JSON.stringify(config)};` },
 });

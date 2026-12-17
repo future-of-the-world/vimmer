@@ -29,7 +29,6 @@ export function giftBody(newOwner, responseDestination, queryId = 0n) {
     .storeCoins(0n).storeBit(0).endCell();
 }
 
-export const protocolVersion = 2n;
 export const offerAllowance = 120_000_000n;
 export const offerStorage = 20_000_000n;
 export const actionAllowance = 50_000_000n;
