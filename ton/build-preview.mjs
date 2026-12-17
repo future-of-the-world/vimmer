@@ -13,7 +13,11 @@ const cwd = fileURLToPath(new URL('..', import.meta.url));
 const target = resolve(cwd, 'target');
 const arch = 'wasm32-unknown-unknown';
 execFileSync('cargo', ['build', '--locked', '-p', 'vimmer-webp', '--profile', 'webp-release',
-  '--target', arch, '--target-dir', target], { cwd, stdio: 'inherit' });
+  '--target', arch, '--target-dir', target], {
+  cwd, stdio: 'inherit',
+  // Workers support Wasm SIMD. Limit vectorization to the preview build.
+  env: { ...process.env, RUSTFLAGS: `${process.env.RUSTFLAGS ?? ''} -Ctarget-feature=+simd128` },
+});
 execFileSync('wasm-bindgen', ['--target', 'web', '--out-dir', directory,
   join(target, arch, 'webp-release/vimmer_webp.wasm')], { stdio: 'inherit' });
 

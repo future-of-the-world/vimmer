@@ -1,41 +1,138 @@
-//! Worker fast path for subpixel strokes. Keep the fixed-point coverage and
+//! Worker fast paths for dense dots and subpixel strokes. Keep the fixed-point coverage and
 //! premultiplied source-over rounding of tiny-skia 0.12: the importer compares
 //! every decoded pixel with the SVG render. No general-purpose shader dispatch
 //! is needed for one constant ink color.
 use crate::drawing_image::SIZE;
 use crate::ink_svg::BODY_RGB;
+use image::RgbaImage;
 use resvg::tiny_skia::PathSegment::{LineTo, MoveTo};
-use resvg::tiny_skia::{ColorU8, FillRule, Paint, PixmapMut, Point, Transform};
+use resvg::tiny_skia::{ColorU8, FillRule, Paint, Pixmap, PixmapMut, Point, Transform};
 use resvg::usvg::{Node, Tree};
 
-pub fn render(tree: &Tree, transform: Transform, pixmap: &mut PixmapMut<'_>) {
-    if hairlines(tree, transform, pixmap).is_none() {
+pub fn render(tree: &Tree, transform: Transform, mut pixmap: Pixmap) -> RgbaImage {
+    if render_ink(tree, transform, &mut pixmap.as_mut()).is_none() {
         pixmap.data_mut().fill(0);
-        resvg::render(tree, transform, pixmap);
+        resvg::render(tree, transform, &mut pixmap.as_mut());
     }
+    rgba(pixmap)
 }
 
-// Only called on ink_svg::draw output: filled circles, then one path of
-// independent round-capped lines. Keep the SVG parser's exact transforms.
-fn hairlines(tree: &Tree, mut transform: Transform, pixmap: &mut PixmapMut<'_>) -> Option<()> {
+fn rgba(pixmap: Pixmap) -> RgbaImage {
+    // Reuse the raster buffer. Transparent and opaque pixels already have
+    // straight RGBA values; match tiny-skia's f64 demultiply for edge pixels.
+    let mut pixels = pixmap.take();
+    for p in pixels.as_chunks_mut::<4>().0 {
+        if matches!(p[3], 1..=254) {
+            let alpha = f64::from(p[3]) / 255.;
+            for channel in &mut p[..3] {
+                *channel = (f64::from(*channel) / alpha + 0.5) as u8;
+            }
+        }
+    }
+    RgbaImage::from_raw(SIZE, SIZE, pixels).unwrap()
+}
+
+// Use tiny-skia's same 4x4 sample grid, but skip its general RGBA shader
+// pipeline per span. Resolve and blend one circle at a time: overlapping
+// dots must retain the original draw order and per-layer rounding.
+fn dense_dots(
+    dots: &[Node],
+    transform: Transform,
+    paint: &Paint<'_>,
+    pixmap: &mut PixmapMut<'_>,
+) -> Option<()> {
+    let mut mask = resvg::tiny_skia::Mask::new(SIZE * 4, SIZE * 4)?;
+    let [r, g, b] = BODY_RGB;
+    let stride = SIZE as usize;
+    for node in dots {
+        let Node::Path(dot) = node else { return None };
+        let path = dot.data().clone().transform(transform)?;
+        let bounds = path.bounds();
+        // The two scan converters round clip bounds differently. Keep
+        // edge dots on the original antialiased path.
+        if bounds.left() < 0.25
+            || bounds.top() < 0.25
+            || bounds.right() > SIZE as f32 - 0.25
+            || bounds.bottom() > SIZE as f32 - 0.25
+        {
+            pixmap.fill_path(&path, paint, FillRule::Winding, Transform::identity(), None);
+            continue;
+        }
+        mask.fill_path(
+            &path,
+            FillRule::Winding,
+            false,
+            Transform::from_scale(4., 4.),
+        );
+        // The scan converter rounds outwards. Clear the same padded box
+        // while reading it so the next dot can reuse the mask.
+        let range =
+            |lo: f32, hi: f32| (lo as usize).saturating_sub(1)..(hi as usize + 2).min(stride);
+        let xs = range(bounds.left(), bounds.right());
+        for y in range(bounds.top(), bounds.bottom()) {
+            for x in xs.clone() {
+                let mut samples = 0;
+                let mut last = 0;
+                for row in 4 * y..4 * y + 4 {
+                    let start = (row * stride + x) * 4;
+                    let group = &mut mask.data_mut()[start..start + 4];
+                    // Each sample is either 0 or 255.
+                    last = u32::from_le_bytes(group.try_into().unwrap()).count_ones() / 8;
+                    samples += last;
+                    group.fill(0);
+                }
+                if samples == 0 {
+                    continue;
+                }
+                // A full last sub-row contributes 63 rather than 64 in
+                // tiny-skia's SuperBlitter, even for partially covered pixels.
+                let coverage = samples * 16 - u32::from(last == 4);
+                let start = (y * stride + x) * 4;
+                let pixel = &mut pixmap.data_mut()[start..start + 4];
+                for (dst, src) in pixel.iter_mut().zip([r, g, b, 255]) {
+                    let value = u32::from(*dst) * (255 - coverage) + u32::from(src) * coverage;
+                    *dst = ((value + 255) >> 8) as u8;
+                }
+            }
+        }
+    }
+    Some(())
+}
+
+// Only called on ink_svg::draw output: filled circles, then an optional
+// path of round-capped lines. Keep the SVG parser's exact transforms.
+fn render_ink(tree: &Tree, mut transform: Transform, pixmap: &mut PixmapMut<'_>) -> Option<()> {
     let mut nodes = tree.root().children();
     while let [Node::Group(group)] = nodes {
         transform = transform.pre_concat(group.transform());
         nodes = group.children();
     }
-    let (Node::Path(path), dots) = nodes.split_last()? else {
-        return None;
+    let (dots, lines) = match nodes.split_last()? {
+        (Node::Path(path), dots) if path.stroke().is_some() => (dots, Some(path)),
+        _ => (nodes, None),
     };
-    let width = path.stroke()?.width().get() * transform.sx;
-    if width >= 1. {
-        return None;
-    }
     let [r, g, b] = BODY_RGB;
     let mut paint = Paint::default();
     paint.set_color_rgba8(r, g, b, 255);
-    for node in dots {
-        let Node::Path(dot) = node else { return None };
-        pixmap.fill_path(dot.data(), &paint, FillRule::Winding, transform, None);
+    // Only pay for a 4 MiB scratch mask when many small dots can share it.
+    let diameter = 2. * crate::ink_svg::INK_RADIUS / crate::ink_svg::CELL * transform.sx;
+    if dots.len() >= 128 && (1.0..=32.0).contains(&diameter) {
+        dense_dots(dots, transform, &paint, pixmap)?;
+    } else {
+        if diameter >= 1. || lines.is_none() {
+            return None;
+        }
+        for node in dots {
+            let Node::Path(dot) = node else { return None };
+            pixmap.fill_path(dot.data(), &paint, FillRule::Winding, transform, None);
+        }
+    }
+    let Some(path) = lines else { return Some(()) };
+    let stroke = path.stroke()?;
+    let width = stroke.width().get() * transform.sx;
+    if width >= 1. {
+        pixmap.stroke_path(path.data(), &paint, &stroke.to_tiny_skia(), transform, None);
+        return Some(());
     }
 
     let alpha = ((255 * (width * 256.) as u32) >> 8) as u8;
@@ -147,12 +244,14 @@ mod tests {
     use crate::drawing_image::{webp, webp_with};
     use vimmer_script::{Stroke, encode_strokes};
 
+    // Require the fast path, not just a successful fallback.
+    fn fast(tree: &Tree, transform: Transform, mut pixmap: Pixmap) -> RgbaImage {
+        render_ink(tree, transform, &mut pixmap.as_mut()).unwrap();
+        rgba(pixmap)
+    }
+
     #[test]
     fn matches_svg_with_crossings_dots_clipping_and_fractional_caps() {
-        // Require the fast path, not just a successful fallback.
-        let fast = |tree: &Tree, transform: Transform, pixmap: &mut PixmapMut<'_>| {
-            hairlines(tree, transform, pixmap).unwrap();
-        };
         for span in [767, 1024, 16384, 200000] {
             let strokes = [
                 Stroke {
@@ -190,6 +289,37 @@ mod tests {
                 "span {span}"
             );
         }
+    }
+
+    #[test]
+    fn dense_overlapping_dots_match_with_and_without_lines() {
+        let mut strokes: Vec<_> = (0..1024)
+            .map(|i| Stroke {
+                start: [i / 32, i % 32],
+                delta: [0, 0],
+            })
+            .collect();
+        for delta in [[0, 0], [23, 12]] {
+            strokes[0].delta = delta;
+            let bytes = encode_strokes(&strokes);
+            assert!(webp_with(&bytes, fast).unwrap() == webp(&bytes).unwrap());
+        }
+    }
+
+    #[test]
+    fn dense_dots_at_the_image_boundary_keep_clip_rounding() {
+        let mut strokes: Vec<_> = (0..128)
+            .map(|x| Stroke {
+                start: [x, 0],
+                delta: [0, 0],
+            })
+            .collect();
+        strokes.push(Stroke {
+            start: [359, 359],
+            delta: [0, 0],
+        });
+        let bytes = encode_strokes(&strokes);
+        assert!(webp_with(&bytes, render).unwrap() == webp(&bytes).unwrap());
     }
 
     #[test]

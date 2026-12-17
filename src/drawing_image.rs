@@ -8,10 +8,10 @@ pub(crate) const SIZE: u32 = 512;
 #[cfg(test)]
 #[path = "../crates/vimmer-webp/src/hairline.rs"]
 mod hairline;
-type Renderer = fn(&usvg::Tree, tiny_skia::Transform, &mut tiny_skia::PixmapMut<'_>);
+type Renderer = fn(&usvg::Tree, tiny_skia::Transform, tiny_skia::Pixmap) -> RgbaImage;
 
 pub(crate) fn webp(bytes: &[u8]) -> Result<Vec<u8>> {
-    webp_with(bytes, resvg::render)
+    webp_with(bytes, render_svg)
 }
 
 pub(crate) fn webp_with(bytes: &[u8], render: Renderer) -> Result<Vec<u8>> {
@@ -40,16 +40,24 @@ fn raster(svg: &str, render: Renderer) -> Result<RgbaImage> {
     let scale = SIZE as f32 / w.max(h);
     let center = |extent| (SIZE as f32 - extent * scale) / 2.0;
     let transform = tiny_skia::Transform::from_row(scale, 0., 0., scale, center(w), center(h));
-    let mut pixmap = tiny_skia::Pixmap::new(SIZE, SIZE).ok_or("could not allocate raster")?;
-    render(&tree, transform, &mut pixmap.as_mut());
-    Ok(RgbaImage::from_fn(SIZE, SIZE, |x, y| {
+    let pixmap = tiny_skia::Pixmap::new(SIZE, SIZE).ok_or("could not allocate raster")?;
+    Ok(render(&tree, transform, pixmap))
+}
+
+fn render_svg(
+    tree: &usvg::Tree,
+    transform: tiny_skia::Transform,
+    mut pixmap: tiny_skia::Pixmap,
+) -> RgbaImage {
+    resvg::render(tree, transform, &mut pixmap.as_mut());
+    RgbaImage::from_fn(SIZE, SIZE, |x, y| {
         let c = pixmap.pixel(x, y).unwrap().demultiply();
         Rgba([c.red(), c.green(), c.blue(), c.alpha()])
-    }))
+    })
 }
 
 pub(crate) fn encode(svg: &str, format: ImageFormat) -> Result<Vec<u8>> {
-    encode_rgba(raster(svg, resvg::render)?, format)
+    encode_rgba(raster(svg, render_svg)?, format)
 }
 
 fn encode_rgba(rgba: RgbaImage, format: ImageFormat) -> Result<Vec<u8>> {
@@ -127,7 +135,7 @@ pub(crate) fn extract(image: &[u8]) -> Result<Option<&[u8]>> {
     }
     let pixels = image::DynamicImage::from_decoder(decoder)?.into_rgba8();
     let svg = drawing_svg(bytes).map_err(|e| format!("invalid embedded VMA: {e}"))?;
-    if raster(&svg, resvg::render)? != pixels {
+    if raster(&svg, render_svg)? != pixels {
         return Err("embedded VMA does not match preview; use --fit to import pixels".into());
     }
     Ok(Some(bytes))
