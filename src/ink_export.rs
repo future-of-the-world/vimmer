@@ -68,6 +68,7 @@ fn visit_segments(
 #[derive(Debug, PartialEq, Eq)]
 enum DraftError {
     OffGrid,
+    Limit(&'static str),
     Note(&'static str),
 }
 
@@ -80,12 +81,8 @@ fn drawing_vma(
         BROWSER_VMA_BYTES, BROWSER_VMA_STROKES, Stroke, canonical_strokes, encode_strokes,
     };
 
-    const RANGE: DraftError = DraftError::Note(
-        "This drawing spans too far for VMS or Vimmers. Download saves only the image.",
-    );
-    const SIZE: DraftError = DraftError::Note(
-        "This drawing has too many strokes or bytes for VMS or Vimmers. Download saves only the image.",
-    );
+    const RANGE: DraftError = DraftError::Limit("Drawing exceeds the VMA coordinate range");
+    const SIZE: DraftError = DraftError::Limit("Drawing exceeds the browser stroke or byte limit");
     let mut min = [i64::MAX; 2];
     let mut max = [i64::MIN; 2];
     let mut strokes = Vec::new();
@@ -136,6 +133,9 @@ fn drawing_vma(
     if canonical.len() > BROWSER_VMA_STROKES || bytes.len() > BROWSER_VMA_BYTES {
         return Err(SIZE);
     }
+    // Match the gallery's draft decoder, not the smaller on-chain mint budget.
+    vimmer_script::validate_mint_vma(&bytes, BROWSER_VMA_BYTES, BROWSER_VMA_STROKES)
+        .map_err(DraftError::Note)?;
     Ok(bytes)
 }
 
@@ -169,6 +169,8 @@ pub(crate) mod browser {
         draft_note: Option<String>,
         #[wasm_bindgen(readonly)]
         pub unfinished: bool,
+        #[wasm_bindgen(readonly)]
+        pub too_complex: bool,
     }
 
     #[wasm_bindgen]
@@ -237,11 +239,10 @@ pub(crate) mod browser {
                     }
                     Err(DraftError::OffGrid) => {
                         drawing.unfinished = growing.is_some();
-                        let message = if drawing.unfinished {
-                            "Let Vimmy finish, then press E for export"
-                        } else {
-                            "Some ink is off the half-cell grid. Download saves only the image."
-                        };
+                        drawing.draft_note = Some("Ink is off the half-cell grid".into());
+                    }
+                    Err(DraftError::Limit(message)) => {
+                        drawing.too_complex = true;
                         drawing.draft_note = Some(message.into());
                     }
                     Err(DraftError::Note(message)) => drawing.draft_note = Some(message.into()),
@@ -319,6 +320,31 @@ mod tests {
     }
 
     #[test]
+    fn rejected_drafts_still_have_a_preview() {
+        let mut ink = Paths::without_spawn();
+        for slope in 2..=101 {
+            ink.record_exact(Position::default(), [1, slope], 1.0);
+        }
+        for y in 0..10 {
+            ink.dot([2, y], Vec2::ZERO);
+        }
+        assert_eq!(
+            drawing_vma(&ink, [0, 0], None),
+            Err(DraftError::Note("mint VMA dot work exceeds limit"))
+        );
+        assert!(drawing_svg(&ink, [0, 0], None).is_some());
+
+        let mut wide = Paths::without_spawn();
+        wide.dot([0, 0], Vec2::ZERO);
+        wide.dot([1 << 30, 0], Vec2::ZERO);
+        assert!(matches!(
+            drawing_vma(&wide, [0, 0], None),
+            Err(DraftError::Limit(_))
+        ));
+        assert!(drawing_svg(&wide, [0, 0], None).is_some());
+    }
+
+    #[test]
     fn vma_allows_large_drawings_and_keeps_svg_available_past_the_stroke_limit() {
         let mut ink = Paths::without_spawn();
         for x in 0..3000 {
@@ -338,7 +364,7 @@ mod tests {
         }
         assert!(matches!(
             drawing_vma(&ink, [0, 0], None),
-            Err(DraftError::Note(message)) if message.contains("too many strokes or bytes")
+            Err(DraftError::Limit(_))
         ));
         assert!(drawing_svg(&ink, [0, 0], None).is_some());
     }

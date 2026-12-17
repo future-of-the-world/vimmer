@@ -39,8 +39,8 @@ for (const [state, example] of Object.entries({
 })) {
   pages.set('/mint/' + state, {...pages.get('/mint/' + example), state});
 }
-for (const state of ['grid','range','size']) {
-  pages.set('/export/' + state, {...pages.get('/export/image'), state});
+for (const [state,example] of Object.entries({image:'complex',range:'complex',size:'complex',grid:'failed',vms:'failed'})) {
+  pages.set('/export/' + state, pages.get('/export/' + example));
 }
 const escape = value => value.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
 function section([group, entries]) {

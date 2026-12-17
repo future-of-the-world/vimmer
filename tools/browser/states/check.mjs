@@ -1,7 +1,7 @@
 // With server.mjs running, check all routes without a live chain or wallet.
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
-import { domains, gallery, galleryErrors } from './catalog.mjs';
+import { domains, gallery, galleryErrors, site } from './catalog.mjs';
 
 const origin = `http://127.0.0.1:${Number(process.argv[2] || 4173)}`;
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
@@ -23,7 +23,7 @@ try {
     const paths = await page.locator('section a').evaluateAll(links=>links.map(link=>link.pathname));
     assert(paths.includes('/mint/invalid-drawing') && paths.includes('/export/unfinished'));
     assert.equal(new Set(paths).size, paths.length);
-    await page.getByRole('searchbox').fill('Drawing too complex');
+    await page.getByRole('searchbox').fill('Drawing too complex to export');
     assert.equal(await page.locator('section a:visible').count(), 1);
     const duplicates = ['getter','stack','uncertain','approving','declined'].map(key=>'/mint/'+key);
     assert(duplicates.every(path=>!paths.includes(path)));
@@ -154,14 +154,15 @@ try {
           assert.equal(await page.locator('#draft-note').textContent(), '');
           assert(await page.locator('#draft-action').isDisabled());
         }
-      } else if (path==='/export/image' || path==='/export/vms') {
+      } else if (group==='export') {
         const dialog = page.locator('#drawing-export');
-        assert(await dialog.locator('#download-webp').isVisible());
-        assert(await dialog.locator('#copy-vms').isHidden());
-        assert.equal(await dialog.locator('#open-vimmers-draft').isVisible(), state==='vms');
+        const ready = state==='ready' || state==='copied';
+        assert.equal(await dialog.locator('button:visible').count(), ready?3:0, path);
+        assert.equal(await dialog.locator('#drawing-preview svg').isVisible(),
+          !['empty','preparing','preview'].includes(state), path);
         const note = dialog.locator('[role=status]');
-        assert.equal(await note.textContent(), state==='image'?'Only image export is available':'Script unavailable');
-        if (mobile) {
+        assert.equal(await note.textContent(), ready?'':site.export[state], path);
+        if (mobile && ['complex','failed','unfinished'].includes(state)) {
           await page.setViewportSize({width:320,height:844});
           assert(await note.evaluate(el=>{
             const range = document.createRange();
@@ -170,9 +171,6 @@ try {
           }),path);
           await page.setViewportSize({width:390,height:844});
         }
-      } else if (path==='/export/unfinished') {
-        assert(await page.locator('#drawing-preview svg').isVisible());
-        assert.equal(await page.locator('#drawing-export button:visible').count(), 0);
       } else if (path==='/tour/wrong') {
         assert.match(await page.locator('.practice:visible .practice-status').innerText(), /Not quite/);
       }

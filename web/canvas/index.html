@@ -116,7 +116,7 @@
         <button id="download-webp" type="button" title="Download WebP">Download</button>
         <button id="copy-vms" type="button" title="Copy Vimmerscript" aria-live="polite">Copy</button>
       </div>
-      <button id="open-vimmers-draft" type="button" aria-label="Make it yours (opens Vimmers in a new tab)" hidden>Make it yours<span class="selection-arrow" aria-hidden="true">→</span></button>
+      <button id="open-vimmers-draft" type="button" aria-label="Make it yours (opens Vimmers in a new tab)">Make it yours<span class="selection-arrow" aria-hidden="true">→</span></button>
     </footer>
   </dialog>
   <div id="canvas-text" hidden>
@@ -306,7 +306,13 @@
       const download = footer.querySelector("#download-webp");
       const draftLink = footer.querySelector("#open-vimmers-draft");
       let frame = 0;
-      let svg, vma, vms;
+      let vma, vms;
+      const showError = message => {
+        status.textContent = message;
+        footer.hidden = true;
+        vma = vms = undefined;
+        drawingExport.focus();
+      };
       const showExport = () => {
         const drawing = takeExport();
         if (!drawing) {
@@ -314,14 +320,8 @@
           return;
         }
         try {
-          svg = drawing.take_svg();
-          if (!svg) {
-            status.textContent = "There is no ink to export yet";
-            return;
-          }
-          vms = drawing.take_vms();
-          copy.hidden = copy.disabled = !vms;
-          footer.hidden = drawing.unfinished;
+          const svg = drawing.take_svg();
+          if (!svg) return showError("There is no ink to export yet");
           // Render the generated vector inline; a dimensionless SVG blob need not decode as an image.
           const vector = new DOMParser().parseFromString(svg, "image/svg+xml").documentElement;
           const canPreview = vector.localName === "svg" && vector.namespaceURI === "http://www.w3.org/2000/svg";
@@ -331,16 +331,16 @@
             preview.replaceChildren(vector, drawingSizeLabel(vector.viewBox.baseVal));
             preview.hidden = false;
           }
-          vma = drawing.take_vma();
-          draftLink.hidden = !vma.length;
+          if (drawing.unfinished) return showError("Let Vimmy finish, then press E");
           const reason = drawing.take_draft_note();
-          if (reason && !drawing.unfinished) console.warn("[export]", reason);
-          // Script conversion can fail even when the binary draft is valid.
-          const note = drawing.unfinished ? reason : !vma.length ? "Only image export is available"
-            : !vms ? "Script unavailable" : "";
-          status.textContent = [canPreview ? "" : "Could not preview this drawing.", note]
-            .filter(Boolean).join(" ");
-          if (!footer.hidden && document.activeElement === drawingExport) download.focus();
+          if (reason) console.warn("[export]", reason);
+          if (drawing.too_complex) return showError("Drawing too complex to export");
+          vma = drawing.take_vma();
+          vms = drawing.take_vms();
+          if (!canPreview || reason || !vma.length || !vms) return showError("Could not export this drawing");
+          status.textContent = "";
+          footer.hidden = false;
+          if (document.activeElement === drawingExport) download.focus();
         } finally {
           drawing.free();
         }
@@ -352,7 +352,7 @@
         try {
           await sendDrawing(galleryPage, () => ({ kind: "vma", data: snapshot.buffer }));
         } catch (error) {
-          if (vma === snapshot) status.textContent = error.message;
+          if (vma === snapshot) showError(error.message);
         } finally {
           if (vma === snapshot) draftLink.removeAttribute("aria-busy");
         }
@@ -367,8 +367,8 @@
         resetCopy();
         cancelAnimationFrame(frame);
         setRequested(false);
-        preview.hidden = footer.hidden = draftLink.hidden = true;
-        svg = vma = vms = undefined;
+        preview.hidden = footer.hidden = true;
+        vma = vms = undefined;
         preview.replaceChildren();
         draftLink.removeAttribute("aria-busy");
         drawingExport.close();
@@ -388,19 +388,18 @@
         try {
           await navigator.clipboard.writeText(vms);
           if (vma !== snapshot) return;
-          if (status.textContent === copyError) status.textContent = "";
           clearTimeout(copyTimer);
           copy.textContent = "Copied";
           copyTimer = setTimeout(resetCopy, 1500);
         } catch {
           if (vma !== snapshot) return;
           resetCopy();
-          status.textContent = copyError;
+          showError(copyError);
         }
       });
       download.addEventListener("click", () => {
         try {
-          const bytes = encodeWebp(vma, vma.length ? "" : svg);
+          const bytes = encodeWebp(vma, "");
           const url = URL.createObjectURL(new Blob([bytes], { type: "image/webp" }));
           const link = document.createElement("a");
           link.href = url;
@@ -409,7 +408,7 @@
           // The browser may start reading the download after click returns.
           setTimeout(() => URL.revokeObjectURL(url), 30_000);
         } catch {
-          status.textContent = "Could not download WebP.";
+          showError("Could not download WebP.");
         }
       });
       drawingExport.addEventListener("keydown", event => {
@@ -419,7 +418,7 @@
         if (event.key !== "h" && event.key !== "l") return;
         event.preventDefault();
         if (event.repeat || footer.hidden) return;
-        const actions = [download, copy, draftLink].filter(action => !action.hidden && !action.disabled);
+        const actions = [download, copy, draftLink];
         const index = actions.indexOf(document.activeElement);
         if (index >= 0) actions[index + (event.key === "h" ? -1 : 1)]?.focus();
       });

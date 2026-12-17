@@ -66,22 +66,23 @@ export async function show({$,key,wait,sleep}) {
   }
   if (group!=='export') return;
   await wait(()=>wasm.canvas_key_scope() & 4);
+  // Simulate the snapshot result, not the visibility of individual actions.
+  // Each mock runs in its own page with its own Wasm instance.
+  const snapshot = wasm.CanvasExport.prototype;
+  if (state==='unfinished') Object.defineProperty(snapshot,'unfinished',{value:true});
+  if (state==='complex') Object.defineProperty(snapshot,'too_complex',{value:true});
+  if (state==='failed') snapshot.take_vms = () => undefined;
+  if (state==='preview') snapshot.take_svg = () => '<invalid/>';
   key(canvas,'e','KeyE');
   const dialog=$('#drawing-export'), status=dialog.querySelector('[role=status]');
   await wait(()=>dialog.open && status.textContent!=='Preparing drawing…');
   const footer=dialog.querySelector('footer'), preview=$('#drawing-preview'), copy=$('#copy-vms');
-  if (state==='empty') return;
+  if (['empty','preview'].includes(state)) return;
   if (preview.hidden) throw Error('Missing Canvas export preview');
-  if (state==='ready') return;
+  if (['ready','unfinished','complex','failed'].includes(state)) return;
   if (state==='copied') { copy.textContent=label; copy.focus(); return; }
   status.textContent=label;
-  preview.hidden=['preparing','preview'].includes(state);
-  footer.hidden=['preparing','unfinished'].includes(state);
-  if (footer.hidden) dialog.focus();
-  if (['image','grid','size','range','vms'].includes(state)) {
-    copy.hidden=copy.disabled=true;
-    $('#open-vimmers-draft').hidden=state!=='vms';
-  }
-  if (state==='clipboard') copy.focus();
-  if (['timeout','blocked','invalid'].includes(state)) $('#open-vimmers-draft').focus();
+  preview.hidden=state==='preparing';
+  footer.hidden=true;
+  dialog.focus();
 }

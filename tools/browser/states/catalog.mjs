@@ -73,9 +73,9 @@ export const site = {
     'doom-loading': 'Doom loading · Shift+Esc return', 'doom-error': 'Doom unavailable · R retry · Shift+Esc return' },
   export: {
     ready: 'Download · Copy · Make it yours', copied: 'Copied', preparing: 'Preparing drawing…',
-    empty: 'There is no ink to export yet', unfinished: 'Let Vimmy finish, then press E for export',
-    image: 'Only image export is available',
-    vms: 'Script unavailable', preview: 'Could not preview this drawing.',
+    empty: 'There is no ink to export yet', unfinished: 'Let Vimmy finish, then press E',
+    complex: 'Drawing too complex to export',
+    failed: 'Could not export this drawing', preview: 'Could not export this drawing',
     clipboard: 'Could not copy VMS. Check clipboard permissions.', download: 'Could not download WebP.',
     blocked: 'Allow pop-ups to open this drawing.', timeout: 'The drawing handoff timed out. Try opening it again.',
     invalid: 'The drawing is empty or too large to open.',
