@@ -1,7 +1,7 @@
 // With server.mjs running, check all routes without a live chain or wallet.
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
-import { domains, gallery, galleryErrors, site } from './catalog.mjs';
+import { domains, gallery, galleryErrors, site, webglScreens } from './catalog.mjs';
 
 const origin = `http://127.0.0.1:${Number(process.argv[2] || 4173)}`;
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
@@ -23,6 +23,7 @@ try {
     const paths = await page.locator('section a').evaluateAll(links=>links.map(link=>link.pathname));
     assert(paths.includes('/mint/invalid-drawing') && paths.includes('/export/unfinished'));
     assert.equal(new Set(paths).size, paths.length);
+    for (const state of Object.keys(webglScreens)) assert(paths.includes('/canvas/' + state));
     assert(paths.includes('/text/size'));
     assert(paths.includes('/text/symbol') && !paths.includes('/text/font'));
     assert(!paths.includes('/text/long') && !paths.includes('/text/fit'));
@@ -53,6 +54,7 @@ try {
       assert.equal(await page.locator('html').getAttribute('data-snapshot'), 'ready', path);
       assert.deepEqual(errors, [], path);
       const [,group,state] = path.split('/');
+      const webgl = group==='canvas' && Object.hasOwn(webglScreens,state);
       if (path==='/home/missing' || path==='/gallery/missing') {
         assert(await page.getByRole('img',{name:'Sad Vimmy'}).isVisible());
         const domain = group==='home'?domains.vimmer:domains.vimmers;
@@ -158,9 +160,7 @@ try {
           assert(await page.locator('#draft-action').isDisabled());
         }
       } else if ((group==='text' && !['recording','multiline'].includes(state)) ||
-                 path==='/canvas/error' || path==='/canvas/heart' || path==='/canvas/missing') {
-        const heart = path==='/canvas/heart';
-        const webgl = heart || path==='/canvas/error';
+                 webgl || path==='/canvas/missing') {
         const note = page.locator(group==='text' ? '#canvas-text output' : webgl ? 'h1' : '#error');
         assert.equal(await note.textContent(), webgl ? site.canvas.error : site[group][state], path);
         assert(!site[group][state].endsWith('.'), path);
@@ -172,7 +172,8 @@ try {
         }),path);
         if (mobile) await page.setViewportSize({width:390,height:844});
         if (webgl) {
-          const name = heart ? 'Crying Vimmy, a broken heart and the WebGL logo' : 'Sad Vimmy';
+          const name = state==='glance' ? 'Teary Vimmy looking across a broken heart at the WebGL logo' :
+            state==='heart' ? 'Crying Vimmy, a broken heart and the WebGL logo' : 'Sad Vimmy';
           assert(await page.getByRole('img',{name}).isVisible());
           assert.equal(await page.getByRole('link',{name:domains.vimmer+' →',exact:true}).getAttribute('href'), '/');
           await Promise.all([page.waitForURL(origin+'/'),page.keyboard.press(mobile?'Escape':'Enter')]);

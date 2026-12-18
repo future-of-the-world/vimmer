@@ -65,10 +65,16 @@ export const gallery = {
     'canvas-error': 'Allow pop-ups to open Canvas' },
 };
 
+export const webglScreens = {
+  error: 'WebGL2 required',
+  heart: 'WebGL2 required · Broken heart experiment',
+  glance: 'WebGL2 required · Longing glance',
+};
+
 export const site = {
   home: { canvas: 'Canvas selected', tour: 'Interactive tour selected', gallery: 'Vimmers selected', missing: `Page not found · Sad Vimmy · ${domains.vimmer} →` },
   canvas: { loading: 'Loading…', empty: 'Blank Canvas', drawing: 'Drawing on Canvas', fullmap: 'Fullmap',
-    error: 'WebGL2 required', heart: 'WebGL2 required · Broken heart experiment',
+    ...webglScreens,
     missing: 'No drawing received',
     'doom-loading': 'Doom loading · Shift+Esc return', 'doom-error': 'Doom unavailable · R retry · Shift+Esc return' },
   export: {

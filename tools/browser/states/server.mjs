@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { domains, gallery, galleryErrors, site } from './catalog.mjs';
+import { domains, gallery, galleryErrors, site, webglScreens } from './catalog.mjs';
 
 const root = resolve(process.env.WEB_BUILD || fileURLToPath(new URL('../../../target/web/', import.meta.url)));
 // Pin HTML to the same manifest even if a new build is published during review.
@@ -84,7 +84,7 @@ onpageshow=filter;
 function snapshot(info) {
   const {group,state} = info;
   const canvas = !info.gallery && !['home','tour'].includes(group);
-  const webgl = group==='canvas' && ['error','heart'].includes(state);
+  const webgl = group==='canvas' && Object.hasOwn(webglScreens,state);
   const standalone = webgl || (state==='missing' && (group==='home' || group==='gallery'));
   const file = standalone ? '404.html' : info.gallery ? 'vimmers/index.html' : canvas ? 'canvas/index.html' :
     group === 'tour' ? 'tour/index.html' : 'index.html';
@@ -93,8 +93,8 @@ function snapshot(info) {
     if (webgl) html = html.replace('Page not found — Vimmer','Vimmer')
       .replace('<h1>Page not found</h1>', '<h1 style="margin-bottom:1.5rem">' + escape(site.canvas.error) + '</h1>')
       .replace(/<p>.*?<\/p>/,'');
-    if (webgl && state==='heart') {
-      const art = readFileSync(new URL('./heart.svg',import.meta.url),'utf8');
+    if (webgl && state!=='error') {
+      const art = readFileSync(new URL(`./${state}.svg`,import.meta.url),'utf8');
       html = html.replace(/<svg[\s\S]*?<\/svg>/, art);
     }
     html = html.replace('<!-- SITE_DOMAIN -->Home', info.gallery?domains.vimmers:domains.vimmer);
@@ -115,7 +115,7 @@ function snapshot(info) {
     const localFetch=window.fetch.bind(window);
     window.fetch=(resource,options)=>new URL(resource.url||resource,location.href).origin===location.origin
       ?localFetch(resource,options):Promise.resolve(new Response(null,{status:404}));
-    window.fixture=${JSON.stringify({...info,preview,vimmy:assets['assets/vimmy.vms']}).replaceAll('<','\\u003c')};
+    window.fixture=${JSON.stringify({...info,webgl,preview,vimmy:assets['assets/vimmy.vms']}).replaceAll('<','\\u003c')};
     for(const event of ['pointerdown','pointermove','mousedown','click','keydown','keyup','beforeinput','cancel'])
       addEventListener(event,e=>{
         if (${standalone}) return;
