@@ -610,16 +610,7 @@ fn setup(
             window.scale_factor()
         );
     }
-    // Bevy's Fira Mono subset omits the minus sign used by both hints.
-    let minus_font = fonts.add(Font::from_bytes(
-        include_bytes!("../assets/fonts/FiraMono-Medium.ttf").to_vec(),
-    ));
-    scene::spawn(
-        &mut commands,
-        &mut meshes,
-        &mut materials,
-        minus_font.clone(),
-    );
+    scene::spawn(&mut commands, &mut meshes, &mut materials);
     hud::spawn(&mut commands, &mut meshes, &mut materials);
     minimap::fullmap::spawn(&mut commands, &mut meshes, &mut materials);
     minimap::spawn(&mut commands, &mut meshes, &mut materials);
@@ -759,10 +750,15 @@ fn setup(
         11.0,
         Anchor::CENTER,
     );
+    // Use the same Fira Mono Medium face as the charging notes, with the
+    // minus glyph omitted from Bevy's default subset restored.
+    let minus_half_font = fonts.add(Font::from_bytes(
+        include_bytes!("../assets/fonts/FiraMono-Medium.ttf").to_vec(),
+    ));
     commands.spawn((
         SceneNode::MinusHalfLabel,
         Text2d::new(MINUS_HALF_LABEL),
-        TextFont::from_font_size(10.0).with_font(minus_font),
+        TextFont::from_font_size(10.0).with_font(minus_half_font),
         TextColor(INK),
         Anchor::CENTER_LEFT,
         Transform::default(),

@@ -28,7 +28,7 @@ fn app() -> App {
             |mut commands: Commands,
              mut meshes: ResMut<Assets<Mesh>>,
              mut mats: ResMut<Assets<ColorMaterial>>| {
-                scene::spawn(&mut commands, &mut meshes, &mut mats, default());
+                scene::spawn(&mut commands, &mut meshes, &mut mats);
                 fullmap::spawn(&mut commands, &mut meshes, &mut mats);
             },
         )

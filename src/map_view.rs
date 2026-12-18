@@ -550,14 +550,6 @@ impl MapState {
             _ => "+ / larger   - / smaller".into(),
         }
     }
-    pub(crate) fn canvas_navigation_hint(&self) -> &'static str {
-        if self.canvas_center.is_some() {
-            r"i −   o +   \ follow"
-        } else {
-            r"i −   o +   \ unfollow"
-        }
-    }
-
     pub fn follow_hint(&self) -> String {
         format!(
             "\\ {}",

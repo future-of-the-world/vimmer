@@ -438,10 +438,7 @@ fn canvas_return_does_not_duplicate_progress_in_the_header_or_add_world_guidance
                         let expected = match node {
                             WorldNode::MissionLabel | WorldNode::MissionCoordinates => "",
                             WorldNode::Clock => "",
-                            WorldNode::ModeLabel if app.world().resource::<MapState>().active => {
-                                "canvas"
-                            }
-                            WorldNode::ModeLabel => r"i −   o +   \ unfollow",
+                            WorldNode::ModeLabel => "canvas",
                             _ => unreachable!(),
                         };
                         assert_eq!(text.unwrap().0, expected);
@@ -507,7 +504,7 @@ fn fullmap_reuses_normal_header_content_fonts_alignment_and_hugging_paper_rows()
                         if canvas_playback {
                             "shift / speed 1"
                         } else {
-                            r"i −   o +   \ unfollow"
+                            "canvas"
                         }
                     );
                 }
@@ -520,7 +517,6 @@ fn fullmap_reuses_normal_header_content_fonts_alignment_and_hugging_paper_rows()
                     let coord_card = normal_paper[Group::Coordinates as usize].1.unwrap();
                     let mode_card = normal_paper[Group::Mode as usize].1.unwrap();
                     assert!((coord_card.min.x + mode_card.max.x).abs() < 0.001);
-                    assert!(coord_card.max.x < mode_card.min.x);
                     if state != 3 && !canvas_playback {
                         assert_eq!(current.4, mode_label.4);
                         assert_eq!(coord_card.min.y, mode_card.min.y);
@@ -561,25 +557,13 @@ fn fullmap_reuses_normal_header_content_fonts_alignment_and_hugging_paper_rows()
                 advance(&mut app, 0.0);
                 let full = headers(&mut app);
                 let full_paper = paper(&mut app);
-                let navigation = mode == Mode::Canvas && !canvas_playback;
                 for (normal, full) in normal.iter().zip(&full) {
-                    assert_eq!((normal.0, normal.2), (full.0, full.2));
-                    if navigation && normal.0 == mode_label.0 {
-                        assert_eq!(full.1, "canvas");
-                    } else {
-                        assert_eq!(normal.1, full.1);
-                    }
+                    assert_eq!(
+                        (&normal.0, &normal.1, &normal.2),
+                        (&full.0, &full.1, &full.2)
+                    );
                     assert_eq!(normal.3.truncate(), full.3.truncate());
-                    if navigation
-                        && is_coordinate(
-                            app.world().get::<SceneNode>(normal.0),
-                            app.world().get::<WorldNode>(normal.0),
-                        )
-                    {
-                        assert!(normal.4.x <= full.4.x);
-                    } else {
-                        assert_eq!(normal.4, full.4);
-                    }
+                    assert_eq!(normal.4, full.4);
                     assert_eq!(normal.3.z, 101.0);
                     assert_eq!(full.3.z, 123.0);
                     assert_eq!(
@@ -588,16 +572,11 @@ fn fullmap_reuses_normal_header_content_fonts_alignment_and_hugging_paper_rows()
                     );
                 }
                 for (normal, full) in normal_paper.iter().zip(&full_paper) {
-                    assert_eq!(normal.0, full.0);
-                    if navigation && normal.0 == Group::Mode as usize {
-                        assert_eq!(normal.1.unwrap().max, full.1.unwrap().max);
-                        assert!(normal.2.x > full.2.x);
-                    } else if navigation && normal.0 == Group::Coordinates as usize {
-                        assert_eq!(normal.1.unwrap().min.x, full.1.unwrap().min.x);
-                    } else {
-                        assert_eq!((normal.1, normal.2), (full.1, full.2));
-                        assert_eq!(normal.3.truncate(), full.3.truncate());
-                    }
+                    assert_eq!(
+                        (&normal.0, &normal.1, &normal.2),
+                        (&full.0, &full.1, &full.2)
+                    );
+                    assert_eq!(normal.3.truncate(), full.3.truncate());
                     assert_eq!(normal.3.z, 90.0);
                     assert_eq!(full.3.z, 122.0);
                 }
@@ -660,31 +639,6 @@ fn fullmap_reuses_normal_header_content_fonts_alignment_and_hugging_paper_rows()
             }
         }
     }
-}
-
-#[test]
-fn desktop_canvas_navigation_names_the_available_follow_action() {
-    let mut app = app(Mode::Canvas, Vec2::new(960.0, 640.0), 0);
-    let label = |app: &mut App| {
-        headers(app)
-            .into_iter()
-            .find(|row| {
-                matches!(
-                    app.world().get::<WorldNode>(row.0),
-                    Some(WorldNode::ModeLabel)
-                )
-            })
-            .unwrap()
-            .1
-    };
-    assert_eq!(label(&mut app), r"i −   o +   \ unfollow");
-    crate::tests::tap(&mut app, &[KeyCode::ArrowRight]);
-    assert_eq!(label(&mut app), r"i −   o +   \ follow");
-    crate::tests::tap(&mut app, &[KeyCode::Backslash]);
-    assert_eq!(label(&mut app), r"i −   o +   \ unfollow");
-    app.world_mut().resource_mut::<Preferences>().mobile_viewer = true;
-    advance(&mut app, 0.0);
-    assert_eq!(label(&mut app), "canvas");
 }
 
 #[test]
