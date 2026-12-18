@@ -15,7 +15,8 @@ export const validatorData = release => beginCell().storeUint(release,32).storeU
 
 // Refundable work allowance, not a fee. Use the canonical Wasm check's
 // counters; these estimates are never sent to or trusted by the validator.
-// Budget separately for transport/rent, scan paths and off-axis probes.
+// Budget for transport, scan paths and off-axis probes. The client adds
+// Item storage separately; shared infrastructure is part of the price.
 // Flags in the low nibble of the first vector count byte have already been
 // verified by re-encoding. Disjoint vectors without dots need no line index.
 export function validationAllowance(bytes,[rows,vectors,dots,checks,lineEntries=vectors]) {
@@ -29,7 +30,7 @@ export function validationAllowance(bytes,[rows,vectors,dots,checks,lineEntries=
   const indexed = indexDots ? vectors : separate ? 0 : lineEntries;
   const mixed = vectors && indexDots && !axes;
   // Sandbox margins in nanotons. Keep the settlement reserve, byte and
-  // rent budgets even for highly repetitive or shared payloads.
+  // logical cell traversal budgets even for highly repetitive or shared payloads.
   return 340_000_000n + 60_000n*BigInt(bytes.length) + 1_000_000n*BigInt(Math.ceil(bytes.length/127))
     + 245_000n*BigInt(rows) + 490_000n*BigInt(vectors)
     + (axes ? 460_000n : 900_000n)*BigInt(indexed)

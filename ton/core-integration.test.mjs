@@ -73,11 +73,22 @@ test('unsigned core plans, verified gallery quotes, NFT reads and preview use th
   const file = join(dir,'test.vma');
   writeFileSync(file,bytes);
   const quote = await prepare(bytes,'Cat');
-  const cli = await plan(['plan-mint',controller.address,'1',contracts.pricing.address,'1','0.2','Cat',file]);
+  const tariff = async pricing=>[
+    (await rpc.getMethod(Address.parse(pricing),'get_quote'))[5][1],
+    (await rpc.getMethod(Address.parse(collection.address),'get_item_cells'))[0][1],
+  ];
+  const cli = await plan(['plan-mint',controller.address,'1',contracts.pricing.address,'1','0.2',...await tariff(contracts.pricing.address),'Cat',file]);
   assert.deepEqual(quote.message,cli.transaction.messages[0]);
   await replay(artist,[quote.message]);
   const result = await reader.confirmedMint(quote.id);
   assert.equal(result.handle,'Cat');
+  assert.equal((await chain.getContract(Address.parse(result.address))).balance,quote.storage);
+  const update = ['plan-policy',contracts.pricing.address,str(treasury),'0.2','0',
+    '25','0.005','0.005','0.005','0.005','0.015','0.015'];
+  await replay(admin,(await plan(update)).transaction.messages);
+  const adjusted = await prepare(Buffer.from('564d4102e2','hex'),'Dog');
+  assert.equal(adjusted.storage*4n,quote.storage);
+  await assert.rejects(plan([...update.slice(0,-1),'1']),/exceeds/);
   assert.equal(result.ownerKey,artist.address.toRawString());
   assert.deepEqual(Buffer.from(result.bytes),bytes);
   assert.deepEqual(Buffer.from(await reader.previewBytes(quote.id)),bytes);
@@ -112,7 +123,7 @@ test('unsigned core plans, verified gallery quotes, NFT reads and preview use th
   const wide = drawing(false);
   writeFileSync(file,wide);
   const large = await prepare(wide,'Wide');
-  const args = ['plan-mint',next,'1',replacement.contracts.pricing.address,'1','0.3','Wide',file];
+  const args = ['plan-mint',next,'1',replacement.contracts.pricing.address,'1','0.3',...await tariff(replacement.contracts.pricing.address),'Wide',file];
   const single = await plan(args);
   writeFileSync(file,Buffer.from('564d410100000000','hex'));
   await assert.rejects(plan(args),/not VMA version 2/);
@@ -122,7 +133,12 @@ test('unsigned core plans, verified gallery quotes, NFT reads and preview use th
   const before = await artist.getBalance();
   await replay(artist,[large.message]);
   assert.deepEqual(Buffer.from(await reader.previewBytes(large.id)),wide);
-  assert.equal((await reader.confirmedMint(large.id)).handle,'Wide');
+  const wideItem = await reader.confirmedMint(large.id);
+  assert.equal(wideItem.handle,'Wide');
+  const account = await chain.getContract(Address.parse(wideItem.address));
+  assert.equal(account.balance,large.storage);
+  assert(account.account.account.storageStats.used.cells < BigInt(Math.ceil(wide.length/127)));
+  assert.equal(large.storage,account.account.account.storageStats.used.cells*BigInt(args[6]));
   t.diagnostic(`${wide.length} bytes, ${canvasBudget.strokes} strokes, ${size} BOC bytes: ${before-await artist.getBalance()-large.price} nanotons above mint fee`);
 
   // Irregular coordinates: even a smaller source can exceed the BOC budget.

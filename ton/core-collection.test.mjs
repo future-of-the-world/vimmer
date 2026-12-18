@@ -36,7 +36,7 @@ const setup = async () => {
     const id = hash(bytes);
     const key = nameKey(name);
     const body = beginCell().storeUint(0x49535355,32).storeUint(1,64).storeUint(id,256)
-      .storeAddress(owner.address).storeUint(key,256).storeCoins(toNano('0.12'))
+      .storeAddress(owner.address).storeUint(key,256).storeUint(5,16).storeCoins(6_496_300n)
       .storeRef(descriptor).storeRef(wrong ? beginCell().endCell() : content).endCell();
     return {id,key,body,name};
   };
@@ -109,6 +109,9 @@ test('an unavailable page cannot be treated as an empty namespace',async t=>{
   assert(route.readBoolean());
   const address = route.readAddress();
   const account = await chain.getContract(address);
+  // This fixture uses a wallet as Controller. Simulate its separate
+  // post-settlement payment; the real split is tested in core-controller.
+  await owner.send({to:address,value:toNano('0.015')});
   const balance = account.balance;
   chain.now+=31536000;
   const receipt = await owner.send({to:address,value:toNano('0.01')});
@@ -240,6 +243,14 @@ test('concurrent last-slot writes descend without migrating a full name page',as
   }
   const child = await pageFor(claims[1].key,14);
   assert(!child.equals(parent));
+  // A replay must identify the child that actually received the name,
+  // not its full parent, even after the Collection drops the pending job.
+  const resumed = await send(owner,resume(claims[1].id));
+  const result = resumed.find(t=>opcode(t)===0x444f4e49).inMessage.body.beginParse();
+  result.skip(32+64+256);
+  const pages = result.loadMaybeRef().beginParse();
+  pages.loadAddress();
+  assert(pages.loadAddress().equals(child));
   const duplicate = await send(controller,make(Buffer.of(4),claims[1].name).body);
   assert(duplicate.some(t=>opcode(t)===0x444f4e49));
   assert.equal(await status(hash(Buffer.of(4))),0);

@@ -9,7 +9,7 @@ import { actionAllowance, reclaimBody, setValidatorBody } from './client.mjs';
 import { initializer,page,lookup } from './core-registry-fixture.mjs';
 import { registryData, authorize, resume } from './core-collection.mjs';
 import { controllerData } from './core-controller.mjs';
-import { acceptQuote, pricingData, policy } from './core-pricing.mjs';
+import { acceptQuote, pricingData, policy, itemStorage, defaultFunding } from './core-pricing.mjs';
 import { canvasEngine } from './canvas-engine.mjs';
 
 const [item,registry,service,checker,pricer] = await Promise.all(['core/item','core/collection','core/controller','core/validator','core/pricing'].map(code));
@@ -39,8 +39,13 @@ const setup = async () => {
   const read = async (to,method,...args) => (await chain.runGetMethod(to,method,args)).stackReader;
   const status = async bytes => Number(await lookup(chain,collection,hash(bytes)));
   const escrow = async () => (await read(controller,'get_escrow')).readBigNumber();
-  const mint = async (bytes=dot,handle='Dot',revision=1,route=1,budget=allowance(bytes)) => {
+  const mint = async (bytes=dot,handle='Dot',revision=1,route=1,budget) => {
     const request = submission(bytes,controller,{handle,revision,route});
+    if (budget===undefined) {
+      const quote = (await chain.runGetMethod(pricing,'get_quote')).stack;
+      const codeCells = (await read(collection,'get_item_cells')).readBigNumber();
+      budget = allowance(bytes)+itemStorage(request,quote[5].value,codeCells);
+    }
     return send(alice,request,pricing,price+budget);
   };
   const queued = async (bytes=dot) => {
@@ -63,11 +68,85 @@ test('mint pays treasury once on acknowledgement, refunds duplicates and validat
   const first = await mint();
   success(first);
   assert.equal(await status(dot),2);
-  assert.equal(paid(first)[0].inMessage.info.value.coins,price);
+  assert.equal(paid(first)[0].inMessage.info.value.coins,price-toNano('0.05'));
   assert.equal(paid(await send(alice,resume(hash(dot)),collection)).length,0);
   assert.equal(rejected(await mint(dot,'Other')),price);
   assert.equal(rejected(await mint(Buffer.from('564d4102e2','hex'),'dot')),price);
   assert.equal(rejected(await mint(Buffer.from('564d410100000000','hex'),'Bad',1,1,toNano('0.4'))),price);
+  assert.equal(await escrow(),0n);
+});
+
+test('one TON includes all six infrastructure allocations, with no second payout or failed-mint charge',async()=>{
+  const {admin,alice,chain,collection,controller,validator,pricing,treasury,send,read,escrow} = await setup();
+  const fee = toNano('1');
+  success(await send(admin,policy(treasury.address,fee,false),pricing));
+  const balance = async address=>(await chain.getContract(address)).balance;
+  const before = await balance(controller);
+  const request = submission(dot,controller,{handle:'Dot',revision:2,route:1});
+  const quote = (await chain.runGetMethod(pricing,'get_quote')).stack;
+  assert.equal(quote[4].value,toNano('0.05'));
+  assert.equal(quote[6].value,100n);
+  const storage = itemStorage(request,quote[5].value,(await read(collection,'get_item_cells')).readBigNumber());
+  const mint = ()=>send(alice,request,pricing,fee+allowance(dot)+storage);
+  const first = await mint();
+  success(first);
+  const paid = (receipt,address)=>receipt.transactions.filter(t=>
+    t.inMessage?.info.src?.equals(controller) && t.inMessage.info.dest.equals(address))
+    .map(t=>t.inMessage.info.value.coins);
+  assert.deepEqual(paid(first,treasury.address),[toNano('0.95')]);
+  assert.equal(await balance(controller)-before,defaultFunding.controller);
+  const pages = first.transactions.filter(t=>op(t)===0x50414745).map(t=>t.inMessage.info.dest);
+  assert.equal(pages.length,2);
+  const recipients = [pricing,collection,validator,...pages];
+  for (const [i,address] of recipients.entries()) {
+    // The Controller also sends the Check and Issue messages. Only
+    // empty-body transfers constitute the post-settlement allocation.
+    const transfers = first.transactions.filter(t=>t.inMessage?.info.src?.equals(controller) &&
+      t.inMessage.info.dest.equals(address) && t.inMessage.body.bits.length===0);
+    assert.deepEqual(transfers.map(t=>t.inMessage.info.value.coins),[toNano(i<3?'0.005':'0.015')]);
+  }
+  const itemAddress = (await read(collection,'get_nft_address_by_index',arg(hash(dot)))).readAddress();
+  assert.equal(await balance(itemAddress),storage);
+  const tracked = [controller,...recipients,treasury.address];
+  const balances = await Promise.all(tracked.map(balance));
+  const duplicate = await mint();
+  assert.equal(rejected(duplicate),fee);
+  assert.deepEqual(await Promise.all(tracked.map(balance)),balances);
+  const replay = await send(alice,resume(hash(dot)),collection);
+  success(replay);
+  for (const address of [...recipients,treasury.address]) assert.deepEqual(paid(replay,address),[]);
+  assert.equal(await escrow(),0n);
+});
+
+test('policy revisions pin the split and term and reject impossible allocations',async()=>{
+  const {admin,chain,controller,pricing,treasury,queued,send,mint,escrow,read,collection} = await setup();
+  const updated = {...defaultFunding,years:25,controller:toNano('0.015'),names:toNano('0.025')};
+  assert.throws(()=>policy(treasury.address,1n,false,updated),/exceeds/);
+  assert.throws(()=>policy(treasury.address,price,false,{...updated,years:0}),/term/);
+  const tooLow = await send(admin,policy(treasury.address,1n,false),pricing);
+  assert(tooLow.transactions.some(t=>t.description.computePhase.exitCode===416));
+  const first = await queued();
+  await first.next();
+  success(await send(admin,policy(treasury.address,price,false,updated),pricing));
+  const txs = [];
+  for await (const tx of first) txs.push(tx);
+  const payment = txs=>txs.find(t=>t.inMessage?.info.dest.equals(treasury.address)).inMessage.info.value.coins;
+  assert.equal(payment(txs),toNano('0.15'));
+  const storage = async bytes=>{
+    const to = (await read(collection,'get_nft_address_by_index',arg(hash(bytes)))).readAddress();
+    return (await chain.getContract(to)).balance;
+  };
+  const old = await storage(dot);
+  const next = Buffer.from('564d4102e2','hex');
+  const second = await mint(next,'Dog',2);
+  success(second);
+  assert.equal(payment(second.transactions),toNano('0.13'));
+  assert.equal(await storage(next)*4n,old);
+  const [name,drawing] = second.transactions.filter(t=>op(t)===0x50414745).map(t=>t.inMessage.info.dest);
+  for (const [address,value] of [[name,updated.names],[drawing,updated.drawings]]) {
+    assert(second.transactions.some(t=>t.inMessage?.info.src?.equals(controller) &&
+      t.inMessage.info.dest.equals(address) && t.inMessage.info.value.coins===value));
+  }
   assert.equal(await escrow(),0n);
 });
 
@@ -92,7 +171,8 @@ test('only the collection can settle; no timeout refund once issuance is submitt
   const iter = await queued();
   let tx;
   do { tx = (await iter.next()).value; } while (op(tx)!==0x44454349);
-  const forged = beginCell().storeUint(0x444f4e49,32).storeUint(1,64).storeUint(hash(dot),256).storeBit(true).endCell();
+  const forged = beginCell().storeUint(0x444f4e49,32).storeUint(1,64).storeUint(hash(dot),256)
+    .storeMaybeRef(beginCell().storeAddress(alice.address).storeAddress(alice.address)).endCell();
   chain.now += 3601;
   for (const body of [forged,reclaimBody(1)]) {
     assert((await send(alice,body)).transactions.some(t=>t.description.computePhase.exitCode===413));
@@ -165,7 +245,7 @@ test('the CLI resume value settles every interrupted installation and page ackno
     assert.equal(await status(dot),2);
     assert.equal(await escrow(),0n);
     const payments = replay.transactions.filter(t=>t.inMessage?.info.dest.equals(treasury.address));
-    assert.deepEqual(payments.map(t=>t.inMessage.info.value.coins),[price]);
+    assert.deepEqual(payments.map(t=>t.inMessage.info.value.coins),[price-toNano('0.05')]);
   }
 });
 
@@ -331,12 +411,12 @@ test('8192 packed verticals mint with the work quote and retain rent',async t=>{
   const balance = (await chain.getContract(itemAddress)).balance;
   const spent = before-await alice.getBalance()-price;
   assert(spent>old && spent<allowance(bytes));
-  t.diagnostic(`${bytes.length} bytes, ${allowance(bytes)} allowance: ${receipt.transactions.length} transactions, ${spent} nanotons above mint fee`);
+  t.diagnostic(`${bytes.length} bytes, ${allowance(bytes)} validation allowance, ${balance} Item storage: ${receipt.transactions.length} transactions, ${spent} nanotons above mint fee`);
   chain.now += 365*24*60*60;
   const refill = await alice.send({to:itemAddress,value:toNano('0.01')});
   success(refill);
   const rent = refill.transactions.find(t=>t.inMessage?.info.dest.equals(itemAddress)).description.storagePhase.storageFeesCollected;
-  assert(rent > 0n && rent < balance);
+  assert(rent > 0n && rent*100n <= balance && balance < rent*101n);
   t.diagnostic(`Sandbox year of item rent: ${rent} nanotons; initial balance ${balance}`);
   assert.equal((await read(itemAddress,'get_nft_data')).readNumber(),-1);
 });

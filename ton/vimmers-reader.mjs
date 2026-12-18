@@ -1,6 +1,7 @@
 import { Address, beginCell, Cell, Dictionary } from '@ton/core';
 import { sha256_sync } from '@ton/crypto';
 import { Buffer } from 'buffer';
+import { itemStorage } from './core-pricing.mjs';
 import { registryLookup } from './core-collection.mjs';
 import { canvasBudget, submission, validationAllowance } from './core-validator.mjs';
 import { collectionAddress, publicRpc, tonNetwork } from './network.mjs';
@@ -139,8 +140,9 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
     await verifyComponent(pricing,'pricing');
     await verifyComponent(validator,'validator');
     const quote = await get(pricing,'get_quote');
+    const codeCells = stackValue(await get(vimmersContract,'get_item_cells'),0,'num');
     return {controller,pricing,validator,route:stackValue(data,0,'num'),revision:stackValue(quote,0,'num'),
-      mintFee:stackValue(quote,2,'num'),mintPaused:stackValue(quote,3,'num') !== 0n};
+      codeCells,unit:stackValue(quote,5,'num'),mintFee:stackValue(quote,2,'num'),mintPaused:stackValue(quote,3,'num') !== 0n};
   }
 
   async function registryRead(address,method,values) {
@@ -213,14 +215,15 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
     const resolved = core ? await registryLookup(registryRead,vimmersContract,key(),true)
       : stackValue(await get(vimmersContract,'resolve_handle',[cellArg(name)]),0,'num');
     if (resolved !== noClaim) throw mintError('This name is already claimed (names are case-insensitive).', 'NAME_CLAIMED');
-    const {controller,pricing,route,revision,mintFee:price,mintPaused} = core ? await controllerTerms() : await economics();
+    const {controller,pricing,route,revision,mintFee:price,mintPaused,codeCells,unit} = core ? await controllerTerms() : await economics();
     if (mintPaused) throw mintError('Minting is paused on the contract.', 'MINT_PAUSED');
     if (!core && Buffer.from(bytes.subarray(0,4)).toString('hex')!=='564d4101') {
       throw mintError('Legacy mint requires VMA 1', 'INVALID_DRAWING');
     }
     if (!core) return {id,price,message:message(vimmersContract,price+mintAllowance(bytes.length),mintBody(art,{revision,handle}))};
     const mint = submission(bytes,controller,{handle,route,revision});
-    return {id,price,message:message(pricing,price+validationAllowance(bytes,work),mint)};
+    const storage = itemStorage(mint,unit,codeCells);
+    return {id,price,storage,message:message(pricing,price+validationAllowance(bytes,work)+storage,mint)};
   }
 
   const confirmedMint = async id => await claimStatus(id) === 2n ? readItem(id) : null;

@@ -48,9 +48,14 @@ fun pageInit(routing:Routing,path:uint248):AutoDeployAddress {
         collection:contract.getAddress(),path,count:0,entries:[]}.toCell()}};
 }
 
-fun notify(controller:address,request:uint64,id:uint256,success:bool) {
+fun targets(routing:Routing,drawingPath:uint248,namePath:uint248):Cell<Pages> {
+    return Pages {drawings:pageInit(routing,drawingPath).calculateAddress(),
+        names:pageInit(routing,namePath).calculateAddress()}.toCell();
+}
+
+fun notify(controller:address,request:uint64,id:uint256,pages:Cell<Pages>?) {
     createMessage({dest:controller,value:0,bounce:BounceMode.NoBounce,
-        body:Issued {request,id,success}}).send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
+        body:Issued {request,id,pages}}).send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
 }
 
 fun finish(mutate r:Registry,id:uint256,p:Pending,success:bool) {
@@ -58,7 +63,9 @@ fun finish(mutate r:Registry,id:uint256,p:Pending,success:bool) {
     r.names.delete(p.key);
     r.active -= 1;
     contract.setData(r.toCell());
-    notify(p.controller,p.request,id,success);
+    val pages = success ? targets(r.settings.load().routing.load(),
+        pathFor(id,false,p.width),pathFor(p.key,true,p.nameWidth)) : null;
+    notify(p.controller,p.request,id,pages);
 }
 
 fun access(routing:Routing,cursor:Cursor,key:uint256,value:cell?) {
@@ -78,7 +85,8 @@ fun access(routing:Routing,cursor:Cursor,key:uint256,value:cell?) {
 
 fun stored(p:Pending,id:uint256):cell {
     if (p.step == SAVE_NAME) { return beginCell().storeUint(id,256).endCell(); }
-    return Receipt {controller:p.controller,request:p.request,issuance:p.issuance}.toCell();
+    return Receipt {controller:p.controller,request:p.request,issuance:p.issuance,
+        namePath:pathFor(p.key,true,p.nameWidth)}.toCell();
 }
 
 // Hold both identities in the Collection until both permanent writes
@@ -97,7 +105,11 @@ fun advance(mutate r:Registry,id:uint256,mutate p:Pending,incoming:coins) {
     }
     if (p.step == INSTALLING) {
         val draft = p.draft!.load();
-        if (incoming < draft.funding + grams("0.05")) {
+        // The template is pinned at admission. Count code and the account
+        // StateInit root in addition to the Validator's data measurement.
+        val (codeCells,_,_) = p.template!.calculateSizeStrict(256);
+        val funding = draft.unit * (codeCells + draft.dataCells + 1);
+        if (incoming < funding + grams("0.05")) {
             finish(mutate r,id,p,false);
             return;
         }
@@ -106,11 +118,10 @@ fun advance(mutate r:Registry,id:uint256,mutate p:Pending,incoming:coins) {
         p.template = null;
         r.drawings.set(id,p.toCell());
         contract.setData(r.toCell());
-        reserveGramsOnBalance(grams("0.01"),RESERVE_MODE_INCREASE_BY_ORIGINAL_BALANCE);
         createMessage({dest:itemInit(routing,id),value:0,bounce:BounceMode.RichBounceOnlyRootCell,
-            body:Activate {issuance:p.issuance,id,owner:p.owner,funding:draft.funding,
+            body:Activate {issuance:p.issuance,id,owner:p.owner,funding,
                 template,artwork:draft.artwork,content:draft.content}})
-            .send(SEND_MODE_CARRY_ALL_BALANCE | SEND_MODE_BOUNCE_ON_ACTION_FAIL);
+            .send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE | SEND_MODE_BOUNCE_ON_ACTION_FAIL);
         return;
     }
     r.drawings.set(id,p.toCell());
@@ -155,7 +166,7 @@ fun onInternalMessage(in:InMessage) {
         assert (in.senderAddress == settings.controller) throw 413;
         val msg = Issue.fromSlice(in.body);
         assert (!r.drawings.exists(msg.id) && !r.names.exists(msg.key)) throw 411;
-        assert (msg.funding >= grams("0.05") && in.valueCoins >= msg.funding + grams("0.05")) throw 412;
+        assert (msg.unit > 0 && msg.dataCells > 0 && in.valueCoins >= ACTION_ALLOWANCE) throw 412;
         // Bound transient bundles and directory growth independently of
         // drawing count. Leave room for both writes of every active job.
         assert (r.active < 16 && routing.count + 2*r.active + 2 <= 8192) throw 412;
@@ -184,7 +195,7 @@ fun onInternalMessage(in:InMessage) {
                 access(routing,Cursor {id,issuance:0,step:REPLAY,width:cursor.width+4},id,null);
             } else {
                 val receipt = Receipt.fromCell(msg.value!);
-                notify(receipt.controller,receipt.request,id,true);
+                notify(receipt.controller,receipt.request,id,targets(routing,path,receipt.namePath));
             }
             return;
         }
@@ -218,6 +229,7 @@ fun onInternalMessage(in:InMessage) {
                     finish(mutate r,id,p,true);
                     return;
                 }
+                p.nameWidth = p.width;
                 p.step = SAVE_DRAWING;
                 p.width = p.drawingWidth;
             }
@@ -291,6 +303,10 @@ get fun get_registry_code():(int,int) {
 }
 get fun get_mint_controller(): address { return Registry.fromCell(contract.getData()).settings.load().controller; }
 get fun get_admin(): address { return Registry.fromCell(contract.getData()).settings.load().admin; }
+get fun get_item_cells():int {
+    val (cells,_,_) = Registry.fromCell(contract.getData()).settings.load().template.calculateSizeStrict(256);
+    return cells;
+}
 get fun get_item_template(): cell { return Registry.fromCell(contract.getData()).settings.load().template; }
 // Pending locks are local. Clients follow only paths that have actually
 // acknowledged a permanent write. Missing RPC data is never an empty page.

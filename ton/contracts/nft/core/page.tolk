@@ -12,7 +12,6 @@ fun onInternalMessage(in:InMessage) {
     assert (page.count > 0 || (msg.initialize && msg.value != null)) throw 417;
     val found = page.entries.get(msg.key);
     var value:cell? = null;
-    var rent:coins = 0;
     if (found.isFound) {
         value = beginCell().storeSlice(found.loadValue()).endCell();
         if (msg.value != null) { assert (msg.value!.hash() == value!.hash()) throw 411; }
@@ -21,12 +20,10 @@ fun onInternalMessage(in:InMessage) {
         page.entries.set(msg.key,value!.beginParse());
         page.count += 1;
         contract.setData(page.toCell());
-        rent = page.count == 1 ? grams("0.01") : grams("0.003");
     }
-    reserveGramsOnBalance(rent,RESERVE_MODE_INCREASE_BY_ORIGINAL_BALANCE);
     createMessage({dest:page.collection,value:0,bounce:BounceMode.NoBounce,
         body:Result {cursor,key:msg.key,full:page.count == PAGE_SIZE,value}})
-        .send(SEND_MODE_CARRY_ALL_BALANCE);
+        .send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
 }
 
 get fun lookup(key:uint256):(int,bool) {

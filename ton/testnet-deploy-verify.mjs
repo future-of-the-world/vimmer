@@ -40,6 +40,8 @@ export async function verifyGallery(bundle, rpc) {
       const expected = (await code('core/'+component)).hash().toString('hex');
       if (integer(routing[i]) !== BigInt('0x'+expected)) throw Error('Unexpected '+component+' code hash');
     }
+    const cells = integer((await rpc.getMethod(collection,'get_item_cells',deadline))[0]);
+    if (cells<1n || cells>256n) throw Error('Invalid Item code size');
     const controller = address((await rpc.getMethod(collection,'get_mint_controller',deadline))[0]);
     const service = await rpc.getState(controller,deadline);
     const hash = (await code('core/controller')).hash().toString('hex');
@@ -58,7 +60,9 @@ export async function verifyGallery(bundle, rpc) {
         if (integer(info[0]) !== BigInt(canvasBudget.bytes) || integer(info[1]) !== BigInt(canvasBudget.strokes)) throw Error('Unexpected validator limits');
       } else {
         address(info[1]);
-        integer(info[2]);
+        if (integer(info[4])>integer(info[2]) || integer(info[5])<=0n || integer(info[6])<=0n) {
+          throw Error('Invalid mint funding terms');
+        }
       }
     }
   } else {

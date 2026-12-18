@@ -12,7 +12,13 @@ struct Terms {
     validator: address
     revision: uint64
 }
+struct Allocation {
+    pricing:address
+    funding:Cell<Funding>
+    unit:coins
+}
 struct Payment {
+    allocation: Cell<Allocation>
     payer: address
     treasury: address
     validator: address
@@ -32,19 +38,30 @@ struct Controller {
     requests: map<uint64,Cell<Request>>
 }
 
-fun settle(mutate c: Controller, seq:uint64, request:Request, incoming:coins, error:int) {
+fun settle(mutate c: Controller, seq:uint64, request:Request, incoming:coins, error:int, pages:Cell<Pages>? = null) {
     val p = request.payment.load();
     val before = contract.getOriginalBalance() - incoming;
     assert (before >= c.escrow) throw 412;
     c.escrow -= p.price;
     c.requests.delete(seq);
     contract.setData(c.toCell());
-    reserveGramsOnBalance(before-p.price,RESERVE_MODE_EXACT_AMOUNT);
     if (error != 0) {
+        reserveGramsOnBalance(before-p.price,RESERVE_MODE_EXACT_AMOUNT);
         createMessage({dest:p.payer,value:p.price,bounce:BounceMode.NoBounce,
             body:Rejected {code:error as uint32}}).send(SEND_MODE_PAY_FEES_SEPARATELY);
     } else {
-        pay(p.treasury,p.price);
+        // Only the authenticated Collection result identifies the two
+        // actual pages, including after a split or a settlement replay.
+        val destinations = pages!.load();
+        val allocation = p.allocation.load();
+        val f = allocation.funding.load();
+        reserveGramsOnBalance(before-p.price+f.controller,RESERVE_MODE_EXACT_AMOUNT);
+        pay(p.treasury,p.price-f.total());
+        pay(c.collection,f.collection);
+        pay(p.validator,f.validator);
+        pay(allocation.pricing,f.pricing);
+        pay(destinations.drawings,f.drawings);
+        pay(destinations.names,f.names);
     }
     change(p.payer);
 }
@@ -88,13 +105,15 @@ fun onInternalMessage(in: InMessage) {
         assert (in.senderAddress == terms.pricing) throw 413;
         val msg = Priced.fromSlice(in.body);
         assert (msg.route == terms.revision && blockchain.now() < msg.expires) throw 416;
-        val payment = Payment {payer:msg.payer,treasury:msg.treasury,validator:terms.validator,
+        assert (msg.unit > 0 && msg.funding.load().total() <= msg.price) throw 416;
+        val allocation = Allocation {pricing:in.senderAddress,funding:msg.funding,unit:msg.unit};
+        val payment = Payment {allocation:allocation.toCell(),payer:msg.payer,treasury:msg.treasury,validator:terms.validator,
             price:msg.price,expires:msg.expires};
         c.seq += 1;
         c.requests.set(c.seq,Request {payment:payment.toCell(),id:0,submitted:false}.toCell());
         c.escrow += msg.price;
         contract.setData(c.toCell());
-        reserveGramsOnBalance(msg.price + grams("0.01"),RESERVE_MODE_INCREASE_BY_ORIGINAL_BALANCE);
+        reserveGramsOnBalance(msg.price,RESERVE_MODE_INCREASE_BY_ORIGINAL_BALANCE);
         createMessage({dest:terms.validator,value:0,bounce:BounceMode.RichBounceOnlyRootCell,
             body:Check {seq:c.seq,payer:msg.payer,art:msg.submission}}).send(SEND_MODE_CARRY_ALL_BALANCE);
         return;
@@ -106,7 +125,7 @@ fun onInternalMessage(in: InMessage) {
         if (!entry.isFound) { return; }
         val req = entry.loadValue().load();
         assert (req.submitted && req.id == msg.id) throw 413;
-        settle(mutate c,msg.request,req,in.valueCoins,msg.success ? 0 : 415);
+        settle(mutate c,msg.request,req,in.valueCoins,msg.pages != null ? 0 : 415,msg.pages);
         return;
     }
     if (op == 0x45585021) {
@@ -132,7 +151,8 @@ fun onInternalMessage(in: InMessage) {
         settle(mutate c,msg.seq,req,in.valueCoins,error);
         return;
     }
-    val issue = Issue.fromCell(msg.issue!);
+    var issue = Issue.fromCell(msg.issue!);
+    issue.unit = p.allocation.load().unit;
     assert (issue.request == msg.seq && issue.owner == p.payer) throw 413;
     req.id = issue.id;
     req.submitted = true;

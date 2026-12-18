@@ -22,6 +22,7 @@ struct Receipt {
     controller:address
     request:uint64
     issuance:uint64
+    namePath:uint248
 }
 struct (0x50414745) Access {
     cursor:Cursor

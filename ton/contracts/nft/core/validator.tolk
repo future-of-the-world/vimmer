@@ -92,11 +92,13 @@ fun validate(mutate service:Service,ticket:Ticket,mutate data:Bundle,saved:Cell<
         return;
     }
     val cells = (data.size+126)/127;
-    val funding = grams("0.08") + cells*grams("0.001");
-    assert (budget >= funding + grams("0.09") + cells*grams("0.0005")) throw 412;
-    val art = Artwork {name:ticket.name,size:data.size,commitment:data.content.hash()};
+    assert (budget >= grams("0.09") + cells*grams("0.0005")) throw 412;
+    val art = Artwork {name:ticket.name,size:data.size,commitment:data.content.hash()}.toCell();
+    // Count the Item data root and both of its subtrees together. A shared
+    // cell pays rent once, even though its bytes are validated on every visit.
+    val (physical,_,_) = beginCell().storeRef(art).storeRef(data.content).endCell().calculateSizeStrict(2560);
     val issue = Issue {request:ticket.seq,id:ticket.id,owner:ticket.payer,
-        key:canonicalHandle(ticket.name).hash(),funding,artwork:art.toCell(),
+        key:canonicalHandle(ticket.name).hash(),dataCells:physical,unit:0,artwork:art,
         content:data.content};
     answer(ticket.issuer,ticket.seq,ticket.payer,0,issue.toCell());
 }

@@ -1,13 +1,22 @@
 import "../messages"
 import "quote"
+import "@stdlib/gas-payments"
 
-struct (0x504f4c59) Policy { treasury:address; price:coins; paused:bool }
+struct (0x504f4c59) Policy { treasury:address; price:coins; paused:bool; funding:Cell<Funding>? }
 struct Pricing {
     admin:address
     treasury:address
     revision:uint64
     price:coins
     paused:bool
+    funding:Cell<Funding>
+}
+
+// Quote in nanotons per distinct cell. A full cell bounds bit rent even
+// when the network charges for bits. Round up each year, not each second.
+fun storageUnit(policy:Funding):coins {
+    assert (policy.years > 0) throw 416;
+    return calculateStorageFee(0,31536000,1023,1) * policy.years;
 }
 
 // The signed request binds both the quote revision and the intended controller.
@@ -24,6 +33,9 @@ fun onInternalMessage(in: InMessage) {
         assert (in.senderAddress == terms.admin) throw 413;
         val msg = Policy.fromSlice(in.body);
         assert (msg.treasury.getWorkchain() == 0 && msg.treasury != contract.getAddress()) throw 416;
+        if (msg.funding != null) { terms.funding = msg.funding!; }
+        val policy = terms.funding.load();
+        assert (policy.total() <= msg.price && policy.years > 0) throw 416;
         terms.treasury = msg.treasury;
         terms.price = msg.price;
         terms.paused = msg.paused;
@@ -34,13 +46,15 @@ fun onInternalMessage(in: InMessage) {
     }
     val quote = AcceptQuote.fromSlice(in.body);
     assert (!terms.paused && quote.revision == terms.revision) throw 416;
-    assert (in.valueCoins > terms.price) throw 412;
+    val policy = terms.funding.load();
+    assert (in.valueCoins > terms.price && policy.total() <= terms.price) throw 412;
     createMessage({dest:quote.controller,value:0,bounce:BounceMode.RichBounceOnlyRootCell,
         body:Priced {payer:in.senderAddress,treasury:terms.treasury,price:terms.price,
-            route:quote.route,expires:blockchain.now()+3600,submission:quote.submission}})
+            unit:storageUnit(policy),funding:terms.funding,route:quote.route,expires:blockchain.now()+3600,submission:quote.submission}})
         .send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE | SEND_MODE_BOUNCE_ON_ACTION_FAIL);
 }
-get fun get_quote():(int,address,coins,bool) {
+get fun get_quote():(int,address,coins,bool,coins,coins,int,cell) {
     val t = Pricing.fromCell(contract.getData());
-    return (t.revision,t.treasury,t.price,t.paused);
+    val policy = t.funding.load();
+    return (t.revision,t.treasury,t.price,t.paused,policy.total(),storageUnit(policy),policy.years,t.funding);
 }

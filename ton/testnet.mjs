@@ -7,7 +7,7 @@ import { runTolkCompiler } from '@ton/tolk-js';
 import { tonNetwork } from './network.mjs';
 import { registryData, registryLookup, authorize, resume, setPreview } from './core-collection.mjs';
 import { controllerData, setPricing } from './core-controller.mjs';
-import { pricingData, policy } from './core-pricing.mjs';
+import { pricingData, policy, itemStorage } from './core-pricing.mjs';
 import { canvasEngine } from './canvas-engine.mjs';
 import { canvasBudget, submission, validationAllowance, validatorData } from './core-validator.mjs';
 import { acceptAdminBody, acceptOfferBody, actionAllowance, cancelOfferBody, collectionData,
@@ -16,14 +16,18 @@ import { acceptAdminBody, acceptOfferBody, actionAllowance, cancelOfferBody, col
 import { adminCommands, validatorRolloutCommand, walletVersions } from './testnet-local-sign.mjs';
 
 const help = `Usage: node ton/testnet.mjs COMMAND [OPTIONS]
-  plan-core TREASURY ADMIN VALIDATOR_RELEASE MINT_TON
-  plan-controller COLLECTION ADMIN VALIDATOR TREASURY MINT_TON
+  plan-core TREASURY ADMIN VALIDATOR_RELEASE MINT_TON [FUNDING]
+  plan-controller COLLECTION ADMIN VALIDATOR TREASURY MINT_TON [FUNDING]
   plan-authorize COLLECTION CONTROLLER
-  plan-policy PRICING TREASURY MINT_TON MINT_PAUSED
+  plan-policy PRICING TREASURY MINT_TON MINT_PAUSED [FUNDING]
+      FUNDING: YEARS COLLECTION_TON CONTROLLER_TON VALIDATOR_TON PRICING_TON DRAWINGS_TON NAMES_TON
+      New pricing defaults to 100 years and 0.005 0.005 0.005 0.005 0.015 0.015 from the fee.
+      Omit FUNDING on policy updates to retain the current settings.
   plan-set-pricing CONTROLLER PRICING
   plan-validator VALIDATOR_RELEASE
   plan-preview COLLECTION HTTPS_PREFIX EXTENSION
-  plan-mint CONTROLLER ROUTE PRICING REVISION MINT_FEE_TON NAME FILE.vma
+  plan-mint CONTROLLER ROUTE PRICING REVISION MINT_FEE_TON UNIT_NANO ITEM_CODE_CELLS NAME FILE.vma
+      Use storageUnitNano and itemCodeCells from core-status.
       Validate VMA 2 with Cargo and wasm-bindgen; require one wallet message.
   plan-resume COLLECTION DRAWING_ID
   core-status COLLECTION
@@ -110,11 +114,17 @@ export async function plan([cmd,...args],{only,network='testnet'}={}) {
   const parse = value => parseAddress(value,target);
   if (only !== undefined && (cmd !== 'deploy' || only !== 'collection')) throw Error('--only collection is supported only for deploy');
   if (cmd.startsWith('plan-') && !target.testOnly) throw Error('Core plans are testnet-only');
-  const arity = { 'plan-core':[4], 'plan-controller':[5], 'plan-authorize':[2], 'plan-policy':[4],
-    'plan-preview':[3], 'plan-mint':[7], 'plan-set-pricing':[2], 'plan-validator':[1], 'plan-resume':[2], deploy:[2,3,4,5,6], config:[7], 'deploy-validator':[1,2], 'set-validator':[2], 'nominate-admin':[2], 'accept-admin':[1],
+  const arity = { 'plan-core':[4,11], 'plan-controller':[5,12], 'plan-authorize':[2], 'plan-policy':[4,11],
+    'plan-preview':[3], 'plan-mint':[9], 'plan-set-pricing':[2], 'plan-validator':[1], 'plan-resume':[2], deploy:[2,3,4,5,6], config:[7], 'deploy-validator':[1,2], 'set-validator':[2], 'nominate-admin':[2], 'accept-admin':[1],
     'set-item-template':[1,2], mint:[5], 'reclaim-mint':[2], 'retry-ack':[2], offer:[7], accept:[2], cancel:[2] };
   if (!Object.hasOwn(arity,cmd) || !arity[cmd].includes(args.length)) throw Error(help);
   const [a,b,c,d,e,f,g] = args, messages = [], contracts = {};
+  function funding(start) {
+    if (args.length===start) return undefined;
+    const years = Number(uint(args[start],16));
+    const [collection,controller,validator,pricing,drawings,names] = args.slice(start+1).map(coins);
+    return {years,collection,controller,validator,pricing,drawings,names};
+  }
   const send = (body,value=actionAllowance) => messages.push({address:str(parse(a)),amount:value.toString(),payload:boc(body)});
   function deploy(name,init,value) {
     const address = contractAddress(0,init);
@@ -129,7 +139,7 @@ export async function plan([cmd,...args],{only,network='testnet'}={}) {
       const [validatorCode,itemCode,registry,controller,pricer,initializer,page] = await Promise.all(
         ['core/validator','core/item','core/collection','core/controller','core/pricing','core/initializer','core/page'].map(code));
       const validator = deploy('validator',{code:validatorCode,data:validatorData(uint(c,32))},'0.15');
-      const pricing = deploy('pricing',{code:pricer,data:pricingData(parse(b),parse(a),coins(d))},'0.15');
+      const pricing = deploy('pricing',{code:pricer,data:pricingData(parse(b),parse(a),coins(d),funding(4))},'0.15');
       // No issuer until the admin explicitly authorizes the deployed controller.
       const collection = deploy('collection',{code:registry,
         data:registryData(parse(b),new Address(0,Buffer.alloc(32)),itemCode,initializer,page)},'0.4');
@@ -138,7 +148,7 @@ export async function plan([cmd,...args],{only,network='testnet'}={}) {
       break;
     }
     case 'plan-controller': {
-      const pricing = deploy('pricing',{code:await code('core/pricing'),data:pricingData(parse(b),parse(d),coins(e))},'0.15');
+      const pricing = deploy('pricing',{code:await code('core/pricing'),data:pricingData(parse(b),parse(d),coins(e),funding(5))},'0.15');
       deploy('controller',{code:await code('core/controller'),
         data:controllerData(parse(a),parse(b),parse(c),pricing)},'0.4');
       break;
@@ -146,7 +156,7 @@ export async function plan([cmd,...args],{only,network='testnet'}={}) {
     case 'plan-validator': deploy('validator',{code:await code('core/validator'),data:validatorData(uint(a,32))},'0.15'); break;
     case 'plan-set-pricing': send(setPricing(parse(b))); break;
     case 'plan-authorize': send(authorize(parse(b))); break;
-    case 'plan-policy': send(policy(parse(b),coins(c),flag(d))); break;
+    case 'plan-policy': send(policy(parse(b),coins(c),flag(d),funding(4))); break;
     case 'plan-preview': {
       if (!/^https:\/\/[!-~]+\/$/.test(b) || !/^\.[a-z0-9]+$/.test(c) || b.length+c.length>62) throw Error('Invalid preview URL');
       send(setPreview(b,c));
@@ -180,11 +190,11 @@ export async function plan([cmd,...args],{only,network='testnet'}={}) {
     case 'accept-admin': send(acceptAdminBody()); break;
     case 'set-item-template': send(setItemTemplateBody(b ? Cell.fromBase64(readFileSync(b).toString('base64')) : await code('item'))); break;
     case 'plan-mint': {
-      const bytes = readFileSync(g);
+      const bytes = readFileSync(args[8]);
       const work = canvasEngine().validate_mint_vma(bytes,canvasBudget.bytes,canvasBudget.strokes);
-      const mint = submission(bytes,parse(a),{route:uint(b,64),revision:uint(d,64),handle:f});
+      const mint = submission(bytes,parse(a),{route:uint(b,64),revision:uint(d,64),handle:args[7]});
       contracts.drawingId = '0x'+createHash('sha256').update(bytes).digest('hex');
-      messages.push({address:str(parse(c)),amount:String(coins(e)+validationAllowance(bytes,work)),payload:boc(mint)});
+      messages.push({address:str(parse(c)),amount:String(coins(e)+validationAllowance(bytes,work)+itemStorage(mint,uint(f,120),uint(g,16))),payload:boc(mint)});
       break;
     }
     case 'mint': {
@@ -302,10 +312,14 @@ async function main(args) {
     const controller = asAddress((await getter(args[1],'get_mint_controller'))[0]);
     const [route,admin,pricer,validator,collection] = await getter(controller,'get_config');
     const pricing = asAddress(pricer);
-    const [revision,treasury,mintFeeNano,paused] = await getter(pricing,'get_quote');
+    const [revision,treasury,mintFeeNano,paused,reserveNano,storageUnitNano,years,allocation] = await getter(pricing,'get_quote');
+    const [itemCodeCells] = await getter(args[1],'get_item_cells');
+    const split = allocation.beginParse();
+    const fundingNano = Object.fromEntries(['collection','controller','validator','pricing','drawings','names']
+      .map(key=>[key,split.loadCoins()]));
     if (!Address.parse(asAddress(collection)).equals(Address.parse(args[1]))) throw Error('Controller for wrong collection');
     console.log({controller,route,pricing,revision,admin:asAddress(admin),treasury:asAddress(treasury),mintFeeNano,
-      paused:paused!==0n,validator:asAddress(validator)});
+      reserveNano,storageUnitNano,years,itemCodeCells,fundingNano,paused:paused!==0n,validator:asAddress(validator)});
     return;
   }
   if (args[0] === 'status' && args.length === 2) {
