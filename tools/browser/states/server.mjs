@@ -84,11 +84,15 @@ onpageshow=filter;
 function snapshot(info) {
   const {group,state} = info;
   const canvas = !info.gallery && !['home','tour'].includes(group);
-  const missing = state==='missing' && (group==='home' || group==='gallery');
-  const file = missing ? '404.html' : info.gallery ? 'vimmers/index.html' : canvas ? 'canvas/index.html' :
+  const webgl = group==='canvas' && state==='error';
+  const standalone = webgl || (state==='missing' && (group==='home' || group==='gallery'));
+  const file = standalone ? '404.html' : info.gallery ? 'vimmers/index.html' : canvas ? 'canvas/index.html' :
     group === 'tour' ? 'tour/index.html' : 'index.html';
   let html = read(file).replace(' data-phone-redirect','');
-  if (missing) {
+  if (standalone) {
+    if (webgl) html = html.replace('Page not found — Vimmer','Vimmer')
+      .replace('<h1>Page not found</h1>', '<h1 style="margin-bottom:1.5rem">' + escape(info.label) + '</h1>')
+      .replace(/<p>.*?<\/p>/,'');
     html = html.replace('<!-- SITE_DOMAIN -->Home', info.gallery?domains.vimmers:domains.vimmer);
   } else if (info.gallery) {
     html = html.replace(/data-ton-module="[^"]*"/, 'data-ton-module="/mock/gallery.mjs"')
@@ -100,7 +104,7 @@ function snapshot(info) {
     if (state === 'noscript') html = html.replace(/<script[^>]*>[\s\S]*?<\/script>/g,'').replace(/<\/?noscript>/g,'');
   } else if (canvas) {
     // Keep a loading frame or a failed startup still instead of booting Wasm.
-    if (['loading','error','missing'].includes(state)) html = html.replace(/<script type="module">[\s\S]*?<\/script>/,'');
+    if (['loading','missing'].includes(state)) html = html.replace(/<script type="module">[\s\S]*?<\/script>/,'');
     else html = html.replace(/const readOnly = [^;]+;/,`const readOnly = ${group==='playback' && !['key','tap'].includes(state)};`);
   }
   return html.replace('<head>',`<head><script>window.opener=null; window.open=()=>null;
@@ -110,7 +114,7 @@ function snapshot(info) {
     window.fixture=${JSON.stringify({...info,preview,vimmy:assets['assets/vimmy.vms']}).replaceAll('<','\\u003c')};
     for(const event of ['pointerdown','pointermove','mousedown','click','keydown','keyup','beforeinput','cancel'])
       addEventListener(event,e=>{
-        if (${missing}) return;
+        if (${standalone}) return;
         if (e.target.closest?.('#detail-name button') && (!e.key || ['Enter',' '].includes(e.key))) return;
         if(e.isTrusted&&!e.metaKey&&!e.ctrlKey&&!e.altKey){e.stopImmediatePropagation();if(!['pointermove','pointerdown'].includes(event))e.preventDefault()}
       },true);

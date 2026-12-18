@@ -159,7 +159,8 @@ try {
         }
       } else if ((group==='text' && !['recording','multiline'].includes(state)) ||
                  path==='/canvas/error' || path==='/canvas/missing') {
-        const note = page.locator(group==='text' ? '#canvas-text output' : '#error');
+        const webgl = path==='/canvas/error';
+        const note = page.locator(group==='text' ? '#canvas-text output' : webgl ? 'h1' : '#error');
         assert.equal(await note.textContent(), site[group][state], path);
         assert(!site[group][state].endsWith('.'), path);
         if (mobile) await page.setViewportSize({width:320,height:844});
@@ -169,6 +170,11 @@ try {
           return range.getClientRects().length===1 && el.scrollWidth<=el.clientWidth;
         }),path);
         if (mobile) await page.setViewportSize({width:390,height:844});
+        if (webgl) {
+          assert(await page.getByRole('img',{name:'Sad Vimmy'}).isVisible());
+          assert.equal(await page.getByRole('link',{name:domains.vimmer+' →',exact:true}).getAttribute('href'), '/');
+          await Promise.all([page.waitForURL(origin+'/'),page.keyboard.press(mobile?'Escape':'Enter')]);
+        }
       } else if (group==='export') {
         const dialog = page.locator('#drawing-export');
         const ready = state==='ready' || state==='copied';
