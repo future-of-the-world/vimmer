@@ -11,12 +11,23 @@ const INSTALLING = 2
 const SAVE_NAME = 3
 const SAVE_DRAWING = 4
 const REPLAY = 5
+const RECONCILE = 6
+// TON stamps each internal message with its sending transaction's time.
+// Bound both hops so absence can be proven without permanent tombstones.
+const DELIVERY_WINDOW = 7200
+struct (0x4e534541) Uninstalled {
+    issuance:uint64
+    id:uint256
+    observed:uint32
+    expiredOwner:address?
+}
 
 struct Cursor {
     id:uint256
     issuance:uint64
     step:uint8
     width:uint8
+    requester:address? = null
 }
 struct Receipt {
     controller:address

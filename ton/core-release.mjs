@@ -1,19 +1,28 @@
 // Approval is by compiled code, not source revision or deployment order.
 // The layout determines where to encode a new instance in StateInit.
+const collectionHash = '68d71c48a18f6f3b8da4e2e542330da6db39c3837be8bbb43ec1b422229c1071';
 const implementations = [
   {
-    collection:'8debc62dcd0a4c1ca98ecb7ccff3559cfbce48fbc7f773f7b3627090a9786bfe',
+    collection:collectionHash,
     controller:'a9b8f2fdbc238a268b3e6ca18817288f64091be7fb782793c878b10ba4f08c8e',
     validator:'ffb4b8c0e7a2af5e1345bb64e5e199d12b3ff997f1afc155c0bc861f6ecb6337',
     pricing:'9b1fa960522eaa021a86ad818cd797aba8b4e4cff9580a461b7669e56bf6d3a0',
     instanceField:false,
   },
   {
-    collection:'8debc62dcd0a4c1ca98ecb7ccff3559cfbce48fbc7f773f7b3627090a9786bfe',
+    collection:collectionHash,
     controller:'46a9a69869c94e210ec09ce70a6004e9e9c7b96ef08d9c6b7ce2d1f33965acc6',
     validator:'ffd443d733480d568c008510971b97548e5610a560b168d26068aca01a40f529',
     pricing:'5b5e28dc3323687b83f3abc6f5d5fefe3e267ae6e4bd2012754d3551c153de46',
     instanceField:true,
+  },
+  {
+    collection:collectionHash,
+    controller:'f85f1df305bd346193b46d9a1b3a9000e2ce1fa4e29dbf5eabbdf8acca795a6d',
+    validator:'f64014be40acdb7d9333cf53e5d6a5252aa37236503f17ca1c9ccb49444bdbfd',
+    pricing:'5b5e28dc3323687b83f3abc6f5d5fefe3e267ae6e4bd2012754d3551c153de46',
+    instanceField:true,
+    recovery:true,
   },
 ];
 
@@ -21,7 +30,7 @@ export function serviceLayout(collection,hashes) {
   const match = implementations.find(entry=>entry.collection===collection &&
     ['controller','pricing','validator'].every(role=>entry[role]===hashes[role]));
   if (!match) throw Error('Unapproved service implementation');
-  return {instanceField:match.instanceField};
+  return {instanceField:match.instanceField,recovery:!!match.recovery};
 }
 
 export function acceptsService(config,role,hash) {

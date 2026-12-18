@@ -407,6 +407,32 @@ fun onInternalMessage(in: InMessage) {
         change(in.senderAddress);
         return;
     }
+    if (op == 0x53574550) {
+        // A timed-out Controller request can leave a checkpoint on an idle
+        // worker. Contact funded slots only, from this message's budget.
+        val msg = SweepWorkers.fromSlice(in.body);
+        if (service.slot == 0) {
+            assert (in.valueCoins >= grams("0.035")) throw 412;
+            var slot = 1;
+            repeat (WORKERS) {
+                if (service.funded.exists(slot)) {
+                    createMessage({dest:service.worker(slot).calculateAddress(),value:grams("0.01"),
+                        bounce:BounceMode.NoBounce,body:msg}).send(0);
+                }
+                slot += 1;
+            }
+        } else {
+            assert (in.senderAddress == service.authority) throw 413;
+            val (job,deadline) = service.oldest();
+            if (job != 0 && blockchain.now() >= deadline && base >= service.active*CLEANUP) {
+                expire(mutate service,service.jobs.mustGet(job).load().ticket.load());
+                base -= CLEANUP;
+            }
+        }
+        reserveGramsOnBalance(base,RESERVE_MODE_EXACT_AMOUNT);
+        change(msg.payer);
+        return;
+    }
     if (op == 0x504f4f4c) {
         if (service.successor == null) { service.contribute(base,in.valueCoins); }
         return;

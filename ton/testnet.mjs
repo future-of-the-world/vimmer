@@ -47,6 +47,7 @@ const help = `Usage: node ton/testnet.mjs COMMAND [OPTIONS]
       Use storageUnitNano and itemCodeCells from core-status.
       Validate VMA 2 with Cargo and wasm-bindgen; require one wallet message.
   plan-resume COLLECTION DRAWING_ID
+  plan-recover CONTROLLER REQUEST_SEQ    Fund an overdue recovery on the original Controller
   core-status COLLECTION
   core-claim COLLECTION DRAWING_ID
   core-resolve COLLECTION NAME
@@ -158,7 +159,7 @@ export async function plan([cmd,...args],{only,network='testnet',read=getter,get
   if (cmd.startsWith('plan-') && !target.testOnly) throw Error('Core plans are testnet-only');
   const arity = { 'plan-core':[4,12], 'plan-services':[6,14], 'plan-controller':[5,13], 'plan-authorize':[2], 'plan-policy':[4,12],
     'plan-preview':[3], 'plan-mint':[9], 'plan-set-pricing':[2], 'plan-validator':[2], 'plan-set-validator':[2],
-    'plan-drain':[3], 'plan-handover':[3], 'plan-retire':[2], 'plan-expire-scan':[2], 'plan-resume':[2], deploy:[2,3,4,5,6], config:[7], 'deploy-validator':[1,2], 'set-validator':[2], 'nominate-admin':[2], 'accept-admin':[1],
+    'plan-drain':[3], 'plan-handover':[3], 'plan-retire':[2], 'plan-expire-scan':[2], 'plan-resume':[2], 'plan-recover':[2], deploy:[2,3,4,5,6], config:[7], 'deploy-validator':[1,2], 'set-validator':[2], 'nominate-admin':[2], 'accept-admin':[1],
     'set-item-template':[1,2], mint:[5], 'reclaim-mint':[2], 'retry-ack':[2], offer:[7], accept:[2], cancel:[2] };
   if (!Object.hasOwn(arity,cmd) || !arity[cmd].includes(args.length)) throw Error(help);
   const [a,b,c,d,e,f,g] = args, messages = [], contracts = {};
@@ -213,7 +214,7 @@ export async function plan([cmd,...args],{only,network='testnet',read=getter,get
       const pricing = deploy('pricing',{code:release.pricing,
         data:pricingData(admin,treasury,price,policy,field,revision)},'0.15');
       deploy('controller',{code:release.controller,
-        data:controllerData(root,admin,validator,pricing,field)},'0.4');
+        data:controllerData(root,admin,validator,pricing,field,release.recovery)},'0.4');
       const targets = Object.entries(contracts).map(([name,value])=>({name,address:parse(value.address)}));
       await checkTargets({messages:targets},state);
       break;
@@ -287,6 +288,14 @@ export async function plan([cmd,...args],{only,network='testnet',read=getter,get
     }
     case 'plan-expire-scan': send(expireScan(uint(b,64))); break;
     case 'plan-resume': send(resume(uint(b,256))); break;
+    case 'plan-recover': {
+      const seq = uint(b,64);
+      const [payer,due,,now] = await read(a,'get_recovery',[num(seq)]);
+      if (now<due) throw Error('Request is not due for recovery');
+      send(beginCell().storeUint(0x52435652,32).storeUint(seq,64)
+        .storeAddress(payer.beginParse().loadAddress()).endCell());
+      break;
+    }
     case 'deploy': {
       const [validatorCode, itemCode, collectionCode] = await Promise.all(['validator-v1','item','collection'].map(code));
       const release = uint(c ?? '1',32);

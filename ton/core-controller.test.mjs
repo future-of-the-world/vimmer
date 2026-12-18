@@ -831,6 +831,179 @@ test('controller retirement refunds validation not yet registered by the collect
   assert.equal(await escrow(),0n);
 });
 
+// Pause delivery, not contract state. Replay the original messages *after*
+// recovery to exercise both orderings without synthesizing acknowledgements.
+async function stopAfter(stream,opcode,occurrence=1) {
+  for (;;) {
+    const tx = (await stream.next()).value;
+    assert(tx && !tx.description.aborted);
+    if (op(tx)===opcode && --occurrence===0) return;
+  }
+}
+
+test('one later admission reconciles every interruption and late delivery cannot double settle',async()=>{
+  for (const [cut,n,installed] of [
+    [0x50524943,1,false], [0x43484b21,1,false], [0x44454349,1,false], [0x49535355,1,false],
+    [0x494e5354,1,true], [0x53454144,1,true], [0x50414745,1,true], [0x50414744,1,true],
+    [0x50414745,2,true], [0x50414744,2,true],
+  ]) {
+    const f = await setup();
+    const {chain,alice,bob,controller,collection,treasury,send,status,escrow,read} = f;
+    const stream = await f.queued();
+    await stopAfter(stream,cut,n);
+    const id = hash(dot);
+    const address = (await read(collection,'get_nft_address_by_index',arg(id))).readAddress();
+    const next = Buffer.from('564d4102e2','hex');
+    const request = submission(next,controller,{handle:'Later',revision:1,route:1});
+    chain.now+=86400;
+    assert.equal(await escrow(),price);
+    const result = await send(bob,request,f.pricing,toNano('1'));
+    success(result);
+    assert.equal(await status(next),2);
+    assert.equal(await status(dot),installed ? 2 : 0);
+    assert.equal(await escrow(),0n);
+    const late = [];
+    for await (const tx of stream) late.push(tx);
+    const all = [...result.transactions,...late];
+    const payouts = all.filter(t=>t.inMessage?.info.dest.equals(treasury.address));
+    assert.deepEqual(payouts.map(t=>t.inMessage.info.value.coins),
+      Array(installed ? 2 : 1).fill(price-toNano('0.06')));
+    const refunds = all.filter(t=>op(t)===0x52454a32);
+    assert.equal(refunds.length,installed ? 0 : 1);
+    if (!installed) {
+      assert(refunds[0].inMessage.info.dest.equals(alice.address));
+      assert.equal(refunds[0].inMessage.info.value.coins,price);
+      const account = await chain.getContract(address);
+      assert(!account.accountState?.state?.code?.equals(item));
+      assert.equal(await status(dot),0);
+      // Reusing both identities is safe even if a stale Activate bounced.
+      success(await f.mint());
+    }
+    assert.equal(await status(dot),2);
+    assert.equal(await escrow(),0n);
+  }
+});
+
+test('an overdue installation cannot replace a new owner after both locks are released',async()=>{
+  for (const cut of [0x44454349,0x49535355]) {
+    const {chain,queued,controller,collection,pricing,bob,read,escrow,mint,send} = await setup();
+    const delayed = await queued();
+    await stopAfter(delayed,cut);
+    chain.now+=14400;
+    const recovery = await mint(Buffer.from('564d4102e2','hex'),'Other');
+    assert.equal(rejected(recovery),price);
+    assert.equal(await escrow(),0n);
+    success(await send(bob,submission(dot,controller,{handle:'Dot',route:1,revision:1}),pricing,toNano('1')));
+    const address = (await read(collection,'get_nft_address_by_index',arg(hash(dot)))).readAddress();
+    const before = (await chain.getContract(address)).balance;
+    for await (const tx of delayed) assert.notEqual(op(tx),0x52454a32);
+    const nft = await read(address,'get_nft_data');
+    assert.equal(nft.readNumber(),-1);
+    assert.equal(nft.readBigNumber(),hash(dot));
+    assert(nft.readAddress().equals(collection));
+    assert(nft.readAddress().equals(bob.address));
+    assert.equal((await chain.getContract(address)).balance,before);
+    assert.equal(await escrow(),0n);
+  }
+});
+
+test('lost duplicate refusals use the exact controller and request, not the winning receipt',async()=>{
+  for (const sameDrawing of [true,false]) {
+    const {queued,chain,alice,bob,send,escrow,status,controller,pricing,treasury,mint} = await setup();
+    const it = await queued();
+    await stopAfter(it,0x50524943);
+    const winner = sameDrawing ? dot : Buffer.from('564d4102e2','hex');
+    success(await send(bob,submission(winner,controller,{handle:'Dot',revision:1,route:1}),pricing,toNano('1')));
+    for (;;) {
+      const t = (await it.next()).value;
+      assert(t && !t.description.aborted);
+      if (op({inMessage:t.outMessages.get(0)})===0x444f4e49) break;
+    }
+    assert.equal(await escrow(),price);
+    chain.now+=14400;
+    const result = await mint(Buffer.from('564d4102e4','hex'),'Other');
+    success(result);
+    const late = await finishStream(it);
+    const all = [...result.transactions,...late.transactions];
+    const refunds = all.filter(tx=>op(tx)===0x52454a32);
+    assert.equal(refunds.length,1);
+    assert(refunds[0].inMessage.info.dest.equals(alice.address));
+    assert.equal(await status(winner),2);
+    assert.equal(all.filter(tx=>tx.inMessage?.info.dest.equals(treasury.address)).length,1);
+    assert.equal(await escrow(),0n);
+  }
+});
+
+test('primary traffic frees an expired worker checkpoint without funding it from the next payer',async()=>{
+  const f = await setup();
+  const held = [];
+  for (let i=0;i<32;i++) held.push(await holdScan(f));
+  const pending = await holdScan(f,Buffer.concat([rows,Buffer.of(16)]));
+  const address = await worker(f,1);
+  assert.equal((await local(f,address))[0],1);
+  for (const it of held) await finishStream(it);
+  assert.equal(await f.escrow(),price);
+  f.chain.now+=3601;
+  const before = (await f.chain.getContract(f.controller)).balance;
+  const request = submission(dot,f.controller,{handle:'Next',revision:1,route:1});
+  const result = await f.send(f.bob,request,f.pricing,toNano('1'));
+  success(result);
+  assert.equal(rejected(result),price);
+  assert(result.transactions.find(t=>op(t)===0x52454a32).inMessage.info.dest.equals(f.alice.address));
+  assert.equal((await local(f,address))[0],0);
+  assert.equal(await f.escrow(),0n);
+  assert.equal(await f.status(dot),2);
+  const after = (await f.chain.getContract(f.controller)).balance;
+  assert(after>=before-price-actionAllowance+defaultFunding.controller-toNano('0.001'));
+  assert.equal(rejected(await finishStream(pending)),undefined);
+});
+
+test('a later settlement can wake the draining Controller without new mint authority',async()=>{
+  const f = await generations();
+  const {next,chain,controller,collection,escrow,status,send,alice} = f;
+  const it = await f.queued();
+  await stopAfter(it,0x494e5354);
+  const second = await f.queued(Buffer.from('564d4102e2','hex'));
+  await stopAfter(second,0x50524943);
+  success(await f.drain(controller));
+  success(await f.rotate(controller,next.controller));
+  chain.now+=86400;
+  for (let i=0;i<2;i++) {
+    const request = submission(Buffer.concat([dot,Buffer.alloc(1+i,16)]),next.controller,
+      {handle:'Next'+i,revision:1,route:1});
+    const result = await send(alice,request,next.pricing,toNano('1'));
+    success(result);
+    assert.equal(await escrow(),i===0?price:0n);
+  }
+  assert.equal(await status(dot),2);
+  assert((await f.read(collection,'get_mint_controller')).readAddress().equals(next.controller));
+  for (const stream of [it,second]) for await (const tx of stream) assert.notEqual(op(tx),0x52454a32);
+  assert.equal(await escrow(),0n);
+});
+
+test('an interrupted automatic probe can be funded again without a new mint',async()=>{
+  const f = await setup();
+  const {chain,controller,queued,escrow,status} = f;
+  const it = await queued();
+  await stopAfter(it,0x494e5354);
+  const read = async (address,method,args)=>(await chain.runGetMethod(Address.parse(address),method,
+    args.map(([,value])=>arg(BigInt(value))))).stack.map(x=>x.type==='int'?x.value:x.cell);
+  const plan = ()=>makePlan(['plan-recover',controller.toRawString(),'1'],{read});
+  await assert.rejects(plan(),/not due/);
+  chain.now+=14400;
+  const later = await queued(Buffer.from('564d4102e2','hex'));
+  await stopAfter(later,0x52435652);
+  const [msg] = (await plan()).transaction.messages;
+  const result = await f.send(f.bob,Cell.fromBase64(msg.payload),controller,BigInt(msg.amount));
+  success(result);
+  assert.equal(await status(dot),2);
+  assert.equal(await escrow(),price);
+  for (const stream of [it,later]) for await (const tx of stream) {
+    if (tx.inMessage?.info.dest.equals(f.treasury.address)) assert.fail('double settlement');
+  }
+  assert.equal(await escrow(),0n);
+});
+
 test('the CLI resume value settles every interrupted installation and page acknowledgement',async()=>{
   for (const stop of [0,1,2]) {
     const {treasury,collection,alice,queued,status,escrow,send} = await setup();

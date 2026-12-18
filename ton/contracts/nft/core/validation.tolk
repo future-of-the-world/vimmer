@@ -4,5 +4,6 @@ struct (0x44454349) Decision { seq:uint64; payer:address; code:uint32; issue:cel
 struct (0x5343414e) ContinueScan { job:uint64; round:uint32; payer:address }
 struct (0x45585052) ExpireScan { job:uint64 }
 struct (0x504f4f4c) FundWorkers {}
+struct (0x53574550) SweepWorkers { payer:address }
 struct Draft { handle:cell; art:cell }
 struct Submission { id:uint256; content:cell }

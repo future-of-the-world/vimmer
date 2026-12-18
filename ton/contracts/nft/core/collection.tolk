@@ -30,6 +30,7 @@ struct Pending {
     request:uint64
     owner:address
     key:uint256
+    until:uint32
     draft:Cell<Issue>?
     template:cell?
 }
@@ -46,6 +47,8 @@ struct Registry {
     active:uint8
     drawings:map<uint256,Cell<Pending>>
     names:map<uint256,uint256>
+    draining:address?
+    after:uint32
 }
 
 fun itemInit(routing:Routing,id:uint256):AutoDeployAddress {
@@ -117,7 +120,9 @@ fun advance(mutate r:Registry,id:uint256,mutate p:Pending,incoming:coins) {
         // StateInit root in addition to the Validator's data measurement.
         val (codeCells,_,_) = p.template!.calculateSizeStrict(256);
         val funding = draft.unit * (codeCells + draft.dataCells + 1);
-        if (incoming < funding + grams("0.05")) {
+        // An installation cannot start after the first delivery window.
+        // Its own message can therefore never install after p.until.
+        if (blockchain.now() >= p.until-DELIVERY_WINDOW || incoming < funding + grams("0.05")) {
             finish(mutate r,id,p,false);
             return;
         }
@@ -147,13 +152,19 @@ fun onBouncedMessage(in:InMessageBounced) {
     if (op == 0x494e5354) {
         val issuance = body.loadUint(64);
         val id = body.loadUint(256);
-        val p = r.drawings.mustGet(id,417).load();
-        assert (p.step == INSTALLING && p.issuance == issuance &&
-            itemInit(routing,id).calculateAddress() == in.senderAddress) throw 413;
+        assert (itemInit(routing,id).calculateAddress() == in.senderAddress) throw 413;
+        val pending = r.drawings.get(id);
+        if (!pending.isFound || pending.loadValue().load().issuance != issuance) {
+            // A late activation bounced after a confirmed absence.
+            returnMessageFunds(body.loadAddress());
+            return;
+        }
+        val p = pending.loadValue().load();
+        assert (p.step == INSTALLING) throw 413;
         finish(mutate r,id,p,false);
     } else if (op == 0x50414745) {
         val cursor = Cursor.fromSlice(body,{assertEndAfterReading:false});
-        if (cursor.step == REPLAY) { return; }
+        if (cursor.step == REPLAY || cursor.step == RECONCILE) { return; }
         val p = r.drawings.mustGet(cursor.id,417).load();
         val name = byName(p.step);
         val path = pathFor(name ? p.key : cursor.id,name,p.width);
@@ -164,14 +175,37 @@ fun onBouncedMessage(in:InMessageBounced) {
     }
 }
 
+// A missing acknowledged page is an error, never a negative answer. A
+// missing directory path means no permanent entry was ever committed there.
+fun reconcile(routing:Routing,controller:address,request:uint64,id:uint256,width:uint8) {
+    if (!routing.paths.exists(pathFor(id,false,width))) {
+        notify(controller,request,id,null);
+        return;
+    }
+    access(routing,Cursor {id,issuance:request,step:RECONCILE,width,requester:controller},id,null);
+}
+
 fun onInternalMessage(in:InMessage) {
-    if (in.body.isEmpty()) { return; }
     var r = Registry.fromCell(contract.getData());
     var settings = r.settings.load();
+    if (in.body.isEmpty()) {
+        // A draining Controller no longer receives new admissions. Forward
+        // one small pulse out of a later infrastructure contribution only
+        // after both delivery windows. Silence cannot start a retry loop.
+        if (r.after != 0 && blockchain.now() >= r.after && in.senderAddress == settings.controller &&
+                in.valueCoins >= grams("0.005")) {
+            r.after = 0;
+            contract.setData(r.toCell());
+            createMessage({dest:r.draining!,value:grams("0.003"),bounce:BounceMode.NoBounce,
+                body:Pulse {epoch:r.epoch}}).send(0);
+        }
+        return;
+    }
     var routing = settings.routing.load();
     val op = in.body.preloadUint(32);
     if (op == 0x49535355) {
         val msg = Issue.fromSlice(in.body);
+        assert (blockchain.now() < in.createdAt + DELIVERY_WINDOW) throw 417;
         if (in.senderAddress != settings.controller) {
             assert (r.grace != null) throw 413;
             var grace = r.grace!.load();
@@ -197,7 +231,8 @@ fun onInternalMessage(in:InMessage) {
         r.names.set(msg.key,msg.id);
         var p = Pending {issuance:r.seq,step:CHECK_DRAWING,width:FIRST_BITS,
             drawingWidth:FIRST_BITS,nameWidth:FIRST_BITS,controller:in.senderAddress,
-            request:msg.request,owner:msg.owner,key:msg.key,draft:msg.toCell(),template:settings.template};
+            request:msg.request,owner:msg.owner,key:msg.key,until:in.createdAt+2*DELIVERY_WINDOW,
+            draft:msg.toCell(),template:settings.template};
         advance(mutate r,msg.id,mutate p,in.valueCoins);
         return;
     }
@@ -207,6 +242,23 @@ fun onInternalMessage(in:InMessage) {
         val path = pathFor(msg.key,byName(cursor.step),cursor.width);
         assert (in.senderAddress == pageInit(routing,path).calculateAddress()) throw 413;
         val id = cursor.id;
+        if (cursor.step == RECONCILE) {
+            assert (msg.key == id) throw 413;
+            val requester = cursor.requester!;
+            if (msg.value == null && msg.full) {
+                reconcile(routing,requester,cursor.issuance,id,cursor.width+4);
+                return;
+            }
+            var pages:Cell<Pages>? = null;
+            if (msg.value != null) {
+                val receipt = Receipt.fromCell(msg.value!);
+                if (receipt.controller == requester && receipt.request == cursor.issuance) {
+                    pages = targets(routing,path,receipt.namePath);
+                }
+            }
+            notify(requester,cursor.issuance,id,pages);
+            return;
+        }
         if (cursor.step == REPLAY) {
             assert (msg.key == id) throw 413;
             if (msg.value == null && msg.full) {
@@ -265,6 +317,55 @@ fun onInternalMessage(in:InMessage) {
         advance(mutate r,msg.id,mutate p,in.valueCoins);
         return;
     }
+    if (op == 0x4d4f5245) {
+        val msg = More.fromSlice(in.body);
+        assert (msg.epoch == r.epoch && r.draining != null && in.senderAddress == r.draining!) throw 413;
+        r.after = blockchain.now();
+        contract.setData(r.toCell());
+        return;
+    }
+    if (op == 0x4e534541) {
+        val msg = Uninstalled.fromSlice(in.body);
+        assert (in.senderAddress == itemInit(routing,msg.id).calculateAddress()) throw 413;
+        val pending = r.drawings.get(msg.id);
+        if (!pending.isFound || pending.loadValue().load().issuance != msg.issuance) {
+            if (msg.expiredOwner != null) { returnMessageFunds(msg.expiredOwner!); }
+            return;
+        }
+        val p = pending.loadValue().load();
+        // An expired Activate is a definitive refusal of the sole install
+        // message. A probe alone is conclusive only after both windows.
+        assert (p.step == INSTALLING && (msg.observed >= p.until ||
+            (msg.expiredOwner != null && msg.expiredOwner! == p.owner))) throw 413;
+        finish(mutate r,msg.id,p,false);
+        return;
+    }
+    if (op == 0x5245434e) {
+        val msg = Reconcile.fromSlice(in.body);
+        assert (blockchain.now() >= msg.due) throw 417;
+        val entry = r.drawings.get(msg.id);
+        if (entry.isFound) {
+            var p = entry.loadValue().load();
+            if (p.controller == in.senderAddress && p.request == msg.request) {
+                assert (blockchain.now() >= p.until) throw 417;
+                if (p.step < INSTALLING) {
+                    // Still probing: no activation was dispatched.
+                    finish(mutate r,msg.id,p,false);
+                } else if (p.step == INSTALLING) {
+                    createMessage({dest:itemInit(routing,msg.id),value:0,bounce:BounceMode.RichBounceOnlyRootCell,
+                        body:Seal {issuance:p.issuance,id:msg.id}})
+                        .send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
+                } else {
+                    advance(mutate r,msg.id,mutate p,in.valueCoins);
+                }
+                return;
+            }
+        }
+        // There may be another pending or successful claim for this same
+        // drawing. Only the exact controller/request pair can settle it.
+        reconcile(routing,in.senderAddress,msg.request,msg.id,FIRST_BITS);
+        return;
+    }
     if (op == 0x52534d45) {
         val id = Resume.fromSlice(in.body).id;
         assert (in.valueCoins >= ACTION_ALLOWANCE) throw 412;
@@ -301,11 +402,15 @@ fun onInternalMessage(in:InMessage) {
             r.epoch += 1;
             r.grace = h.permits.isEmpty() ? null :
                 Grace {old:h.from,deadline:h.deadline,permits:h.permits}.toCell();
+            r.draining = h.permits.isEmpty() ? null : h.from;
+            r.after = h.permits.isEmpty() ? 0 : h.deadline+2*DELIVERY_WINDOW;
             settings.controller = h.to;
         } else if (op == 0x4354524c) {
             // Immediate authorization is also the emergency revocation path.
             r.epoch += 1;
             r.grace = null;
+            r.draining = null;
+            r.after = 0;
             settings.controller = Authorize.fromSlice(in.body).controller;
             assert (settings.controller != contract.getAddress() && settings.controller.getWorkchain() == 0) throw 416;
         } else if (op == 0x544d5032) {

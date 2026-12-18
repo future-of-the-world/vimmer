@@ -137,7 +137,7 @@ test('temporary duplicate probes cannot mask a settled claim or redirect a name'
   const first = make(Buffer.of(1));
   await send(controller,first.body);
   for (const duplicate of [make(Buffer.of(1),'Other'),make(Buffer.of(2),'Cat')]) {
-    const iter = await chain.sendMessageIter(internal({from:controller.address,to,
+    const iter = await chain.sendMessageIter(internal({from:controller.address,to,createdAt:chain.now,
       body:duplicate.body,value:toNano('0.3')}),{allowParallel:true});
     assert(!(await iter.next()).value.description.aborted);
     assert.equal(await status(first.id),2);
@@ -152,7 +152,7 @@ test('bounded in-flight locks release their slots after settlement',async()=>{
   const streams = [];
   for (let i=0;i<16;i++) {
     const {body} = make(Buffer.of(i),'Test'+i);
-    const iter = await chain.sendMessageIter(internal({from:controller.address,to,body,
+    const iter = await chain.sendMessageIter(internal({from:controller.address,to,createdAt:chain.now,body,
       value:toNano('0.3')}),{allowParallel:true});
     assert(!(await iter.next()).value.description.aborted);
     streams.push(iter);
@@ -169,7 +169,7 @@ test('interrupted registry writes keep both locks and resume once after rotation
   for (const stop of [1,2]) {
     const {chain,admin,controller,owner,make,to,send,status,resolve,address} = await setup();
     const {body,key,id} = make(Buffer.of(42));
-    const iter = await chain.sendMessageIter(internal({from:controller.address,to,body,value:toNano('0.3')}),{allowParallel:true});
+    const iter = await chain.sendMessageIter(internal({from:controller.address,to,createdAt:chain.now,body,value:toNano('0.3')}),{allowParallel:true});
     let writes = 0, ack;
     for await (const tx of iter) {
       assert(!tx.description.aborted);
@@ -229,7 +229,7 @@ test('concurrent last-slot writes descend without migrating a full name page',as
     if (nameKey(name)>>246n===prefix) claims.push(make(Buffer.of(2+claims.length),name));
   }
   const streams = await Promise.all(claims.map(({body})=>chain.sendMessageIter(
-    internal({from:controller.address,to,body,value:toNano('0.3')}),{allowParallel:true})));
+    internal({from:controller.address,to,createdAt:chain.now,body,value:toNano('0.3')}),{allowParallel:true})));
   while (streams.length) {
     for (const iter of [...streams]) {
       const {done,value:tx} = await iter.next();
@@ -267,7 +267,7 @@ test('concurrent last-slot writes descend without migrating a full name page',as
 test('lost acknowledgement after rotation returns to the original controller without replacing content',async()=>{
   const {chain,controller,admin,owner,send,status,make,address,to} = await setup();
   const {body,id} = make(randomBytes(4097));
-  const iter = await chain.sendMessageIter(internal({from:controller.address,to,body,value:toNano('0.3')}),{allowParallel:true});
+  const iter = await chain.sendMessageIter(internal({from:controller.address,to,createdAt:chain.now,body,value:toNano('0.3')}),{allowParallel:true});
   assert(!(await iter.next()).value.description.aborted);
   const original = await address(id);
   for await (const tx of iter) {

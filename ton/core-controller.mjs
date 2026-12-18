@@ -1,6 +1,6 @@
 import { beginCell } from '@ton/core';
 
-export function controllerData(collection,admin,validator,pricing,instance=0) {
+export function controllerData(collection,admin,validator,pricing,instance=0,recovery=true) {
   for (const address of [collection,admin,validator,pricing]) {
     if (address.workChain !== 0) throw Error('Use basechain addresses');
   }
@@ -10,6 +10,7 @@ export function controllerData(collection,admin,validator,pricing,instance=0) {
     .storeCoins(0n).storeDict(null).storeBit(false).storeAddress(null).storeDict(null);
   // With no explicit field, the service addresses distinguish instances.
   if (instance!==null) data.storeUint(instance,32);
+  if (recovery) data.storeCoins(0n).storeDict(null);
   return data.endCell();
 }
 export const setPricing = address => beginCell().storeUint(0x50524953,32).storeAddress(address).endCell();

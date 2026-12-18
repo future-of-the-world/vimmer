@@ -2,9 +2,12 @@ import "../messages"
 import "../validation-messages"
 import "validation"
 import "issuance"
-
+import "registry"
 import "quote"
 import "retirement"
+
+const RECOVERY = grams("0.05")
+struct (0x52435652) Recover { seq:uint64; payer:address }
 struct (0x44524149) Drain { revision:uint64; paused:bool }
 struct (0x50524953) SetPricing { pricing:address }
 struct (0x52454a32) Rejected { code:uint32 }
@@ -31,6 +34,7 @@ struct Request {
     payment: Cell<Payment>
     id: uint256
     submitted: bool
+    due:uint32
 }
 struct Controller {
     collection: address
@@ -42,12 +46,39 @@ struct Controller {
     successor:address?
     permits:map<uint64,uint256>
     instance:uint32
+    reserved:coins
+    deadlines:map<uint96,bool>
+}
+
+fun deadlineKey(seq:uint64,due:uint32):uint96 {
+    return (due << 64) | seq;
+}
+
+// One allowance per open request, taken from its existing execution
+// budget. Ordinary settlement returns it. A later admission may spend it
+// once, never the incoming payer's principal or another request's reserve.
+fun Controller.wake(mutate self,base:coins):coins {
+    val first = self.deadlines.findFirst();
+    if (!first.isFound || base < self.escrow + self.reserved) { return 0; }
+    val key = first.getKey();
+    if (key >> 64 > blockchain.now()) { return 0; }
+    val seq = key & 0xffffffffffffffff;
+    val payer = self.requests.mustGet(seq,417).load().payment.load().payer;
+    self.deadlines.delete(key);
+    self.reserved -= RECOVERY;
+    createMessage({dest:contract.getAddress(),bounce:BounceMode.NoBounce,value:RECOVERY,
+        body:Recover {seq,payer}}).send(0);
+    return RECOVERY;
 }
 
 fun settle(mutate c: Controller, seq:uint64, request:Request, incoming:coins, error:int, pages:Cell<Pages>? = null) {
     val p = request.payment.load();
-    val before = contract.getOriginalBalance() - incoming;
-    assert (before >= c.escrow) throw 412;
+    var before = contract.getOriginalBalance() - incoming;
+    assert (before >= c.escrow+c.reserved) throw 412;
+    if (c.deadlines.delete(deadlineKey(seq,request.due))) {
+        c.reserved -= RECOVERY;
+        before -= RECOVERY;
+    }
     c.escrow -= p.price;
     c.requests.delete(seq);
     c.permits.delete(seq);
@@ -84,7 +115,13 @@ fun onBouncedMessage(in: InMessageBounced) {
     val seq = body.loadUint(64);
     var c = Controller.fromCell(contract.getData());
     val entry = c.requests.get(seq);
-    if (!entry.isFound) { return; }
+    if (!entry.isFound) {
+        if (op == 0x49535355 && in.senderAddress == c.collection) {
+            body.skipBits(256);
+            returnMessageFunds(body.loadAddress());
+        }
+        return;
+    }
     val req = entry.loadValue().load();
     if (req.submitted) {
         assert (op == 0x49535355 && in.senderAddress == c.collection && body.loadUint(256) == req.id) throw 413;
@@ -100,9 +137,45 @@ fun onInternalMessage(in: InMessage) {
     var c = Controller.fromCell(contract.getData());
     var terms = c.terms.load();
     val op = in.body.preloadUint(32);
+    if (op == 0x50554c53) {
+        val msg = Pulse.fromSlice(in.body);
+        assert (in.senderAddress == c.collection) throw 413;
+        if (c.wake(contract.getOriginalBalance()-in.valueCoins) != 0) {
+            contract.setData(c.toCell());
+            if (!c.deadlines.isEmpty()) {
+                createMessage({dest:c.collection,value:0,bounce:BounceMode.NoBounce,
+                    body:More {epoch:msg.epoch}}).send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
+            }
+        }
+        return;
+    }
+    if (op == 0x52435652) {
+        val msg = Recover.fromSlice(in.body);
+        // Funded retries remain possible even after a Controller switch.
+        assert (in.senderAddress == contract.getAddress() || in.valueCoins >= RECOVERY) throw 412;
+        val entry = c.requests.get(msg.seq);
+        if (!entry.isFound) {
+            returnMessageFunds(in.senderAddress == contract.getAddress() ? msg.payer : in.senderAddress);
+            return;
+        }
+        val req = entry.loadValue().load();
+        val p = req.payment.load();
+        assert (msg.payer == p.payer && blockchain.now() >= req.due) throw 417;
+        if (req.submitted) {
+            // Only a Collection result can release a submitted request.
+            createMessage({dest:c.collection,value:0,bounce:BounceMode.NoBounce,
+                body:Reconcile {request:msg.seq,id:req.id,due:req.due}}).send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
+        } else {
+            createMessage({dest:p.validator,value:grams("0.036"),bounce:BounceMode.NoBounce,
+                body:SweepWorkers {payer:p.payer}}).send(0);
+            settle(mutate c,msg.seq,req,in.valueCoins,417);
+        }
+        return;
+    }
     if (op == 0x52455452) {
         assert (in.senderAddress == terms.admin && c.paused) throw 413;
-        assert (c.requests.isEmpty() && c.escrow == 0 && c.permits.isEmpty()) throw 412;
+        assert (c.requests.isEmpty() && c.escrow == 0 && c.permits.isEmpty() &&
+            c.reserved == 0 && c.deadlines.isEmpty()) throw 412;
         c.successor = retirementTarget(in.body,c.successor);
         contract.setData(c.toCell());
         migrate(c.successor!,grams("0.02"),in.valueCoins);
@@ -140,14 +213,19 @@ fun onInternalMessage(in: InMessage) {
         val allocation = Allocation {pricing:in.senderAddress,funding:msg.funding,unit:msg.unit};
         val payment = Payment {allocation:allocation.toCell(),payer:msg.payer,treasury:msg.treasury,validator:terms.validator,
             price:msg.price,expires:msg.expires};
+        assert (in.valueCoins > msg.price+RECOVERY) throw 412;
+        val spent = c.wake(contract.getOriginalBalance()-in.valueCoins);
         c.seq += 1;
-        c.requests.set(c.seq,Request {payment:payment.toCell(),id:0,submitted:false}.toCell());
+        c.reserved += RECOVERY;
+        c.deadlines.set(deadlineKey(c.seq,msg.expires),true);
+        c.requests.set(c.seq,Request {payment:payment.toCell(),id:0,submitted:false,due:msg.expires}.toCell());
         c.permits.set(c.seq,Permit {owner:msg.payer,unit:msg.unit,draft:msg.submission}.toCell().hash());
         c.escrow += msg.price;
         contract.setData(c.toCell());
-        reserveGramsOnBalance(msg.price,RESERVE_MODE_INCREASE_BY_ORIGINAL_BALANCE);
+        reserveGramsOnBalance(msg.price+RECOVERY-spent,RESERVE_MODE_INCREASE_BY_ORIGINAL_BALANCE);
         createMessage({dest:terms.validator,value:0,bounce:BounceMode.RichBounceOnlyRootCell,
-            body:Check {seq:c.seq,payer:msg.payer,art:msg.submission}}).send(SEND_MODE_CARRY_ALL_BALANCE);
+            body:Check {seq:c.seq,payer:msg.payer,art:msg.submission}})
+            .send(SEND_MODE_CARRY_ALL_BALANCE | SEND_MODE_BOUNCE_ON_ACTION_FAIL);
         return;
     }
     if (op == 0x444f4e49) {
@@ -188,6 +266,9 @@ fun onInternalMessage(in: InMessage) {
     assert (issue.request == msg.seq && issue.owner == p.payer) throw 413;
     req.id = issue.id;
     req.submitted = true;
+    c.deadlines.delete(deadlineKey(msg.seq,req.due));
+    req.due = blockchain.now()+2*DELIVERY_WINDOW;
+    c.deadlines.set(deadlineKey(msg.seq,req.due),true);
     c.requests.set(msg.seq,req.toCell());
     contract.setData(c.toCell());
     createMessage({dest:c.collection,value:0,bounce:BounceMode.RichBounceOnlyRootCell,
@@ -219,5 +300,10 @@ get fun get_mint_request(seq:uint64): (address,coins,int,address,bool,int) {
     val req = Controller.fromCell(contract.getData()).requests.mustGet(seq,417).load();
     val p = req.payment.load();
     return (p.payer,p.price,p.expires,p.validator,req.submitted,req.id);
+}
+get fun get_recovery(seq:uint64):(address,int,bool,int) {
+    val c = Controller.fromCell(contract.getData());
+    val req = c.requests.mustGet(seq,417).load();
+    return (req.payment.load().payer,req.due,c.deadlines.exists(deadlineKey(seq,req.due)),blockchain.now());
 }
 get fun get_escrow(): coins { return Controller.fromCell(contract.getData()).escrow; }
