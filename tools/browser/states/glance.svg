@@ -1,23 +1,25 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 236 84" style="width:min(21rem,82vw)"
      role="img" aria-label="Teary Vimmy looking across a broken heart at the WebGL logo">
-  <circle cx="37" cy="42" r="30" fill="#303532"/>
-  <g fill="#e5e8dc">
-    <ellipse cx="34" cy="39" rx="5.6" ry="6.6"/>
-    <ellipse cx="53" cy="39" rx="5" ry="6.2"/>
+  <g transform="translate(37 42) scale(1.2) translate(-37 -42)">
+    <circle cx="37" cy="42" r="30" fill="#303532"/>
+    <g fill="#e5e8dc">
+      <ellipse cx="34" cy="39" rx="5.6" ry="6.6"/>
+      <ellipse cx="53" cy="39" rx="5" ry="6.2"/>
+    </g>
+    <g fill="#242b26">
+      <ellipse cx="36.5" cy="39.5" rx="2.35" ry="3.3"/>
+      <ellipse cx="55.2" cy="39.5" rx="2.2" ry="3.2"/>
+    </g>
+    <g fill="none" stroke="#bbc5b1" stroke-width="1.7" stroke-linecap="round">
+      <path d="M29 30 Q34 30 37 26 M50 26 Q53 29.5 57 30"/>
+      <path d="M40 55 Q44 50 49 54"/>
+    </g>
+    <g fill="#98c4cc">
+      <path d="M29 42 Q33 44 38 43 Q31 45 30 51 C29 56 23 54 25 50 Q26 47 29 42Z"/>
+      <path d="M49 43 Q54 44 57 42 Q61 48 58 49 Q56 50 55 47 Q54 45 49 43Z"/>
+    </g>
+    <path d="M27 50 l-.5 1" stroke="#e9f2ee" stroke-linecap="round"/>
   </g>
-  <g fill="#242b26">
-    <ellipse cx="36.5" cy="39.5" rx="2.35" ry="3.3"/>
-    <ellipse cx="55.2" cy="39.5" rx="2.2" ry="3.2"/>
-  </g>
-  <g fill="none" stroke="#bbc5b1" stroke-width="1.7" stroke-linecap="round">
-    <path d="M29 30 Q34 30 37 26 M50 26 Q53 29.5 57 30"/>
-    <path d="M40 55 Q44 50 49 54"/>
-  </g>
-  <g fill="#98c4cc">
-    <path d="M29 42 Q33 44 38 43 Q31 45 30 51 C29 56 23 54 25 50 Q26 47 29 42Z"/>
-    <path d="M49 43 Q54 44 57 42 Q61 48 58 49 Q56 50 55 47 Q54 45 49 43Z"/>
-  </g>
-  <path d="M27 50 l-.5 1" stroke="#e9f2ee" stroke-linecap="round"/>
 
   <g fill="#b76259">
     <path transform="rotate(-8 98 42)" d="M98 33 C91 25 80 34 85 43 Q88 48 97 55 L94 44 99 41 94 38Z"/>
