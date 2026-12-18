@@ -195,10 +195,10 @@ test('retired implementations return at fresh addresses with their original code
     for (const role of roles) {
       const account = await state(Address.parse(group[role].address));
       assert.equal(Cell.fromBase64(account.code).hash().toString('hex'),group[role].codeHash);
-      if (release==='current') assert.equal((await read(group[role].address,'get_instance'))[0],BigInt(instance));
+      if (release==='HEAD') assert.equal((await read(group[role].address,'get_instance'))[0],BigInt(instance));
     }
     const [revision,,fee,paused,reserve,,years,funding] = await read(group.pricing.address,'get_quote');
-    assert.equal(revision,release==='current'?1n:BigInt(instance)+1n);
+    assert.equal(revision,release==='HEAD'?1n:BigInt(instance)+1n);
     assert.deepEqual([fee,paused,reserve,years],[toNano('0.2'),0n,toNano('0.06'),100n]);
     assert.equal((await read(group.controller.address,'get_escrow'))[0],0n);
     const [worker] = await read(group.validator.address,'get_worker',[{type:'int',value:1n}]);
@@ -208,14 +208,15 @@ test('retired implementations return at fresh addresses with their original code
   const a = services('11','50ed994');
   assert.throws(()=>deploymentOptions([...a,'--send']),/unsigned/);
   await assert.rejects(plan(a,{network:'mainnet'}),/testnet-only/);
-  await assert.rejects(plan(services('0','current'),options),/nonzero/);
+  await assert.rejects(plan(services('0','HEAD'),options),/nonzero/);
   await assert.rejects(plan(services('12','d6590d7'),options),/Unapproved/);
+  await assert.rejects(plan(services('12','branch'),options),/Git commit hash/);
   await assert.rejects(plan(a,{getState:async()=>({state:'frozen'})}),/Incompatible Collection/);
   const first = await deploy('11','50ed994');
   await action('authorize',collection.address,first.controller.address);
   assert.equal(await verifyGallery(source,rpc),'testnet');
   const bytes = Buffer.from('564d4102e0','hex');
-  const restricted = createReader({...config,rollbackCommit:undefined},transport);
+  const restricted = createReader({...config,controllerCodeHash:'wrong'},transport);
   await assert.rejects(prepare(bytes,'Test',restricted),{mintCode:'CONTROLLER_MISMATCH'});
   const one = await prepare(bytes,'Original');
   await replay(artist,[one.message]);
@@ -292,7 +293,7 @@ test('retired implementations return at fresh addresses with their original code
     assert.deepEqual(Buffer.from(await reader.previewBytes(one.id)),bytes);
   }
 
-  const second = await deploy('12','current');
+  const second = await deploy('12','HEAD');
   await replace(first,second,1);
   await assert.rejects(plan(a,options),/on-chain activity/);
   const third = await deploy('13','50ed994');

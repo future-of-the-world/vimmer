@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { previous } from './core-release.mjs';
+import { serviceLayout } from './core-release.mjs';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join, posix } from 'node:path';
@@ -20,9 +20,9 @@ import { checkTargets, createTonRpc, adminCommands, validatorRolloutCommand, wal
 const help = `Usage: node ton/testnet.mjs COMMAND [OPTIONS]
   plan-core TREASURY ADMIN VALIDATOR_RELEASE MINT_TON [FUNDING]
   plan-controller COLLECTION ADMIN VALIDATOR TREASURY MINT_TON [FUNDING]
-  plan-services COLLECTION ADMIN TREASURY MINT_TON INSTANCE RELEASE [FUNDING]
+  plan-services COLLECTION ADMIN TREASURY MINT_TON INSTANCE SOURCE [FUNDING]
       Testnet only. Use a fresh nonzero uint32 INSTANCE on every replacement.
-      RELEASE: current or 50ed994 (requires the pinned Git history and locked compiler).
+      SOURCE: HEAD or a Git commit hash. Compiled service hashes must be approved for the Collection.
       Checks Collection and unused service addresses. Verify deployment before handover.
       Use the new get_quote revision, not the previous quote or an assumed 1.
   plan-authorize COLLECTION CONTROLLER
@@ -129,26 +129,25 @@ async function compile(name,fsReadCallback) {
   if (r.status !== 'ok') throw Error(r.message);
   return Cell.fromBase64(r.codeBoc64);
 }
-// Read only the pinned Tolk sources, never scripts from a historical tree.
-// Check the compiler output independently before creating any StateInit.
-async function historicalServices() {
+// Resolve once so every import comes from the same tree. Only Tolk source
+// is read from the selected commit; the compiler and tooling stay local.
+async function compileServices(ref,collection) {
+  if (ref!=='HEAD' && !/^[0-9a-f]{7,40}$/i.test(ref)) throw Error('Expected HEAD or a Git commit hash');
+  const git = (...args)=>execFileSync('git',['--no-replace-objects',...args],{cwd:dir,encoding:'utf8'});
+  const commit = git('rev-parse','--verify','--end-of-options',ref+'^{commit}').trim();
   const sources = new Map();
   function source(file) {
     const path = posix.normalize(file);
     if (!path.startsWith('contracts/nft/') || !path.endsWith('.tolk')) throw Error('Unexpected contract path');
-    if (!sources.has(path)) {
-      sources.set(path,execFileSync('git',['--no-replace-objects','cat-file','blob',previous.commit+':ton/'+path],
-        {cwd:dir,encoding:'utf8'}));
-    }
+    if (!sources.has(path)) sources.set(path,git('cat-file','blob',commit+':ton/'+path));
     return sources.get(path);
   }
-  const result = {};
+  const binaries = {}, hashes = {};
   for (const role of ['validator','pricing','controller']) {
-    const binary = await compile('core/'+role,source);
-    if (binary.hash().toString('hex')!==previous[role]) throw Error('Historical '+role+' code hash mismatch');
-    result[role] = binary;
+    binaries[role] = await compile('core/'+role,source);
+    hashes[role] = binaries[role].hash().toString('hex');
   }
-  return result;
+  return {...binaries,...serviceLayout(collection,hashes)};
 }
 
 export async function plan([cmd,...args],{only,network='testnet',read=getter,getState}={}) {
@@ -197,24 +196,24 @@ export async function plan([cmd,...args],{only,network='testnet',read=getter,get
     }
     case 'plan-services': {
       const root = parse(a), admin = parse(b), treasury = parse(c), price = coins(d);
-      const instance = uint(e,32), historical = f===previous.commit.slice(0,7) || f===previous.commit;
+      const instance = uint(e,32);
       if (!instance) throw Error('Use a fresh nonzero deployment instance');
-      if (!historical && f!=='current') throw Error('Unapproved service release');
       const policy = funding(6);
       const state = getState ?? createTonRpc(network).getState;
       const expected = (await code('core/collection')).hash().toString('hex');
       const collection = await state(root);
       if (collection.state!=='active' || !collection.code ||
-          Cell.fromBase64(collection.code).hash().toString('hex')!==expected ||
-          (historical && expected!==previous.collection)) throw Error('Incompatible Collection');
-      const release = historical ? await historicalServices() : {
-        validator:await code('core/validator'),pricing:await code('core/pricing'),controller:await code('core/controller'),
-      };
+          Cell.fromBase64(collection.code).hash().toString('hex')!==expected) throw Error('Incompatible Collection');
+      const release = await compileServices(f,expected);
+      // Layouts without a dedicated field use the initial Pricing revision.
+      // No policy or quote format depends on the deployment order.
+      const field = release.instanceField ? instance : null;
+      const revision = release.instanceField ? 1n : instance+1n;
       const validator = deploy('validator',{code:release.validator,data:validatorData(instance,admin)},'0.15');
       const pricing = deploy('pricing',{code:release.pricing,
-        data:pricingData(admin,treasury,price,policy,instance,historical)},'0.15');
+        data:pricingData(admin,treasury,price,policy,field,revision)},'0.15');
       deploy('controller',{code:release.controller,
-        data:controllerData(root,admin,validator,pricing,instance,historical)},'0.4');
+        data:controllerData(root,admin,validator,pricing,field)},'0.4');
       const targets = Object.entries(contracts).map(([name,value])=>({name,address:parse(value.address)}));
       await checkTargets({messages:targets},state);
       break;

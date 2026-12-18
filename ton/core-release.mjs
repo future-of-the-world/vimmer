@@ -1,15 +1,33 @@
-// Only releases reviewed against this Collection and the current service
-// interfaces belong here. A Git revision alone is not a code trust anchor.
-export const previous = Object.freeze({
-  commit:'50ed9947bd4b36b5eb03a83a31b1c18e182cb099',
-  collection:'8debc62dcd0a4c1ca98ecb7ccff3559cfbce48fbc7f773f7b3627090a9786bfe',
-  controller:'a9b8f2fdbc238a268b3e6ca18817288f64091be7fb782793c878b10ba4f08c8e',
-  validator:'ffb4b8c0e7a2af5e1345bb64e5e199d12b3ff997f1afc155c0bc861f6ecb6337',
-  pricing:'9b1fa960522eaa021a86ad818cd797aba8b4e4cff9580a461b7669e56bf6d3a0',
-});
+// Approval is by compiled code, not source revision or deployment order.
+// The layout determines where to encode a new instance in StateInit.
+const implementations = [
+  {
+    collection:'8debc62dcd0a4c1ca98ecb7ccff3559cfbce48fbc7f773f7b3627090a9786bfe',
+    controller:'a9b8f2fdbc238a268b3e6ca18817288f64091be7fb782793c878b10ba4f08c8e',
+    validator:'ffb4b8c0e7a2af5e1345bb64e5e199d12b3ff997f1afc155c0bc861f6ecb6337',
+    pricing:'9b1fa960522eaa021a86ad818cd797aba8b4e4cff9580a461b7669e56bf6d3a0',
+    instanceField:false,
+  },
+  {
+    collection:'8debc62dcd0a4c1ca98ecb7ccff3559cfbce48fbc7f773f7b3627090a9786bfe',
+    controller:'46a9a69869c94e210ec09ce70a6004e9e9c7b96ef08d9c6b7ce2d1f33965acc6',
+    validator:'ffd443d733480d568c008510971b97548e5610a560b168d26068aca01a40f529',
+    pricing:'5b5e28dc3323687b83f3abc6f5d5fefe3e267ae6e4bd2012754d3551c153de46',
+    instanceField:true,
+  },
+];
+
+export function serviceLayout(collection,hashes) {
+  const match = implementations.find(entry=>entry.collection===collection &&
+    ['controller','pricing','validator'].every(role=>entry[role]===hashes[role]));
+  if (!match) throw Error('Unapproved service implementation');
+  return {instanceField:match.instanceField};
+}
 
 export function acceptsService(config,role,hash) {
-  if (hash===config[role+'CodeHash']) return true;
-  return config.network==='testnet' && config.collectionCodeHash===previous.collection &&
-    config.rollbackCommit===previous.commit && hash===previous[role];
+  const expected = config[role+'CodeHash'];
+  if (config.network!=='testnet') return hash===expected;
+  const approved = value=>implementations.some(entry=>
+    entry.collection===config.collectionCodeHash && entry[role]===value);
+  return approved(expected) && approved(hash);
 }
