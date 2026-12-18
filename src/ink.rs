@@ -395,7 +395,7 @@ pub fn paint(
         return;
     }
     let pose = crate::map_view::display_pose(map.as_deref(), motion.pose(prefs.motion.reduced()));
-    let (center, scale) = crate::canvas_framing(&pose);
+    let (center, scale) = crate::canvas_framing(&pose, map.as_deref());
     let half = Vec2::new(window.width(), window.height()) * (0.5 * scale) + Vec2::splat(CELL * 2.0);
     let min = (center - half) / CELL;
     let max = (center + half) / CELL;

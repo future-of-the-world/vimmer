@@ -735,6 +735,7 @@ pub fn paint(
         }
     }
     let pose = crate::map_view::display_pose(Some(&fullmap), motion.pose(prefs.motion.reduced()));
+    let camera_scale = fullmap.canvas_scale();
     let font_size = grid.ruler_font();
     let top_inset = ruler_top_inset(font_size);
     let ruler_step = grid.ruler_step(player);
@@ -818,13 +819,18 @@ pub fn paint(
                 font.font_size = size;
             }
         }
-        let translation = (pose.camera + Vec2::new(rectangle.min.x, rectangle.max.y) + point)
+        let translation = (pose.camera
+            + (Vec2::new(rectangle.min.x, rectangle.max.y) + point) * camera_scale)
             .extend(if matches!(node, Node::Canvas) {
                 110.0
             } else {
                 111.0
             });
-        let scale = if visible { Vec3::ONE } else { Vec3::ZERO };
+        let scale = if visible {
+            Vec3::splat(camera_scale)
+        } else {
+            Vec3::ZERO
+        };
         if transform.translation != translation || transform.scale != scale {
             transform.translation = translation;
             transform.scale = scale;

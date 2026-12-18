@@ -166,6 +166,7 @@ pub struct MapState {
     blocked: [bool; 8],
     pan_time: [f32; 4],
     canvas_center: Option<MapPoint>,
+    canvas_zoom_out: usize,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Projection {
@@ -277,11 +278,27 @@ pub(crate) fn display_pose(map: Option<&MapState>, mut pose: Pose) -> Pose {
 }
 
 impl MapState {
+    fn canvas_stop(&self) -> (f32, i64) {
+        ZOOM[ZOOM.len() - 1 - self.canvas_zoom_out]
+    }
+
+    pub(crate) fn canvas_scale(&self) -> f32 {
+        if self.active {
+            1.0
+        } else {
+            CELL / self.canvas_stop().0
+        }
+    }
+
     // Run after advance to share its focus and mode-transition release latches.
-    pub(crate) fn navigate_canvas(&mut self, keys: Keys, seconds: f32, pose: Pose) {
+    pub(crate) fn navigate_canvas(&mut self, keys: Keys, seconds: f32, pose: Pose, zoom_out: i8) {
         if self.active || !matches!(self.scene, Some(MapScene::Canvas { .. })) {
             return;
         }
+        self.canvas_zoom_out = self
+            .canvas_zoom_out
+            .saturating_add_signed(zoom_out as isize)
+            .min(ZOOM.len() - 1);
         let followed = || MapPoint::new(pose.origin, pose.camera / CELL);
         if keys.fresh[7] && !self.blocked[7] {
             self.canvas_center = self.canvas_center.is_none().then(followed);
@@ -289,7 +306,11 @@ impl MapState {
         }
         let pan = self.pan(keys, seconds);
         if pan != Vec2::ZERO {
-            self.canvas_center = Some(self.canvas_center.unwrap_or_else(followed).shifted(pan));
+            self.canvas_center = Some(
+                self.canvas_center
+                    .unwrap_or_else(followed)
+                    .shifted(pan * self.canvas_stop().1 as f32),
+            );
         }
     }
 
@@ -336,6 +357,7 @@ impl MapState {
         if self.scene != scene {
             self.scene = scene;
             self.canvas_center = None;
+            self.canvas_zoom_out = 0;
             if scene.is_none() {
                 self.active = false;
             }

@@ -216,6 +216,7 @@
         if (doom) return doomKeys.has(code);
         if (key === ";") return !isComposing && Boolean(scope & 32);
         if (code === "Backspace" || code === "Delete") return scope & 4;
+        if (code === "KeyI" || code === "KeyO") return (scope & 4) && !(scope & 2);
         return canvasKeys.has(code) || ((scope & (2 | 4)) && mapKeys.has(code));
       };
       const keyDefault = event => {

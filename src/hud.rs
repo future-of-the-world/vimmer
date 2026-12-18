@@ -331,10 +331,16 @@ pub fn apply_visibility(
         Option<&WorldNode>,
         Option<&Island>,
         &mut Visibility,
+        Option<&mut Transform>,
     )>,
 ) {
     let header_only = map.as_ref().is_some_and(|m| m.active) || startup_prompt_visible();
-    for (node, world, island, mut visibility) in &mut nodes {
+    let zoom = map
+        .as_deref()
+        .map_or(1.0, crate::map_view::MapState::canvas_scale);
+    let camera =
+        crate::map_view::display_pose(map.as_deref(), motion.pose(prefs.motion.reduced())).camera;
+    for (node, world, island, mut visibility, transform) in &mut nodes {
         if !is_control(node, world) && island.is_none() {
             continue;
         }
@@ -349,6 +355,16 @@ pub fn apply_visibility(
         } else {
             Visibility::Inherited
         };
+        // Layout uses screen pixels. Offset the orthographic zoom only after
+        // text fitting and island measurement, before transform propagation.
+        if zoom != 1.0
+            && next != Visibility::Hidden
+            && let Some(mut transform) = transform
+        {
+            let offset = transform.translation.truncate() - camera;
+            transform.translation = (camera + offset * zoom).extend(transform.translation.z);
+            transform.scale *= zoom;
+        }
         if *visibility != next {
             *visibility = next;
         }
@@ -528,8 +544,11 @@ fn paint(
     let show_indicator = indicator_position.is_some() && !startup_prompt_visible();
     for (mut transform, mut visibility) in &mut ink_indicator {
         if let Some(position) = indicator_position {
-            transform.translation = (camera + position).extend(BACKGROUND_Z);
-            transform.scale = Vec3::splat(scale);
+            let zoom = map
+                .as_deref()
+                .map_or(1.0, crate::map_view::MapState::canvas_scale);
+            transform.translation = (camera + position * zoom).extend(BACKGROUND_Z);
+            transform.scale = Vec3::splat(scale * zoom);
         }
         visibility.set_if_neq(if show_indicator {
             Visibility::Inherited

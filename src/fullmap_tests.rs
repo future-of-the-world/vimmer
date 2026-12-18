@@ -61,6 +61,46 @@ fn normal_canvas_pan_and_follow_are_independent_of_movement() {
 }
 
 #[test]
+fn normal_canvas_zoom_uses_fullmap_stops_without_changing_the_center() {
+    fn view(app: &App) -> (Vec2, f32) {
+        let world = app.world();
+        let map = world.resource::<map_view::MapState>();
+        let pose = map_view::display_pose(Some(map), world.resource::<Motion>().pose(false));
+        let (center, scale) = canvas_framing(&pose, Some(map));
+        (center, motion::CELL / scale)
+    }
+
+    let mut app = mode_app(Mode::Canvas);
+    advance(&mut app, 0.0);
+    let (mut center, pitch) = view(&app);
+    assert_eq!(pitch, 80.0);
+    for (pitch, stride) in [
+        (24.0, 2.0),
+        (16.0, 3.0),
+        (9.0, 5.0),
+        (4.0, 10.0),
+        (4.0, 10.0),
+    ] {
+        tap(&mut app, &[KeyCode::KeyI]);
+        assert_eq!(view(&app), (center, pitch));
+        tap(&mut app, &[KeyCode::ArrowRight]);
+        center.x += stride * motion::CELL;
+        assert_eq!(view(&app), (center, pitch));
+    }
+    tap(&mut app, &[KeyCode::KeyI, KeyCode::KeyO]);
+    assert_eq!(view(&app), (center, 4.0));
+    for pitch in [9.0, 16.0, 24.0, 80.0, 80.0] {
+        tap(&mut app, &[KeyCode::KeyO]);
+        assert_eq!(view(&app), (center, pitch));
+    }
+    tap(&mut app, &[KeyCode::KeyI, KeyCode::Backslash]);
+    assert_eq!(
+        view(&app),
+        (app.world().resource::<Motion>().pose(false).camera, 24.0)
+    );
+}
+
+#[test]
 fn live_recorded_batch_completion_and_hub_match_normal_in_all_motion_modes() {
     for mode in [MotionMode::Full, MotionMode::Reduced, MotionMode::None] {
         let mut normal = app(false);

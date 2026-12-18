@@ -970,11 +970,17 @@ fn drive(
             web_input::take_inspect_intent(),
         )
     };
-    if !prefs.mobile_viewer && !map.active && context.allowed {
+    if !prefs.mobile_viewer && !map.active && !was_active && context.allowed {
+        let zoom_out = if keys.pressed(KeyCode::KeyI) && keys.pressed(KeyCode::KeyO) {
+            0
+        } else {
+            i8::from(keys.just_pressed(KeyCode::KeyI)) - i8::from(keys.just_pressed(KeyCode::KeyO))
+        };
         map.navigate_canvas(
             map_keys,
             context.seconds,
             motion.pose(prefs.motion.reduced()),
+            zoom_out,
         );
     }
     prefs.minimap_size = normal;
@@ -1328,7 +1334,13 @@ fn audio(
 }
 
 // World culling and the orthographic camera must use the same frame.
-fn canvas_framing(pose: &motion::Pose) -> (Vec2, f32) {
+fn canvas_framing(pose: &motion::Pose, map: Option<&map_view::MapState>) -> (Vec2, f32) {
+    if let Some(scale) = map
+        .map(map_view::MapState::canvas_scale)
+        .filter(|s| *s != 1.0)
+    {
+        return (pose.camera, scale);
+    }
     #[cfg(target_arch = "wasm32")]
     return web_view::framing(pose);
     #[cfg(not(target_arch = "wasm32"))]
@@ -1373,7 +1385,7 @@ fn paint(
     let (center, scale) = if fullmap {
         (pose.camera, 1.0)
     } else {
-        canvas_framing(&pose)
+        canvas_framing(&pose, map.as_deref())
     };
     let (transform, projection) = &mut *camera;
     transform.translation.x = center.x;

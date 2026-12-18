@@ -510,7 +510,7 @@ pub fn paint(
     let _span = crate::profile::span(crate::profile::Stage::ScenePaint);
     let size = Vec2::new(window.width(), window.height());
     let pose = crate::map_view::display_pose(Some(&map), motion.pose(prefs.motion.reduced()));
-    let (center, scale) = crate::canvas_framing(&pose);
+    let (center, scale) = crate::canvas_framing(&pose, Some(&map));
     let half = size * (0.5 * scale) + Vec2::splat(CELL);
     let min = center - half;
     let max = center + half;

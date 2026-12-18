@@ -107,12 +107,15 @@ test('only bindings for the active Vimmer mode are claimed', () => {
   const expect = (codes, owned) => { for (const code of codes) shortcut(canvas, { code }, owned); };
   expect(['Tab', 'KeyH', 'KeyJ', 'KeyK', 'KeyL', 'KeyA', 'KeyS', 'KeyD', 'KeyF', 'KeyG', 'KeyM', 'KeyC',
     'Quote', 'Equal', 'Minus', 'NumpadAdd', 'NumpadSubtract', 'Backspace', 'Delete'], true);
-  expect(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Backslash'], true);
+  expect(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Backslash', 'KeyI', 'KeyO'], true);
+  shortcut(canvas, { code: 'KeyO', metaKey: true }, false);
+  shortcut(canvas, { code: 'KeyI', ctrlKey: true }, false);
   expect(['Escape', 'Space', 'KeyW', 'Digit1'], false);
   shortcut(canvas, { code: 'Equal', key: '+', shiftKey: true }, true);
   shortcut(canvas, { code: 'KeyC', metaKey: true }, true);
   shortcut(canvas, { code: 'KeyC', ctrlKey: true }, true);
   state.scope = 2 | 4;
+  expect(['KeyI', 'KeyO'], false);
   expect(['Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Backslash'], true);
   shortcut(canvas, { code: 'Escape', shiftKey: true }, false);
   state.scope = 1 | 2 | 4;
