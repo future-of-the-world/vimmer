@@ -10,6 +10,7 @@ struct (0x49535355) Issue {
     funding: coins
     artwork: Cell<Artwork>
     first: cell
+    complete: bool
 }
 struct (0x444f4e49) Issued { request: uint64; id: uint256; success: bool }
 struct (0x52534d45) Resume { id: uint256 }

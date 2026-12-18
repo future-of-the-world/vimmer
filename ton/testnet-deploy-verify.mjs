@@ -2,6 +2,7 @@ import { Address, Cell } from '@ton/core';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { code } from './testnet.mjs';
+import { canvasBudget } from './core-validator.mjs';
 import { createTonRpc, deploymentReview } from './testnet-local-sign.mjs';
 import { networkForChain, publicRpc, tonNetwork } from './network.mjs';
 const sleep = ms => new Promise(resolve=>setTimeout(resolve,ms));
@@ -40,7 +41,21 @@ export async function verifyGallery(bundle, rpc) {
     if (config.controllerCodeHash !== hash || service.state !== 'active' || !service.code ||
         Cell.fromBase64(service.code).hash().toString('hex') !== hash) throw Error('Unexpected controller code hash');
     const terms = await rpc.getMethod(controller,'get_config',deadline);
-    if (!address(terms[6]).equals(collection)) throw Error('Controller is not bound to this collection');
+    if (!address(terms[4]).equals(collection)) throw Error('Controller is not bound to this collection');
+    for (const [component,index,getter] of [['pricing',2,'get_quote'],['validator',3,'get_limits']]) {
+      const target = address(terms[index]);
+      const state = await rpc.getState(target,deadline);
+      const expected = (await code('core/'+component)).hash().toString('hex');
+      if (config[component+'CodeHash'] !== expected || state.state !== 'active' || !state.code ||
+          Cell.fromBase64(state.code).hash().toString('hex') !== expected) throw Error('Unexpected '+component+' code hash');
+      const info = await rpc.getMethod(target,getter,deadline);
+      if (component === 'validator') {
+        if (integer(info[0]) !== BigInt(canvasBudget.bytes) || integer(info[1]) !== BigInt(canvasBudget.strokes)) throw Error('Unexpected validator limits');
+      } else {
+        address(info[1]);
+        integer(info[2]);
+      }
+    }
   } else {
     address((await rpc.getMethod(collection,'get_validator',deadline))[0]);
   }

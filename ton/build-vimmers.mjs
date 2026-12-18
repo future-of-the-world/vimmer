@@ -23,7 +23,9 @@ if (config.collectionCodeHash !== legacy) {
   if (config.collectionCodeHash !== (await code('core/collection')).hash().toString('hex')) {
     throw Error('Unrecognized collection code hash');
   }
-  config.controllerCodeHash = (await code('core/controller')).hash().toString('hex');
+  for (const component of ['controller','pricing','validator']) {
+    config[component+'CodeHash'] = (await code('core/'+component)).hash().toString('hex');
+  }
 }
 await build({
   absWorkingDir: fileURLToPath(new URL('.', import.meta.url)),

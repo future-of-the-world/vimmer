@@ -1,18 +1,32 @@
 import "../messages"
 import "types"
+import "bytes"
 
 fun onInternalMessage(in: InMessage) {
     if (in.body.isEmpty()) { return; } // Anyone can replenish rent.
     var data = Drawing.fromCell(contract.getData());
     val op = in.body.preloadUint(32);
-    if (op == 0x50414745) {
+    if (op == 0x494e5354) {
+        val msg = Install.fromSlice(in.body);
+        assert (!data.active && msg.issuance == data.issuance && in.senderAddress == data.collection) throw 413;
+        val art = data.artwork.load();
+        var pages = msg.pages.beginParse();
+        data.chunks = createMapFromLowLevelDict<uint16,cell>(pages.loadDict());
+        pages.assertEnd();
+        data.count = art.pages;
+        data.received = art.size;
+    } else if (op == 0x50414745) {
         val msg = Upload.fromSlice(in.body);
         val art = data.artwork.load();
         assert (!data.active && data.received < art.size && msg.issuance == data.issuance) throw 417;
         assert (in.senderAddress == data.owner || in.senderAddress == data.collection) throw 413;
         assert (msg.index == data.count && msg.index < art.pages) throw 416;
-        val (length, digest) = inspectPage(msg.chunk);
-        if (art.pages == 1) { assert (digest == data.id) throw 410; }
+        val length = partLength(msg.chunk);
+        if (art.pages == 1) {
+            var roots: array<cell> = [];
+            roots.push(msg.chunk);
+            assert (sha256Pages(roots,(length+126)/127,1) == data.id) throw 410;
+        }
         data.received += length;
         data.count += 1;
         assert (data.received <= art.size && (data.count == art.pages) == (data.received == art.size)) throw 410;

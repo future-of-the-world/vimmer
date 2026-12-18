@@ -52,7 +52,8 @@ fun finish(mutate r: Registry, id: uint256, mutate record: Record, success: bool
 fun onBouncedMessage(in: InMessageBounced) {
     if (in.bouncedBody.preloadUint(32) != 0xfffffffe) { return; }
     var body = RichBounceBody.fromSlice(in.bouncedBody).originalBody.beginParse();
-    if (body.loadUint(32) != 0x50414745) { return; }
+    val op = body.loadUint(32);
+    if (op != 0x50414745 && op != 0x494e5354) { return; }
     val issuance = body.loadUint(64);
     var r = Registry.fromCell(contract.getData());
     val id = r.pending.mustGet(issuance,417);
@@ -83,8 +84,13 @@ fun onInternalMessage(in: InMessage) {
         r.pending.set(r.seq,msg.id);
         contract.setData(r.toCell());
         reserveGramsOnBalance(grams("0.01"), RESERVE_MODE_INCREASE_BY_ORIGINAL_BALANCE);
-        createMessage({dest:init,value:msg.funding,bounce:BounceMode.RichBounceOnlyRootCell,
-            body:Upload {issuance:r.seq,index:0,chunk:msg.first}}).send(SEND_MODE_PAY_FEES_SEPARATELY | SEND_MODE_BOUNCE_ON_ACTION_FAIL);
+        if (msg.complete) {
+            createMessage({dest:init,value:msg.funding,bounce:BounceMode.RichBounceOnlyRootCell,
+                body:Install {issuance:r.seq,pages:msg.first}}).send(SEND_MODE_PAY_FEES_SEPARATELY | SEND_MODE_BOUNCE_ON_ACTION_FAIL);
+        } else {
+            createMessage({dest:init,value:msg.funding,bounce:BounceMode.RichBounceOnlyRootCell,
+                body:Upload {issuance:r.seq,index:0,chunk:msg.first}}).send(SEND_MODE_PAY_FEES_SEPARATELY | SEND_MODE_BOUNCE_ON_ACTION_FAIL);
+        }
         change(msg.owner);
         return;
     }

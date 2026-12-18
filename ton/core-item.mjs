@@ -1,11 +1,9 @@
 import { beginCell, Dictionary } from '@ton/core';
-import { packVma } from './client.mjs';
-
-export const pageBytes = 8192;
+import { page, pageSize as pageBytes } from './core-validator.mjs';
 export function artwork(bytes, name) {
   const chunks = Dictionary.empty(Dictionary.Keys.Uint(16), Dictionary.Values.Cell());
   for (let at=0; at<bytes.length; at+=pageBytes) {
-    chunks.set(chunks.size, packVma(bytes.subarray(at, at + pageBytes)));
+    chunks.set(chunks.size, page(bytes.subarray(at, at + pageBytes)));
   }
   if (!chunks.size) throw Error('Empty artwork');
   const commitment = beginCell().storeDict(chunks).endCell().hash();

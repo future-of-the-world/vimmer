@@ -149,6 +149,8 @@ pub fn build(out: &Path) -> io::Result<()> {
             "ton/vimmers-live.mjs",
             "ton/client.mjs",
             "ton/core-controller.mjs",
+            "ton/core-pricing.mjs",
+            "ton/core-validator.mjs",
             "ton/contracts/nft",
             "ton/vimmers-reader.mjs",
             "ton/vimmers-wallet.mjs",

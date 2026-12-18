@@ -6,11 +6,13 @@ import { beginCell, contractAddress, toNano } from '@ton/core';
 import { code } from './testnet.mjs';
 import { giftBody } from './client.mjs';
 import { readDrawing } from './vimmers-reader.mjs';
+import { pageSize } from './core-validator.mjs';
 import { artwork, drawingData, seal, upload } from './core-item.mjs';
 
 const itemCode = await code('core/item');
 const fixture = async bytes => {
   const chain = await Blockchain.create();
+  chain.now = 1900000000; // Do not charge a second of rent during transfer assertions.
   const [collection,alice,bob] = await Promise.all(['collection','alice','bob'].map(n=>chain.treasury(n)));
   const id = BigInt('0x'+createHash('sha256').update(bytes).digest('hex'));
   const { chunks,descriptor } = artwork(bytes,'Test');
@@ -73,7 +75,7 @@ test('standard static-data and ownership callbacks preserve query IDs and forwar
 });
 
 test('pending items reject forged seals, wrong sessions, gaps and corrupted content',async()=>{
-  const {collection,alice,bob,id,chunks,get,send} = await fixture(randomBytes(8193));
+  const {collection,alice,bob,id,chunks,get,send} = await fixture(randomBytes(pageSize+1));
   await send(collection,beginCell().endCell(),0,true);
   await send(bob,upload(7,0,chunks.get(0)),413);
   await send(alice,upload(6,0,chunks.get(0)),417);
@@ -106,7 +108,7 @@ test('storage-only benchmark: 256 KiB uploads and round trips without enlarging 
   const pages = info.readNumber();
   assert.equal(pages,info.readNumber());
   const read = [];
-  for (let i=0;i<pages;i++) read.push(readDrawing((await get('get_drawing_chunk',i)).readCell()));
+  for (let i=0;i<pages;i++) read.push(readDrawing((await get('get_drawing_chunk',i)).readCell(),pageSize));
   assert.deepEqual(Buffer.concat(read),bytes);
   const {bits,cells} = (await chain.getContract(to)).account.account.storageStats.used;
   t.diagnostic(`${pages} pages, ${bits} bits, ${cells} cells; gas: ${gas} upload, ${final} seal, ${transfer} transfer`);

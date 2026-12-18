@@ -2,6 +2,7 @@ import { acceptAdminBody, acceptOfferBody, actionAllowance, cancelOfferBody, col
   giftBody, mintAllowance, mintBody, mintBudget, nominateAdminBody, offerAllowance, offerKey, packVma,
   placeOfferBody, reclaimBody, retryAckBody, setConfigBody, setItemTemplateBody, setValidatorBody } from './client.mjs';
 import { code } from './testnet.mjs';
+import { submission, validatorData, validationAllowance } from './core-validator.mjs';
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -333,6 +334,36 @@ function strokeBytes(strokes) {
   }
   return Uint8Array.from(bytes);
 }
+
+test('core validator matches Canvas across large coordinates, repeated dots and off-axis work', async () => {
+  await chain.loadFrom(initial);
+  const init = {code:await code('core/validator'),data:validatorData(1)};
+  const dest = contractAddress(0,init);
+  await admin.send({to:dest,value:n('0.2'),init});
+  const slopes = Array.from({length:200}, (_,i)=>[0,0,1,i+2]);
+  const points = Array.from({length:10}, (_,i)=>[2,i,0,0]);
+  const fixtures = [dot,engine.compile_vms('kl'.repeat(513)),
+    strokeBytes([...slopes,...points.slice(0,2)]),strokeBytes([...slopes,...points]),
+    strokeBytes([...slopes,[1,201,0,0]]),strokeBytes([[0,0,1,1],[0,2,2147483647,3]]),
+    strokeBytes([[0,0,0,0],[0,0,0,0]]),strokeBytes([[0,0,1,0],[1,0,1,0]]),
+    strokeBytes([[0,0,2147483647,2147483646],[1,0,2147483647,1]]),
+    strokeBytes([[0,0,1,0],[1,1,2147483646,2147483646]])];
+  for (const bytes of fixtures) {
+    let ok = true;
+    try { engine.validate_draft_vma(bytes); } catch { ok = false; }
+    const signed = submission(bytes,alice.address,{handle:'Check',revision:1,route:1});
+    const draft = signed.mint.beginParse().loadRef();
+    const check = beginCell().storeUint(0x43484b21,32).storeUint(1,64).storeAddress(alice.address).storeRef(draft).endCell();
+    const receipt = await send(alice,check,validationAllowance(bytes.length),dest);
+    const decision = txAt(receipt,alice.address,0x44454349).inMessage.body.beginParse();
+    decision.skip(96);
+    assert(decision.loadAddress().equals(alice.address));
+    assert.equal(decision.loadUint(32)===0,ok);
+    const issue = decision.loadMaybeRef();
+    assert.equal(Boolean(issue),ok);
+    if (ok) assert.equal(issue.beginParse().skip(96).loadUintBig(256),fingerprint(bytes));
+  }
+});
 
 test('max-size mint fits the reviewed budget at 8192 bytes, 66 cells and 1024 records', async () => {
   await chain.loadFrom(initial);

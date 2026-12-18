@@ -6,7 +6,9 @@ import { Address, beginCell, Cell, contractAddress, storeStateInit, toNano } fro
 import { runTolkCompiler } from '@ton/tolk-js';
 import { tonNetwork } from './network.mjs';
 import { registryData, authorize, resume, setPreview } from './core-collection.mjs';
-import { controllerData, controllerAllowance, policy } from './core-controller.mjs';
+import { controllerData, setPricing } from './core-controller.mjs';
+import { pricingData, policy } from './core-pricing.mjs';
+import { submission, stageAmount, validationAllowance, validatorData } from './core-validator.mjs';
 import { acceptAdminBody, acceptOfferBody, actionAllowance, cancelOfferBody, collectionData,
   mintAllowance, mintBody, nominateAdminBody, offerAllowance, packVma, placeOfferBody, reclaimBody,
   retryAckBody, setConfigBody, setItemTemplateBody, setValidatorBody, validName, nameRule } from './client.mjs';
@@ -16,9 +18,12 @@ const help = `Usage: node ton/testnet.mjs COMMAND [OPTIONS]
   plan-core TREASURY ADMIN VALIDATOR_RELEASE MINT_TON
   plan-controller COLLECTION ADMIN VALIDATOR TREASURY MINT_TON
   plan-authorize COLLECTION CONTROLLER
-  plan-policy CONTROLLER TREASURY MINT_TON MINT_PAUSED
+  plan-policy PRICING TREASURY MINT_TON MINT_PAUSED
+  plan-set-pricing CONTROLLER PRICING
+  plan-validator VALIDATOR_RELEASE
   plan-preview COLLECTION HTTPS_PREFIX EXTENSION
-  plan-mint CONTROLLER REVISION MINT_FEE_TON NAME FILE.vma
+  plan-mint CONTROLLER ROUTE PRICING REVISION VALIDATOR MINT_FEE_TON NAME FILE.vma
+      For large drawings, submit transactions one at a time in order, waiting for each upload.
   plan-resume COLLECTION DRAWING_ID
   core-status COLLECTION
   core-resolve COLLECTION NAME
@@ -104,7 +109,7 @@ export async function plan([cmd,...args],{only,network='testnet'}={}) {
   if (only !== undefined && (cmd !== 'deploy' || only !== 'collection')) throw Error('--only collection is supported only for deploy');
   if (cmd.startsWith('plan-') && !target.testOnly) throw Error('Core plans are testnet-only');
   const arity = { 'plan-core':[4], 'plan-controller':[5], 'plan-authorize':[2], 'plan-policy':[4],
-    'plan-preview':[3], 'plan-mint':[5], 'plan-resume':[2], deploy:[2,3,4,5,6], config:[7], 'deploy-validator':[1,2], 'set-validator':[2], 'nominate-admin':[2], 'accept-admin':[1],
+    'plan-preview':[3], 'plan-mint':[8], 'plan-set-pricing':[2], 'plan-validator':[1], 'plan-resume':[2], deploy:[2,3,4,5,6], config:[7], 'deploy-validator':[1,2], 'set-validator':[2], 'nominate-admin':[2], 'accept-admin':[1],
     'set-item-template':[1,2], mint:[5], 'reclaim-mint':[2], 'retry-ack':[2], offer:[7], accept:[2], cancel:[2] };
   if (!Object.hasOwn(arity,cmd) || !arity[cmd].includes(args.length)) throw Error(help);
   const [a,b,c,d,e,f,g] = args, messages = [], contracts = {};
@@ -119,20 +124,25 @@ export async function plan([cmd,...args],{only,network='testnet'}={}) {
     deploy('validator',{code:validatorCode,data:beginCell().storeUint(release,32).endCell()}, '0.15');
   switch (cmd) {
     case 'plan-core': {
-      const [validatorCode,itemCode,registry,controller] = await Promise.all(
-        ['validator-v1','core/item','core/collection','core/controller'].map(code));
-      const validator = deployValidator(validatorCode,uint(c,32));
+      const [validatorCode,itemCode,registry,controller,pricer] = await Promise.all(
+        ['core/validator','core/item','core/collection','core/controller','core/pricing'].map(code));
+      const validator = deploy('validator',{code:validatorCode,data:validatorData(uint(c,32))},'0.15');
+      const pricing = deploy('pricing',{code:pricer,data:pricingData(parse(b),parse(a),coins(d))},'0.15');
       // No issuer until the admin explicitly authorizes the deployed controller.
       const collection = deploy('collection',{code:registry,
         data:registryData(parse(b),new Address(0,Buffer.alloc(32)),itemCode)},'0.4');
       deploy('controller',{code:controller,
-        data:controllerData(collection,parse(b),validator,parse(a),coins(d))},'0.4');
+        data:controllerData(collection,parse(b),validator,pricing)},'0.4');
       break;
     }
-    case 'plan-controller':
+    case 'plan-controller': {
+      const pricing = deploy('pricing',{code:await code('core/pricing'),data:pricingData(parse(b),parse(d),coins(e))},'0.15');
       deploy('controller',{code:await code('core/controller'),
-        data:controllerData(parse(a),parse(b),parse(c),parse(d),coins(e))},'0.4');
+        data:controllerData(parse(a),parse(b),parse(c),pricing)},'0.4');
       break;
+    }
+    case 'plan-validator': deploy('validator',{code:await code('core/validator'),data:validatorData(uint(a,32))},'0.15'); break;
+    case 'plan-set-pricing': send(setPricing(parse(b))); break;
     case 'plan-authorize': send(authorize(parse(b))); break;
     case 'plan-policy': send(policy(parse(b),coins(c),flag(d))); break;
     case 'plan-preview': {
@@ -167,12 +177,22 @@ export async function plan([cmd,...args],{only,network='testnet'}={}) {
     case 'nominate-admin': send(nominateAdminBody(parse(b))); break;
     case 'accept-admin': send(acceptAdminBody()); break;
     case 'set-item-template': send(setItemTemplateBody(b ? Cell.fromBase64(readFileSync(b).toString('base64')) : await code('item'))); break;
-    case 'plan-mint':
+    case 'plan-mint': {
+      const bytes = readFileSync(args[7]);
+      const {stages,mint} = submission(bytes,parse(a),{route:uint(b,64),revision:uint(d,64),handle:g});
+      contracts.drawingId = '0x'+createHash('sha256').update(bytes).digest('hex');
+      for (const stage of stages) messages.push({address:str(parse(e)),amount:String(stageAmount),payload:boc(stage)});
+      messages.push({address:str(parse(c)),amount:String(coins(f)+validationAllowance(bytes.length)),payload:boc(mint)});
+      if (stages.length) {
+        const validUntil = Math.floor(Date.now()/1000)+600;
+        return {contracts,transactions:messages.map(message=>({network:target.chain,validUntil,messages:[message]}))};
+      }
+      break;
+    }
     case 'mint': {
-      const allowance = cmd === 'plan-mint' ? controllerAllowance : mintAllowance;
       const bytes = readFileSync(e);
       contracts.drawingId = '0x'+createHash('sha256').update(bytes).digest('hex');
-      send(mintBody(packVma(bytes),{revision:uint(b,64),handle:d}),coins(c)+allowance(bytes.length));
+      send(mintBody(packVma(bytes),{revision:uint(b,64),handle:d}),coins(c)+mintAllowance(bytes.length));
       break;
     }
     case 'reclaim-mint': send(reclaimBody(uint(b,64))); break;
@@ -275,9 +295,11 @@ async function main(args) {
   if (!args.length || args.includes('--help')) { console.log(help); return; }
   if (args[0] === 'core-status' && args.length === 2) {
     const controller = asAddress((await getter(args[1],'get_mint_controller'))[0]);
-    const [revision,admin,treasury,mintFeeNano,paused,validator,collection] = await getter(controller,'get_config');
+    const [route,admin,pricer,validator,collection] = await getter(controller,'get_config');
+    const pricing = asAddress(pricer);
+    const [revision,treasury,mintFeeNano,paused] = await getter(pricing,'get_quote');
     if (!Address.parse(asAddress(collection)).equals(Address.parse(args[1]))) throw Error('Controller for wrong collection');
-    console.log({controller,revision,admin:asAddress(admin),treasury:asAddress(treasury),mintFeeNano,
+    console.log({controller,route,pricing,revision,admin:asAddress(admin),treasury:asAddress(treasury),mintFeeNano,
       paused:paused!==0n,validator:asAddress(validator)});
     return;
   }

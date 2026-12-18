@@ -9,6 +9,7 @@ import { Address, Cell, loadStateInit, toNano } from '@ton/core';
 import { plan, deploymentOptions } from './testnet.mjs';
 import { verifyGallery } from './testnet-deploy-verify.mjs';
 import { createReader } from './vimmers-reader.mjs';
+import { canvasBudget, pageSize } from './core-validator.mjs';
 
 test('unsigned core plans, verified gallery quotes, NFT reads and preview use the same sandbox contracts',async t=>{
   const chain = await Blockchain.create();
@@ -64,7 +65,7 @@ test('unsigned core plans, verified gallery quotes, NFT reads and preview use th
   const file = join(dir,'test.vma');
   writeFileSync(file,bytes);
   const quote = await reader.prepareMint(bytes,'Cat');
-  const cli = await plan(['plan-mint',controller.address,'1','0.2','Cat',file]);
+  const cli = await plan(['plan-mint',controller.address,'1',contracts.pricing.address,'1',contracts.validator.address,'0.2','Cat',file]);
   assert.deepEqual(quote.message,cli.transaction.messages[0]);
   await replay(artist,[quote.message]);
   const result = await reader.confirmedMint(quote.id);
@@ -80,9 +81,28 @@ test('unsigned core plans, verified gallery quotes, NFT reads and preview use th
   const next = replacement.contracts.controller.address;
   await replay(admin,(await plan(['plan-authorize',collection.address,next])).transaction.messages);
   const changed = await reader.prepareMint(second,'Dog');
-  assert.equal(changed.message.address,next);
+  assert.equal(changed.message.address,replacement.contracts.pricing.address);
   assert.equal(changed.price,toNano('0.3'));
   await assert.rejects(createReader({...config,controllerCodeHash:'wrong'},transport).prepareMint(second,'Dog'),/Unexpected/);
   await replay(artist,[changed.message]);
   assert.equal((await reader.confirmedMint(quote.id)).address,result.address);
+
+  // Offset by one byte so the X varint straddles both page and upload boundaries.
+  // Both starts advance by 16384 half-cells except the first X delta (64).
+  const wide = Buffer.concat([bytes,Buffer.from([128,1,128,128,2,0,0]),
+    ...Array(canvasBudget.strokes-2).fill(Buffer.from([128,128,2,128,128,2,0,0]))]);
+  assert(wide.length>2*pageSize);
+  writeFileSync(file,wide);
+  const large = await reader.planMint(wide,'Wide');
+  const staged = await plan(['plan-mint',next,'1',replacement.contracts.pricing.address,'1',
+    contracts.validator.address,'0.3','Wide',file]);
+  assert.deepEqual(staged.transactions.map(tx=>tx.messages),[...large.stages,large.message].map(msg=>[msg]));
+  assert.equal(large.stages.length,1);
+  assert(staged.transactions.every(tx=>Buffer.from(tx.messages[0].payload,'base64').length<60000));
+  await assert.rejects(reader.prepareMint(wide,'Wide'),{mintCode:'UPLOAD_REQUIRED'});
+  const before = await artist.getBalance();
+  for (const tx of staged.transactions) await replay(artist,tx.messages);
+  assert.deepEqual(Buffer.from(await reader.previewBytes(large.id)),wide);
+  assert.equal((await reader.confirmedMint(large.id)).handle,'Wide');
+  t.diagnostic(`${wide.length} bytes, ${canvasBudget.strokes} dots, ${staged.transactions.length} approvals: ${before-await artist.getBalance()-large.price} nanotons above mint fee`);
 });
