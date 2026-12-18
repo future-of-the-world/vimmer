@@ -83,7 +83,7 @@ fun validate(mutate service:Service,ticket:Ticket,mutate data:Bundle,saved:Cell<
             reverse.push(data.leaves.mustGet(i));
         }
         assert (ticket.id == hashBytes(reverse,cells,data.count)) throw BAD_VMA;
-        scan = startCanvasScan(data.leaves.mustGet(0),data.size);
+        scan = startCanvasScan(data.leaves.mustGet(0),data.size,data.leaves,data.count);
     } else {
         scan = saved.load();
     }

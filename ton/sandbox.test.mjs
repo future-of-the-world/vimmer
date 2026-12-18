@@ -362,6 +362,9 @@ test('core packed vectors, coverage, row predictors and logical work match Canva
     'fe201fffe00000000000000003fffffff7ffffffe80000000fffffffffffffffffffffff3fffffff8000000000000001fffffffa',
     'fe120000831dc0e4ff0210', // shared start, nearby uncovered dot
     'fe0a010042f0e0', // dot before the first arbitrary direction
+    'fe400008435b63be80', // directions may recur at a new start after a vertical
+    'fe200018430a6e18', // separated verticals with a different slope between them
+    'fe320008842656aed0ff0010', // shared starts, sparse dot outside every interval
     'e0b000bf0000ff0011', // extended gap, length and skipped row
   ]) await compare(packed(tail),tail,true);
   for (const tail of [
@@ -369,6 +372,10 @@ test('core packed vectors, coverage, row predictors and logical work match Canva
     'fe08000081a1','fe080000a150','fe0800003f00','feffffffff0f000000','fe0d0000fe0d0000',
     'c000','ff010200','ff800000','ffffffffff10','fe1d002010a0', // touching collinear
     'fe0a000083b8ff0210', // dot covered by a slope
+    'fe200000835b6e', // same start and slope, interrupted by another direction
+    'fe2000104315bcc0', // touching verticals with a different slope between them
+    'fe120008432ec0ff0400', // sparse dot on a vertical endpoint
+    'fe300008842656aeb0', // collinear pair in the second group of starts
     'fe100110841de4c0ff0001', // collinear overlap
   ]) await compare(packed(tail),tail,false);
   await compare(dot,'old magic',false);

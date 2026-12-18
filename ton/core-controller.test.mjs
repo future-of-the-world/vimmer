@@ -8,7 +8,7 @@ import { canvasBudget, contentTree, submission, validatorData, validationAllowan
 import { reclaimBody, setValidatorBody } from './client.mjs';
 import { registryData, authorize, resume } from './core-collection.mjs';
 import { controllerData } from './core-controller.mjs';
-import { pricingData, policy } from './core-pricing.mjs';
+import { acceptQuote, pricingData, policy } from './core-pricing.mjs';
 import { canvasEngine } from './canvas-engine.mjs';
 
 const [item,registry,service,checker,pricer] = await Promise.all(['core/item','core/collection','core/controller','core/validator','core/pricing'].map(code));
@@ -220,6 +220,63 @@ test('validator rejects substituted bytes, malformed trees and oversized logical
     assert.equal(await escrow(),0n);
     assert.equal(await status(dot),0);
   }
+});
+
+// 335 vectors from x=0, with 9 bits of y, 4 of dx and 11 of signed dy.
+// The row stream begins at byte 1015, just before a leaf boundary.
+function fan(dots,covered=false) {
+  const prefix = Buffer.from('564d4102fee22900490b','hex');
+  const vectors = Buffer.alloc(335*3);
+  for (let y=0;y<335;y++) {
+    const [dx,dy] = covered && y===334 ? [2,-333] : [8+y%8,513+y];
+    const v = dy<0 ? -2*dy-2 : 2*dy-1;
+    vectors.writeUIntBE((y<<15)|(dx<<11)|v,3*y,3);
+  }
+  return Buffer.concat([prefix,vectors,Buffer.of(0xf8),Buffer.alloc(dots-1,0xe0)]);
+}
+
+test('concurrent sparse scans use bounded state across split rows; larger dot sets use the full index',async()=>{
+  const {chain,alice,controller,pricing,validator,escrow,status,treasury,mint} = await setup();
+  const cells = async()=> (await chain.getContract(validator)).account.account.storageStats.used.cells;
+  const initial = await cells();
+  const drawings = [fan(2),fan(4)];
+  const streams = drawings.map((bytes,i)=>{
+    const data = beginCell().storeUint(hash(bytes),256).storeRef(contentTree(bytes,1016));
+    const draft = beginCell().storeRef(beginCell().storeStringTail('Fan'+i)).storeRef(data).endCell();
+    return chain.sendMessageIter(internal({from:alice.address,to:pricing,value:price+allowance(bytes),
+      body:acceptQuote(controller,1,1,draft)}),{allowParallel:true});
+  });
+  const active = await Promise.all(streams);
+  let peak = initial, paid = 0, checkpoints = 0;
+  while (active.length) {
+    for (const stream of [...active]) {
+      const {value:tx,done} = await stream.next();
+      if (done) { active.splice(active.indexOf(stream),1); continue; }
+      assert(!tx.description.aborted);
+      if (tx.inMessage?.info.dest.equals(treasury.address)) paid++;
+      if (op(tx)===0x5343414e) {
+        checkpoints++;
+        const size = await cells();
+        if (size>peak) peak = size;
+      }
+    }
+  }
+  assert(checkpoints>=2 && peak>initial && peak<initial+100n);
+  assert.equal(await cells(),initial);
+  assert.equal(paid,2);
+  for (const bytes of drawings) assert.equal(await status(bytes),2);
+
+  // The fifth dot requires distinct direction accounting over multiple pages.
+  const indexed = fan(5);
+  success(await mint(indexed,'Indexed'));
+  assert.equal(await status(indexed),2);
+  for (const count of [2,4,5]) {
+    const bad = fan(count,true); // last vector ends at the second dot (2,1)
+    assert.throws(()=>allowance(bad));
+    assert.equal(rejected(await mint(bad,'Covered',1,1,toNano('3'))),price);
+    assert.equal(await status(bad),0);
+  }
+  assert.equal(await escrow(),0n);
 });
 
 test('8192 packed verticals mint with the work quote and retain rent',async t=>{
