@@ -11,7 +11,6 @@
       <ellipse cx="55.2" cy="39.5" rx="2.2" ry="3.2"/>
     </g>
     <g fill="none" stroke="#bbc5b1" stroke-width="1.7" stroke-linecap="round">
-      <path d="M29 30 Q34 30 37 26 M50 26 Q53 29.5 57 30"/>
       <path d="M40 55 Q44 50 49 54"/>
     </g>
     <g fill="#98c4cc">
