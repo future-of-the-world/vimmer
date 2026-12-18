@@ -38,14 +38,17 @@ function fixture(supported = true) {
 test('only observes the actual WebGL context and restores the canvas method', () => {
   const { canvas, gl, requests, extensions, hide, install } = fixture();
   const original = canvas.getContext;
-  install(canvas);
+  const unavailable = install(canvas);
   hide(false);
   assert.deepEqual(requests, [], 'do not create a context on an early departure');
   assert.equal(canvas.getContext('2d'), null);
+  assert.equal(unavailable(), false);
   assert.equal(canvas.getContext('webgl2'), null);
+  assert.equal(unavailable(), true);
   assert.notEqual(canvas.getContext, original, 'wait for a successful WebGL request');
   const options = Object.freeze({ ready: true, antialias: false });
   assert.equal(canvas.getContext('webgl2', options), gl);
+  assert.equal(unavailable(), false, 'a successful retry clears the fallback');
   assert.deepEqual(requests.map(([type]) => type), ['2d', 'webgl2', 'webgl2']);
   assert.equal(requests[0].length, 1, 'other context requests pass through unchanged');
   assert.deepEqual({ ...requests[1][1] }, { depth: false });

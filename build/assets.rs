@@ -296,6 +296,11 @@ pub fn prepare(root: &Path, doom: bool, ton_mode: Option<&str>) -> io::Result<Ar
             replace(&mut text, "__VIMMER_TON_MODULE__", module)?;
         }
         if name == "canvas/index.html" {
+            replace(
+                &mut text,
+                "<!-- WEBGL_ART -->",
+                &fs::read_to_string("web/canvas/glance.svg")?,
+            )?;
             let doom_url = site.urls.get(DOOM).map(serde_json::to_string).transpose()?;
             replace(
                 &mut text,

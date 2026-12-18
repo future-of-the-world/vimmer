@@ -64,6 +64,15 @@
     #sound-hint:not([hidden]) { position: fixed; inset: 0; display: grid; align-items: end; justify-items: center; padding: 1rem; touch-action: manipulation; }
     #sound-hint span { padding: .6rem; background: #d4d6d1; text-align: center; }
     #error { position: fixed; inset: 24px; white-space: pre-wrap; overflow-wrap: anywhere; }
+    #webgl-error {
+      display: grid; place-items: center; overflow: auto; touch-action: auto;
+      color: #353b34; text-align: center; line-height: 1.6;
+    }
+    #webgl-error > div { padding: 2rem 1rem; }
+    #webgl-error svg { display: block; margin: 0 auto 1rem; }
+    #webgl-error h1 { margin: 0 0 1.5rem; font-size: clamp(1.2rem, 4vw, 2rem); line-height: 1.12; }
+    #webgl-error a { display: inline-block; padding: .55rem .9rem; background: #353b34; color: #f2f3ee; text-decoration: none; }
+    #webgl-error a:focus-visible { outline: 2px solid #353b34; outline-offset: 4px; }
     #doom-status { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 48px); padding: 8px 12px; background: #d4d6d1; color: #424940; text-align: center; pointer-events: none; }
     #drawing-export:focus { outline: none; }
     #drawing-export > p { margin-block-start: 0; }
@@ -107,6 +116,15 @@
   <div id="sound-hint" role="status" hidden><span></span></div>
   <div id="canvas-loading"><p role="status">Loading…</p></div>
   <p id="error" role="alert" hidden></p>
+  <template id="webgl-fallback">
+    <main id="webgl-error">
+      <div>
+        <!-- WEBGL_ART -->
+        <h1>WebGL2 required</h1>
+        <a href="/">vimmer.dev →</a>
+      </div>
+    </main>
+  </template>
   <output id="doom-status" role="status" hidden></output>
   <dialog id="drawing-export" class="drawing-dialog" aria-label="Your Drawing">
     <div id="drawing-preview" class="drawing-dialog-preview" hidden></div>
@@ -161,6 +179,16 @@
     // The tour opener is only for closing a new tab on Escape, never for playback.
     const tourTab = lesson && window.opener;
     let readCanvasKeyScope = () => 0;
+    let webglUnavailable = () => false;
+    const webglScreen = document.querySelector("#webgl-fallback").content.firstElementChild;
+    window.addEventListener("keydown", event => {
+      if (!webglScreen.isConnected || event.defaultPrevented || event.repeat || event.isComposing ||
+          event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
+          !["Enter", "Escape"].includes(event.key)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      webglScreen.querySelector("a").click();
+    }, { capture: true });
     if (!readOnly && (fromGallery || tourTab)) {
       const leave = () => {
         if (incoming || tourTab) window.close();
@@ -177,6 +205,13 @@
       }, { capture: true });
     }
     const fail = error => {
+      console.error(error);
+      if (webglScreen.isConnected) return;
+      if (webglUnavailable()) {
+        document.title = "WebGL2 required — Vimmer";
+        document.body.replaceChildren(webglScreen);
+        return;
+      }
       loading.remove();
       zoomControls.hidden = true;
       speedButton.hidden = true;
@@ -184,7 +219,6 @@
       const message = document.querySelector("#error");
       message.hidden = false;
       message.textContent = "Could not start Vimmer. Use a WebGL2-capable browser with hardware acceleration enabled.\n" + error;
-      console.error(error);
     };
     window.addEventListener("error", event => fail(event.message));
     window.addEventListener("unhandledrejection", event => fail(event.reason));
@@ -446,12 +480,17 @@
     function releaseRendererOnDiscard(canvas) {
       // wgpu presents color to the browser framebuffer. Scene depth lives in
       // Bevy's multisampled attachment, not in a second canvas depth buffer.
+      let unavailable = false;
       const getContext = canvas.getContext;
       const previous = Object.getOwnPropertyDescriptor(canvas, "getContext");
       canvas.getContext = function (...args) {
-        if (args[0] === "webgl2") args[1] = { depth: false, ...args[1] };
+        if (args[0] !== "webgl2") return Reflect.apply(getContext, this, args);
+        args[1] = { depth: false, ...args[1] };
+        // Observe the renderer's request, including throws, without probing a second context.
+        unavailable = true;
         const gl = Reflect.apply(getContext, this, args);
-        if (args[0] === "webgl2" && gl) {
+        if (gl) {
+          unavailable = false;
           if (previous) Object.defineProperty(canvas, "getContext", previous);
           else delete canvas.getContext;
           window.addEventListener("pagehide", event => {
@@ -462,6 +501,7 @@
         }
         return gl;
       };
+      return () => unavailable;
     }
 
     function startWithSoundRecovery(start) {
@@ -571,7 +611,7 @@
       }
       installPlaybackVisibility(set_playback_visibility);
       const script = drawing?.kind === "vma" ? gallery_script(new Uint8Array(drawing.data)) : drawing?.data;
-      releaseRendererOnDiscard(canvas);
+      webglUnavailable = releaseRendererOnDiscard(canvas);
       const startCanvas = () => start(script, /* DOOM_ASSET */ null, readOnly);
       let mapAvailable = false;
       if (readOnly) {

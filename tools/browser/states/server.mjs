@@ -97,7 +97,8 @@ function snapshot(info) {
       html = html.replace('</style>', 'h1 { font-size: clamp(1.2rem, 4vw, 2rem); }\n  </style>');
     }
     if (webgl && state!=='error') {
-      const art = readFileSync(new URL(`./${state}.svg`,import.meta.url),'utf8');
+      const source = state==='glance' ? '../../../web/canvas/glance.svg' : './heart.svg';
+      const art = readFileSync(new URL(source,import.meta.url),'utf8');
       html = html.replace(/<svg[\s\S]*?<\/svg>/, art);
     }
     html = html.replace('<!-- SITE_DOMAIN -->Home', info.gallery?domains.vimmers:domains.vimmer);
