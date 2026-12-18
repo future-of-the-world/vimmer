@@ -24,6 +24,7 @@ try {
     assert(paths.includes('/mint/invalid-drawing') && paths.includes('/export/unfinished'));
     assert.equal(new Set(paths).size, paths.length);
     assert(paths.includes('/text/size'));
+    assert(paths.includes('/text/symbol') && !paths.includes('/text/font'));
     assert(!paths.includes('/text/long') && !paths.includes('/text/fit'));
     await page.getByRole('searchbox').fill('Drawing too complex to export');
     assert.equal(await page.locator('section a:visible').count(), 1);
@@ -156,6 +157,18 @@ try {
           assert.equal(await page.locator('#draft-note').textContent(), '');
           assert(await page.locator('#draft-action').isDisabled());
         }
+      } else if ((group==='text' && !['recording','multiline'].includes(state)) ||
+                 path==='/canvas/error' || path==='/canvas/missing') {
+        const note = page.locator(group==='text' ? '#canvas-text output' : '#error');
+        assert.equal(await note.textContent(), site[group][state], path);
+        assert(!site[group][state].endsWith('.'), path);
+        if (mobile) await page.setViewportSize({width:320,height:844});
+        assert(await note.evaluate(el=>{
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          return range.getClientRects().length===1 && el.scrollWidth<=el.clientWidth;
+        }),path);
+        if (mobile) await page.setViewportSize({width:390,height:844});
       } else if (group==='export') {
         const dialog = page.locator('#drawing-export');
         const ready = state==='ready' || state==='copied';

@@ -32,8 +32,9 @@ for (const sections of [gallery, site]) {
     }
   }
 }
-// Keep diagnostic links working without listing duplicate mint screens.
+// Keep diagnostic links working without listing duplicate screens.
 const visibleCount = pages.size;
+pages.set('/text/font', pages.get('/text/symbol'));
 for (const state of ['long','fit']) pages.set('/text/' + state, pages.get('/text/size'));
 for (const [state, example] of Object.entries({
   getter:'rpc', stack:'rpc', uncertain:'confirming', approving:'confirming', declined:'bill',

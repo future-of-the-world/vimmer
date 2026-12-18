@@ -10,8 +10,7 @@ export async function show({$,key,wait,sleep}) {
   if (group==='canvas' && ['error','missing'].includes(state)) {
     $('#canvas-loading').remove();
     $('#error').hidden=false;
-    $('#error').textContent='Could not start Vimmer. Use a WebGL2-capable browser with hardware acceleration enabled.\n'+
-      (state==='missing'?label:'WebGL2 is unavailable.');
+    $('#error').textContent=label;
     return;
   }
   await wait(()=>!$('#canvas-loading'));
@@ -47,7 +46,7 @@ export async function show({$,key,wait,sleep}) {
     key(canvas,'t','KeyT');
     await wait(()=>!$('#canvas-text').hidden);
     if (state!=='recording') $('#canvas-text-input').value=state==='multiline'?'Hello\nVimmy':
-      ['font','symbol'].includes(state)?'✧':'Hello';
+      state==='symbol'?'✧':'Hello';
     if (!['recording','multiline'].includes(state)) $('#canvas-text output').textContent=label;
     return;
   }
