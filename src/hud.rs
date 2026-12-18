@@ -423,16 +423,14 @@ fn paint(
         (With<CounterInkIndicator>, Without<Island>, Without<Text2d>),
     >,
     mut ink_dot: Query<&mut Visibility, (With<CounterInkDot>, Without<CounterInkIndicator>)>,
-    mut texts: Query<
-        (
-            Option<&SceneNode>,
-            Option<&WorldNode>,
-            &TextLayoutInfo,
-            &Anchor,
-            &mut Transform,
-        ),
-        With<Text2d>,
-    >,
+    mut texts: Query<(
+        Option<&SceneNode>,
+        Option<&WorldNode>,
+        &TextLayoutInfo,
+        &Anchor,
+        &mut Transform,
+        &Text2d,
+    )>,
 ) {
     let _span = crate::profile::span(crate::profile::Stage::Hud);
     let size = Vec2::new(window.width(), window.height());
@@ -443,13 +441,34 @@ fn paint(
         crate::map_view::display_pose(map.as_deref(), motion.pose(prefs.motion.reduced())).camera;
     let padding = PADDING * scale;
     let fullmap = map.as_ref().is_some_and(|m| m.active);
+    // Keep the longer desktop navigation hint at header size and leave a
+    // gap before it even when the coordinates have many digits.
+    let navigation_left = map
+        .as_deref()
+        .filter(|_| mode == Mode::Canvas && !fullmap && !prefs.mobile_viewer)
+        .and_then(|map| {
+            texts.iter().find_map(|(_, world, layout, _, _, text)| {
+                (matches!(world, Some(WorldNode::ModeLabel))
+                    && text.0 == map.canvas_navigation_hint())
+                .then(|| size.x * 0.5 - (28.0 + layout.size.x.ceil()) * scale)
+            })
+        });
+    let slot_for = |group: Group| {
+        let mut slot = group.slot(size, mode, &utility_layout);
+        if let Some(left) = navigation_left {
+            match group {
+                Group::Mode => slot.min.x = left,
+                Group::Coordinates => slot.max.x = slot.max.x.min(left - 16.0 * scale),
+                _ => {}
+            }
+        }
+        slot
+    };
     let coordinate_fit = texts
         .iter()
         .filter(|(node, world, ..)| is_coordinate(*node, *world))
-        .map(|(node, world, layout, anchor, transform)| {
-            let slot = text_group(node, world)
-                .unwrap()
-                .slot(size, mode, &utility_layout);
+        .map(|(node, world, layout, anchor, transform, _)| {
+            let slot = slot_for(text_group(node, world).unwrap());
             fitting_scale(
                 Rect::from_corners(slot.min + padding, slot.max - padding),
                 transform.translation.truncate() - camera,
@@ -464,7 +483,7 @@ fn paint(
             .flatten()
     });
     let mut counter_glyph_top = None;
-    for (node, world, layout, anchor, mut transform) in &mut texts {
+    for (node, world, layout, anchor, mut transform, _) in &mut texts {
         let Some(group) = text_group(node, world) else {
             continue;
         };
@@ -477,7 +496,7 @@ fn paint(
         {
             continue; // No text bounds means no paper island either.
         }
-        let slot = group.slot(size, mode, &utility_layout);
+        let slot = slot_for(group);
         let position = transform.translation.truncate() - camera;
         let utility = matches!(
             group,

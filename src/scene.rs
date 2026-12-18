@@ -85,6 +85,7 @@ pub fn spawn(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<ColorMaterial>,
+    mode_font: Handle<Font>,
 ) {
     // Bevy 0.19 needs nonempty GPU buffers even for absent scenery. Keep valid
     // placeholders hidden, as the ink renderer does, instead of uploading an
@@ -171,6 +172,11 @@ pub fn spawn(
             node,
             Text2d::new(""),
             TextFont {
+                font: if matches!(node, WorldNode::ModeLabel) {
+                    mode_font.clone().into()
+                } else {
+                    default()
+                },
                 font_size: FontSize::Px(font_size),
                 ..default()
             },
@@ -630,6 +636,8 @@ pub fn paint(
                             .and_then(|buffer| buffer.speed_hint(&motion, prefs.motion))
                     {
                         hint
+                    } else if game.mode == Mode::Canvas && !map.active && !prefs.mobile_viewer {
+                        map.canvas_navigation_hint().into()
                     } else {
                         game.mode_label(&levels)
                     };
@@ -766,7 +774,7 @@ mod tests {
                 |mut commands: Commands,
                  mut meshes: ResMut<Assets<Mesh>>,
                  mut materials: ResMut<Assets<ColorMaterial>>| {
-                    spawn(&mut commands, &mut meshes, &mut materials);
+                    spawn(&mut commands, &mut meshes, &mut materials, default());
                 },
             );
         app.update();
@@ -797,7 +805,7 @@ mod tests {
                 |mut commands: Commands,
                  mut meshes: ResMut<Assets<Mesh>>,
                  mut materials: ResMut<Assets<ColorMaterial>>| {
-                    spawn(&mut commands, &mut meshes, &mut materials);
+                    spawn(&mut commands, &mut meshes, &mut materials, default());
                 },
             )
             .add_systems(Update, paint.after(crate::game::update));
