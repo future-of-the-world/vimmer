@@ -5030,6 +5030,7 @@ dependencies = [
  "blake3",
  "flate2",
  "image",
+ "image-webp",
  "js-sys",
  "lyon_tessellation",
  "midly",
@@ -5065,6 +5066,7 @@ name = "vimmer-webp"
 version = "0.1.0"
 dependencies = [
  "image",
+ "image-webp",
  "resvg",
  "vimmer-script",
  "wasm-bindgen",

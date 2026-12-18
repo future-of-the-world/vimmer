@@ -1,20 +1,112 @@
-//! VMA fast paths for dense dots and subpixel strokes. Keep the fixed-point coverage and
-//! premultiplied source-over rounding of tiny-skia 0.12: the importer compares
-//! every decoded pixel with the SVG render. No general-purpose shader dispatch
-//! is needed for one constant ink color.
+//! Direct VMA rasterization. Match the SVG view box, drawing order and
+//! tiny-skia 0.12 coverage exactly: the importer verifies every decoded pixel.
 use super::SIZE;
-use crate::ink_svg::BODY_RGB;
+use crate::ink_svg::{BODY_RGB, CELL, INK_RADIUS};
 use image::RgbaImage;
-use resvg::tiny_skia::PathSegment::{LineTo, MoveTo};
-use resvg::tiny_skia::{ColorU8, FillRule, Paint, Pixmap, PixmapMut, Point, Transform};
-use resvg::usvg::{Node, Tree};
+use resvg::tiny_skia::{
+    ColorU8, FillRule, LineCap, Paint, Path, PathBuilder, Pixmap, PixmapMut, Point, Stroke,
+    Transform,
+};
+use vimmer_script::Stroke as Segment;
 
-pub(super) fn render(tree: &Tree, transform: Transform, mut pixmap: Pixmap) -> RgbaImage {
-    if render_ink(tree, transform, &mut pixmap.as_mut()).is_none() {
-        pixmap.data_mut().fill(0);
-        resvg::render(tree, transform, &mut pixmap.as_mut());
+#[path = "ink_spans.rs"]
+mod spans;
+
+const RADIUS: f32 = INK_RADIUS / CELL;
+const SIDE: usize = SIZE as usize;
+
+pub(super) fn render(strokes: &[Segment]) -> Option<RgbaImage> {
+    let origin = strokes.first()?.start;
+    let (mut lo, mut hi) = (origin, origin);
+    let mut dots = 0;
+    let mut horizontal = true;
+    for s in strokes {
+        dots += usize::from(s.is_dot());
+        horizontal &= s.delta[1] == 0;
+        for p in [s.start, s.end()] {
+            for i in 0..2 {
+                lo[i] = lo[i].min(p[i]);
+                hi[i] = hi[i].max(p[i]);
+            }
+        }
     }
-    rgba(pixmap)
+    let extent = |i: usize| (hi[i] - lo[i]) as f32 * 0.5 + 2. * RADIUS;
+    let (w, h) = (extent(0), extent(1));
+    let scale = SIZE as f32 / w.max(h);
+    let center = |v| (SIZE as f32 - v * scale) * 0.5;
+    let local = |p: [i64; 2]| {
+        Point::from_xy(
+            (p[0] - origin[0]) as f32 * 0.5,
+            (origin[1] - p[1]) as f32 * 0.5,
+        )
+    };
+    let corner = local([lo[0], hi[1]]);
+    let transform = Transform::from_row(scale, 0., 0., scale, center(w), center(h)).pre_concat(
+        Transform::from_translate(RADIUS - corner.x, RADIUS - corner.y),
+    );
+    let width = 2. * RADIUS * scale;
+    let mut pixmap = Pixmap::new(SIZE, SIZE)?;
+    let mut paint = Paint::default();
+    let [r, g, b] = BODY_RGB;
+    paint.set_color_rgba8(r, g, b, 255);
+    // ink_svg groups all the circles before the single stroked path.
+    if dots != 0 {
+        let points = strokes
+            .iter()
+            .filter(|s| s.is_dot())
+            .map(|s| local(s.start));
+        if dots >= 128 && (1.0..=32.0).contains(&width) {
+            dense_dots(points, transform, &paint, &mut pixmap.as_mut())?;
+        } else {
+            for p in points {
+                pixmap.fill_path(&circle(p)?, &paint, FillRule::Winding, transform, None);
+            }
+        }
+    }
+    if dots != strokes.len() {
+        let lines = strokes
+            .iter()
+            .filter(|s| !s.is_dot())
+            .map(|s| (local(s.start), local(s.end())));
+        if width < 1. {
+            hairlines(lines, width, transform, &mut pixmap.as_mut())?;
+        } else {
+            let mut builder = PathBuilder::new();
+            for (a, b) in lines {
+                builder.move_to(a.x, a.y);
+                builder.line_to(b.x, b.y);
+            }
+            let path = builder.finish()?;
+            let style = Stroke {
+                width: 2. * RADIUS,
+                line_cap: LineCap::Round,
+                ..Stroke::default()
+            };
+            if !horizontal
+                || width > 8.
+                || spans::fill(&path, &style, transform, &paint, &mut pixmap).is_none()
+            {
+                pixmap.stroke_path(&path, &paint, &style, transform, None);
+            }
+        }
+    }
+    Some(rgba(pixmap))
+}
+
+// usvg converts each quarter of our circle into one cubic. Use the same
+// tangent length (4/3 * tan(pi/8)) and round the control points only once.
+fn circle(Point { x, y }: Point) -> Option<Path> {
+    let mut path = PathBuilder::new();
+    let arm = f64::from(RADIUS) * 4. / 3. * (std::f64::consts::SQRT_2 - 1.);
+    let (x0, x1) = ((f64::from(x) - arm) as f32, (f64::from(x) + arm) as f32);
+    let (y0, y1) = ((f64::from(y) - arm) as f32, (f64::from(y) + arm) as f32);
+    path.move_to(x + RADIUS, y);
+    path.cubic_to(x + RADIUS, y1, x1, y + RADIUS, x, y + RADIUS);
+    path.cubic_to(x0, y + RADIUS, x - RADIUS, y1, x - RADIUS, y);
+    path.cubic_to(x - RADIUS, y0, x0, y - RADIUS, x, y - RADIUS);
+    path.cubic_to(x1, y - RADIUS, x + RADIUS, y0, x + RADIUS, y);
+    path.close();
+    path.finish()
 }
 
 fn rgba(pixmap: Pixmap) -> RgbaImage {
@@ -36,17 +128,16 @@ fn rgba(pixmap: Pixmap) -> RgbaImage {
 // pipeline per span. Resolve and blend one circle at a time: overlapping
 // dots must retain the original draw order and per-layer rounding.
 fn dense_dots(
-    dots: &[Node],
+    dots: impl Iterator<Item = Point>,
     transform: Transform,
     paint: &Paint<'_>,
     pixmap: &mut PixmapMut<'_>,
 ) -> Option<()> {
     let mut mask = resvg::tiny_skia::Mask::new(SIZE * 4, SIZE * 4)?;
-    let [r, g, b] = BODY_RGB;
+    let ink = coverage_colors();
     let stride = SIZE as usize;
-    for node in dots {
-        let Node::Path(dot) = node else { return None };
-        let path = dot.data().clone().transform(transform)?;
+    for dot in dots {
+        let path = circle(dot)?.transform(transform)?;
         let bounds = path.bounds();
         // The two scan converters round clip bounds differently. Keep
         // edge dots on the original antialiased path.
@@ -88,53 +179,38 @@ fn dense_dots(
                 // tiny-skia's SuperBlitter, even for partially covered pixels.
                 let coverage = samples * 16 - u32::from(last == 4);
                 let start = (y * stride + x) * 4;
-                let pixel = &mut pixmap.data_mut()[start..start + 4];
-                for (dst, src) in pixel.iter_mut().zip([r, g, b, 255]) {
-                    let value = u32::from(*dst) * (255 - coverage) + u32::from(src) * coverage;
-                    *dst = ((value + 255) >> 8) as u8;
-                }
+                composite(&mut pixmap.data_mut()[start..start + 4], coverage, &ink);
             }
         }
     }
     Some(())
 }
 
-// Only called on ink_svg::draw output: filled circles, then an optional
-// path of round-capped lines. Keep the SVG parser's exact transforms.
-fn render_ink(tree: &Tree, mut transform: Transform, pixmap: &mut PixmapMut<'_>) -> Option<()> {
-    let mut nodes = tree.root().children();
-    while let [Node::Group(group)] = nodes {
-        transform = transform.pre_concat(group.transform());
-        nodes = group.children();
-    }
-    let (dots, lines) = match nodes.split_last()? {
-        (Node::Path(path), dots) if path.stroke().is_some() => (dots, Some(path)),
-        _ => (nodes, None),
-    };
+fn coverage_colors() -> [[u8; 4]; 256] {
     let [r, g, b] = BODY_RGB;
-    let mut paint = Paint::default();
-    paint.set_color_rgba8(r, g, b, 255);
-    // Only pay for a 4 MiB scratch mask when many small dots can share it.
-    let diameter = 2. * crate::ink_svg::INK_RADIUS / crate::ink_svg::CELL * transform.sx;
-    if dots.len() >= 128 && (1.0..=32.0).contains(&diameter) {
-        dense_dots(dots, transform, &paint, pixmap)?;
-    } else {
-        if diameter >= 1. || lines.is_none() {
-            return None;
-        }
-        for node in dots {
-            let Node::Path(dot) = node else { return None };
-            pixmap.fill_path(dot.data(), &paint, FillRule::Winding, transform, None);
-        }
-    }
-    let Some(path) = lines else { return Some(()) };
-    let stroke = path.stroke()?;
-    let width = stroke.width().get() * transform.sx;
-    if width >= 1. {
-        pixmap.stroke_path(path.data(), &paint, &stroke.to_tiny_skia(), transform, None);
-        return Some(());
-    }
+    std::array::from_fn(|i| [r, g, b, 255].map(|v| mul(v, i as u8)))
+}
 
+// The antialiased fill blends before rounding, unlike subpixel hairlines.
+fn composite(pixel: &mut [u8], coverage: u32, ink: &[[u8; 4]; 256]) {
+    if pixel[3] == 0 {
+        pixel.copy_from_slice(&ink[coverage as usize]);
+        return;
+    }
+    let [r, g, b] = BODY_RGB;
+    for (dst, src) in pixel.iter_mut().zip([r, g, b, 255u8]) {
+        let value = u32::from(*dst) * (255 - coverage) + u32::from(src) * coverage;
+        *dst = ((value + 255) >> 8) as u8;
+    }
+}
+
+fn hairlines(
+    lines: impl Iterator<Item = (Point, Point)>,
+    width: f32,
+    transform: Transform,
+    pixmap: &mut PixmapMut<'_>,
+) -> Option<()> {
+    let [r, g, b] = BODY_RGB;
     let alpha = ((255 * (width * 256.) as u32) >> 8) as u8;
     if alpha == 0 {
         return Some(());
@@ -146,11 +222,7 @@ fn render_ink(tree: &Tree, mut transform: Transform, pixmap: &mut PixmapMut<'_>)
         pixels: pixmap.data_mut(),
         colors,
     };
-    let mut segments = path.data().segments();
-    while let Some(segment) = segments.next() {
-        let (MoveTo(mut a), Some(LineTo(mut b))) = (segment, segments.next()) else {
-            return None;
-        };
+    for (mut a, mut b) in lines {
         transform.map_point(&mut a);
         transform.map_point(&mut b);
         // Round caps extend by the area of a semicircle of radius 1/2.
@@ -163,8 +235,13 @@ fn render_ink(tree: &Tree, mut transform: Transform, pixmap: &mut PixmapMut<'_>)
             p.y += t.y * std::f32::consts::FRAC_PI_8;
             Some(())
         };
-        extend(&mut a, b)?;
-        extend(&mut b, a)?;
+        if a.y == b.y && a.x < b.x {
+            a.x -= std::f32::consts::FRAC_PI_8;
+            b.x += std::f32::consts::FRAC_PI_8;
+        } else {
+            extend(&mut a, b)?;
+            extend(&mut b, a)?;
+        }
         let fixed = |p: Point| [(p.x * 64.) as i32, (p.y * 64.) as i32];
         canvas.line(fixed(a), fixed(b));
     }
@@ -173,6 +250,22 @@ fn render_ink(tree: &Tree, mut transform: Transform, pixmap: &mut PixmapMut<'_>)
 
 fn mul(a: u8, b: u8) -> u8 {
     ((u16::from(a) * u16::from(b) + 255) >> 8) as u8
+}
+
+// Multiply alternating channels in parallel. Each 16-bit lane fits the
+// product and rounding bias without a carry into its neighbour.
+#[inline]
+fn over(dst: &mut [u8; 4], src: [u8; 4]) {
+    let pixel = u32::from_le_bytes(*dst);
+    if pixel == 0 {
+        *dst = src;
+        return;
+    }
+    let mask = 0x00ff00ff;
+    let inverse = 255 - u32::from(src[3]);
+    let pair = |p: u32| ((((p & mask) * inverse) + mask) >> 8) & mask;
+    let under = pair(pixel) | (pair(pixel >> 8) << 8);
+    *dst = u32::from_le_bytes(src).wrapping_add(under).to_le_bytes();
 }
 
 struct Canvas<'a> {
@@ -194,6 +287,39 @@ impl Canvas<'_> {
         }
     }
 
+    // Interior pixels share the same two source colors along a scanline.
+    fn horizontal(&mut self, left: i32, right: i32, y: i32) {
+        let row = (y + 32) >> 6;
+        let fraction = ((y + 32) & 63) * 4;
+        let left = left.max(0);
+        let right = right.min(SIZE as i32 * 64);
+        if left >= right {
+            return;
+        }
+        let first = left as usize >> 6;
+        let last = (right - 1) as usize >> 6;
+        for (j, alpha) in [(row - 1, 255 - fraction), (row, fraction)] {
+            if j as u32 >= SIZE || alpha == 0 {
+                continue;
+            }
+            let start = j as usize * SIDE;
+            let pixels = &mut self.pixels.as_chunks_mut::<4>().0[start + first..=start + last];
+            let color = |weight: i32| self.colors[((alpha * weight) >> 6) as usize];
+            if first == last {
+                over(&mut pixels[0], color(right - left));
+                continue;
+            }
+            let (head, rest) = pixels.split_first_mut().unwrap();
+            let (tail, middle) = rest.split_last_mut().unwrap();
+            over(head, color(64 - (left & 63)));
+            over(tail, color(1 + ((right - 1) & 63)));
+            let src = self.colors[alpha as usize];
+            for pixel in middle {
+                over(pixel, src)
+            }
+        }
+    }
+
     // Coordinates use 6 fractional bits, slopes use 16. Splitting at 511
     // pixels keeps the slope numerator in i32 and matches endpoint rounding.
     fn line(&mut self, a: [i32; 2], b: [i32; 2]) {
@@ -206,6 +332,10 @@ impl Canvas<'_> {
             return;
         }
         if dx == 0 && dy == 0 {
+            return;
+        }
+        if dy == 0 && a[0] < b[0] {
+            self.horizontal(a[0], b[0], a[1]);
             return;
         }
         let axis = usize::from(dy >= dx);
@@ -241,13 +371,23 @@ impl Canvas<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::drawing_image::{render_svg, webp, webp_with};
+    use crate::drawing_image::{drawing_svg, raster, webp};
     use vimmer_script::{Stroke, encode_strokes};
 
-    // Require the fast path, not just a successful fallback.
-    fn fast(tree: &Tree, transform: Transform, mut pixmap: Pixmap) -> RgbaImage {
-        render_ink(tree, transform, &mut pixmap.as_mut()).unwrap();
-        rgba(pixmap)
+    fn compare(strokes: &[Stroke]) {
+        let bytes = encode_strokes(strokes);
+        let reference = raster(&drawing_svg(&bytes).unwrap()).unwrap();
+        let direct = render(strokes).expect("direct path");
+        assert!(
+            reference == direct,
+            "raster differs for {} strokes",
+            strokes.len()
+        );
+        let encoded = webp(&bytes).unwrap();
+        assert_eq!(
+            crate::drawing_image::extract(&encoded).unwrap(),
+            Some(bytes.as_slice())
+        );
     }
 
     #[test]
@@ -283,12 +423,70 @@ mod tests {
                     delta: [17, span - 5],
                 },
             ];
-            let bytes = encode_strokes(&strokes);
-            assert!(
-                webp_with(&bytes, fast).unwrap() == webp_with(&bytes, render_svg).unwrap(),
-                "span {span}"
-            );
+            compare(&strokes);
         }
+    }
+
+    #[test]
+    fn horizontal_spans_match_across_the_pixel_width_boundary() {
+        // With the round caps, 766 and 767 half-cells straddle a 1px stroke.
+        for extent in [95, 127, 256, 511, 766, 767, 1024, 4095] {
+            let mut strokes = vec![Stroke {
+                start: [0, 0],
+                delta: [extent, 0],
+            }];
+            for y in 1..=64 {
+                for x in (0..extent - 10).step_by(13) {
+                    strokes.push(Stroke {
+                        start: [x, y],
+                        delta: [1 + (x + y) % 10, 0],
+                    });
+                }
+            }
+            strokes.push(Stroke {
+                start: [32, 32],
+                delta: [0, 0],
+            });
+            compare(&strokes);
+        }
+    }
+
+    #[test]
+    fn clipped_outline_keeps_subpixel_rounding_on_other_rows() {
+        // At this scale the first cap extends to 512.00006. Rounding just
+        // that cap instead of clipping the path changes pixel (450, 38).
+        compare(&[
+            Stroke {
+                start: [0, 0],
+                delta: [443, 0],
+            },
+            Stroke {
+                start: [391, 410],
+                delta: [14, 0],
+            },
+            Stroke {
+                start: [443, 443],
+                delta: [0, 0],
+            },
+        ]);
+    }
+
+    #[test]
+    fn translated_and_reversed_spans_keep_their_ink_bounds() {
+        compare(&[
+            Stroke {
+                start: [-37, 40],
+                delta: [300, 0],
+            },
+            Stroke {
+                start: [103, 42],
+                delta: [-123, 0],
+            },
+            Stroke {
+                start: [-19, 42],
+                delta: [20, 0],
+            },
+        ]);
     }
 
     #[test]
@@ -301,8 +499,7 @@ mod tests {
             .collect();
         for delta in [[0, 0], [23, 12]] {
             strokes[0].delta = delta;
-            let bytes = encode_strokes(&strokes);
-            assert!(webp_with(&bytes, fast).unwrap() == webp_with(&bytes, render_svg).unwrap());
+            compare(&strokes);
         }
     }
 
@@ -318,13 +515,12 @@ mod tests {
             start: [359, 359],
             delta: [0, 0],
         });
-        let bytes = encode_strokes(&strokes);
-        assert!(webp(&bytes).unwrap() == webp_with(&bytes, render_svg).unwrap());
+        compare(&strokes);
     }
 
     #[test]
     fn webp_matches_svg_for_reversed_and_negative_desktop_strokes() {
-        let bytes = encode_strokes(&[
+        compare(&[
             Stroke {
                 start: [50, 20],
                 delta: [-1024, -800],
@@ -338,22 +534,21 @@ mod tests {
                 delta: [0, 0],
             },
         ]);
-        assert!(webp(&bytes).unwrap() == webp_with(&bytes, render_svg).unwrap());
     }
 
     #[test]
-    fn keeps_wide_strokes_and_dots_on_the_reference_renderer() {
+    fn wide_strokes_and_dots_match_the_reference_renderer() {
         for delta in [[0, 0], [10, 10]] {
-            let bytes = encode_strokes(&[Stroke {
+            compare(&[Stroke {
                 start: [0, 0],
                 delta,
             }]);
-            assert!(webp(&bytes).unwrap() == webp_with(&bytes, render_svg).unwrap());
         }
     }
 }
 
-// Coverage math adapted from tiny-skia's scan/hairline_aa.rs.
+// Coverage math here and in ink_spans.rs adapted from tiny-skia's
+// scan/hairline_aa.rs, scan/path_aa.rs and edge.rs.
 // Copyright 2011 The Android Open Source Project
 // Copyright (c) 2011 Google Inc. All rights reserved.
 // Copyright (c) 2020 Yevhenii Reizner All rights reserved.

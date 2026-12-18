@@ -7,19 +7,29 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const SIZE: u32 = 512;
 #[path = "ink_raster.rs"]
 mod ink_raster;
-type Renderer = fn(&usvg::Tree, tiny_skia::Transform, tiny_skia::Pixmap) -> RgbaImage;
 
 pub(crate) fn webp(bytes: &[u8]) -> Result<Vec<u8>> {
-    webp_with(bytes, ink_raster::render)
-}
-
-fn webp_with(bytes: &[u8], render: Renderer) -> Result<Vec<u8>> {
-    let image = raster(&drawing_svg(bytes)?, render)?;
-    embed(encode_rgba(image, ImageFormat::WebP)?, bytes)
+    let strokes = vimmer_script::decode_vma(bytes, 100_000)?;
+    let pixels = match ink_raster::render(&strokes) {
+        Some(image) => image,
+        None => raster(&stroke_svg(&strokes)?)?,
+    };
+    // These previews have long runs of a single ink color and transparency.
+    // Avoid the predictor pass and keep the standard lossless VP8L frame.
+    let mut frame = Vec::new();
+    let mut encoder = image_webp::WebPEncoder::new(&mut frame);
+    let mut params = image_webp::EncoderParams::default();
+    params.use_predictor_transform = false;
+    encoder.set_params(params);
+    encoder.encode(&pixels, SIZE, SIZE, image_webp::ColorType::Rgba8)?;
+    embed(frame, bytes)
 }
 
 pub(crate) fn drawing_svg(bytes: &[u8]) -> Result<String> {
-    let strokes = vimmer_script::decode_vma(bytes, 100_000)?;
+    stroke_svg(&vimmer_script::decode_vma(bytes, 100_000)?)
+}
+
+fn stroke_svg(strokes: &[vimmer_script::Stroke]) -> Result<String> {
     let svg = crate::ink_svg::draw(|segment| {
         // VMA coordinates count half-cells. Keep large coordinates local for rasterization.
         let origin = strokes.first().map_or([0, 0], |s| s.start);
@@ -33,30 +43,22 @@ pub(crate) fn drawing_svg(bytes: &[u8]) -> Result<String> {
     Ok(svg)
 }
 
-fn raster(svg: &str, render: Renderer) -> Result<RgbaImage> {
+fn raster(svg: &str) -> Result<RgbaImage> {
     let tree = usvg::Tree::from_str(svg, &usvg::Options::default())?;
     let (w, h) = (tree.size().width(), tree.size().height());
     let scale = SIZE as f32 / w.max(h);
     let center = |extent| (SIZE as f32 - extent * scale) / 2.0;
     let transform = tiny_skia::Transform::from_row(scale, 0., 0., scale, center(w), center(h));
-    let pixmap = tiny_skia::Pixmap::new(SIZE, SIZE).ok_or("could not allocate raster")?;
-    Ok(render(&tree, transform, pixmap))
-}
-
-fn render_svg(
-    tree: &usvg::Tree,
-    transform: tiny_skia::Transform,
-    mut pixmap: tiny_skia::Pixmap,
-) -> RgbaImage {
-    resvg::render(tree, transform, &mut pixmap.as_mut());
-    RgbaImage::from_fn(SIZE, SIZE, |x, y| {
+    let mut pixmap = tiny_skia::Pixmap::new(SIZE, SIZE).ok_or("could not allocate raster")?;
+    resvg::render(&tree, transform, &mut pixmap.as_mut());
+    Ok(RgbaImage::from_fn(SIZE, SIZE, |x, y| {
         let c = pixmap.pixel(x, y).unwrap().demultiply();
         Rgba([c.red(), c.green(), c.blue(), c.alpha()])
-    })
+    }))
 }
 
 pub(crate) fn encode(svg: &str, format: ImageFormat) -> Result<Vec<u8>> {
-    encode_rgba(raster(svg, render_svg)?, format)
+    encode_rgba(raster(svg)?, format)
 }
 
 fn encode_rgba(rgba: RgbaImage, format: ImageFormat) -> Result<Vec<u8>> {
@@ -134,7 +136,7 @@ pub(crate) fn extract(image: &[u8]) -> Result<Option<&[u8]>> {
     }
     let pixels = image::DynamicImage::from_decoder(decoder)?.into_rgba8();
     let svg = drawing_svg(bytes).map_err(|e| format!("invalid embedded VMA: {e}"))?;
-    if raster(&svg, render_svg)? != pixels {
+    if raster(&svg)? != pixels {
         return Err("embedded VMA does not match preview; use --fit to import pixels".into());
     }
     Ok(Some(bytes))
