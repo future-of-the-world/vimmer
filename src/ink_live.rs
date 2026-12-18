@@ -1,4 +1,4 @@
-//! Retained, opaque ink tiles for wide mobile Canvas playback.
+//! Retained, opaque ink tiles for wide Canvas drawing and playback.
 use super::{CELL, Cell, DIRECTIONS, Paths, Vec2};
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -6,7 +6,9 @@ const TILE: i64 = 32;
 const JOURNAL_LIMIT: usize = 512;
 const MAX_INDEX_MARKS: usize = 64 * 1024;
 const MAX_INDEX_TILES: usize = 1024;
-const MAX_VIEW_TILES: u64 = 128;
+const MOBILE_VIEW_TILES: u64 = 128;
+// At 4 px per cell even a 1920×1080 desktop can exceed the mobile limit.
+const DESKTOP_VIEW_TILES: u64 = 1024;
 
 type Tile = Cell;
 
@@ -155,13 +157,18 @@ impl Index {
     }
 }
 
-fn view_tiles(origin: Cell, bounds: [i32; 4]) -> Option<(Cell, Cell)> {
+fn view_tiles(origin: Cell, bounds: [i32; 4], mobile: bool) -> Option<(Cell, Cell)> {
     let [l, r, b, t] = bounds.map(i64::from);
     let min = tile([origin[0].checked_add(l)?, origin[1].checked_add(b)?]);
     let max = tile([origin[0].checked_add(r)?, origin[1].checked_add(t)?]);
     let width = max[0].checked_sub(min[0])? as u64 / TILE as u64 + 1;
     let height = max[1].checked_sub(min[1])? as u64 / TILE as u64 + 1;
-    (width.saturating_mul(height) <= MAX_VIEW_TILES).then_some((min, max))
+    let limit = if mobile {
+        MOBILE_VIEW_TILES
+    } else {
+        DESKTOP_VIEW_TILES
+    };
+    (width.saturating_mul(height) <= limit).then_some((min, max))
 }
 
 fn local_ink(ink: &Paths, tile: Tile, marks: &TileMarks) -> Vec<(Vec2, Vec2)> {
@@ -219,12 +226,9 @@ fn local_ink(ink: &Paths, tile: Tile, marks: &TileMarks) -> Vec<(Vec2, Vec2)> {
     segments
 }
 
-#[cfg(target_arch = "wasm32")]
 pub(super) use render::ActiveTiles;
-#[cfg(target_arch = "wasm32")]
 pub(crate) use render::TileInk;
 
-#[cfg(target_arch = "wasm32")]
 mod render {
     use super::*;
     use crate::{art, profile, world};
@@ -244,8 +248,10 @@ mod render {
 
     impl ActiveTiles {
         pub(in crate::ink) fn new(layer: Entity, material: Handle<ColorMaterial>) -> Self {
-            let location = js_sys::Reflect::get(&js_sys::global(), &"location".into());
-            let force_mesh = location
+            #[cfg(not(target_arch = "wasm32"))]
+            let force_mesh = false;
+            #[cfg(target_arch = "wasm32")]
+            let force_mesh = js_sys::Reflect::get(&js_sys::global(), &"location".into())
                 .and_then(|location| js_sys::Reflect::get(&location, &"search".into()))
                 .ok()
                 .and_then(|search| search.as_string())
@@ -263,6 +269,12 @@ mod render {
                 index: Index::default(),
                 resident: HashMap::new(),
             }
+        }
+
+        pub(in crate::ink) fn retained(&self, attempt: u64) -> bool {
+            self.index
+                .snapshot
+                .is_some_and(|(scene, _)| scene == attempt)
         }
 
         fn retire(&mut self, commands: &mut Commands) {
@@ -286,11 +298,12 @@ mod render {
             attempt: u64,
             origin: Cell,
             bounds: [i32; 4],
+            mobile: bool,
         ) -> bool {
             if !self.enabled || self.blocked_attempt == Some(attempt) {
                 return false;
             }
-            let Some((min, max)) = view_tiles(origin, bounds) else {
+            let Some((min, max)) = view_tiles(origin, bounds, mobile) else {
                 self.clear(commands);
                 return false;
             };
@@ -467,8 +480,10 @@ mod tests {
             full.sort_unstable();
             assert_eq!(tiled, full);
         }
-        assert!(view_tiles([0, 0], [-160, 160, -140, 140]).is_some());
-        assert!(view_tiles([0, 0], [-400, 400, -400, 400]).is_none());
-        assert!(view_tiles([i64::MAX, 0], [-1, 1, -1, 1]).is_none());
+        assert!(view_tiles([0, 0], [-160, 160, -140, 140], true).is_some());
+        assert!(view_tiles([0, 0], [-400, 400, -400, 400], true).is_none());
+        assert!(view_tiles([0, 0], [-400, 400, -400, 400], false).is_some());
+        assert!(view_tiles([0, 0], [-800, 800, -800, 800], false).is_none());
+        assert!(view_tiles([i64::MAX, 0], [-1, 1, -1, 1], false).is_none());
     }
 }

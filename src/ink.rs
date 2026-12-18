@@ -16,7 +16,6 @@ pub(crate) mod canvas;
 #[cfg(any(test, target_arch = "wasm32"))]
 #[path = "ink_export.rs"]
 pub(crate) mod export;
-#[cfg(any(test, target_arch = "wasm32"))]
 #[path = "ink_live.rs"]
 mod live;
 #[path = "ink_pan.rs"]
@@ -45,7 +44,6 @@ pub struct Paths {
     // Fraction bits deduplicate repeated stamps without snapping animated tails.
     dots: HashMap<Cell, HashSet<[u32; 2]>>,
     revision: u64,
-    #[cfg(any(test, target_arch = "wasm32"))]
     tile_changes: live::Changes,
     // Scene entry seeds a circular body at world zero. Explicit clearing removes
     // that historical seed; the renderer supplies a transient body under Vimmy.
@@ -105,16 +103,14 @@ impl Paths {
         let revision = self.revision.wrapping_add(1);
         *self = Self {
             revision,
-            #[cfg(any(test, target_arch = "wasm32"))]
             tile_changes: live::Changes::cleared(revision),
             ..Self::without_spawn()
         };
     }
 
-    fn changed(&mut self, _anchor: Cell, _end: Option<Cell>) {
+    fn changed(&mut self, anchor: Cell, end: Option<Cell>) {
         self.revision = self.revision.wrapping_add(1);
-        #[cfg(any(test, target_arch = "wasm32"))]
-        self.tile_changes.record(self.revision, _anchor, _end);
+        self.tile_changes.record(self.revision, anchor, end);
     }
 
     pub fn dot(&mut self, origin: Cell, fraction: Vec2) {
@@ -333,7 +329,6 @@ pub struct Canvas {
     entities: [Entity; 2],
     cached: Option<(u64, u64, Cell, [i32; 4])>,
     overview: pan::Overview,
-    #[cfg(target_arch = "wasm32")]
     live: live::ActiveTiles,
     tip: Option<(Vec2, Vec2)>,
 }
@@ -369,7 +364,6 @@ pub fn spawn(
         entities,
         cached: None,
         overview: pan::Overview::default(),
-        #[cfg(target_arch = "wasm32")]
         live: live::ActiveTiles::new(layer, material),
         tip: None,
     });
@@ -377,8 +371,8 @@ pub fn spawn(
 
 #[allow(clippy::too_many_arguments)]
 pub fn paint(
-    #[cfg(target_arch = "wasm32")] mut commands: Commands,
-    #[cfg(target_arch = "wasm32")] mut tiles: Query<&mut Transform, With<live::TileInk>>,
+    mut commands: Commands,
+    mut tiles: Query<&mut Transform, With<live::TileInk>>,
     motion: Res<Motion>,
     game: Res<Game>,
     prefs: Res<Preferences>,
@@ -408,11 +402,14 @@ pub fn paint(
     let wide_canvas =
         game.mode == crate::game::Mode::Canvas && crate::wide_canvas(scale, prefs.mobile_viewer);
     let playing = buffer.is_some_and(|buffer| buffer.owns_movement(&motion));
-    #[cfg(target_arch = "wasm32")]
-    let tiled = prefs.mobile_viewer
-        && wide_canvas
+    // Desktop drawing can pause between every pair of strokes. Keep the
+    // tiles resident through those pauses instead of rebuilding both meshes.
+    let active = playing
+        || (!prefs.mobile_viewer
+            && (motion.moving() || motion.replaying() || canvas.live.retained(game.revision)));
+    let tiled = wide_canvas
+        && active
         && motion.ink.vectors.is_empty()
-        && playing
         && canvas.live.update(
             &mut commands,
             &mut meshes,
@@ -421,15 +418,13 @@ pub fn paint(
             game.revision,
             pose.origin,
             bounds,
+            prefs.mobile_viewer,
         );
-    #[cfg(not(target_arch = "wasm32"))]
-    let tiled = false;
     if tiled {
         if canvas.cached.take().is_some() {
             *strokes.get_mut(canvas.entities[0]).expect("settled stroke") = Visibility::Hidden;
         }
     } else {
-        #[cfg(target_arch = "wasm32")]
         canvas.live.clear(&mut commands);
         let cached = canvas.cached;
         let overview = if !wide_canvas || playing {
@@ -631,6 +626,44 @@ mod tests {
         assert_eq!(
             app.world().get::<Visibility>(settled),
             Some(&Visibility::Hidden)
+        );
+    }
+
+    #[test]
+    fn wide_desktop_drawing_keeps_tiles_between_moves_and_retires_them_on_exit() {
+        use crate::tests::{advance, mode_app, tap};
+
+        let mut app = mode_app(Mode::Canvas);
+        install_ink(&mut app);
+        app.add_systems(PostUpdate, paint);
+        advance(&mut app, 0.0);
+        for key in [KeyCode::KeyI, KeyCode::KeyI, KeyCode::KeyL] {
+            tap(&mut app, &[key]);
+        }
+        let mut tiles = app
+            .world_mut()
+            .query_filtered::<Entity, With<live::TileInk>>();
+        let first = tiles.single(app.world()).unwrap();
+        let settled = app.world().resource::<Canvas>().entities[0];
+        assert_eq!(
+            app.world().get::<Visibility>(settled),
+            Some(&Visibility::Hidden)
+        );
+        for key in [KeyCode::ArrowRight, KeyCode::KeyL, KeyCode::KeyI] {
+            tap(&mut app, &[key]);
+            assert_eq!(tiles.single(app.world()).unwrap(), first);
+        }
+        app.world_mut().resource_mut::<Motion>().clear_ink();
+        advance(&mut app, 0.0);
+        assert_eq!(tiles.iter(app.world()).count(), 0);
+        tap(&mut app, &[KeyCode::KeyL]);
+        assert_ne!(tiles.single(app.world()).unwrap(), first);
+        tap(&mut app, &[KeyCode::KeyO]);
+        tap(&mut app, &[KeyCode::KeyO]);
+        assert_eq!(tiles.iter(app.world()).count(), 0);
+        assert_eq!(
+            app.world().get::<Visibility>(settled),
+            Some(&Visibility::Inherited)
         );
     }
 
