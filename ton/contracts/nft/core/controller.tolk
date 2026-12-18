@@ -4,6 +4,8 @@ import "validation"
 import "issuance"
 
 import "quote"
+import "retirement"
+struct (0x44524149) Drain { revision:uint64; paused:bool }
 struct (0x50524953) SetPricing { pricing:address }
 struct (0x52454a32) Rejected { code:uint32 }
 struct Terms {
@@ -36,6 +38,9 @@ struct Controller {
     seq: uint64
     escrow: coins
     requests: map<uint64,Cell<Request>>
+    paused:bool
+    successor:address?
+    permits:map<uint64,uint256>
 }
 
 fun settle(mutate c: Controller, seq:uint64, request:Request, incoming:coins, error:int, pages:Cell<Pages>? = null) {
@@ -44,6 +49,7 @@ fun settle(mutate c: Controller, seq:uint64, request:Request, incoming:coins, er
     assert (before >= c.escrow) throw 412;
     c.escrow -= p.price;
     c.requests.delete(seq);
+    c.permits.delete(seq);
     contract.setData(c.toCell());
     if (error != 0) {
         reserveGramsOnBalance(before-p.price,RESERVE_MODE_EXACT_AMOUNT);
@@ -93,7 +99,27 @@ fun onInternalMessage(in: InMessage) {
     var c = Controller.fromCell(contract.getData());
     var terms = c.terms.load();
     val op = in.body.preloadUint(32);
+    if (op == 0x52455452) {
+        assert (in.senderAddress == terms.admin && c.paused) throw 413;
+        assert (c.requests.isEmpty() && c.escrow == 0 && c.permits.isEmpty()) throw 412;
+        c.successor = retirementTarget(in.body,c.successor);
+        contract.setData(c.toCell());
+        migrate(c.successor!,grams("0.02"),in.valueCoins);
+        return;
+    }
+    if (op == 0x44524149) {
+        val msg = Drain.fromSlice(in.body);
+        assert (in.senderAddress == terms.admin) throw 413;
+        assert (c.successor == null && terms.revision == msg.revision && c.paused != msg.paused) throw 416;
+        c.paused = msg.paused;
+        terms.revision += 1;
+        c.terms = terms.toCell();
+        contract.setData(c.toCell());
+        returnMessageFunds(in.senderAddress);
+        return;
+    }
     if (op == 0x56414c32 || op == 0x50524953) {
+        assert (!c.paused) throw 416;
         assert (in.senderAddress == terms.admin) throw 413;
         val next = op == 0x56414c32 ? SetValidator.fromSlice(in.body).validator : SetPricing.fromSlice(in.body).pricing;
         assert (next.getWorkchain() == 0 && next != contract.getAddress()) throw 416;
@@ -108,13 +134,14 @@ fun onInternalMessage(in: InMessage) {
     if (op == 0x50524943) {
         assert (in.senderAddress == terms.pricing) throw 413;
         val msg = Priced.fromSlice(in.body);
-        assert (msg.route == terms.revision && blockchain.now() < msg.expires) throw 416;
+        assert (!c.paused && msg.route == terms.revision && blockchain.now() < msg.expires) throw 416;
         assert (msg.unit > 0 && msg.funding.load().total() <= msg.price) throw 416;
         val allocation = Allocation {pricing:in.senderAddress,funding:msg.funding,unit:msg.unit};
         val payment = Payment {allocation:allocation.toCell(),payer:msg.payer,treasury:msg.treasury,validator:terms.validator,
             price:msg.price,expires:msg.expires};
         c.seq += 1;
         c.requests.set(c.seq,Request {payment:payment.toCell(),id:0,submitted:false}.toCell());
+        c.permits.set(c.seq,Permit {owner:msg.payer,unit:msg.unit,draft:msg.submission}.toCell().hash());
         c.escrow += msg.price;
         contract.setData(c.toCell());
         reserveGramsOnBalance(msg.price,RESERVE_MODE_INCREASE_BY_ORIGINAL_BALANCE);
@@ -166,10 +193,24 @@ fun onInternalMessage(in: InMessage) {
         body:issue}).send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
 }
 
-get fun get_config(): (int,address,address,address,address) {
+// Unsigned migration plans compare the service role and its authority
+// (Collection for Controllers); workers only return funds to their parent.
+get fun get_migration():(int,address,bool) {
+    val s = Controller.fromCell(contract.getData());
+    return (0x4354524c,s.collection,s.successor != null);
+}
+get fun get_successor():address? { return Controller.fromCell(contract.getData()).successor; }
+struct Snapshot { permits:map<uint64,uint256> }
+get fun get_drain():(bool,cell) {
+    val c = Controller.fromCell(contract.getData());
+    // After the admission barrier this set can only shrink. Include submitted
+    // requests: their Issue messages may not have reached the Collection yet.
+    return (c.paused,Snapshot {permits:c.permits}.toCell());
+}
+get fun get_config(): (int,address,address,address,address,bool) {
     val c = Controller.fromCell(contract.getData());
     val t = c.terms.load();
-    return (t.revision,t.admin,t.pricing,t.validator,c.collection);
+    return (t.revision,t.admin,t.pricing,t.validator,c.collection,c.paused);
 }
 get fun get_validator(): address { return Controller.fromCell(contract.getData()).terms.load().validator; }
 get fun get_mint_request(seq:uint64): (address,coins,int,address,bool,int) {

@@ -12,6 +12,16 @@ struct (0x49535355) Issue {
     artwork: cell
     content: cell
 }
+// A drain permit binds the original submission, owner and storage rate.
+// The Validator still produces the derived name key and physical cell count.
+struct Permit { owner:address; unit:coins; draft:cell }
+struct (0x47524345) Handover {
+    epoch:uint64
+    from:address
+    to:address
+    deadline:uint32
+    permits:map<uint64,uint256>
+}
 struct Pages { drawings:address; names:address }
 struct (0x444f4e49) Issued { request: uint64; id: uint256; pages:Cell<Pages>? }
 struct (0x52534d45) Resume { id: uint256 }

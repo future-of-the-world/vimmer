@@ -8,6 +8,7 @@ import "types"
 import "issuance"
 import "validation"
 import "scan"
+import "retirement"
 
 // Internal scan index only. The content root, not this map, is installed.
 struct Bundle {
@@ -48,15 +49,16 @@ struct Service {
     active:uint8
     reserved:uint16
     jobs:map<uint64,Cell<Job>>
-    parent:address?
+    authority:address  // primary admin or worker parent
     slot:uint8
     cursor:uint8
     pool:coins
     funded:map<uint8,uint32>
+    successor:address?
 }
 
 // The same immutable code runs in both roles. Only a primary has a
-// null parent. The worker's address commits to its parent, release and slot.
+// zero slot. The worker's address commits to its parent, release and slot.
 const WORKERS = 3
 const SEED = grams("0.02")
 const PRIMARY_FLOOR = grams("0.04")
@@ -76,9 +78,9 @@ struct (0x4e455854) NextWorker { slot:uint8; issuer:address; expires:uint32; che
 struct (0x58444f4e) Report { slot:uint8; issuer:address; decision:Cell<Decision> }
 
 fun Service.worker(self,slot:uint8):AutoDeployAddress {
-    assert (self.parent == null && slot > 0 && slot <= WORKERS) throw 413;
+    assert (self.slot == 0 && slot > 0 && slot <= WORKERS) throw 413;
     val data = Service {release:self.release,seq:0,active:0,reserved:0,jobs:[],
-        parent:contract.getAddress(),slot,cursor:0,pool:0,funded:[]};
+        authority:contract.getAddress(),slot,cursor:0,pool:0,funded:[],successor:null};
     return {stateInit:{code:contract.getCode(),data:data.toCell()}};
 }
 
@@ -89,7 +91,7 @@ fun Service.available(self,balance:coins):coins {
 }
 
 fun Service.contribute(mutate self,base:coins,value:coins) {
-    assert (self.parent == null) throw 413;
+    assert (self.slot == 0) throw 413;
     self.pool += value;
     // Contributions never deploy a dormant slot. Replenish only deployed
     // workers, at most once per year each, using the current storage rate.
@@ -116,10 +118,10 @@ fun Service.contribute(mutate self,base:coins,value:coins) {
 
 fun sendVerdict(dest:address,decision:Decision,value:coins,mode:int) {
     val service = Service.fromCell(contract.getData());
-    if (service.parent == null) {
+    if (service.slot == 0) {
         createMessage({dest,value,bounce:BounceMode.NoBounce,body:decision}).send(mode);
     } else {
-        createMessage({dest:service.parent!,value,bounce:BounceMode.NoBounce,
+        createMessage({dest:service.authority,value,bounce:BounceMode.NoBounce,
             body:Report {slot:service.slot,issuer:dest,decision:decision.toCell()}}).send(mode);
     }
 }
@@ -129,7 +131,7 @@ fun sendVerdict(dest:address,decision:Decision,value:coins,mode:int) {
 fun Service.dispatch(mutate self,issuer:address,check:Check,expires:uint32,base:coins,prior:int) {
     val slot = 1 + (prior == 0 ? self.cursor as int : prior)%WORKERS;
     val seed = !self.funded.exists(slot);
-    if (blockchain.now() >= expires || (seed && self.available(base) < SEED)) {
+    if (self.successor != null || blockchain.now() >= expires || (seed && self.available(base) < SEED)) {
         answer(issuer,check.seq,check.payer,blockchain.now() >= expires ? 417 : BUSY,null,base);
         return;
     }
@@ -171,11 +173,11 @@ fun onBouncedMessage(in:InMessageBounced) {
 
 fun Service.refuse(mutate self,issuer:address,check:Check,expires:uint32,retry:bool,
                    error:int,base:coins,budget:coins) {
-    if (error == BUSY && self.parent == null && budget >= grams("0.16")) {
+    if (error == BUSY && self.slot == 0 && budget >= grams("0.16")) {
         self.dispatch(issuer,check,expires,base,0);
-    } else if (error == BUSY && self.parent != null && retry && budget >= grams("0.24")) {
+    } else if (error == BUSY && self.slot != 0 && retry && budget >= grams("0.24")) {
         reserveGramsOnBalance(base,RESERVE_MODE_EXACT_AMOUNT);
-        createMessage({dest:self.parent!,value:0,bounce:BounceMode.NoBounce,
+        createMessage({dest:self.authority,value:0,bounce:BounceMode.NoBounce,
             body:NextWorker {slot:self.slot,issuer,expires,check:check.toCell()}})
             .send(SEND_MODE_CARRY_ALL_BALANCE);
     } else {
@@ -297,10 +299,35 @@ fun Service.oldest(self):(int,int) {
             job = entry.getKey();
             expires = deadline;
         }
-        if (self.parent == null) { break; }
+        if (self.slot == 0) { break; }
         entry = self.jobs.iterateNext(entry);
     }
     return (job,expires);
+}
+
+struct (0x434c5345) CloseWorker {}
+struct (0x434c5344) Closed { slot:uint8 }
+
+// Pin the destination before contacting workers. A busy worker withholds
+// acknowledgement; retry retirement after its last checkpoint. Never infer
+// completion from silence or from the primary's local active count.
+fun Service.retire(mutate self,body:slice,value:coins) {
+    assert (self.active == 0 && self.jobs.isEmpty() && value >= ACTION_ALLOWANCE) throw 412;
+    self.successor = retirementTarget(body,self.successor);
+    self.pool = 0;
+    contract.setData(self.toCell());
+    if (self.funded.isEmpty()) {
+        migrate(self.successor!,PRIMARY_FLOOR,value);
+        return;
+    }
+    var slot = 1;
+    repeat (WORKERS) {
+        if (self.funded.exists(slot)) {
+            createMessage({dest:self.worker(slot).calculateAddress(),value:grams("0.01"),
+                bounce:BounceMode.Only256BitsOfBody,body:CloseWorker {}}).send(SEND_MODE_PAY_FEES_SEPARATELY);
+        }
+        slot += 1;
+    }
 }
 
 fun onInternalMessage(in: InMessage) {
@@ -308,6 +335,32 @@ fun onInternalMessage(in: InMessage) {
     var service = Service.fromCell(contract.getData());
     val op = in.body.preloadUint(32);
     var base = max(0,contract.getOriginalBalance() - in.valueCoins);
+    if (op == 0x52455452) {
+        assert (service.slot == 0 && in.senderAddress == service.authority) throw 413;
+        service.retire(in.body,in.valueCoins);
+        return;
+    }
+    if (op == 0x434c5345) {
+        assert (service.slot != 0 && in.senderAddress == service.authority) throw 413;
+        assert (service.active == 0 && service.jobs.isEmpty()) throw 412;
+        service.successor = service.authority;
+        contract.setData(service.toCell());
+        reserveGramsOnBalance(grams("0.005"),RESERVE_MODE_EXACT_AMOUNT);
+        createMessage({dest:in.senderAddress,value:0,bounce:BounceMode.NoBounce,
+            body:Closed {slot:service.slot}}).send(SEND_MODE_CARRY_ALL_BALANCE);
+        return;
+    }
+    if (op == 0x434c5344) {
+        val slot = Closed.fromSlice(in.body).slot;
+        assert (service.successor != null && in.senderAddress == service.worker(slot).calculateAddress()) throw 413;
+        if (!service.funded.exists(slot)) { return; }
+        service.funded.delete(slot);
+        contract.setData(service.toCell());
+        if (service.funded.isEmpty()) {
+            migrate(service.successor!,PRIMARY_FLOOR,0);
+        }
+        return;
+    }
     if (op == 0x5343414e) {
         assert (in.senderAddress == contract.getAddress()) throw 413;
         val msg = ContinueScan.fromSlice(in.body);
@@ -355,7 +408,7 @@ fun onInternalMessage(in: InMessage) {
         return;
     }
     if (op == 0x504f4f4c) {
-        service.contribute(base,in.valueCoins);
+        if (service.successor == null) { service.contribute(base,in.valueCoins); }
         return;
     }
     if (op == 0x4e455854) {
@@ -371,13 +424,14 @@ fun onInternalMessage(in: InMessage) {
             .send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
         return;
     }
+    assert (service.successor == null) throw 416;
     var issuer = in.senderAddress;
     var expires = blockchain.now()+LIFETIME;
     var retry = false;
     var check:Check;
     var budget = in.valueCoins;
-    if (service.parent != null) {
-        assert (in.senderAddress == service.parent!) throw 413;
+    if (service.slot != 0) {
+        assert (in.senderAddress == service.authority) throw 413;
         val msg = Delegate.fromSlice(in.body);
         assert (msg.slot == service.slot) throw 413;
         issuer = msg.issuer;
@@ -425,11 +479,18 @@ fun onInternalMessage(in: InMessage) {
     }
 }
 
+// Unsigned migration plans compare the service role and its authority
+// (Collection for Controllers); workers only return funds to their parent.
+get fun get_migration():(int,address,bool) {
+    val s = Service.fromCell(contract.getData());
+    return (s.slot == 0 ? 0x56414c32 : 0,s.authority,s.successor != null);
+}
+get fun get_successor():address? { return Service.fromCell(contract.getData()).successor; }
 get fun get_worker(slot:uint8):address {
     return Service.fromCell(contract.getData()).worker(slot).calculateAddress();
 }
 
-get fun get_pool():(int,int,coins,int) {
+get fun get_pool():(int,int,coins,int,bool) {
     val service = Service.fromCell(contract.getData());
     var mask = 0;
     var slot = 1;
@@ -437,7 +498,7 @@ get fun get_pool():(int,int,coins,int) {
         if (service.funded.exists(slot)) { mask |= 1<<(slot-1); }
         slot += 1;
     }
-    return (service.slot,service.parent == null ? WORKERS : 0,service.pool,mask);
+    return (service.slot,service.slot == 0 ? WORKERS : 0,service.pool,mask,service.successor != null);
 }
 
 get fun get_capacity():(int,int,int,int,int,int) {

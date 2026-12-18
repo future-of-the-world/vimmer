@@ -147,7 +147,8 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
     const quote = await get(pricing,'get_quote');
     const codeCells = stackValue(await get(vimmersContract,'get_item_cells'),0,'num');
     return {controller,pricing,validator,route:stackValue(data,0,'num'),revision:stackValue(quote,0,'num'),
-      codeCells,unit:stackValue(quote,5,'num'),mintFee:stackValue(quote,2,'num'),mintPaused:stackValue(quote,3,'num') !== 0n};
+      codeCells,unit:stackValue(quote,5,'num'),mintFee:stackValue(quote,2,'num'),mintPaused:
+        stackValue(quote,3,'num') !== 0n || stackValue(data,5,'num') !== 0n || stackValue(pool,4,'num') !== 0n};
   }
 
   async function registryRead(address,method,values) {

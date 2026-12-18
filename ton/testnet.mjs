@@ -24,7 +24,13 @@ const help = `Usage: node ton/testnet.mjs COMMAND [OPTIONS]
       Defaults: 100 years and 0.06 GRAM from the fee, split 0.005 0.005 0.005 0.010 0.005 0.015 0.015.
       Omit FUNDING on policy updates to retain the current settings.
   plan-set-pricing CONTROLLER PRICING
-  plan-validator VALIDATOR_RELEASE
+  plan-validator VALIDATOR_RELEASE ADMIN
+  plan-set-validator CONTROLLER VALIDATOR
+  plan-drain CONTROLLER ROUTE PAUSED
+  plan-handover COLLECTION OLD_CONTROLLER NEW_CONTROLLER   Read frozen permits; one hour window
+  plan-retire SERVICE SUCCESSOR           Final, same-role replacement only; repeat for late surplus
+      Drain and settle Controller, pause Pricing, finish scans, then retire unused services.
+      Check validator-capacity until funded slots clear. Retry after busy workers finish.
   validator-capacity VALIDATOR             Read local reservations and discover worker addresses
       Query each worker address separately; expire a job on the account that holds it.
   plan-expire-scan VALIDATOR JOB           Release an expired validation and request its refund
@@ -112,14 +118,15 @@ export async function code(name) {
   if (r.status !== 'ok') throw Error(r.message);
   return Cell.fromBase64(r.codeBoc64);
 }
-export async function plan([cmd,...args],{only,network='testnet'}={}) {
+export async function plan([cmd,...args],{only,network='testnet',read=getter}={}) {
   const target = tonNetwork(network);
   const str = (address,bounceable=true) => address.toString({testOnly:target.testOnly,bounceable});
   const parse = value => parseAddress(value,target);
   if (only !== undefined && (cmd !== 'deploy' || only !== 'collection')) throw Error('--only collection is supported only for deploy');
   if (cmd.startsWith('plan-') && !target.testOnly) throw Error('Core plans are testnet-only');
   const arity = { 'plan-core':[4,12], 'plan-controller':[5,13], 'plan-authorize':[2], 'plan-policy':[4,12],
-    'plan-preview':[3], 'plan-mint':[9], 'plan-set-pricing':[2], 'plan-validator':[1], 'plan-expire-scan':[2], 'plan-resume':[2], deploy:[2,3,4,5,6], config:[7], 'deploy-validator':[1,2], 'set-validator':[2], 'nominate-admin':[2], 'accept-admin':[1],
+    'plan-preview':[3], 'plan-mint':[9], 'plan-set-pricing':[2], 'plan-validator':[2], 'plan-set-validator':[2],
+    'plan-drain':[3], 'plan-handover':[3], 'plan-retire':[2], 'plan-expire-scan':[2], 'plan-resume':[2], deploy:[2,3,4,5,6], config:[7], 'deploy-validator':[1,2], 'set-validator':[2], 'nominate-admin':[2], 'accept-admin':[1],
     'set-item-template':[1,2], mint:[5], 'reclaim-mint':[2], 'retry-ack':[2], offer:[7], accept:[2], cancel:[2] };
   if (!Object.hasOwn(arity,cmd) || !arity[cmd].includes(args.length)) throw Error(help);
   const [a,b,c,d,e,f,g] = args, messages = [], contracts = {};
@@ -128,6 +135,10 @@ export async function plan([cmd,...args],{only,network='testnet'}={}) {
     const years = Number(uint(args[start],16));
     const [collection,controller,validator,workers,pricing,drawings,names] = args.slice(start+1).map(coins);
     return {years,collection,controller,validator,workers,pricing,drawings,names};
+  }
+  async function checkValidator(address) {
+    const [slot,count,,,retired] = await read(address,'get_pool');
+    if (slot!==0n || count!==3n || retired!==0n) throw Error('Expected an active primary Validator');
   }
   const send = (body,value=actionAllowance) => messages.push({address:str(parse(a)),amount:value.toString(),payload:boc(body)});
   function deploy(name,init,value) {
@@ -142,7 +153,7 @@ export async function plan([cmd,...args],{only,network='testnet'}={}) {
     case 'plan-core': {
       const [validatorCode,itemCode,registry,controller,pricer,initializer,page] = await Promise.all(
         ['core/validator','core/item','core/collection','core/controller','core/pricing','core/initializer','core/page'].map(code));
-      const validator = deploy('validator',{code:validatorCode,data:validatorData(uint(c,32))},'0.15');
+      const validator = deploy('validator',{code:validatorCode,data:validatorData(uint(c,32),parse(b))},'0.15');
       const pricing = deploy('pricing',{code:pricer,data:pricingData(parse(b),parse(a),coins(d),funding(4))},'0.15');
       // No issuer until the admin explicitly authorizes the deployed controller.
       const collection = deploy('collection',{code:registry,
@@ -157,7 +168,59 @@ export async function plan([cmd,...args],{only,network='testnet'}={}) {
         data:controllerData(parse(a),parse(b),parse(c),pricing)},'0.4');
       break;
     }
-    case 'plan-validator': deploy('validator',{code:await code('core/validator'),data:validatorData(uint(a,32))},'0.15'); break;
+    case 'plan-validator': deploy('validator',{code:await code('core/validator'),data:validatorData(uint(a,32),parse(b))},'0.15'); break;
+    case 'plan-set-validator':
+      await checkValidator(b);
+      send(setValidatorBody(parse(b)));
+      break;
+    case 'plan-drain':
+      send(beginCell().storeUint(0x44524149,32).storeUint(uint(b,64),64).storeBit(flag(c)).endCell());
+      break;
+    case 'plan-retire': {
+      const source = parse(a), dest = parse(b);
+      if (source.equals(dest) || dest.workChain!==0) throw Error('Expected a different basechain successor');
+      const [role,scope] = await read(a,'get_migration');
+      const [next,target,retired] = await read(b,'get_migration');
+      if (!role || role!==next || retired!==0n ||
+          !scope.beginParse().loadAddress().equals(target.beginParse().loadAddress())) {
+        throw Error('Incompatible retirement destination');
+      }
+      if (role===0x4354524cn) {
+        const collection = scope.beginParse().loadAddress();
+        const [live] = await read(str(collection),'get_mint_controller');
+        if (!live.beginParse().loadAddress().equals(dest)) throw Error('Successor is not the active Controller');
+      }
+      send(beginCell().storeUint(0x52455452,32).storeAddress(dest).endCell());
+      break;
+    }
+    case 'plan-handover': {
+      const current = parse(b), next = parse(c), root = parse(a);
+      const address = cell => cell.beginParse().loadAddress();
+      const [epoch,,chainTime] = await read(a,'get_handover');
+      if (current.equals(next) || !address((await read(a,'get_mint_controller'))[0]).equals(current)) {
+        throw Error('Unexpected current controller');
+      }
+      const config = await read(c,'get_config');
+      if (!address(config[4]).equals(root) || config[5]!==0n) throw Error('Replacement controller not ready');
+      await checkValidator(str(address(config[3])));
+      const quote = await read(str(address(config[2])),'get_quote');
+      if (quote[3]!==0n) throw Error('Replacement Pricing is paused');
+      const [paused,snapshot] = await read(b,'get_drain');
+      if (paused!==-1n) throw Error('Drain the current controller first');
+      const body = beginCell().storeUint(0x47524345,32).storeUint(epoch,64)
+        .storeAddress(current).storeAddress(next).storeUint(chainTime+3600n,32).storeSlice(snapshot.beginParse()).endCell();
+      const seen = new Set();
+      function count(cell) {
+        const key = cell.hash().toString('hex');
+        if (seen.has(key)) return;
+        seen.add(key);
+        if (seen.size>512) throw Error('Too many requests; allow more to finish before handover');
+        cell.refs.forEach(count);
+      }
+      count(body);
+      send(body);
+      break;
+    }
     case 'plan-set-pricing': send(setPricing(parse(b))); break;
     case 'plan-authorize': send(authorize(parse(b))); break;
     case 'plan-policy': send(policy(parse(b),coins(c),flag(d),funding(4))); break;
@@ -315,20 +378,20 @@ async function main(args) {
   if (!args.length || args.includes('--help')) { console.log(help); return; }
   if (args[0] === 'validator-capacity' && args.length === 2) {
     const [active,maxJobs,reservedCells,cellBudget,oldest,expires] = await getter(args[1],'get_capacity');
-    const [slot,count,workerReserveNano,funded] = await getter(args[1],'get_pool');
+    const [slot,count,workerReserveNano,funded,retired] = await getter(args[1],'get_pool');
     if (count<0n || count>3n) throw Error('Unexpected worker count');
     const workers = [];
     for (let i=1n;i<=count;i++) {
       const [address] = await getter(args[1],'get_worker',[num(i)]);
       workers.push({slot:i,address:asAddress(address),funded:!!(funded & (1n<<(i-1n)))});
     }
-    console.log({slot,workerReserveNano,workers,active,maxJobs,reservedCells,cellBudget,oldestJob:oldest || null,
+    console.log({slot,retired:retired!==0n,workerReserveNano,workers,active,maxJobs,reservedCells,cellBudget,oldestJob:oldest || null,
       expiresAt:expires ? new Date(Number(expires)*1000).toISOString() : null});
     return;
   }
   if (args[0] === 'core-status' && args.length === 2) {
     const controller = asAddress((await getter(args[1],'get_mint_controller'))[0]);
-    const [route,admin,pricer,validator,collection] = await getter(controller,'get_config');
+    const [route,admin,pricer,validator,collection,draining] = await getter(controller,'get_config');
     const pricing = asAddress(pricer);
     const [revision,treasury,mintFeeNano,paused,reserveNano,storageUnitNano,years,allocation] = await getter(pricing,'get_quote');
     const [itemCodeCells] = await getter(args[1],'get_item_cells');
@@ -336,7 +399,7 @@ async function main(args) {
     const fundingNano = Object.fromEntries(['collection','controller','validator','workers','pricing','drawings','names']
       .map(key=>[key,split.loadCoins()]));
     if (!Address.parse(asAddress(collection)).equals(Address.parse(args[1]))) throw Error('Controller for wrong collection');
-    console.log({controller,route,pricing,revision,admin:asAddress(admin),treasury:asAddress(treasury),mintFeeNano,
+    console.log({controller,draining:draining!==0n,route,pricing,revision,admin:asAddress(admin),treasury:asAddress(treasury),mintFeeNano,
       reserveNano,storageUnitNano,years,itemCodeCells,fundingNano,paused:paused!==0n,validator:asAddress(validator)});
     return;
   }

@@ -328,7 +328,7 @@ function strokeBytes(strokes) {
 // actual Check messages so hashing, checkpoints and the quote are tested too.
 async function coreOracle() {
   await chain.loadFrom(initial);
-  const init = {code:await code('core/validator'),data:validatorData(1)};
+  const init = {code:await code('core/validator'),data:validatorData(1,admin.address)};
   const dest = contractAddress(0,init);
   await admin.send({to:dest,value:n('0.2'),init});
 

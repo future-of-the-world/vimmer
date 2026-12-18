@@ -18,7 +18,7 @@ function fundingCell(price,funding) {
 export function pricingData(admin,treasury,price,funding=defaultFunding) {
   if (admin.workChain || treasury.workChain) throw Error('Use basechain addresses');
   return beginCell().storeAddress(admin).storeAddress(treasury)
-    .storeUint(1,64).storeCoins(price).storeBit(false).storeRef(fundingCell(price,funding)).endCell();
+    .storeUint(1,64).storeCoins(price).storeBit(false).storeRef(fundingCell(price,funding)).storeAddress(null).endCell();
 }
 export const policy = (treasury,price,paused,funding) => beginCell().storeUint(0x504f4c59,32)
   .storeAddress(treasury).storeCoins(price).storeBit(paused)

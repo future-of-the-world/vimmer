@@ -10,6 +10,7 @@ import { initializer,page,lookup } from './core-registry-fixture.mjs';
 import { registryData, authorize, resume } from './core-collection.mjs';
 import { controllerData } from './core-controller.mjs';
 import { acceptQuote, pricingData, policy, itemStorage, defaultFunding } from './core-pricing.mjs';
+import { readDrawing } from './vimmers-reader.mjs';
 import { canvasEngine } from './canvas-engine.mjs';
 
 const [item,registry,service,checker,pricer] = await Promise.all(['core/item','core/collection','core/controller','core/validator','core/pricing'].map(code));
@@ -27,11 +28,11 @@ const setup = async () => {
   const [admin,alice,bob,treasury] = await Promise.all(['admin','alice','bob','treasury'].map(n=>chain.treasury(n)));
   async function deploy(code,data) {
     const init = {code,data}, to = contractAddress(0,init);
-    await admin.send({to,init,value:toNano(code.equals(checker)?'0.15':'0.4')});
+    await admin.send({to,init,value:toNano(code.equals(checker)||code.equals(pricer)?'0.15':'0.4')});
     return to;
   }
   const collection = await deploy(registry,registryData(admin.address,new Address(0,Buffer.alloc(32)),item,initializer,page));
-  const validator = await deploy(checker,validatorData(42));
+  const validator = await deploy(checker,validatorData(42,admin.address));
   const pricing = await deploy(pricer,pricingData(admin.address,treasury.address,price));
   const controller = await deploy(service,controllerData(collection,admin.address,validator,pricing));
   const send = (from,body,to=controller,value=toNano('0.1')) => from.send({to,value,body});
@@ -54,7 +55,7 @@ const setup = async () => {
     assert(!(await iter.next()).value.description.aborted);
     return iter;
   };
-  return {chain,admin,alice,bob,treasury,collection,controller,validator,pricing,send,mint,read,status,escrow,queued};
+  return {chain,admin,alice,bob,treasury,collection,controller,validator,pricing,send,mint,read,status,escrow,queued,deploy};
 };
 
 function success(receipt) {
@@ -321,7 +322,7 @@ test('one automatic expiry per new check does not shift deadlines or debit the n
 });
 
 const worker = async (f,slot)=>(await f.read(f.validator,'get_worker',arg(BigInt(slot)))).readAddress();
-const pool = async f=>(await f.chain.runGetMethod(f.validator,'get_pool')).stack.map(x=>Number(x.value));
+const pool = async f=>(await f.chain.runGetMethod(f.validator,'get_pool')).stack.slice(0,4).map(x=>Number(x.value));
 const local = (f,validator)=>capacity({chain:f.chain,validator});
 
 function indexedFan(x) {
@@ -333,6 +334,259 @@ function indexedFan(x) {
   const first = x===0 ? [255,246,127,0] : x<=2 ? [224+12*x] : [192+2*x,0];
   return Buffer.concat([Buffer.from('564d4102fea2ff0700690f','hex'),vectors,Buffer.of(...first,224,224,224,224)]);
 }
+
+
+async function generations() {
+  const f = await setup();
+  const {chain,admin,bob,collection,deploy,send} = f;
+  const validator = await deploy(checker,validatorData(43,admin.address));
+  const pricing = await deploy(pricer,pricingData(admin.address,bob.address,toNano('0.3')));
+  const controller = await deploy(service,controllerData(collection,admin.address,validator,pricing));
+  const read = async (address,method)=>(await chain.runGetMethod(Address.parse(address),method)).stack
+    .map(x=>x.type==='int' ? x.value : x.cell);
+  async function plan(cmd,...args) {
+    const {transaction} = await makePlan(['plan-'+cmd,...args.map(a=>String(a))],{read});
+    const [msg] = transaction.messages;
+    return Cell.fromBase64(msg.payload);
+  }
+  async function run(cmd,...args) {
+    return send(admin,await plan(cmd,...args),args[0],actionAllowance);
+  }
+  const next = {controller,validator,pricing};
+  const drain = (to,route=1,paused=1)=>run('drain',to,route,paused);
+  const rotate = (from,to)=>run('handover',collection,from,to);
+  const retire = role=>run('retire',f[role],next[role]);
+  const balance = async a=>(await chain.getContract(a)).balance;
+  return {...f,next,plan,run,drain,rotate,retire,balance};
+}
+
+async function finishStream(stream) {
+  const transactions = [];
+  for await (const tx of stream) transactions.push(tx);
+  const receipt = {transactions};
+  success(receipt);
+  return receipt;
+}
+
+test('draining bars delayed quotes, preserves escrow through cutover and allows rollback',async()=>{
+  const f = await generations();
+  const {next,alice,bob,chain,controller,collection,send,read,escrow,status,queued,plan,drain,rotate,retire} = f;
+  await assert.rejects(rotate(controller,next.controller),/Drain the current/);
+  const late = await queued();
+  const old = await holdScan(f);
+  assert.equal(await escrow(),price);
+  const unauthorized = await send(bob,await plan('drain',controller,1,1));
+  assert(unauthorized.transactions.some(tx=>tx.description.computePhase.exitCode===413));
+  success(await drain(controller));
+  const stale = [];
+  for await (const tx of late) stale.push(tx);
+  assert(stale.some(tx=>tx.description.computePhase.exitCode===416));
+  assert(stale.some(t=>t.inMessage.info.dest.equals(alice.address) && t.inMessage.info.value.coins>price));
+  assert.equal(await escrow(),price);
+  await assert.rejects(retire('controller'),/not the active/);
+  const switchBody = await plan('handover',collection,controller,next.controller);
+  success(await rotate(controller,next.controller));
+  assert((await retire('controller')).transactions.some(t=>t.description.computePhase.exitCode===412));
+  const mint = submission(dot,next.controller,{handle:'New',revision:1,route:1});
+  const fresh = await send(alice,mint,next.pricing,toNano('1'));
+  success(fresh);
+  assert.equal(await status(dot),2);
+  assert.equal(fresh.transactions.filter(t=>t.inMessage?.info.dest.equals(bob.address) &&
+    t.inMessage.info.value.coins===toNano('0.24')).length,1);
+  const settled = await finishStream(old);
+  assert.equal(settled.transactions.filter(t=>t.inMessage?.info.dest.equals(f.treasury.address) &&
+    t.inMessage.info.value.coins===toNano('0.14')).length,1);
+  assert.equal(await escrow(),0n);
+  assert.equal(await status(rows),2);
+  assert.equal((await chain.runGetMethod(collection,'get_handover')).stack[1].value,0n);
+  success(await drain(next.controller));
+  success(await drain(controller,2,0));
+  success(await rotate(next.controller,controller));
+  const replay = await send(f.admin,switchBody,collection);
+  assert(replay.transactions.some(tx=>tx.description.computePhase.exitCode===416));
+  assert((await read(collection,'get_mint_controller')).readAddress().equals(controller));
+  const newer = Buffer.from('564d4102e2','hex');
+  success(await f.mint(newer,'Back',1,3));
+  assert.equal(await status(newer),2);
+});
+
+test('handover includes submitted issues and emergency revocation refunds before admission',async()=>{
+  for (const mode of ['complete','revoke','expire']) {
+    const f = await generations();
+    const {admin,collection,controller,next,chain,escrow,drain,rotate,send} = f;
+    const it = await f.queued();
+    for (;;) {
+      const tx = (await it.next()).value;
+      assert(tx && !tx.description.aborted);
+      if (op({inMessage:tx.outMessages.get(0)})===0x49535355) break;
+    }
+    success(await drain(controller));
+    success(await rotate(controller,next.controller));
+    if (mode==='complete') {
+      await finishStream(it);
+      assert.equal(await f.status(dot),2);
+    } else {
+      if (mode==='revoke') success(await send(admin,authorize(next.controller),collection));
+      else chain.now+=3600;
+      const transactions = [];
+      for await (const tx of it) transactions.push(tx);
+      assert.equal(rejected({transactions}),price);
+      assert.equal(await f.status(dot),0);
+    }
+    assert.equal(await escrow(),0n);
+  }
+});
+
+test('retirement waits for workers, migrates only surplus and locks each destination',async t=>{
+  const f = await generations();
+  const {chain,admin,alice,bob,next,controller,pricing,validator,escrow,send,plan,retire,drain,rotate,balance} = f;
+  const workers = await Promise.all([1,2,3].map(i=>worker(f,i)));
+  const held = [];
+  for (let i=1;i<=12;i++) held.push(await holdScan(f,indexedFan(i)));
+  assert.equal((await pool(f))[3],7);
+  success(await drain(controller));
+  success(await rotate(controller,next.controller));
+  success(await send(admin,policy(f.treasury.address,price,true),pricing));
+  assert((await retire('validator')).transactions.some(tx=>tx.description.computePhase.exitCode===412));
+  chain.now+=3600;
+  for (const stream of held.slice(0,3)) assert.equal(rejected(await finishStream(stream)),price);
+  const blocked = await retire('validator');
+  assert.equal(blocked.transactions.filter(t=>t.description.computePhase.exitCode===412).length,3);
+  assert.equal((await pool(f))[3],7);
+  assert.equal(await escrow(),9n*price);
+  for (const stream of held.slice(3)) assert.equal(rejected(await finishStream(stream)),price);
+  assert.equal(await escrow(),0n);
+  const roles = ['validator','controller','pricing'];
+  for (const role of roles) {
+    const body = await plan('retire',f[role],next[role]);
+    const refused = await send(bob,body,f[role]);
+    assert(refused.transactions.some(tx=>tx.description.computePhase.exitCode===413));
+    const prior = await balance(next[role]);
+    success(await retire(role));
+    const delta = await balance(next[role])-prior;
+    t.diagnostic(role+' successor credit including final attachment: '+delta);
+    assert(delta>actionAllowance);
+    const keep = role==='validator' ? toNano('0.04') : toNano('0.02');
+    assert.equal(await balance(f[role]),keep);
+    assert((await f.read(f[role],'get_successor')).readAddress().equals(next[role]));
+    assert((await retire(role)).transactions.some(tx=>tx.description.computePhase.exitCode===412));
+    assert.equal(await balance(next[role]),prior+delta);
+  }
+  // An old contribution can arrive after the initial transfer. It is
+  // recoverable only to the same pinned replacement.
+  await assert.rejects(plan('set-validator',next.controller,validator),/active primary/);
+  const credit = await balance(next.pricing);
+  success(await alice.send({to:pricing,value:toNano('0.01')}));
+  success(await retire('pricing'));
+  assert(await balance(next.pricing)>credit+actionAllowance);
+  assert.equal(await balance(pricing),toNano('0.02'));
+  for (const address of workers) assert.equal(await balance(address),toNano('0.005'));
+  assert.equal((await pool(f))[3],0);
+  assert((await drain(controller,2,0)).transactions.some(tx=>tx.description.computePhase.exitCode===416));
+  await assert.rejects(plan('retire',pricing,next.validator),/Incompatible/);
+  const redirect = await send(admin,beginCell().storeUint(0x52455452,32).storeAddress(alice.address).endCell(),pricing);
+  assert(redirect.transactions.some(tx=>tx.description.computePhase.exitCode===416));
+  const mint = submission(dot,next.controller,{handle:'New',revision:1,route:1});
+  success(await send(alice,mint,next.pricing,toNano('1')));
+  assert.equal(await f.status(dot),2);
+});
+
+
+test('an idle generation can retire without deploying dormant workers',async t=>{
+  const f = await generations();
+  const {admin,controller,pricing,next,retire,balance} = f;
+  const roles = ['controller','pricing','validator'];
+  const total = async generation=>{
+    const funds = await Promise.all(roles.map(role=>balance(generation[role])));
+    return funds.reduce((a,b)=>a+b,0n);
+  };
+  const start = await total(f);
+  const wallet = await admin.getBalance();
+  success(await f.drain(controller));
+  success(await f.rotate(controller,next.controller));
+  success(await f.send(admin,policy(f.treasury.address,price,true),pricing,actionAllowance));
+  const before = await admin.getBalance();
+  const prior = await total(next);
+  for (const role of roles) success(await retire(role));
+  const net = await total(next)-prior-(before-await admin.getBalance());
+  assert.equal(await total(f),toNano('0.08'));
+  for (let i=1;i<=3;i++) assert.equal(await balance(await worker(f,i)),0n);
+  assert(net>toNano('0.61') && net<start-toNano('0.08'));
+  t.diagnostic('Idle: '+start+' initial, '+net+' net recovered, '+(wallet-before)+' cutover nanounits');
+});
+
+test('primary and all three workers finish under pinned terms across a full service replacement',async t=>{
+  const f = await generations();
+  const {next,chain,admin,alice,controller,collection,validator,pricing,send,read,escrow,drain,rotate,retire,balance} = f;
+  const roles = ['controller','pricing','validator'];
+  const workers = await Promise.all([1,2,3].map(i=>worker(f,i)));
+  const total = async accounts=>(await Promise.all(accounts.map(balance))).reduce((a,b)=>a+b,0n);
+  const old = [...roles.map(role=>f[role]),...workers];
+  const replacements = roles.map(role=>next[role]);
+  const start = await total(old);
+  const held = [];
+  for (let i=0;i<32;i++) held.push(await holdScan(f));
+  const jobs = [{stream:held.pop(),bytes:rows}];
+  for (let i=1;i<=3;i++) {
+    const bytes = Buffer.concat([rows,Buffer.alloc(i,16)]);
+    const stream = await chain.sendMessageIter(internal({from:alice.address,to:pricing,value:toNano('1'),
+      body:submission(bytes,controller,{handle:'Worker'+i,revision:1,route:1})}),{allowParallel:true});
+    for (;;) {
+      const tx = (await stream.next()).value;
+      assert(tx && !tx.description.aborted);
+      if (op({inMessage:tx.outMessages.get(0)})===0x5343414e) {
+        assert(tx.inMessage.info.dest.equals(workers[i-1]));
+        break;
+      }
+    }
+    jobs.push({stream,bytes});
+  }
+  const wallet = await admin.getBalance();
+  success(await drain(controller));
+  success(await rotate(controller,next.controller));
+  success(await send(admin,policy(f.bob.address,toNano('0.4'),true),pricing,actionAllowance));
+  const mint = submission(dot,next.controller,{handle:'New',revision:1,route:1});
+  success(await send(alice,mint,next.pricing,toNano('1')));
+  for (const {stream,bytes} of jobs) {
+    const receipt = await finishStream(stream);
+    assert.equal(receipt.transactions.filter(tx=>tx.inMessage?.info.dest.equals(f.treasury.address) &&
+      tx.inMessage.info.value.coins===toNano('0.14')).length,1);
+    const address = (await read(collection,'get_nft_address_by_index',arg(hash(bytes)))).readAddress();
+    const data = await read(address,'get_drawing_bytes',arg(0n),arg(BigInt(bytes.length)));
+    assert.deepEqual(Buffer.from(readDrawing(data.readCell(),bytes.length)),bytes);
+  }
+  chain.now+=3600;
+  for (const stream of held) assert.equal(rejected(await finishStream(stream)),price);
+  assert.equal(await escrow(),0n);
+  const available = await total(old);
+  const prior = await total(replacements);
+  const before = await admin.getBalance();
+  for (const role of roles) success(await retire(role));
+  const credit = await total(replacements)-prior;
+  const debit = before-await admin.getBalance();
+  const retained = await total(old);
+  const net = credit-debit;
+  assert.equal(retained,toNano('0.095'));
+  assert(net>toNano('0.6') && net<available-retained);
+  t.diagnostic('nanounits: '+JSON.stringify({start,available,retained,credit,debit,net,
+    migrationCost:available-retained-net,cutoverCost:wallet-before},(_,v)=>typeof v==='bigint'?String(v):v));
+  assert.equal((await pool({...f,validator:next.validator}))[3],0);
+  assert.equal(await f.status(dot),2);
+});
+
+test('rotating just the Validator keeps earlier checks on their original service',async()=>{
+  const f = await generations();
+  const stream = await holdScan(f);
+  success(await f.run('set-validator',f.controller,f.next.validator));
+  const newer = await f.mint(dot,'New',1,2);
+  success(newer);
+  assert(newer.transactions.some(t=>op(t)===0x43484b21 && t.inMessage.info.dest.equals(f.next.validator)));
+  const old = await finishStream(stream);
+  assert(old.transactions.some(t=>op(t)===0x44454349 && t.inMessage.info.src.equals(f.validator)));
+  assert.equal(await f.status(rows),2);
+  assert.equal(await f.status(dot),2);
+  assert.equal(await f.escrow(),0n);
+});
 
 test('only proven right-hand tails release the vector positions reservation',async()=>{
   for (const x of [0,1]) {
@@ -446,7 +700,7 @@ test('a bounced first dispatch restores its seed and refunds without rerouting',
   const address = await worker(f,1);
   // A non-worker at the destination rejects the internal Delegate.
   await chain.setShardAccount(address,createShardAccount({address,code:checker,
-    data:validatorData(1),balance:toNano('0.15')}));
+    data:validatorData(1,f.admin.address),balance:toNano('0.15')}));
   const before = (await chain.getContract(validator)).balance;
   const failed = await mint(indexedFan(4),'Blocked');
   assert.equal(failed.transactions.filter(t=>op(t)===0x5844454c).length,1);

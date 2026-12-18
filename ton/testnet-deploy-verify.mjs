@@ -48,6 +48,7 @@ export async function verifyGallery(bundle, rpc) {
     if (config.controllerCodeHash !== hash || service.state !== 'active' || !service.code ||
         Cell.fromBase64(service.code).hash().toString('hex') !== hash) throw Error('Unexpected controller code hash');
     const terms = await rpc.getMethod(controller,'get_config',deadline);
+    if (integer(terms[5])!==0n) throw Error('Controller is draining');
     if (!address(terms[4]).equals(collection)) throw Error('Controller is not bound to this collection');
     for (const [component,index,getter] of [['pricing',2,'get_quote'],['validator',3,'get_limits']]) {
       const target = address(terms[index]);
@@ -59,6 +60,7 @@ export async function verifyGallery(bundle, rpc) {
       if (component === 'validator') {
         const pool = await rpc.getMethod(target,'get_pool',deadline);
         if (integer(pool[0])!==0n || integer(pool[1])!==3n) throw Error('Expected the primary Validator');
+        if (integer(pool[4])!==0n) throw Error('Validator is retired');
         if (integer(info[0]) !== BigInt(canvasBudget.bytes) || integer(info[1]) !== BigInt(canvasBudget.strokes)) throw Error('Unexpected validator limits');
       } else {
         address(info[1]);

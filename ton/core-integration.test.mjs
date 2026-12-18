@@ -80,12 +80,17 @@ test('unsigned core plans, verified gallery quotes, NFT reads and preview use th
       ? Response.json({ok:true,result:{exit_code:0,stack:workerRole}})
       : transport.fetcher(url,opts)});
   await assert.rejects(prepare(bytes,'Cat',misrouted),{mintCode:'CONTROLLER_MISMATCH'});
+  const drain = ['plan-drain',controller.address,'1','1'];
+  await replay(admin,(await plan(drain)).transaction.messages);
+  await assert.rejects(prepare(bytes,'Cat'),{mintCode:'MINT_PAUSED'});
+  await assert.rejects(verifyGallery(source,rpc),/draining/);
+  await replay(admin,(await plan(['plan-drain',controller.address,'2','0'])).transaction.messages);
   const quote = await prepare(bytes,'Cat');
   const tariff = async pricing=>[
     (await rpc.getMethod(Address.parse(pricing),'get_quote'))[5][1],
     (await rpc.getMethod(Address.parse(collection.address),'get_item_cells'))[0][1],
   ];
-  const cli = await plan(['plan-mint',controller.address,'1',contracts.pricing.address,'1','0.2',...await tariff(contracts.pricing.address),'Cat',file]);
+  const cli = await plan(['plan-mint',controller.address,'3',contracts.pricing.address,'1','0.2',...await tariff(contracts.pricing.address),'Cat',file]);
   assert.deepEqual(quote.message,cli.transaction.messages[0]);
   await replay(artist,[quote.message]);
   const result = await reader.confirmedMint(quote.id);

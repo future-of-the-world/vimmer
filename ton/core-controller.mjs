@@ -7,6 +7,6 @@ export function controllerData(collection,admin,validator,pricing) {
   const terms = beginCell().storeAddress(admin).storeAddress(pricing).storeAddress(validator)
     .storeUint(1,64).endCell();
   return beginCell().storeAddress(collection).storeRef(terms).storeUint(0,64)
-    .storeCoins(0n).storeDict(null).endCell();
+    .storeCoins(0n).storeDict(null).storeBit(false).storeAddress(null).storeDict(null).endCell();
 }
 export const setPricing = address => beginCell().storeUint(0x50524953,32).storeAddress(address).endCell();

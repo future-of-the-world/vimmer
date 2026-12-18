@@ -1,6 +1,7 @@
 import "../messages"
 import "../metadata"
 import "types"
+import "validation"
 import "issuance"
 import "registry"
 
@@ -32,7 +33,14 @@ struct Pending {
     draft:Cell<Issue>?
     template:cell?
 }
+struct Grace {
+    old:address
+    deadline:uint32
+    permits:map<uint64,uint256>
+}
 struct Registry {
+    epoch:uint64
+    grace:Cell<Grace>?
     settings:Cell<Settings>
     seq:uint64
     active:uint8
@@ -163,8 +171,18 @@ fun onInternalMessage(in:InMessage) {
     var routing = settings.routing.load();
     val op = in.body.preloadUint(32);
     if (op == 0x49535355) {
-        assert (in.senderAddress == settings.controller) throw 413;
         val msg = Issue.fromSlice(in.body);
+        if (in.senderAddress != settings.controller) {
+            assert (r.grace != null) throw 413;
+            var grace = r.grace!.load();
+            assert (in.senderAddress == grace.old && blockchain.now() < grace.deadline) throw 413;
+            val art = Submission {id:msg.id,content:msg.content}.toCell();
+            val draft = Draft {handle:Artwork.fromCell(msg.artwork).name,art}.toCell();
+            val permit = Permit {owner:msg.owner,unit:msg.unit,draft};
+            assert (grace.permits.mustGet(msg.request,413) == permit.toCell().hash()) throw 413;
+            grace.permits.delete(msg.request);
+            r.grace = grace.permits.isEmpty() ? null : grace.toCell();
+        }
         assert (!r.drawings.exists(msg.id) && !r.names.exists(msg.key)) throw 411;
         assert (msg.unit > 0 && msg.dataCells > 0 && in.valueCoins >= ACTION_ALLOWANCE) throw 412;
         // Bound transient bundles and directory growth independently of
@@ -269,7 +287,25 @@ fun onInternalMessage(in:InMessage) {
         settings.successor = null;
     } else {
         assert (in.senderAddress == settings.admin) throw 413;
-        if (op == 0x4354524c) {
+        if (op == 0x47524345) {
+            val h = Handover.fromSlice(in.body);
+            assert (h.epoch == r.epoch && h.from == settings.controller && h.from != h.to &&
+                h.to != contract.getAddress() && h.to.getWorkchain() == 0) throw 416;
+            assert (h.deadline > blockchain.now() && h.deadline <= blockchain.now()+3600) throw 416;
+            // A reversal reactivates the previous issuer. Don't evict an
+            // unrelated draining generation to make room for a third one.
+            assert (r.grace == null || r.grace!.load().deadline <= blockchain.now() ||
+                r.grace!.load().old == h.to) throw 416;
+            val (_,_,_,fits) = h.toCell().calculateSize(512);
+            assert (fits) throw 412;
+            r.epoch += 1;
+            r.grace = h.permits.isEmpty() ? null :
+                Grace {old:h.from,deadline:h.deadline,permits:h.permits}.toCell();
+            settings.controller = h.to;
+        } else if (op == 0x4354524c) {
+            // Immediate authorization is also the emergency revocation path.
+            r.epoch += 1;
+            r.grace = null;
             settings.controller = Authorize.fromSlice(in.body).controller;
             assert (settings.controller != contract.getAddress() && settings.controller.getWorkchain() == 0) throw 416;
         } else if (op == 0x544d5032) {
@@ -297,6 +333,10 @@ fun onInternalMessage(in:InMessage) {
     returnMessageFunds(in.senderAddress);
 }
 
+get fun get_handover():(int,int,int) {
+    val r = Registry.fromCell(contract.getData());
+    return (r.epoch,r.grace == null ? 0 : r.grace!.load().deadline as int,blockchain.now());
+}
 get fun get_registry_code():(int,int) {
     val routing = Registry.fromCell(contract.getData()).settings.load().routing.load();
     return (routing.initializer.hash(),routing.page.hash());

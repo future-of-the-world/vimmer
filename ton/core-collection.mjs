@@ -5,7 +5,7 @@ export function registryData(admin,controller,itemCode,initializer,page) {
   const routing = beginCell().storeRef(initializer).storeRef(page).storeDict(null).storeUint(0,16).endCell();
   const settings = beginCell().storeAddress(admin).storeAddress(null).storeAddress(controller)
     .storeRef(itemCode).storeRef(text('https://preview.vimmers.dev/')).storeRef(text('.webp')).storeRef(routing).endCell();
-  return beginCell().storeRef(settings).storeUint(0,64).storeUint(0,8).storeDict(null).storeDict(null).endCell();
+  return beginCell().storeUint(0,64).storeMaybeRef(null).storeRef(settings).storeUint(0,64).storeUint(0,8).storeDict(null).storeDict(null).endCell();
 }
 
 // Both CLI and gallery use the same path traversal. A full page retains
