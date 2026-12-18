@@ -4,10 +4,6 @@ import "../validator"
 // Match the browser's canonical VMA budgets, not the legacy Check service.
 const CANVAS_BYTES = 262144
 const CANVAS_STROKES = 8192
-// A page is transport framing only. Each is a full 192-cell snake except
-// the last. A varint may straddle either kind of boundary.
-const PAGE_BYTES = 24384
-
 // When a whole record fits in this cell, avoid checking the chain at
 // each byte. Retain the same minimal representation and u32 checks.
 fun localVarint(mutate s:slice):int {
@@ -28,13 +24,13 @@ fun localVarint(mutate s:slice):int {
     throw BAD_VMA;
 }
 
-fun nextVarint(mutate s:slice, mutate page:uint16, pages:map<uint16,cell>): int {
+fun nextVarint(mutate s:slice, mutate leaf:uint16, leaves:map<uint16,cell>): int {
     var n = 0;
     var shift = 0;
     while (shift <= 28) {
         if (s.isEmpty()) {
-            page += 1;
-            s = pages.mustGet(page,BAD_VMA).beginParse();
+            leaf += 1;
+            s = leaves.mustGet(leaf,BAD_VMA).beginParse();
         }
         val b = byte(mutate s);
         assert (shift != 28 || b < 16) throw BAD_VMA;
@@ -62,7 +58,7 @@ struct CanvasScan {
     dotPending: bool
     dotAfter: uint63
     workLeft: uint32
-    page: uint16
+    leaf: uint16
 }
 
 fun startCanvasScan(payload: cell, size: int): CanvasScan {
@@ -72,15 +68,15 @@ fun startCanvasScan(payload: cell, size: int): CanvasScan {
     assert (header == 0x564d4101) throw BAD_VMA;
     return {cursor: beginCell().storeSlice(s).endCell(), ends: [], extra: [], x:0, y:0, count:0,
         previous:-1, lastDot:-1, touchesX:false, touchesY:false,
-        dotPending:false, dotAfter:0, workLeft:size, page:0};
+        dotPending:false, dotAfter:0, workLeft:size, leaf:0};
 }
 
-fun CanvasScan.advance(mutate self, pages:map<uint16,cell>, total:int): bool {
+fun CanvasScan.advance(mutate self, leaves:map<uint16,cell>, total:int): bool {
     var s = self.cursor.beginParse();
     var (ends,extra,x,y,count,previous,lastDot,touchesX,touchesY,dotPending,dotAfter,workLeft) =
         (self.ends,self.extra,self.x,self.y,self.count,self.previous,self.lastDot,self.touchesX,self.touchesY,
          self.dotPending,self.dotAfter,self.workLeft);
-    var page = self.page;
+    var leaf = self.leaf;
     // Leave headroom for the last record, checkpoint and outbound action.
     while (getGasConsumedAtTheMoment() < 760000) {
         if (dotPending) {
@@ -96,9 +92,9 @@ fun CanvasScan.advance(mutate self, pages:map<uint16,cell>, total:int): bool {
             continue;
         }
         if (s.isEmpty()) {
-            if (page+1 == total) { break; }
-            page += 1;
-            s = pages.mustGet(page,BAD_VMA).beginParse();
+            if (leaf+1 == total) { break; }
+            leaf += 1;
+            s = leaves.mustGet(leaf,BAD_VMA).beginParse();
         }
         count += 1;
         assert (count <= CANVAS_STROKES) throw BAD_VMA;
@@ -109,8 +105,8 @@ fun CanvasScan.advance(mutate self, pages:map<uint16,cell>, total:int): bool {
             sx = localVarint(mutate s); sy = localVarint(mutate s);
             dx = localVarint(mutate s); dy = localVarint(mutate s);
         } else {
-            sx = nextVarint(mutate s,mutate page,pages); sy = nextVarint(mutate s,mutate page,pages);
-            dx = nextVarint(mutate s,mutate page,pages); dy = nextVarint(mutate s,mutate page,pages);
+            sx = nextVarint(mutate s,mutate leaf,leaves); sy = nextVarint(mutate s,mutate leaf,leaves);
+            dx = nextVarint(mutate s,mutate leaf,leaves); dy = nextVarint(mutate s,mutate leaf,leaves);
         }
         x += zigzag(sx); y += zigzag(sy);
         dx = zigzag(dx); dy = zigzag(dy);
@@ -144,11 +140,11 @@ fun CanvasScan.advance(mutate self, pages:map<uint16,cell>, total:int): bool {
             dotAfter = 0;
         }
     }
-    if (s.isEmpty() && page+1 == total && !dotPending) {
+    if (s.isEmpty() && leaf+1 == total && !dotPending) {
         assert (touchesX && touchesY) throw BAD_VMA;
         return true;
     }
     self = {cursor: beginCell().storeSlice(s).endCell(), ends,extra,x,y,count,previous,lastDot,touchesX,touchesY,
-        dotPending,dotAfter,workLeft,page};
+        dotPending,dotAfter,workLeft,leaf};
     return false;
 }

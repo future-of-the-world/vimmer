@@ -6,16 +6,15 @@ import { beginCell, contractAddress, toNano } from '@ton/core';
 import { code } from './testnet.mjs';
 import { giftBody } from './client.mjs';
 import { readDrawing } from './vimmers-reader.mjs';
-import { pageSize } from './core-validator.mjs';
-import { artwork, drawingData, seal, upload } from './core-item.mjs';
+import { artwork, drawingData, seal, install } from './core-item.mjs';
 
 const itemCode = await code('core/item');
-const fixture = async bytes => {
+const fixture = async (bytes,width) => {
   const chain = await Blockchain.create();
   chain.now = 1900000000; // Do not charge a second of rent during transfer assertions.
   const [collection,alice,bob] = await Promise.all(['collection','alice','bob'].map(n=>chain.treasury(n)));
   const id = BigInt('0x'+createHash('sha256').update(bytes).digest('hex'));
-  const { chunks,descriptor } = artwork(bytes,'Test');
+  const { content,descriptor } = artwork(bytes,'Test',width);
   const init = {code:itemCode,data:drawingData({collection:collection.address,owner:alice.address,id,issuance:7,descriptor})};
   const to = contractAddress(0,init);
   const get = async (method,...args) => (await chain.runGetMethod(to,method,args.map(value=>({type:'int',value:BigInt(value)})))).stackReader;
@@ -26,14 +25,14 @@ const fixture = async bytes => {
     assert.equal(tx.description.aborted,expected!==0);
     return tx.description.computePhase.gasUsed;
   }
-  return {chain,to,collection,alice,bob,id,chunks,get,send};
+  return {chain,to,collection,alice,bob,id,content,get,send};
 };
 
-test('a complete authorized page seals on deployment; transfers cannot rewrite it',async()=>{
-  const {collection,alice,bob,id,chunks,get,send} = await fixture(Buffer.from('564d410100000000','hex'));
-  const page = upload(7,0,chunks.get(0));
-  await send(collection,page,0,true);
-  await send(collection,page,417);
+test('a complete authorized tree seals on deployment; transfers cannot rewrite it',async()=>{
+  const {collection,alice,bob,id,content,get,send} = await fixture(Buffer.from('564d410100000000','hex'));
+  const initial = install(7,content);
+  await send(collection,initial,0,true);
+  await send(collection,initial,417);
   await send(bob,giftBody(bob.address,bob.address,1),413);
   await send(alice,giftBody(bob.address,alice.address,2));
   await send(collection,seal(7,id)); // lost acknowledgement
@@ -46,8 +45,8 @@ test('a complete authorized page seals on deployment; transfers cannot rewrite i
 });
 
 test('standard static-data and ownership callbacks preserve query IDs and forward payloads',async()=>{
-  const {chain,to,collection,alice,bob,id,chunks,send} = await fixture(Buffer.from('564d410100000000','hex'));
-  await send(collection,upload(7,0,chunks.get(0)),0,true);
+  const {chain,to,collection,alice,bob,id,content,send} = await fixture(Buffer.from('564d410100000000','hex'));
+  await send(collection,install(7,content),0,true);
   const request = beginCell().storeUint(0x2fcb26a2,32).storeUint(19,64).endCell();
   const info = await bob.send({to,body:request,value:toNano('0.1')});
   const bodyFor = (receipt,dest) => receipt.transactions.find(t=>
@@ -74,42 +73,36 @@ test('standard static-data and ownership callbacks preserve query IDs and forwar
   assert.equal((await chain.getContract(to)).balance,before);
 });
 
-test('pending items reject forged seals, wrong sessions, gaps and corrupted content',async()=>{
-  const {collection,alice,bob,id,chunks,get,send} = await fixture(randomBytes(pageSize+1));
+test('no upload or early activation; only the committed root can be installed',async()=>{
+  const {collection,alice,bob,id,content,get,send} = await fixture(randomBytes(4097));
   await send(collection,beginCell().endCell(),0,true);
-  await send(bob,upload(7,0,chunks.get(0)),413);
-  await send(alice,upload(6,0,chunks.get(0)),417);
-  await send(alice,upload(7,1,chunks.get(1)),416);
-  await send(alice,upload(7,0,chunks.get(0)));
-  await send(alice,upload(7,0,chunks.get(0)),416);
+  await send(bob,install(7,content),413);
+  await send(collection,install(6,content),417);
+  await send(collection,install(7,beginCell().endCell()),410);
   await send(alice,seal(7,id),413);
-  await send(collection,seal(7,id),410);
+  await send(collection,seal(7,id),417);
   await send(alice,giftBody(bob.address,alice.address,1),417);
-  const bad = beginCell().storeUint(chunks.get(1).beginParse().loadUint(8)^1,8).endCell();
-  await send(alice,upload(7,1,bad));
-  await send(collection,seal(7,id),410);
   assert.equal((await get('get_nft_data')).readNumber(),0);
-  await send(collection,beginCell().storeUint(0x41425254,32).storeUint(7,64).storeUint(id,256).endCell());
+  await send(collection,install(7,content));
+  assert.equal((await get('get_nft_data')).readNumber(),-1);
 });
 
-test('storage-only benchmark: 256 KiB uploads and round trips without enlarging transfers',async t=>{
-  // Incompressible, distinct pages exercise rent and dictionary depth, not VMA eligibility.
-  const bytes = randomBytes(256*1024);
-  const {chain,to,collection,alice,bob,id,chunks,get,send} = await fixture(bytes);
-  await send(collection,beginCell().endCell(),0,true);
-  let gas = 0n;
-  for (const [index,chunk] of chunks) gas += await send(alice,upload(7,index,chunk));
-  const final = await send(collection,seal(7,id));
-  const transfer = await send(alice,giftBody(bob.address,alice.address,3));
-  const info = await get('get_drawing_info');
-  assert.equal(info.readBigNumber(),id);
-  assert.equal(info.readCell().beginParse().loadStringTail(),'Test');
-  assert.equal(info.readNumber(),bytes.length);
-  const pages = info.readNumber();
-  assert.equal(pages,info.readNumber());
-  const read = [];
-  for (let i=0;i<pages;i++) read.push(readDrawing((await get('get_drawing_chunk',i)).readCell(),pageSize));
-  assert.deepEqual(Buffer.concat(read),bytes);
-  const {bits,cells} = (await chain.getContract(to)).account.account.storageStats.used;
-  t.diagnostic(`${pages} pages, ${bits} bits, ${cells} cells; gas: ${gas} upload, ${final} seal, ${transfer} transfer`);
+test('the byte range ABI is independent of packing, leaf alignment and ownership',async t=>{
+  const bytes = randomBytes(32769);
+  for (const width of [1016,4064,16256]) {
+    const {chain,to,collection,alice,bob,id,content,get,send} = await fixture(bytes,width);
+    await send(collection,install(7,content),0,true);
+    const gas = await send(alice,giftBody(bob.address,alice.address,3));
+    const info = await get('get_drawing_info');
+    assert.equal(info.readBigNumber(),id);
+    assert.equal(info.readCell().beginParse().loadStringTail(),'Test');
+    assert.equal(info.readNumber(),bytes.length);
+    for (const [offset,length] of [[0,1],[126,2],[width-1,16384],[0,16384],[16384,16384],[32768,1]]) {
+      const out = (await get('get_drawing_bytes',offset,length)).readCell();
+      assert.deepEqual(Buffer.from(readDrawing(out,length)),bytes.subarray(offset,offset+length));
+    }
+    for (const args of [[-1,1],[0,0],[0,16385],[32768,2]]) await assert.rejects(get('get_drawing_bytes',...args));
+    const {cells} = (await chain.getContract(to)).account.account.storageStats.used;
+    t.diagnostic(`leaf span ${width}: ${cells} cells, transfer gas ${gas}`);
+  }
 });

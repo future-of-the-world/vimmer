@@ -4,8 +4,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { Blockchain, internal } from '@ton/sandbox';
 import { beginCell, contractAddress, Dictionary, toNano } from '@ton/core';
 import { code } from './testnet.mjs';
-import { pageSize } from './core-validator.mjs';
-import { artwork, upload } from './core-item.mjs';
+import { artwork } from './core-item.mjs';
 import { registryData, authorize, setPreview, resume } from './core-collection.mjs';
 import { nominateAdminBody, acceptAdminBody, setItemTemplateBody } from './client.mjs';
 
@@ -29,13 +28,14 @@ const setup = async () => {
   const read = async (method,...args) => (await chain.runGetMethod(to,method,args)).stackReader;
   const status = async id => (await read('claim_status',arg(id))).readNumber();
   const address = async id => (await read('get_nft_address_by_index',arg(id))).readAddress();
-  const make = (bytes,name='Cat',id=hash(bytes)) => {
-    const {descriptor,chunks} = artwork(bytes,name);
+  const make = (bytes,name='Cat',wrong=false) => {
+    const {descriptor,content} = artwork(bytes,name);
+    const id = hash(bytes);
     const key = hash(name.toLowerCase());
     const body = beginCell().storeUint(0x49535355,32).storeUint(1,64).storeUint(id,256)
       .storeAddress(owner.address).storeUint(key,256).storeCoins(toNano('0.12'))
-      .storeRef(descriptor).storeRef(chunks.get(0)).storeBit(false).endCell();
-    return {id,key,body,chunks};
+      .storeRef(descriptor).storeRef(wrong ? beginCell().endCell() : content).endCell();
+    return {id,key,body};
   };
   return {chain,admin,controller,owner,send,read,status,address,make,to};
 };
@@ -73,54 +73,39 @@ test('only the controller can issue; identities and metadata survive template an
   assert(original.equals(await address(id)));
 });
 
-test('bounced initialization unlocks the name and ID',async()=>{
-  const {controller,send,read,status,make} = await setup();
-  const {body,id,key} = make(Buffer.of(1),'Cat',123n);
-  await send(controller,body);
+test('bounced content unlocks both identities; stale seals cannot claim a reissue',async()=>{
+  const {chain,controller,read,send,status,make,address,to} = await setup();
+  const bytes = Buffer.of(1);
+  const {body,id,key} = make(bytes,'Cat',true);
+  const failed = await send(controller,body);
+  const first = failed.find(t=>t.inMessage?.info.src?.equals(to) &&
+    t.inMessage.body.bits.length>=32 && t.inMessage.body.beginParse().preloadUint(32)===0x494e5354).inMessage.info.dest;
   assert.equal(await status(id),0);
   assert.equal((await read('resolve_name',arg(key))).readNumber(),-1);
+  await send(controller,make(bytes).body);
+  assert(!(await address(id)).equals(first));
+  const callback = beginCell().storeUint(0x53454144,32).storeUint(1,64).storeUint(id,256).endCell();
+  const late = await chain.sendMessage(internal({from:first,to,body:callback,value:toNano('0.05')}));
+  assert.equal(late.transactions[0].description.computePhase.exitCode,413);
+  assert.equal(await status(id),2);
 });
 
-test('registered multipart issuance completes under original controller after rotation',async()=>{
-  const {controller,admin,owner,send,read,status,address,make} = await setup();
-  const {body,id,chunks} = make(randomBytes(pageSize+1));
-  await send(controller,body);
+test('lost acknowledgement after rotation returns to the original controller without replacing content',async()=>{
+  const {chain,controller,admin,owner,send,status,make,address,to} = await setup();
+  const {body,id} = make(randomBytes(4097));
+  const iter = await chain.sendMessageIter(internal({from:controller.address,to,body,value:toNano('0.3')}),{allowParallel:true});
+  assert(!(await iter.next()).value.description.aborted);
+  const original = await address(id);
+  for await (const tx of iter) {
+    if (tx.inMessage?.info.dest.equals(original)) break;
+  }
   assert.equal(await status(id),1);
   await send(owner,authorize(owner.address),413);
   await send(admin,authorize(admin.address));
   await send(controller,body,413);
-  const issuance = (await read('get_issuance',arg(id))).readBigNumber();
-  await send(owner,upload(issuance,1,chunks.get(1)),0,await address(id));
+  chain.now += 3601;
   const result = await send(owner,resume(id));
   assert.equal(await status(id),2);
   assert(result.some(t=>t.inMessage?.info.dest.equals(controller.address)));
-});
-
-test('an abandoned session cannot claim an identical reissue with a stale callback',async()=>{
-  const {chain,controller,owner,send,status,make,address,read,to} = await setup();
-  const {body,id} = make(randomBytes(pageSize+1));
-  await send(controller,body);
-  const first = await address(id);
-  const seq = (await read('get_issuance',arg(id))).readBigNumber();
-  chain.now += 3601;
-  await send(owner,resume(id));
-  await send(controller,body);
-  assert(!(await address(id)).equals(first));
-  for (const op of [0x53454144,0x564f4944]) {
-    const callback = beginCell().storeUint(op,32).storeUint(seq,64).storeUint(id,256).endCell();
-    const late = await chain.sendMessage(internal({from:first,to,body:callback,value:toNano('0.05')}));
-    assert.equal(late.transactions[0].description.computePhase.exitCode,413);
-  }
-  assert.equal(await status(id),1);
-});
-
-test('expiration requires item acknowledgement before releasing reserved identities',async()=>{
-  const {chain,controller,owner,send,status,make} = await setup();
-  const {body,id} = make(randomBytes(pageSize+1));
-  await send(controller,body);
-  chain.now += 3601;
-  await send(owner,resume(id));
-  assert.equal(await status(id),0);
-  await send(controller,body);
-  assert.equal(await status(id),1);
+  assert(original.equals(await address(id)));
 });

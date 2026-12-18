@@ -4,7 +4,8 @@ import { createHash } from 'node:crypto';
 import { beginCell, Cell, contractAddress, Dictionary, toNano } from '@ton/core';
 import { runTolkCompiler } from '@ton/tolk-js';
 import { Blockchain } from '@ton/sandbox';
-import { page, pageSize } from './core-validator.mjs';
+import { snake as page } from './core-validator.mjs';
+const pageSize = 192*127; // historical multipart baseline
 
 // Isolate the storage/transport delta. Use the same tiny contract, payload
 // and wallet for each run. Actual mint fees are measured in core-controller.

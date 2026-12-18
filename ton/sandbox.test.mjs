@@ -352,7 +352,7 @@ test('core validator matches Canvas across large coordinates, repeated dots and 
     let ok = true;
     try { engine.validate_draft_vma(bytes); } catch { ok = false; }
     const signed = submission(bytes,alice.address,{handle:'Check',revision:1,route:1});
-    const draft = signed.mint.beginParse().loadRef();
+    const draft = signed.beginParse().loadRef();
     const check = beginCell().storeUint(0x43484b21,32).storeUint(1,64).storeAddress(alice.address).storeRef(draft).endCell();
     const receipt = await send(alice,check,validationAllowance(bytes.length),dest);
     const decision = txAt(receipt,alice.address,0x44454349).inMessage.body.beginParse();

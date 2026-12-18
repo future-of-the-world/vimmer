@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { Blockchain, internal } from '@ton/sandbox';
 import { Address, beginCell, contractAddress, toNano } from '@ton/core';
 import { code } from './testnet.mjs';
-import { canvasBudget, pageSize, submission, stageAmount, validatorData, validationAllowance } from './core-validator.mjs';
+import { canvasBudget, contentTree, submission, validatorData, validationAllowance } from './core-validator.mjs';
 import { reclaimBody, setValidatorBody } from './client.mjs';
 import { registryData, authorize, resume } from './core-collection.mjs';
 import { controllerData } from './core-controller.mjs';
@@ -37,14 +37,11 @@ const setup = async () => {
   const escrow = async () => (await read(controller,'get_escrow')).readBigNumber();
   const mint = async (bytes=dot,handle='Dot',revision=1,route=1) => {
     const request = submission(bytes,controller,{handle,revision,route});
-    const transactions = [];
-    for (const stage of request.stages) transactions.push(...(await send(alice,stage,validator,stageAmount)).transactions);
-    transactions.push(...(await send(alice,request.mint,pricing,price+validationAllowance(bytes.length))).transactions);
-    return {transactions};
+    return send(alice,request,pricing,price+validationAllowance(bytes.length));
   };
   const queued = async () => {
     const iter = await chain.sendMessageIter(internal({from:alice.address,to:pricing,
-      value:price+validationAllowance(dot.length),body:submission(dot,controller,{handle:'Dot',revision:1,route:1}).mint}),{allowParallel:true});
+      value:price+validationAllowance(dot.length),body:submission(dot,controller,{handle:'Dot',revision:1,route:1})}),{allowParallel:true});
     assert(!(await iter.next()).value.description.aborted);
     return iter;
   };
@@ -181,20 +178,22 @@ test('validator enforces Canvas limits and rejects malformed bytes without leaki
   }
 });
 
-test('prefix uploads are bound to payer and controller and expire even when never completed',async()=>{
-  const {chain,alice,bob,validator,controller,pricing,send,escrow} = await setup();
-  const bytes = Buffer.alloc(2*pageSize+32,1);
-  const request = submission(bytes,controller,{handle:'Test',route:1,revision:1});
-  const key = BigInt('0x'+beginCell().storeAddress(controller).storeAddress(alice.address)
-    .storeUint(hash(bytes),256).endCell().hash().toString('hex'));
-  const cleanup = beginCell().storeUint(0x434c454e,32).storeUint(key,256).endCell();
-  success(await send(alice,request.stages[0],validator,stageAmount));
-  assert.equal(rejected(await send(bob,request.mint,pricing,toNano('1'))),price);
-  assert((await send(bob,cleanup,validator)).transactions.some(t=>t.description.computePhase.exitCode===417));
-  chain.now += 3601;
-  assert.equal(rejected(await send(alice,request.mint,pricing,toNano('1'))),price);
-  success(await send(bob,cleanup,validator));
-  assert.equal(await escrow(),0n);
+test('validator rejects substituted bytes, malformed trees and oversized logical expansions',async()=>{
+  const {alice,controller,pricing,send,escrow,status} = await setup();
+  const branch = (...refs) => refs.reduce((b,c)=>b.storeRef(c),beginCell()).endCell();
+  const leaf = contentTree(dot);
+  let repeated = leaf;
+  for (let i=0;i<5;i++) repeated = branch(repeated,repeated,repeated,repeated);
+  for (const root of [contentTree(Buffer.from('564d410100000200','hex')),branch(),branch(leaf,leaf),
+      beginCell().storeBit(true).endCell(),repeated]) {
+    const art = beginCell().storeUint(hash(dot),256).storeRef(root);
+    const draft = branch(beginCell().storeStringTail('Test'),art);
+    const request = beginCell().storeUint(0x51554f54,32).storeAddress(controller)
+      .storeUint(1,64).storeUint(1,64).storeRef(draft).endCell();
+    assert.equal(rejected(await send(alice,request,pricing,toNano('1'))),price);
+    assert.equal(await escrow(),0n);
+    assert.equal(await status(dot),0);
+  }
 });
 
 test('legacy boundary still mints end-to-end at quoted funding',async t=>{

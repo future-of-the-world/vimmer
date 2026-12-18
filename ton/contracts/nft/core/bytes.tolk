@@ -1,7 +1,32 @@
 import "@stdlib/exotic-cells"
 
+// Branches contain only references. Leaves are short byte snakes. Count
+// logical visits (not unique cells) to also bound repeated subtrees.
+fun reverseLeaves(root:cell): array<cell> {
+    var pending: array<cell> = [];
+    var leaves: array<cell> = [];
+    pending.push(root);
+    var visits = 0;
+    while (pending.size() > 0) {
+        val node = pending.pop();
+        visits += 1;
+        assert (visits <= 96) throw 410;
+        var (s,exotic) = node.beginParseSpecial();
+        assert (!exotic) throw 410;
+        if (s.remainingBitsCount() == 0) {
+            val refs = s.remainingRefsCount();
+            assert (refs > 0) throw 410;
+            repeat (refs) { pending.push(s.loadRef()); }
+        } else {
+            assert (node.depth() < 128 && leaves.size() < 64) throw 410;
+            leaves.push(node);
+        }
+    }
+    return leaves;
+}
+
 // Storage framing, independent of validation budgets. Check every cell before
-// using the raw TVM stack for hashing, including the final slice of a page.
+// using the raw TVM stack for hashing, including the final slice of a leaf.
 fun partLength(root:cell):int {
     var c = root;
     var size = 0;
@@ -17,10 +42,10 @@ fun partLength(root:cell):int {
     throw 410;
 }
 
-// Every page has already been checked for canonical packing. TPOP visits the
+// Every leaf has already been checked for canonical packing. TPOP visits the
 // reversed roots in byte order. Leave each slice below the counter and tuple;
 // HASHEXT consumes exactly the verified number, ignoring reference bits.
-fun sha256Pages(reverse: array<cell>, cells:int, pages:int): uint256 asm """
+fun hashBytes(reverse: array<cell>, cells:int, leaves:int): uint256 asm """
   REPEAT:<{
     SWAP TPOP
     UNTIL:<{

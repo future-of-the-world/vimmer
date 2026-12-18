@@ -8,7 +8,7 @@ import { tonNetwork } from './network.mjs';
 import { registryData, authorize, resume, setPreview } from './core-collection.mjs';
 import { controllerData, setPricing } from './core-controller.mjs';
 import { pricingData, policy } from './core-pricing.mjs';
-import { submission, stageAmount, validationAllowance, validatorData } from './core-validator.mjs';
+import { submission, validationAllowance, validatorData } from './core-validator.mjs';
 import { acceptAdminBody, acceptOfferBody, actionAllowance, cancelOfferBody, collectionData,
   mintAllowance, mintBody, nominateAdminBody, offerAllowance, packVma, placeOfferBody, reclaimBody,
   retryAckBody, setConfigBody, setItemTemplateBody, setValidatorBody, validName, nameRule } from './client.mjs';
@@ -22,8 +22,8 @@ const help = `Usage: node ton/testnet.mjs COMMAND [OPTIONS]
   plan-set-pricing CONTROLLER PRICING
   plan-validator VALIDATOR_RELEASE
   plan-preview COLLECTION HTTPS_PREFIX EXTENSION
-  plan-mint CONTROLLER ROUTE PRICING REVISION VALIDATOR MINT_FEE_TON NAME FILE.vma
-      For large drawings, submit transactions one at a time in order, waiting for each upload.
+  plan-mint CONTROLLER ROUTE PRICING REVISION MINT_FEE_TON NAME FILE.vma
+      One wallet message only; reject oversized serialized drawings.
   plan-resume COLLECTION DRAWING_ID
   core-status COLLECTION
   core-resolve COLLECTION NAME
@@ -109,7 +109,7 @@ export async function plan([cmd,...args],{only,network='testnet'}={}) {
   if (only !== undefined && (cmd !== 'deploy' || only !== 'collection')) throw Error('--only collection is supported only for deploy');
   if (cmd.startsWith('plan-') && !target.testOnly) throw Error('Core plans are testnet-only');
   const arity = { 'plan-core':[4], 'plan-controller':[5], 'plan-authorize':[2], 'plan-policy':[4],
-    'plan-preview':[3], 'plan-mint':[8], 'plan-set-pricing':[2], 'plan-validator':[1], 'plan-resume':[2], deploy:[2,3,4,5,6], config:[7], 'deploy-validator':[1,2], 'set-validator':[2], 'nominate-admin':[2], 'accept-admin':[1],
+    'plan-preview':[3], 'plan-mint':[7], 'plan-set-pricing':[2], 'plan-validator':[1], 'plan-resume':[2], deploy:[2,3,4,5,6], config:[7], 'deploy-validator':[1,2], 'set-validator':[2], 'nominate-admin':[2], 'accept-admin':[1],
     'set-item-template':[1,2], mint:[5], 'reclaim-mint':[2], 'retry-ack':[2], offer:[7], accept:[2], cancel:[2] };
   if (!Object.hasOwn(arity,cmd) || !arity[cmd].includes(args.length)) throw Error(help);
   const [a,b,c,d,e,f,g] = args, messages = [], contracts = {};
@@ -178,15 +178,10 @@ export async function plan([cmd,...args],{only,network='testnet'}={}) {
     case 'accept-admin': send(acceptAdminBody()); break;
     case 'set-item-template': send(setItemTemplateBody(b ? Cell.fromBase64(readFileSync(b).toString('base64')) : await code('item'))); break;
     case 'plan-mint': {
-      const bytes = readFileSync(args[7]);
-      const {stages,mint} = submission(bytes,parse(a),{route:uint(b,64),revision:uint(d,64),handle:g});
+      const bytes = readFileSync(g);
+      const mint = submission(bytes,parse(a),{route:uint(b,64),revision:uint(d,64),handle:f});
       contracts.drawingId = '0x'+createHash('sha256').update(bytes).digest('hex');
-      for (const stage of stages) messages.push({address:str(parse(e)),amount:String(stageAmount),payload:boc(stage)});
-      messages.push({address:str(parse(c)),amount:String(coins(f)+validationAllowance(bytes.length)),payload:boc(mint)});
-      if (stages.length) {
-        const validUntil = Math.floor(Date.now()/1000)+600;
-        return {contracts,transactions:messages.map(message=>({network:target.chain,validUntil,messages:[message]}))};
-      }
+      messages.push({address:str(parse(c)),amount:String(coins(e)+validationAllowance(bytes.length)),payload:boc(mint)});
       break;
     }
     case 'mint': {

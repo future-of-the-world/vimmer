@@ -1,7 +1,7 @@
 import { Address, beginCell, Cell, Dictionary } from '@ton/core';
 import { sha256_sync } from '@ton/crypto';
 import { Buffer } from 'buffer';
-import { canvasBudget, pageSize, stageAmount, submission, validationAllowance } from './core-validator.mjs';
+import { canvasBudget, submission, validationAllowance } from './core-validator.mjs';
 import { collectionAddress, publicRpc, tonNetwork } from './network.mjs';
 import { acceptOfferBody, actionAllowance, cancelOfferBody, mintAllowance, mintBody, nameRule,
   offerAllowance, offerKey, offerStorage, packVma, placeOfferBody, validName } from './client.mjs';
@@ -37,7 +37,7 @@ export function readDrawing(cell, capacity=8192) {
   let count = 0;
   let offset = 0;
   while (cell) {
-    if (++count > (capacity === pageSize ? pageSize/127 : 66) || cell.isExotic) throw new Error('Invalid drawing cell chain');
+    if (++count > Math.ceil(capacity/127)+1 || cell.isExotic) throw new Error('Invalid drawing cell chain');
     const slice = cell.beginParse();
     const length = slice.remainingBits / 8;
     if (!Number.isInteger(length) || !length || slice.remainingRefs > 1 || offset + length > bytes.length) {
@@ -148,22 +148,20 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
   const matchesId = (bytes, id) => bytes instanceof Uint8Array && bytes.length > 0 && bytes.length <= (core ? canvasBudget.bytes : 8192) &&
     sha256_sync(Buffer.from(bytes)).toString('hex') === id;
 
-  async function readPages(address,id,individual) {
+  async function readBytes(address,id,individual) {
     const info = await get(address,'get_drawing_info');
     const size = Number(stackValue(info,2,'num'));
-    const pages = Number(stackValue(info,3,'num'));
     if (stackValue(info,0,'num') !== id || !stackValue(info,1,'cell').equals(individual) ||
-        size < 1 || size > canvasBudget.bytes || pages < 1 || pages > 32 || pages !== Number(stackValue(info,4,'num'))) {
-      throw Error('Invalid item drawing descriptor');
-    }
+        size < 1 || size > canvasBudget.bytes) throw Error('Invalid item drawing descriptor');
     const bytes = new Uint8Array(size);
-    let offset = 0;
-    for (let index=0;index<pages;index++) {
-      const page = readDrawing(stackValue(await get(address,'get_drawing_chunk',[numberArg(index)]),0,'cell'),pageSize);
-      bytes.set(page,offset);
-      offset += page.length;
+    for (let offset=0;offset<size;) {
+      const length = Math.min(16384,size-offset);
+      const result = await get(address,'get_drawing_bytes',[numberArg(offset),numberArg(length)]);
+      const part = readDrawing(stackValue(result,0,'cell'),length);
+      if (part.length !== length) throw Error('Incomplete item drawing');
+      bytes.set(part,offset);
+      offset += length;
     }
-    if (offset !== size) throw Error('Incomplete item drawing');
     return bytes;
   }
 
@@ -174,7 +172,7 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
     }
     const owner = stackValue(data, 3, 'address');
     const art = stackValue(data, 4, 'cell');
-    const bytes = core ? await readPages(address,id,art) : readDrawing(art);
+    const bytes = core ? await readBytes(address,id,art) : readDrawing(art);
     if (!matchesId(bytes, hexId(id))) throw new Error('Drawing does not match its on-chain ID');
     return { owner, art, bytes };
   }
@@ -198,7 +196,7 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
     return Object.assign(new Error(message), { mintCode });
   }
 
-  async function planMint(bytes, handle) {
+  async function prepareMint(bytes, handle) {
     if (!validName(handle)) throw mintError(nameRule, 'INVALID_NAME');
     const art = core ? null : packVma(bytes);
     const id = BigInt(`0x${sha256_sync(Buffer.from(bytes)).toString('hex')}`);
@@ -209,19 +207,11 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
       ? await get(vimmersContract,'resolve_name',[numberArg(key())])
       : await get(vimmersContract,'resolve_handle',[cellArg(name)]),0,'num');
     if (resolved !== noClaim) throw mintError('This name is already claimed (names are case-insensitive).', 'NAME_CLAIMED');
-    const {controller,validator,pricing,route,revision,mintFee:price,mintPaused} = core ? await controllerTerms() : await economics();
+    const {controller,pricing,route,revision,mintFee:price,mintPaused} = core ? await controllerTerms() : await economics();
     if (mintPaused) throw mintError('Minting is paused on the contract.', 'MINT_PAUSED');
     if (!core) return {id,price,message:message(vimmersContract,price+mintAllowance(bytes.length),mintBody(art,{revision,handle}))};
-    const {stages,mint} = submission(bytes,controller,{handle,route,revision});
-    return {id,price,stages:stages.map(stage=>message(validator,stageAmount,stage)),
-      message:message(pricing,price+validationAllowance(bytes.length),mint)};
-  }
-
-  async function prepareMint(bytes,handle) {
-    const plan = await planMint(bytes,handle);
-    // A one-approval client must never pay the final fee before the uploads.
-    if (plan.stages?.length) throw mintError('Separate upload confirmations required','UPLOAD_REQUIRED');
-    return plan;
+    const mint = submission(bytes,controller,{handle,route,revision});
+    return {id,price,message:message(pricing,price+validationAllowance(bytes.length),mint)};
   }
 
   const confirmedMint = async id => await claimStatus(id) === 2n ? readItem(id) : null;
@@ -359,5 +349,5 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
   }
   const gallery = { page, drawings, prepareMint, confirmedMint, previewBytes,
     address:format(vimmersContract), network:config.network };
-  return core ? { ...gallery, planMint } : { ...gallery, market, prepareOffer, offerPage, getOffer, prepareOfferAction };
+  return core ? gallery : { ...gallery, market, prepareOffer, offerPage, getOffer, prepareOfferAction };
 }

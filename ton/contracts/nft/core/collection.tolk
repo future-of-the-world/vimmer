@@ -22,7 +22,6 @@ struct Origin {
     request: uint64
     owner: address
     key: uint256
-    expires: uint32
 }
 struct Registry {
     settings: Cell<Settings>
@@ -53,7 +52,7 @@ fun onBouncedMessage(in: InMessageBounced) {
     if (in.bouncedBody.preloadUint(32) != 0xfffffffe) { return; }
     var body = RichBounceBody.fromSlice(in.bouncedBody).originalBody.beginParse();
     val op = body.loadUint(32);
-    if (op != 0x50414745 && op != 0x494e5354) { return; }
+    if (op != 0x494e5354) { return; }
     val issuance = body.loadUint(64);
     var r = Registry.fromCell(contract.getData());
     val id = r.pending.mustGet(issuance,417);
@@ -75,35 +74,25 @@ fun onInternalMessage(in: InMessage) {
         r.seq += 1;
         val init: AutoDeployAddress = {stateInit:{code:settings.template,data:Drawing {
             collection:contract.getAddress(), id:msg.id, issuance:r.seq, owner:msg.owner,
-            active:false, artwork:msg.artwork, chunks:[], count:0, received:0}.toCell()}};
+            artwork:msg.artwork, content:null}.toCell()}};
         val origin = Origin {controller:in.senderAddress, request:msg.request, owner:msg.owner,
-            key:msg.key, expires:blockchain.now()+3600};
+            key:msg.key};
         r.drawings.set(msg.id,Record {item:init.calculateAddress(), issuance:r.seq,
             minted:false,origin:origin.toCell()}.toCell());
         r.names.set(msg.key,msg.id);
         r.pending.set(r.seq,msg.id);
         contract.setData(r.toCell());
         reserveGramsOnBalance(grams("0.01"), RESERVE_MODE_INCREASE_BY_ORIGINAL_BALANCE);
-        if (msg.complete) {
-            createMessage({dest:init,value:msg.funding,bounce:BounceMode.RichBounceOnlyRootCell,
-                body:Install {issuance:r.seq,pages:msg.first}}).send(SEND_MODE_PAY_FEES_SEPARATELY | SEND_MODE_BOUNCE_ON_ACTION_FAIL);
-        } else {
-            createMessage({dest:init,value:msg.funding,bounce:BounceMode.RichBounceOnlyRootCell,
-                body:Upload {issuance:r.seq,index:0,chunk:msg.first}}).send(SEND_MODE_PAY_FEES_SEPARATELY | SEND_MODE_BOUNCE_ON_ACTION_FAIL);
-        }
+        createMessage({dest:init,value:msg.funding,bounce:BounceMode.RichBounceOnlyRootCell,
+            body:Install {issuance:r.seq,content:msg.content}}).send(SEND_MODE_PAY_FEES_SEPARATELY | SEND_MODE_BOUNCE_ON_ACTION_FAIL);
         change(msg.owner);
         return;
     }
-    if (op == 0x53454144 || op == 0x564f4944) {
-        var body = in.body;
-        body.skipBits(32);
-        val issuance = body.loadUint(64);
-        val id = body.loadUint(256);
-        body.assertEnd();
-        var record = r.drawings.mustGet(id,417).load();
-        assert (record.item == in.senderAddress && record.issuance == issuance) throw 413;
-        assert (!record.minted || op == 0x53454144) throw 417;
-        finish(mutate r,id,mutate record,op == 0x53454144);
+    if (op == 0x53454144) {
+        val msg = Sealed.fromSlice(in.body);
+        var record = r.drawings.mustGet(msg.id,417).load();
+        assert (record.item == in.senderAddress && record.issuance == msg.issuance) throw 413;
+        finish(mutate r,msg.id,mutate record,true);
         return;
     }
     if (op == 0x52534d45) {
@@ -113,10 +102,6 @@ fun onInternalMessage(in: InMessage) {
         assert (in.valueCoins >= ACTION_ALLOWANCE) throw 412;
         if (record.minted) {
             finish(mutate r,id,mutate record,true);
-        } else if (blockchain.now() >= origin.expires) {
-            // A sealed item replies Sealed, never Aborted, even after expiry.
-            createMessage({dest:record.item,value:0,bounce:BounceMode.NoBounce,
-                body:Abort {issuance:record.issuance,id}}).send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
         } else {
             assert (in.senderAddress == origin.owner) throw 413;
             createMessage({dest:record.item,value:0,bounce:BounceMode.Only256BitsOfBody,

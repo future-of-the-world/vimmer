@@ -1,23 +1,18 @@
-import { beginCell, Dictionary } from '@ton/core';
-import { page, pageSize as pageBytes } from './core-validator.mjs';
-export function artwork(bytes, name) {
-  const chunks = Dictionary.empty(Dictionary.Keys.Uint(16), Dictionary.Values.Cell());
-  for (let at=0; at<bytes.length; at+=pageBytes) {
-    chunks.set(chunks.size, page(bytes.subarray(at, at + pageBytes)));
-  }
-  if (!chunks.size) throw Error('Empty artwork');
-  const commitment = beginCell().storeDict(chunks).endCell().hash();
-  const descriptor = beginCell().storeRef(beginCell().storeStringTail(name).endCell())
-    .storeUint(bytes.length,32).storeUint(chunks.size,16).storeBuffer(commitment).endCell();
-  return { chunks, descriptor };
+import { beginCell } from '@ton/core';
+import { contentTree } from './core-validator.mjs';
+
+export function artwork(bytes,name,width) {
+  const content = contentTree(bytes,width);
+  const descriptor = beginCell().storeRef(beginCell().storeStringTail(name))
+    .storeUint(bytes.length,32).storeBuffer(content.hash()).endCell();
+  return {content,descriptor};
 }
 
 export function drawingData({collection, id, issuance, owner, descriptor}) {
   return beginCell().storeAddress(collection).storeUint(id,256).storeUint(issuance,64)
-    .storeAddress(owner).storeBit(false).storeRef(descriptor).storeDict(null)
-    .storeUint(0,16).storeUint(0,32).endCell();
+    .storeAddress(owner).storeRef(descriptor).storeMaybeRef(null).endCell();
 }
-export const upload = (issuance,index,chunk) => beginCell().storeUint(0x50414745,32)
-  .storeUint(issuance,64).storeUint(index,16).storeRef(chunk).endCell();
+export const install = (issuance,content) => beginCell().storeUint(0x494e5354,32)
+  .storeUint(issuance,64).storeRef(content).endCell();
 export const seal = (issuance,id) => beginCell().storeUint(0x5345414c,32)
   .storeUint(issuance,64).storeUint(id,256).endCell();
