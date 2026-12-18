@@ -1,4 +1,4 @@
-//! A bounded, camera-relative grid quad for the two widest mobile Canvas stops.
+//! A bounded, camera-relative grid quad for wide Canvas views.
 use crate::{GridPlane, art, motion::CELL};
 use bevy::{
     asset::embedded_asset,
@@ -34,6 +34,7 @@ pub(super) fn plugin(app: &mut App) {
 }
 
 // Keep the existing mesh available for device comparisons and as a manual fallback.
+#[cfg(target_arch = "wasm32")]
 fn force_mesh() -> bool {
     let location = js_sys::Reflect::get(&js_sys::global(), &"location".into());
     location
@@ -54,6 +55,7 @@ pub(super) fn spawn(
     materials: &mut Assets<GridMaterial>,
     parent: Entity,
 ) -> Option<Handle<GridMaterial>> {
+    #[cfg(target_arch = "wasm32")]
     if force_mesh() {
         return None;
     }
