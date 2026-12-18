@@ -18,18 +18,24 @@ export const validatorData = release => beginCell().storeUint(release,32).storeU
 // Budget separately for transport/rent, scan paths and off-axis probes.
 // Flags in the low nibble of the first vector count byte have already been
 // verified by re-encoding. Disjoint vectors without dots need no line index.
-export function validationAllowance(bytes,[rows,vectors,dots,checks]) {
+export function validationAllowance(bytes,[rows,vectors,dots,checks,lineEntries=vectors]) {
   const axes = vectors && (bytes[5]&1);
   const separate = vectors && (bytes[5]&8);
-  const indexed = dots || !separate ? vectors : 0;
-  const mixed = vectors && dots && !axes;
-  // Sandbox margins in nanotons. The base covers settlement and the
-  // validator's final reserve; long varints cost work even in shared cells.
+  // A row record is at most 16 bytes. Four or fewer guarantee that
+  // scan.tolk can check every dot directly in its 64-byte lookahead.
+  // For longer tails retain the full quote even if the shortcut may fit.
+  const direct = vectors && dots && rows<=4;
+  const indexDots = dots && !direct;
+  const indexed = indexDots ? vectors : separate ? 0 : lineEntries;
+  const mixed = vectors && indexDots && !axes;
+  // Sandbox margins in nanotons. Keep the settlement reserve, byte and
+  // rent budgets even for highly repetitive or shared payloads.
   return 340_000_000n + 60_000n*BigInt(bytes.length) + 1_000_000n*BigInt(Math.ceil(bytes.length/127))
-    + 275_000n*BigInt(rows) + 490_000n*BigInt(vectors)
+    + 245_000n*BigInt(rows) + 490_000n*BigInt(vectors)
     + (axes ? 460_000n : 900_000n)*BigInt(indexed)
-    + (vectors ? 480_000n*BigInt(dots) : 0n)
-    + (mixed ? 1_300_000n*BigInt(rows+vectors) : 0n) + 400_000n*BigInt(checks);
+    + (direct ? 125_000n*BigInt(vectors*dots) : 400_000n*BigInt(checks))
+    + (vectors && indexDots ? 480_000n*BigInt(dots) : 0n)
+    + (mixed ? 1_300_000n*BigInt(rows+vectors) : 0n);
 }
 
 export function snake(bytes) {

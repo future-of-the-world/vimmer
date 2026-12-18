@@ -235,6 +235,19 @@ function fan(dots,covered=false) {
   return Buffer.concat([prefix,vectors,Buffer.of(0xf8),Buffer.alloc(dots-1,0xe0)]);
 }
 
+test('work quotes distinguish sparse fans, shared starts and indexed dots',()=>{
+  const counts = bytes=>Array.from(engine.validate_mint_vma(bytes,canvasBudget.bytes,canvasBudget.strokes));
+  const sparse = fan(4);
+  const indexed = fan(5);
+  assert.equal(counts(sparse)[4],0);
+  assert(allowance(sparse)<allowance(indexed)/2n);
+  // Two nonvertical vectors share a start, one is vertical. The other
+  // two share the next start. All need direction or interval checks.
+  const shared = Buffer.from('564d4102fe400008435b63be80','hex');
+  assert.equal(counts(shared)[4],5);
+  assert(allowance(shared)>validationAllowance(shared,[0,5,0,0,0]));
+});
+
 test('concurrent sparse scans use bounded state across split rows; larger dot sets use the full index',async()=>{
   const {chain,alice,controller,pricing,validator,escrow,status,treasury,mint} = await setup();
   const cells = async()=> (await chain.getContract(validator)).account.account.storageStats.used.cells;

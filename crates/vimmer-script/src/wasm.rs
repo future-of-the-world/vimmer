@@ -22,13 +22,36 @@ pub fn validate_mint_vma(
 ) -> Result<Vec<u32>, String> {
     let (strokes, checks) =
         crate::picture::validated_drawing(bytes, max_bytes, max_strokes).map_err(str::to_string)?;
-    let vectors = strokes.iter().filter(|s| s.delta[1] != 0).count();
+    // A long vector prefix with every start on x=0 has zero X bits.
+    // In that case the Validator indexes only vertical intervals and
+    // groups of directions sharing a start. Count both conservatively.
+    let mut vectors = 0;
+    let mut column = true;
+    let mut indexed = 0;
+    let mut previous = None;
+    for s in strokes.iter().filter(|s| s.delta[1] != 0) {
+        vectors += 1;
+        column &= s.start[0] == 0;
+        if s.delta[0] == 0 {
+            indexed += 1;
+        } else if previous == Some(s.start) {
+            indexed += 2;
+        }
+        previous = Some(s.start);
+    }
+    // Short vectors can use fixed widths even when all X values are zero.
+    let line_entries = if column && vectors > 3 {
+        indexed.min(vectors)
+    } else {
+        vectors
+    };
     let dots = strokes.iter().filter(|s| s.is_dot()).count();
     Ok(vec![
         (strokes.len() - vectors) as u32,
         vectors as u32,
         dots as u32,
         checks as u32,
+        line_entries as u32,
     ])
 }
 
