@@ -56,6 +56,9 @@ test('unsigned core plans, verified gallery quotes, NFT reads and preview use th
     },
   };
   assert.equal(await verifyGallery(source,rpc),'testnet');
+  await assert.rejects(verifyGallery(source,{...rpc,getMethod:(address,method,args)=>
+    method==='get_registry_code' ? [['num','0'],['num','0']] : rpc.getMethod(address,method,args)}),
+    /Unexpected initializer/);
   const transport = { wait:async()=>{}, fetcher:async (url,{body})=>{
     if (!body) return Response.json({ok:true,result:await rpc.getState(Address.parse(new URL(url).searchParams.get('address')))});
     const {address,method,stack} = JSON.parse(body);

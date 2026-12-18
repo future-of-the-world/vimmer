@@ -5,17 +5,19 @@ import { Blockchain, internal } from '@ton/sandbox';
 import { beginCell, contractAddress, Dictionary, toNano } from '@ton/core';
 import { code } from './testnet.mjs';
 import { artwork } from './core-item.mjs';
+import { initializer,page,lookup } from './core-registry-fixture.mjs';
 import { registryData, authorize, setPreview, resume } from './core-collection.mjs';
 import { nominateAdminBody, acceptAdminBody, setItemTemplateBody } from './client.mjs';
 
 const [item,registry] = await Promise.all(['core/item','core/collection'].map(code));
 const hash = data => BigInt('0x'+createHash('sha256').update(data).digest('hex'));
+const nameKey = name => BigInt('0x'+beginCell().storeStringTail(name.toLowerCase()).endCell().hash().toString('hex'));
 const arg = value => ({type:'int',value});
 const setup = async () => {
   const chain = await Blockchain.create();
   chain.now = 1900000000;
   const [admin,controller,owner] = await Promise.all(['admin','controller','owner'].map(n=>chain.treasury(n)));
-  const init = {code:registry,data:registryData(admin.address,controller.address,item)};
+  const init = {code:registry,data:registryData(admin.address,controller.address,item,initializer,page)};
   const to = contractAddress(0,init);
   await admin.send({to,init,value:toNano('1')});
   const send = async (wallet,body,exit=0,dest=to) => {
@@ -26,31 +28,37 @@ const setup = async () => {
     return transactions;
   };
   const read = async (method,...args) => (await chain.runGetMethod(to,method,args)).stackReader;
-  const status = async id => (await read('claim_status',arg(id))).readNumber();
+  const status = async id => Number(await lookup(chain,to,id));
+  const resolve = key => lookup(chain,to,key,true);
   const address = async id => (await read('get_nft_address_by_index',arg(id))).readAddress();
   const make = (bytes,name='Cat',wrong=false) => {
     const {descriptor,content} = artwork(bytes,name);
     const id = hash(bytes);
-    const key = hash(name.toLowerCase());
+    const key = nameKey(name);
     const body = beginCell().storeUint(0x49535355,32).storeUint(1,64).storeUint(id,256)
       .storeAddress(owner.address).storeUint(key,256).storeCoins(toNano('0.12'))
       .storeRef(descriptor).storeRef(wrong ? beginCell().endCell() : content).endCell();
-    return {id,key,body};
+    return {id,key,body,name};
   };
-  return {chain,admin,controller,owner,send,read,status,address,make,to};
+  return {chain,admin,controller,owner,send,read,status,address,make,to,resolve};
 };
 
 test('only the controller can issue; identities and metadata survive template and admin rotation',async()=>{
-  const {admin,controller,owner,send,read,status,address,make} = await setup();
+  const {admin,controller,owner,send,read,status,address,make,resolve} = await setup();
   const bytes = Buffer.from('564d410100000000','hex');
   const {body,id,key} = make(bytes);
   await send(owner,body,413);
   await send(controller,body);
   assert.equal(await status(id),2);
   const original = await address(id);
-  await send(controller,make(bytes,'Dog').body,411);
-  await send(controller,make(Buffer.of(1),'cAt').body,411);
-  assert.equal((await read('resolve_name',arg(key))).readBigNumber(),id);
+  for (const duplicate of [make(bytes,'Dog'),make(Buffer.of(1),'cAt')]) {
+    const txs = await send(controller,duplicate.body);
+    const result = txs.find(t=>t.inMessage?.info.src && t.inMessage.info.dest.equals(controller.address)).inMessage.body.beginParse();
+    assert.equal(result.loadUint(32),0x444f4e49);
+    result.skip(64+256);
+    assert(!result.loadBit());
+  }
+  assert.equal(await resolve(key),id);
   const image = async () => {
     const result = await read('get_nft_content',arg(id),{type:'cell',cell:beginCell().storeStringTail('Cat').endCell()});
     const metadata = result.readCell().beginParse();
@@ -74,20 +82,175 @@ test('only the controller can issue; identities and metadata survive template an
 });
 
 test('bounced content unlocks both identities; stale seals cannot claim a reissue',async()=>{
-  const {chain,controller,read,send,status,make,address,to} = await setup();
+  const {chain,controller,resolve,send,status,make,address,to} = await setup();
   const bytes = Buffer.of(1);
   const {body,id,key} = make(bytes,'Cat',true);
   const failed = await send(controller,body);
   const first = failed.find(t=>t.inMessage?.info.src?.equals(to) &&
     t.inMessage.body.bits.length>=32 && t.inMessage.body.beginParse().preloadUint(32)===0x494e5354).inMessage.info.dest;
   assert.equal(await status(id),0);
-  assert.equal((await read('resolve_name',arg(key))).readNumber(),-1);
+  assert.equal(await resolve(key),-1n);
   await send(controller,make(bytes).body);
-  assert(!(await address(id)).equals(first));
+  assert((await address(id)).equals(first)); // Same address, distinct issuance.
   const callback = beginCell().storeUint(0x53454144,32).storeUint(1,64).storeUint(id,256).endCell();
   const late = await chain.sendMessage(internal({from:first,to,body:callback,value:toNano('0.05')}));
-  assert.equal(late.transactions[0].description.computePhase.exitCode,413);
+  assert.equal(late.transactions[0].description.computePhase.exitCode,417);
   assert.equal(await status(id),2);
+});
+
+const opcode = tx => tx.inMessage?.body.bits.length >= 32 && tx.inMessage.body.beginParse().preloadUint(32);
+
+test('an unavailable page cannot be treated as an empty namespace',async t=>{
+  const {chain,owner,controller,make,send,status,read} = await setup();
+  const first = make(Buffer.of(42));
+  await send(controller,first.body);
+  const route = await read('get_registry',arg(first.id),arg(0n),arg(10n));
+  assert.equal(route.readBigNumber(),-1n);
+  assert(route.readBoolean());
+  const address = route.readAddress();
+  const account = await chain.getContract(address);
+  const balance = account.balance;
+  chain.now+=31536000;
+  const receipt = await owner.send({to:address,value:toNano('0.01')});
+  const rent = receipt.transactions.find(tx=>tx.inMessage?.info.dest.equals(address)).description.storagePhase.storageFeesCollected;
+  assert(rent>0n && rent<balance);
+  t.diagnostic(`first drawing page: ${balance} balance, ${rent} annual rent in nanotons`);
+  // Simulate an empty redeployment of the same initial state. The live
+  // directory must fail closed instead of silently reinitializing it.
+  const shard = account.account;
+  const data = shard.account.storage.state.state.data.beginParse();
+  shard.account.storage.state.state.data = beginCell().storeAddress(data.loadAddress())
+    .storeUint(data.loadUintBig(248),248).storeUint(0,16).storeDict(null).endCell();
+  account.account = shard;
+  await assert.rejects(status(first.id));
+  const result = await send(controller,first.body);
+  assert(!result.some(t=>opcode(t)===0x494e5354));
+  assert(result.some(t=>opcode(t)===0x444f4e49));
+  await assert.rejects(status(first.id));
+});
+
+test('temporary duplicate probes cannot mask a settled claim or redirect a name',async()=>{
+  const {chain,controller,to,make,send,status,resolve} = await setup();
+  const first = make(Buffer.of(1));
+  await send(controller,first.body);
+  for (const duplicate of [make(Buffer.of(1),'Other'),make(Buffer.of(2),'Cat')]) {
+    const iter = await chain.sendMessageIter(internal({from:controller.address,to,
+      body:duplicate.body,value:toNano('0.3')}),{allowParallel:true});
+    assert(!(await iter.next()).value.description.aborted);
+    assert.equal(await status(first.id),2);
+    assert.equal(await resolve(first.key),first.id);
+    for await (const tx of iter) assert(!tx.description.aborted);
+  }
+  assert.equal(await status(hash(Buffer.of(2))),0);
+});
+
+test('bounded in-flight locks release their slots after settlement',async()=>{
+  const {chain,controller,to,make,send,status} = await setup();
+  const streams = [];
+  for (let i=0;i<16;i++) {
+    const {body} = make(Buffer.of(i),'Test'+i);
+    const iter = await chain.sendMessageIter(internal({from:controller.address,to,body,
+      value:toNano('0.3')}),{allowParallel:true});
+    assert(!(await iter.next()).value.description.aborted);
+    streams.push(iter);
+  }
+  const next = make(Buffer.of(16),'Test16');
+  await send(controller,next.body,412);
+  assert.equal(await status(next.id),0);
+  for (const iter of streams) for await (const tx of iter) assert(!tx.description.aborted);
+  await send(controller,next.body);
+  for (let i=0;i<=16;i++) assert.equal(await status(hash(Buffer.of(i))),2);
+});
+
+test('interrupted registry writes keep both locks and resume once after rotation',async()=>{
+  for (const stop of [1,2]) {
+    const {chain,admin,controller,owner,make,to,send,status,resolve,address} = await setup();
+    const {body,key,id} = make(Buffer.of(42));
+    const iter = await chain.sendMessageIter(internal({from:controller.address,to,body,value:toNano('0.3')}),{allowParallel:true});
+    let writes = 0, ack;
+    for await (const tx of iter) {
+      assert(!tx.description.aborted);
+      if (opcode(tx)===0x50414745 && ++writes===stop) {
+        ack = tx.outMessages.get(0);
+        break;
+      }
+    }
+    assert.equal(writes,stop);
+    assert.equal(await status(id),1);
+    assert.equal(await resolve(key),id);
+    const original = await address(id);
+    await send(controller,make(Buffer.of(42),'Other').body,411);
+    await send(controller,make(Buffer.of(43),'CAT').body,411);
+    await send(owner,ack.body,413);
+    await send(admin,resume(id),413);
+    await send(admin,authorize(admin.address));
+    const finished = await send(owner,resume(id));
+    assert(finished.every(t=>!t.description.aborted));
+    assert.equal(finished.filter(t=>opcode(t)===0x444f4e49 && t.inMessage.info.dest.equals(controller.address)).length,1);
+    assert.equal(await status(id),2);
+    assert.equal(await resolve(key),id);
+    assert(original.equals(await address(id)));
+    const late = await chain.sendMessage(ack);
+    assert(!late.transactions.some(t=>opcode(t)===0x444f4e49));
+  }
+});
+
+test('concurrent last-slot writes descend without migrating a full name page',async t=>{
+  const {chain,controller,owner,make,to,send,status,resolve,read} = await setup();
+  const first = make(Buffer.of(1));
+  await send(controller,first.body);
+  const pageFor = async (key,width) => {
+    const route = await read('get_registry',arg(key),arg(-1n),arg(BigInt(width)));
+    assert.equal(route.readBigNumber(),-1n);
+    assert(route.readBoolean());
+    return route.readAddress();
+  };
+  const parent = await pageFor(first.key,10);
+  const account = await chain.getContract(parent);
+  const shard = account.account;
+  // Seed the existing sandbox page just below the production threshold.
+  // Keep the real first record, code, path and Collection address.
+  const data = shard.account.storage.state.state.data.beginParse();
+  const collection = data.loadAddress(), path = data.loadUintBig(248);
+  assert.equal(data.loadUint(16),1);
+  const entries = data.loadDict(Dictionary.Keys.BigUint(256),Dictionary.Values.BigUint(256));
+  const prefix = first.key >> 246n;
+  for (let i=0;i<15998;i++) entries.set((prefix<<246n) | (hash('seed'+i)>>10n),hash('id'+i));
+  shard.account.storage.state.state.data = beginCell().storeAddress(collection).storeUint(path,248)
+    .storeUint(entries.size,16).storeDict(entries).endCell();
+  shard.account.storage.balance.coins = toNano('48');
+  account.account = shard;
+  const claims = [];
+  for (let i=0;claims.length<2;i++) {
+    const name = 'same'+i;
+    if (nameKey(name)>>246n===prefix) claims.push(make(Buffer.of(2+claims.length),name));
+  }
+  const streams = await Promise.all(claims.map(({body})=>chain.sendMessageIter(
+    internal({from:controller.address,to,body,value:toNano('0.3')}),{allowParallel:true})));
+  while (streams.length) {
+    for (const iter of [...streams]) {
+      const {done,value:tx} = await iter.next();
+      if (done) streams.splice(streams.indexOf(iter),1);
+      else assert(!tx.description.aborted,`op ${opcode(tx)} exit ${tx.description.computePhase.exitCode}`);
+    }
+  }
+  for (const {key,id} of [first,...claims]) {
+    assert.equal(await resolve(key),id);
+    assert.equal(await status(id),2);
+  }
+  const child = await pageFor(claims[1].key,14);
+  assert(!child.equals(parent));
+  const duplicate = await send(controller,make(Buffer.of(4),claims[1].name).body);
+  assert(duplicate.some(t=>opcode(t)===0x444f4e49));
+  assert.equal(await status(hash(Buffer.of(4))),0);
+  const cells = account.account.account.storageStats.used.cells;
+  assert(cells>32000n && cells<32500n);
+  chain.now+=31536000;
+  const topup = await owner.send({to:parent,value:toNano('5')});
+  const rent = topup.transactions.find(tx=>tx.inMessage?.info.dest.equals(parent)).description.storagePhase.storageFeesCollected;
+  assert(rent>0n && rent<toNano('48'));
+  t.diagnostic(`full page: ${cells} cells, annual rent ${rent} nanotons`);
+  assert.equal(await resolve(first.key),first.id);
 });
 
 test('lost acknowledgement after rotation returns to the original controller without replacing content',async()=>{

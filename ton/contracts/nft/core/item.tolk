@@ -6,24 +6,14 @@ fun onInternalMessage(in: InMessage) {
     if (in.body.isEmpty()) { return; } // Anyone can replenish rent.
     var data = Drawing.fromCell(contract.getData());
     val op = in.body.preloadUint(32);
-    if (op == 0x494e5354 || op == 0x5345414c) {
+    if (op == 0x5345414c) {
         assert (in.senderAddress == data.collection && in.valueCoins >= grams("0.03")) throw 413;
-        if (op == 0x494e5354) {
-            val msg = Install.fromSlice(in.body);
-            assert (data.content == null && msg.issuance == data.issuance) throw 417;
-            assert (msg.content.hash() == Artwork.fromCell(data.artwork).commitment) throw 410;
-            data.content = msg.content;
-            contract.setData(data.toCell());
-        } else {
-            // A retry can only acknowledge an already installed item.
-            val msg = Seal.fromSlice(in.body);
-            assert (data.content != null && msg.issuance == data.issuance && msg.id == data.id) throw 417;
-        }
-        createMessage({dest:data.collection, value:grams("0.02"), bounce:BounceMode.NoBounce,
-            body:Sealed {issuance:data.issuance,id:data.id}}).send(SEND_MODE_PAY_FEES_SEPARATELY | SEND_MODE_BOUNCE_ON_ACTION_FAIL);
+        val msg = Seal.fromSlice(in.body);
+        assert (msg.issuance == data.issuance && msg.id == data.id) throw 417;
+        createMessage({dest:data.collection,value:0,bounce:BounceMode.NoBounce,
+            body:Sealed {issuance:data.issuance,id:data.id}}).send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
         return;
     }
-    assert (data.content != null) throw 417;
     if (op == 0x2fcb26a2) {
         val request = GetStaticData.fromSlice(in.body);
         createMessage({dest:in.senderAddress, value:0, bounce:BounceMode.NoBounce,
@@ -59,7 +49,7 @@ fun onInternalMessage(in: InMessage) {
 
 get fun get_nft_data(): (int, int, address, address, cell) {
     val d = Drawing.fromCell(contract.getData());
-    return (d.content != null ? -1 : 0, d.id, d.collection, d.owner, Artwork.fromCell(d.artwork).name);
+    return (-1, d.id, d.collection, d.owner, Artwork.fromCell(d.artwork).name);
 }
 get fun get_drawing_info(): (int, cell, int) {
     val d = Drawing.fromCell(contract.getData());
@@ -70,9 +60,9 @@ get fun get_drawing_info(): (int, cell, int) {
 // The response is a linear byte snake regardless of the stored tree layout.
 get fun get_drawing_bytes(offset:int, length:int): cell {
     val d = Drawing.fromCell(contract.getData());
-    assert (d.content != null && offset >= 0 && length > 0 && length <= 16384 &&
+    assert (offset >= 0 && length > 0 && length <= 16384 &&
             offset + length <= Artwork.fromCell(d.artwork).size) throw 417;
-    var parts = reverseLeaves(d.content!);
+    var parts = reverseLeaves(d.content);
     var pieces: array<slice> = [];
     var skip = offset;
     var left = length;

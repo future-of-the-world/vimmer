@@ -2,110 +2,252 @@ import "../messages"
 import "../metadata"
 import "types"
 import "issuance"
+import "registry"
 
+struct Routing {
+    initializer:cell
+    page:cell
+    paths:map<uint248,bool>
+    count:uint16
+}
 struct Settings {
-    admin: address
-    successor: address?
-    controller: address
-    template: cell
-    prefix: cell
-    extension: cell
+    admin:address
+    successor:address?
+    controller:address
+    template:cell
+    prefix:cell
+    extension:cell
+    routing:Cell<Routing>
 }
-struct Record {
-    item: address
-    issuance: uint64
-    minted: bool
-    origin: Cell<Origin>
-}
-struct Origin {
-    controller: address
-    request: uint64
-    owner: address
-    key: uint256
+struct Pending {
+    issuance:uint64
+    step:uint8
+    width:uint8
+    drawingWidth:uint8
+    nameWidth:uint8
+    controller:address
+    request:uint64
+    owner:address
+    key:uint256
+    draft:Cell<Issue>?
+    template:cell?
 }
 struct Registry {
-    settings: Cell<Settings>
-    seq: uint64
-    drawings: map<uint256, Cell<Record>>
-    names: map<uint256, uint256>
-    pending: map<uint64, uint256>
+    settings:Cell<Settings>
+    seq:uint64
+    active:uint8
+    drawings:map<uint256,Cell<Pending>>
+    names:map<uint256,uint256>
 }
 
-fun finish(mutate r: Registry, id: uint256, mutate record: Record, success: bool) {
-    val origin = record.origin.load();
-    if (!record.minted) {
-        r.pending.delete(record.issuance);
-        if (success) {
-            record.minted = true;
-            r.drawings.set(id,record.toCell());
-        } else {
-            r.names.delete(origin.key);
-            r.drawings.delete(id);
-        }
-        contract.setData(r.toCell());
+fun itemInit(routing:Routing,id:uint256):AutoDeployAddress {
+    return {stateInit:{code:routing.initializer,data:Identity {collection:contract.getAddress(),id}.toCell()}};
+}
+fun pageInit(routing:Routing,path:uint248):AutoDeployAddress {
+    return {stateInit:{code:routing.page,data:Page {
+        collection:contract.getAddress(),path,count:0,entries:[]}.toCell()}};
+}
+
+fun notify(controller:address,request:uint64,id:uint256,success:bool) {
+    createMessage({dest:controller,value:0,bounce:BounceMode.NoBounce,
+        body:Issued {request,id,success}}).send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
+}
+
+fun finish(mutate r:Registry,id:uint256,p:Pending,success:bool) {
+    r.drawings.delete(id);
+    r.names.delete(p.key);
+    r.active -= 1;
+    contract.setData(r.toCell());
+    notify(p.controller,p.request,id,success);
+}
+
+fun access(routing:Routing,cursor:Cursor,key:uint256,value:cell?) {
+    val path = pathFor(key,byName(cursor.step),cursor.width);
+    val dest = pageInit(routing,path);
+    val initialize = !routing.paths.exists(path);
+    val body = Access {cursor,key,initialize,value};
+    if (initialize) {
+        assert (value != null) throw 417;
+        createMessage({dest,value:0,bounce:BounceMode.RichBounceOnlyRootCell,body})
+            .send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE | SEND_MODE_BOUNCE_ON_ACTION_FAIL);
+    } else {
+        createMessage({dest:dest.calculateAddress(),value:0,bounce:BounceMode.RichBounceOnlyRootCell,body})
+            .send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE | SEND_MODE_BOUNCE_ON_ACTION_FAIL);
     }
-    createMessage({dest:origin.controller, value:0, bounce:BounceMode.NoBounce,
-        body:Issued {request:origin.request,id,success}}).send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
 }
 
-fun onBouncedMessage(in: InMessageBounced) {
+fun stored(p:Pending,id:uint256):cell {
+    if (p.step == SAVE_NAME) { return beginCell().storeUint(id,256).endCell(); }
+    return Receipt {controller:p.controller,request:p.request,issuance:p.issuance}.toCell();
+}
+
+// Hold both identities in the Collection until both permanent writes
+// acknowledge. A page is only queried before installation, never modified.
+// After installation every remaining step is idempotent and forward-only.
+fun advance(mutate r:Registry,id:uint256,mutate p:Pending,incoming:coins) {
+    val routing = r.settings.load().routing.load();
+    while (p.step < INSTALLING) {
+        val name = p.step == CHECK_NAME;
+        val key = name ? p.key : id;
+        if (routing.paths.exists(pathFor(key,name,p.width))) { break; }
+        if (name) { p.nameWidth = p.width; }
+        else { p.drawingWidth = p.width; }
+        p.step += 1;
+        p.width = FIRST_BITS;
+    }
+    if (p.step == INSTALLING) {
+        val draft = p.draft!.load();
+        if (incoming < draft.funding + grams("0.05")) {
+            finish(mutate r,id,p,false);
+            return;
+        }
+        val template = p.template!;
+        p.draft = null;
+        p.template = null;
+        r.drawings.set(id,p.toCell());
+        contract.setData(r.toCell());
+        reserveGramsOnBalance(grams("0.01"),RESERVE_MODE_INCREASE_BY_ORIGINAL_BALANCE);
+        createMessage({dest:itemInit(routing,id),value:0,bounce:BounceMode.RichBounceOnlyRootCell,
+            body:Activate {issuance:p.issuance,id,owner:p.owner,funding:draft.funding,
+                template,artwork:draft.artwork,content:draft.content}})
+            .send(SEND_MODE_CARRY_ALL_BALANCE | SEND_MODE_BOUNCE_ON_ACTION_FAIL);
+        return;
+    }
+    r.drawings.set(id,p.toCell());
+    contract.setData(r.toCell());
+    val cursor = Cursor {id,issuance:p.issuance,step:p.step,width:p.width};
+    access(routing,cursor,byName(p.step) ? p.key : id,p.step < INSTALLING ? null : stored(p,id));
+}
+
+fun onBouncedMessage(in:InMessageBounced) {
     if (in.bouncedBody.preloadUint(32) != 0xfffffffe) { return; }
     var body = RichBounceBody.fromSlice(in.bouncedBody).originalBody.beginParse();
     val op = body.loadUint(32);
-    if (op != 0x494e5354) { return; }
-    val issuance = body.loadUint(64);
     var r = Registry.fromCell(contract.getData());
-    val id = r.pending.mustGet(issuance,417);
-    var record = r.drawings.mustGet(id).load();
-    assert (record.item == in.senderAddress && record.issuance == issuance) throw 413;
-    finish(mutate r,id,mutate record,false);
+    val routing = r.settings.load().routing.load();
+    if (op == 0x494e5354) {
+        val issuance = body.loadUint(64);
+        val id = body.loadUint(256);
+        val p = r.drawings.mustGet(id,417).load();
+        assert (p.step == INSTALLING && p.issuance == issuance &&
+            itemInit(routing,id).calculateAddress() == in.senderAddress) throw 413;
+        finish(mutate r,id,p,false);
+    } else if (op == 0x50414745) {
+        val cursor = Cursor.fromSlice(body,{assertEndAfterReading:false});
+        if (cursor.step == REPLAY) { return; }
+        val p = r.drawings.mustGet(cursor.id,417).load();
+        val name = byName(p.step);
+        val path = pathFor(name ? p.key : cursor.id,name,p.width);
+        assert (p.issuance == cursor.issuance && p.step == cursor.step && p.width == cursor.width &&
+            in.senderAddress == pageInit(routing,path).calculateAddress()) throw 413;
+        if (p.step < INSTALLING) { finish(mutate r,cursor.id,p,false); }
+        else { returnMessageFunds(p.owner); }
+    }
 }
 
-fun onInternalMessage(in: InMessage) {
+fun onInternalMessage(in:InMessage) {
     if (in.body.isEmpty()) { return; }
     var r = Registry.fromCell(contract.getData());
     var settings = r.settings.load();
+    var routing = settings.routing.load();
     val op = in.body.preloadUint(32);
     if (op == 0x49535355) {
         assert (in.senderAddress == settings.controller) throw 413;
         val msg = Issue.fromSlice(in.body);
         assert (!r.drawings.exists(msg.id) && !r.names.exists(msg.key)) throw 411;
         assert (msg.funding >= grams("0.05") && in.valueCoins >= msg.funding + grams("0.05")) throw 412;
+        // Bound transient bundles and directory growth independently of
+        // drawing count. Leave room for both writes of every active job.
+        assert (r.active < 16 && routing.count + 2*r.active + 2 <= 8192) throw 412;
+        // 8192 directory keys take at most 16383 cells. Even for a
+        // replacement validator, 16 queued drafts must fit alongside them.
+        val (_,_,_,fits) = msg.toCell().calculateSize(2560);
+        assert (fits) throw 412;
         r.seq += 1;
-        val init: AutoDeployAddress = {stateInit:{code:settings.template,data:Drawing {
-            collection:contract.getAddress(), id:msg.id, issuance:r.seq, owner:msg.owner,
-            artwork:msg.artwork, content:null}.toCell()}};
-        val origin = Origin {controller:in.senderAddress, request:msg.request, owner:msg.owner,
-            key:msg.key};
-        r.drawings.set(msg.id,Record {item:init.calculateAddress(), issuance:r.seq,
-            minted:false,origin:origin.toCell()}.toCell());
+        r.active += 1;
         r.names.set(msg.key,msg.id);
-        r.pending.set(r.seq,msg.id);
-        contract.setData(r.toCell());
-        reserveGramsOnBalance(grams("0.01"), RESERVE_MODE_INCREASE_BY_ORIGINAL_BALANCE);
-        createMessage({dest:init,value:msg.funding,bounce:BounceMode.RichBounceOnlyRootCell,
-            body:Install {issuance:r.seq,content:msg.content}}).send(SEND_MODE_PAY_FEES_SEPARATELY | SEND_MODE_BOUNCE_ON_ACTION_FAIL);
-        change(msg.owner);
+        var p = Pending {issuance:r.seq,step:CHECK_DRAWING,width:FIRST_BITS,
+            drawingWidth:FIRST_BITS,nameWidth:FIRST_BITS,controller:in.senderAddress,
+            request:msg.request,owner:msg.owner,key:msg.key,draft:msg.toCell(),template:settings.template};
+        advance(mutate r,msg.id,mutate p,in.valueCoins);
+        return;
+    }
+    if (op == 0x50414744) {
+        val msg = Result.fromSlice(in.body);
+        val cursor = msg.cursor;
+        val path = pathFor(msg.key,byName(cursor.step),cursor.width);
+        assert (in.senderAddress == pageInit(routing,path).calculateAddress()) throw 413;
+        val id = cursor.id;
+        if (cursor.step == REPLAY) {
+            assert (msg.key == id) throw 413;
+            if (msg.value == null && msg.full) {
+                access(routing,Cursor {id,issuance:0,step:REPLAY,width:cursor.width+4},id,null);
+            } else {
+                val receipt = Receipt.fromCell(msg.value!);
+                notify(receipt.controller,receipt.request,id,true);
+            }
+            return;
+        }
+        var p = r.drawings.mustGet(id,417).load();
+        assert (cursor.issuance == p.issuance && cursor.step == p.step && cursor.width == p.width &&
+            msg.key == (byName(p.step) ? p.key : id)) throw 413;
+        if (p.step < INSTALLING) {
+            if (msg.value != null) {
+                finish(mutate r,id,p,false);
+                return;
+            }
+            if (msg.full) { p.width += 4; }
+            else {
+                if (p.step == CHECK_NAME) { p.nameWidth = p.width; }
+                else { p.drawingWidth = p.width; }
+                p.step += 1;
+                p.width = FIRST_BITS;
+            }
+        } else {
+            if (!routing.paths.exists(path)) { routing.count += 1; }
+            routing.paths.set(path,true);
+            settings.routing = routing.toCell();
+            r.settings = settings.toCell();
+            if (msg.value == null) {
+                // A concurrent write took the final slot after the probe.
+                assert (msg.full) throw 417;
+                p.width += 4;
+            } else {
+                assert (msg.value!.hash() == stored(p,id).hash()) throw 413;
+                if (p.step == SAVE_DRAWING) {
+                    finish(mutate r,id,p,true);
+                    return;
+                }
+                p.step = SAVE_DRAWING;
+                p.width = p.drawingWidth;
+            }
+        }
+        advance(mutate r,id,mutate p,in.valueCoins);
         return;
     }
     if (op == 0x53454144) {
         val msg = Sealed.fromSlice(in.body);
-        var record = r.drawings.mustGet(msg.id,417).load();
-        assert (record.item == in.senderAddress && record.issuance == msg.issuance) throw 413;
-        finish(mutate r,msg.id,mutate record,true);
+        assert (in.senderAddress == itemInit(routing,msg.id).calculateAddress()) throw 413;
+        var p = r.drawings.mustGet(msg.id,417).load();
+        assert (p.issuance == msg.issuance && p.step == INSTALLING) throw 413;
+        p.step = SAVE_NAME;
+        p.width = p.nameWidth;
+        advance(mutate r,msg.id,mutate p,in.valueCoins);
         return;
     }
     if (op == 0x52534d45) {
         val id = Resume.fromSlice(in.body).id;
-        var record = r.drawings.mustGet(id,417).load();
-        val origin = record.origin.load();
         assert (in.valueCoins >= ACTION_ALLOWANCE) throw 412;
-        if (record.minted) {
-            finish(mutate r,id,mutate record,true);
+        val pending = r.drawings.get(id);
+        if (!pending.isFound) {
+            access(routing,Cursor {id,issuance:0,step:REPLAY,width:FIRST_BITS},id,null);
         } else {
-            assert (in.senderAddress == origin.owner) throw 413;
-            createMessage({dest:record.item,value:0,bounce:BounceMode.Only256BitsOfBody,
-                body:Seal {issuance:record.issuance,id}}).send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
+            var p = pending.loadValue().load();
+            assert (in.senderAddress == p.owner) throw 413;
+            if (p.step == INSTALLING) {
+                createMessage({dest:itemInit(routing,id).calculateAddress(),value:0,bounce:BounceMode.Only256BitsOfBody,
+                    body:Seal {issuance:p.issuance,id}}).send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
+            } else { advance(mutate r,id,mutate p,in.valueCoins); }
         }
         return;
     }
@@ -120,6 +262,9 @@ fun onInternalMessage(in: InMessage) {
             assert (settings.controller != contract.getAddress() && settings.controller.getWorkchain() == 0) throw 416;
         } else if (op == 0x544d5032) {
             settings.template = SetItemTemplate.fromSlice(in.body).code;
+            // Each in-flight request pins its own template until activation.
+            val (_,_,_,fits) = settings.template.calculateSize(256);
+            assert (fits) throw 412;
         } else if (op == 0x41444d2b) {
             settings.successor = NominateAdmin.fromSlice(in.body).successor;
         } else {
@@ -140,20 +285,28 @@ fun onInternalMessage(in: InMessage) {
     returnMessageFunds(in.senderAddress);
 }
 
+get fun get_registry_code():(int,int) {
+    val routing = Registry.fromCell(contract.getData()).settings.load().routing.load();
+    return (routing.initializer.hash(),routing.page.hash());
+}
 get fun get_mint_controller(): address { return Registry.fromCell(contract.getData()).settings.load().controller; }
 get fun get_admin(): address { return Registry.fromCell(contract.getData()).settings.load().admin; }
 get fun get_item_template(): cell { return Registry.fromCell(contract.getData()).settings.load().template; }
-get fun resolve_name(key:uint256): int {
-    val entry = Registry.fromCell(contract.getData()).names.get(key);
-    return entry.isFound ? entry.loadValue() as int : -1;
+// Pending locks are local. Clients follow only paths that have actually
+// acknowledged a permanent write. Missing RPC data is never an empty page.
+get fun get_registry(key:uint256,name:bool,width:int):(int,bool,address) {
+    val r = Registry.fromCell(contract.getData());
+    val routing = r.settings.load().routing.load();
+    val path = pathFor(key,name,width);
+    var pending = -1;
+    if (name) {
+        val entry = r.names.get(key);
+        if (entry.isFound) { pending = entry.loadValue(); }
+    } else if (r.drawings.exists(key)) { pending = 1; }
+    return (pending,routing.paths.exists(path),pageInit(routing,path).calculateAddress());
 }
-get fun claim_status(id:uint256): int {
-    val entry = Registry.fromCell(contract.getData()).drawings.get(id);
-    return !entry.isFound ? 0 : entry.loadValue().load().minted ? 2 : 1;
-}
-get fun get_issuance(id:uint256): int { return Registry.fromCell(contract.getData()).drawings.mustGet(id).load().issuance; }
-get fun get_nft_address_by_index(index:uint256): address {
-    return Registry.fromCell(contract.getData()).drawings.mustGet(index).load().item;
+get fun get_nft_address_by_index(index:uint256):address {
+    return itemInit(Registry.fromCell(contract.getData()).settings.load().routing.load(),index).calculateAddress();
 }
 get fun get_collection_data(): (int,cell,any_address) { return (-1,collectionMetadata(),createAddressNone()); }
 get fun get_nft_content(index:uint256, individualContent:cell): cell {

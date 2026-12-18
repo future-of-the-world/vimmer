@@ -5,7 +5,8 @@ import { Blockchain, internal } from '@ton/sandbox';
 import { Address, beginCell, contractAddress, toNano } from '@ton/core';
 import { code } from './testnet.mjs';
 import { canvasBudget, contentTree, submission, validatorData, validationAllowance } from './core-validator.mjs';
-import { reclaimBody, setValidatorBody } from './client.mjs';
+import { actionAllowance, reclaimBody, setValidatorBody } from './client.mjs';
+import { initializer,page,lookup } from './core-registry-fixture.mjs';
 import { registryData, authorize, resume } from './core-collection.mjs';
 import { controllerData } from './core-controller.mjs';
 import { acceptQuote, pricingData, policy } from './core-pricing.mjs';
@@ -29,14 +30,14 @@ const setup = async () => {
     await admin.send({to,init,value:toNano('0.4')});
     return to;
   }
-  const collection = await deploy(registry,registryData(admin.address,new Address(0,Buffer.alloc(32)),item));
+  const collection = await deploy(registry,registryData(admin.address,new Address(0,Buffer.alloc(32)),item,initializer,page));
   const validator = await deploy(checker,validatorData(42));
   const pricing = await deploy(pricer,pricingData(admin.address,treasury.address,price));
   const controller = await deploy(service,controllerData(collection,admin.address,validator,pricing));
   const send = (from,body,to=controller,value=toNano('0.1')) => from.send({to,value,body});
   await send(admin,authorize(controller),collection);
   const read = async (to,method,...args) => (await chain.runGetMethod(to,method,args)).stackReader;
-  const status = async bytes => (await read(collection,'claim_status',arg(hash(bytes)))).readNumber();
+  const status = async bytes => Number(await lookup(chain,collection,hash(bytes)));
   const escrow = async () => (await read(controller,'get_escrow')).readBigNumber();
   const mint = async (bytes=dot,handle='Dot',revision=1,route=1,budget=allowance(bytes)) => {
     const request = submission(bytes,controller,{handle,revision,route});
@@ -148,18 +149,38 @@ test('controller retirement refunds validation not yet registered by the collect
   assert.equal(await escrow(),0n);
 });
 
+test('the CLI resume value settles every interrupted installation and page acknowledgement',async()=>{
+  for (const stop of [0,1,2]) {
+    const {treasury,collection,alice,queued,status,escrow,send} = await setup();
+    const iter = await queued();
+    let writes = 0;
+    for await (const tx of iter) {
+      assert(!tx.description.aborted);
+      if (stop===0 ? op(tx)===0x494e5354 : op(tx)===0x50414745 && ++writes===stop) break;
+    }
+    assert.equal(await status(dot),1);
+    assert.equal(await escrow(),price);
+    const replay = await send(alice,resume(hash(dot)),collection,actionAllowance);
+    success(replay);
+    assert.equal(await status(dot),2);
+    assert.equal(await escrow(),0n);
+    const payments = replay.transactions.filter(t=>t.inMessage?.info.dest.equals(treasury.address));
+    assert.deepEqual(payments.map(t=>t.inMessage.info.value.coins),[price]);
+  }
+});
+
 test('lost collection notification can be replayed without a second charge or payout',async()=>{
   const {collection,treasury,alice,send,escrow,status,queued} = await setup();
   const before = await treasury.getBalance();
   const iter = await queued();
   // Stop after the collection commits its record but before the controller sees Issued.
   for await (const tx of iter) {
-    if (op(tx)===0x53454144) break;
+    if (op(tx)===0x50414744 && await status(dot)===2) break;
   }
   assert.equal(await status(dot),2);
   assert.equal(await escrow(),price);
   assert.equal(await treasury.getBalance(),before);
-  success(await send(alice,resume(hash(dot)),collection));
+  success(await send(alice,resume(hash(dot)),collection,actionAllowance));
   assert.equal(await escrow(),0n);
   const after = await treasury.getBalance();
   assert(after>before);

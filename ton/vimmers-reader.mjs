@@ -1,6 +1,7 @@
 import { Address, beginCell, Cell, Dictionary } from '@ton/core';
 import { sha256_sync } from '@ton/crypto';
 import { Buffer } from 'buffer';
+import { registryLookup } from './core-collection.mjs';
 import { canvasBudget, submission, validationAllowance } from './core-validator.mjs';
 import { collectionAddress, publicRpc, tonNetwork } from './network.mjs';
 import { acceptOfferBody, actionAllowance, cancelOfferBody, mintAllowance, mintBody, nameRule,
@@ -142,7 +143,13 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
       mintFee:stackValue(quote,2,'num'),mintPaused:stackValue(quote,3,'num') !== 0n};
   }
 
-  const claimStatus = async id => stackValue(await get(vimmersContract, 'claim_status', [numberArg(id)]), 0, 'num');
+  async function registryRead(address,method,values) {
+    const result = await get(address,method,values.map(numberArg));
+    const data = [stackValue(result,0,'num'),stackValue(result,1,'num')];
+    if (method==='get_registry') data.push(stackValue(result,2,'address'));
+    return data;
+  }
+  const claimStatus = async id => core ? registryLookup(registryRead,vimmersContract,id) : stackValue(await get(vimmersContract, 'claim_status', [numberArg(id)]), 0, 'num');
 
   const itemAddress = async id => stackValue(await get(vimmersContract, 'get_nft_address_by_index', [numberArg(id)]), 0, 'address');
   const matchesId = (bytes, id) => bytes instanceof Uint8Array && bytes.length > 0 && bytes.length <= (core ? canvasBudget.bytes : 8192) &&
@@ -203,9 +210,8 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
     if (await claimStatus(id) !== 0n) throw mintError('This drawing already has an on-chain claim.', 'DRAWING_CLAIMED');
     const name = beginCell().storeStringTail(handle).endCell();
     const key = () => BigInt('0x'+beginCell().storeStringTail(handle.toLowerCase()).endCell().hash().toString('hex'));
-    const resolved = stackValue(core
-      ? await get(vimmersContract,'resolve_name',[numberArg(key())])
-      : await get(vimmersContract,'resolve_handle',[cellArg(name)]),0,'num');
+    const resolved = core ? await registryLookup(registryRead,vimmersContract,key(),true)
+      : stackValue(await get(vimmersContract,'resolve_handle',[cellArg(name)]),0,'num');
     if (resolved !== noClaim) throw mintError('This name is already claimed (names are case-insensitive).', 'NAME_CLAIMED');
     const {controller,pricing,route,revision,mintFee:price,mintPaused} = core ? await controllerTerms() : await economics();
     if (mintPaused) throw mintError('Minting is paused on the contract.', 'MINT_PAUSED');

@@ -1,10 +1,27 @@
 import { beginCell } from '@ton/core';
 
 const text = value => beginCell().storeStringTail(value).endCell();
-export function registryData(admin,controller,itemCode) {
+export function registryData(admin,controller,itemCode,initializer,page) {
+  const routing = beginCell().storeRef(initializer).storeRef(page).storeDict(null).storeUint(0,16).endCell();
   const settings = beginCell().storeAddress(admin).storeAddress(null).storeAddress(controller)
-    .storeRef(itemCode).storeRef(text('https://preview.vimmers.dev/')).storeRef(text('.webp')).endCell();
-  return beginCell().storeRef(settings).storeUint(0,64).storeDict(null).storeDict(null).storeDict(null).endCell();
+    .storeRef(itemCode).storeRef(text('https://preview.vimmers.dev/')).storeRef(text('.webp')).storeRef(routing).endCell();
+  return beginCell().storeRef(settings).storeUint(0,64).storeUint(0,8).storeDict(null).storeDict(null).endCell();
+}
+
+// Both CLI and gallery use the same path traversal. A full page retains
+// its entries; only misses descend. Never interpret RPC failures as misses.
+export async function registryLookup(read,collection,key,name=false) {
+  for (let width=10; width<=246; width+=4) {
+    const [pending,active,page] = await read(collection,'get_registry',[key,name ? -1n : 0n,BigInt(width)]);
+    // A competing request may hold a temporary lock during its probes.
+    // It must never mask a permanent claim or change a resolved name.
+    const missing = pending!==-1n ? pending : name ? -1n : 0n;
+    if (active===0n) return missing;
+    const [value,full] = await read(page,'lookup',[key]);
+    if (value!==-1n) return value;
+    if (full===0n) return missing;
+  }
+  throw Error('Registry path exhausted');
 }
 
 export const authorize = controller => beginCell().storeUint(0x4354524c,32).storeAddress(controller).endCell();

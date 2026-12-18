@@ -5,7 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Address, beginCell, Cell, contractAddress, storeStateInit, toNano } from '@ton/core';
 import { runTolkCompiler } from '@ton/tolk-js';
 import { tonNetwork } from './network.mjs';
-import { registryData, authorize, resume, setPreview } from './core-collection.mjs';
+import { registryData, registryLookup, authorize, resume, setPreview } from './core-collection.mjs';
 import { controllerData, setPricing } from './core-controller.mjs';
 import { pricingData, policy } from './core-pricing.mjs';
 import { canvasEngine } from './canvas-engine.mjs';
@@ -27,6 +27,7 @@ const help = `Usage: node ton/testnet.mjs COMMAND [OPTIONS]
       Validate VMA 2 with Cargo and wasm-bindgen; require one wallet message.
   plan-resume COLLECTION DRAWING_ID
   core-status COLLECTION
+  core-claim COLLECTION DRAWING_ID
   core-resolve COLLECTION NAME
   plan-* commands are unsigned testnet plans only. Authorize after deployment.
   Use the plan-core collection codeHash as VIMMER_TON_COLLECTION_CODE_HASH for a core gallery.
@@ -125,13 +126,13 @@ export async function plan([cmd,...args],{only,network='testnet'}={}) {
     deploy('validator',{code:validatorCode,data:beginCell().storeUint(release,32).endCell()}, '0.15');
   switch (cmd) {
     case 'plan-core': {
-      const [validatorCode,itemCode,registry,controller,pricer] = await Promise.all(
-        ['core/validator','core/item','core/collection','core/controller','core/pricing'].map(code));
+      const [validatorCode,itemCode,registry,controller,pricer,initializer,page] = await Promise.all(
+        ['core/validator','core/item','core/collection','core/controller','core/pricing','core/initializer','core/page'].map(code));
       const validator = deploy('validator',{code:validatorCode,data:validatorData(uint(c,32))},'0.15');
       const pricing = deploy('pricing',{code:pricer,data:pricingData(parse(b),parse(a),coins(d))},'0.15');
       // No issuer until the admin explicitly authorizes the deployed controller.
       const collection = deploy('collection',{code:registry,
-        data:registryData(parse(b),new Address(0,Buffer.alloc(32)),itemCode)},'0.4');
+        data:registryData(parse(b),new Address(0,Buffer.alloc(32)),itemCode,initializer,page)},'0.4');
       deploy('controller',{code:controller,
         data:controllerData(collection,parse(b),validator,pricing)},'0.4');
       break;
@@ -289,6 +290,12 @@ async function verify(plan) {
   if (!await printDeploymentVerification(plan)) process.exitCode = 1;
 }
 
+async function registryRead(destination,method,values) {
+  const data = await getter(destination,method,values.map(num));
+  if (method==='get_registry') data[2] = asAddress(data[2]);
+  return data;
+}
+
 async function main(args) {
   if (!args.length || args.includes('--help')) { console.log(help); return; }
   if (args[0] === 'core-status' && args.length === 2) {
@@ -313,9 +320,11 @@ async function main(args) {
     console.log({validator:asAddress(active)});
     return;
   }
-  if (args[0] === 'claim' && args.length === 3) {
-    const stack = [num(uint(args[2],256))];
-    const [state] = await getter(args[1],'claim_status',stack);
+  if (['claim','core-claim'].includes(args[0]) && args.length === 3) {
+    const id = uint(args[2],256);
+    const stack = [num(id)];
+    const state = args[0]==='core-claim' ? await registryLookup(registryRead,args[1],id)
+      : (await getter(args[1],'claim_status',stack))[0];
     const item = state === 0n ? null : asAddress((await getter(args[1],'get_nft_address_by_index',stack))[0]);
     console.log({status:['absent or validating','pending item','minted'][Number(state)],item});
     return;
@@ -323,9 +332,9 @@ async function main(args) {
   if (['resolve','core-resolve'].includes(args[0]) && args.length === 3) {
     if (!validName(args[2])) throw Error(nameRule);
     const name = text => beginCell().storeStringTail(text).endCell();
-    const [id] = args[0] === 'core-resolve'
-      ? await getter(args[1],'resolve_name',[num(BigInt('0x'+name(args[2].toLowerCase()).hash().toString('hex')))])
-      : await getter(args[1],'resolve_handle',[['tvm.Cell',boc(name(args[2]))]]);
+    const id = args[0] === 'core-resolve'
+      ? await registryLookup(registryRead,args[1],BigInt('0x'+name(args[2].toLowerCase()).hash().toString('hex')),true)
+      : (await getter(args[1],'resolve_handle',[['tvm.Cell',boc(name(args[2]))]]))[0];
     console.log({drawingId:id === -1n ? null : hex(id)});
     return;
   }

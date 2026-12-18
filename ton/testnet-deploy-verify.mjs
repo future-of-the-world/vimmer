@@ -35,6 +35,11 @@ export async function verifyGallery(bundle, rpc) {
     throw Error(`The ${network.name} collection is inactive or its code hash differs from the compiled contract`);
   }
   if (config.controllerCodeHash) {
+    const routing = await rpc.getMethod(collection,'get_registry_code',deadline);
+    for (const [i,component] of ['initializer','page'].entries()) {
+      const expected = (await code('core/'+component)).hash().toString('hex');
+      if (integer(routing[i]) !== BigInt('0x'+expected)) throw Error('Unexpected '+component+' code hash');
+    }
     const controller = address((await rpc.getMethod(collection,'get_mint_controller',deadline))[0]);
     const service = await rpc.getState(controller,deadline);
     const hash = (await code('core/controller')).hash().toString('hex');
