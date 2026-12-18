@@ -40,7 +40,7 @@ impl Picture {
         }
     }
 
-    fn finish(mut self, mut dot_work: Option<usize>) -> Result<Vec<Stroke>, &'static str> {
+    fn finish(mut self, mut dot_work: Option<&mut usize>) -> Result<Vec<Stroke>, &'static str> {
         let mut out = Vec::new();
         let mut first_by_dir = BTreeMap::<Point, Point>::new();
         for (&(dir, _), spans) in &mut self.lines {
@@ -77,7 +77,7 @@ impl Picture {
                 active.push(firsts.next().unwrap().1);
             }
             // The on-chain scan only checks off-axis directions already seen at this point.
-            if let Some(left) = &mut dot_work {
+            if let Some(left) = dot_work.as_deref_mut() {
                 *left = left
                     .checked_sub(active.len())
                     .ok_or("mint VMA dot work exceeds limit")?;
@@ -188,16 +188,26 @@ pub fn validate_mint_vma(
     max_bytes: usize,
     max_strokes: usize,
 ) -> Result<(), &'static str> {
+    validated_drawing(bytes, max_bytes, max_strokes).map(|_| ())
+}
+
+pub(crate) fn validated_drawing(
+    bytes: &[u8],
+    max_bytes: usize,
+    max_strokes: usize,
+) -> Result<(Vec<Stroke>, usize), &'static str> {
     if bytes.len() > max_bytes {
         return Err("mint VMA too large");
     }
     let decoded = decode_vma(bytes, max_strokes)?;
-    let strokes = picture(&decoded).finish(Some(dot_budget(&decoded)))?;
+    let budget = dot_budget(&decoded);
+    let mut left = budget;
+    let strokes = picture(&decoded).finish(Some(&mut left))?;
     if strokes.is_empty() {
         return Err("empty scratch");
     }
     if encode_strokes(&strokes) != bytes {
         return Err("noncanonical VMA");
     }
-    Ok(())
+    Ok((strokes, budget - left))
 }

@@ -13,10 +13,23 @@ pub fn validate_draft_vma(bytes: &[u8]) -> Result<(), String> {
     crate::validate_mint_vma(bytes, BROWSER_VMA_BYTES, BROWSER_VMA_STROKES).map_err(str::to_string)
 }
 
-// TON art-policy v1 limits are passed by the mint client, not used for Canvas exports.
+// Return work counters from the canonical check, never from untrusted header hints.
 #[wasm_bindgen]
-pub fn validate_mint_vma(bytes: &[u8], max_bytes: usize, max_strokes: usize) -> Result<(), String> {
-    crate::validate_mint_vma(bytes, max_bytes, max_strokes).map_err(str::to_string)
+pub fn validate_mint_vma(
+    bytes: &[u8],
+    max_bytes: usize,
+    max_strokes: usize,
+) -> Result<Vec<u32>, String> {
+    let (strokes, checks) =
+        crate::picture::validated_drawing(bytes, max_bytes, max_strokes).map_err(str::to_string)?;
+    let vectors = strokes.iter().filter(|s| s.delta[1] != 0).count();
+    let dots = strokes.iter().filter(|s| s.is_dot()).count();
+    Ok(vec![
+        (strokes.len() - vectors) as u32,
+        vectors as u32,
+        dots as u32,
+        checks as u32,
+    ])
 }
 
 const MAX_PREVIEW_STROKES: usize = 8192;
