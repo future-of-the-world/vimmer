@@ -37,16 +37,12 @@ async function openContext(options, {holdDraftChecks = false} = {}) {
           import init, { compile_vms } from '${previewEngine}';
           function dots(dense) {
             // Canonical VMA with 3,000 dots, in a row or packed into a rectangle.
-            const bytes = new Uint8Array(4 + 3000 * 4);
-            bytes.set([86, 77, 65, 1]);
-            let x = 0, y = 0;
+            const bytes = new Uint8Array(4 + 3000);
+            bytes.set([86, 77, 65, 2]);
+            // Each row starts at x=0, then successive dots are one or two half-cells apart.
+            const columns = dense ? 60 : 3000;
             for (let i = 0; i < 3000; i++) {
-              const u = dense ? Math.floor(i / 50) : i * 2;
-              const v = dense ? i % 50 : 0;
-              const zigzag = n => n >= 0 ? 2 * n : -2 * n - 1;
-              bytes[4 + i * 4] = zigzag(u - x);
-              bytes[5 + i * 4] = zigzag(v - y);
-              x = u; y = v;
+              bytes[4 + i] = i % columns === 0 ? 224 : dense ? 0 : 16;
             }
             return bytes;
           }
@@ -400,7 +396,7 @@ try {
   await target.setViewportSize(viewport);
   assert.equal(target.url(), gallery + '/');
   assert.equal(await target.evaluate(() => window.opener), null);
-  await sender.waitForFunction(() => Number(document.body.dataset.sent) === 12004);
+  await sender.waitForFunction(() => Number(document.body.dataset.sent) === 3004);
   assert(await mint.isDisabled());
   await name.click();
   await name.fill('   ');

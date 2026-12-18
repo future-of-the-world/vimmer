@@ -78,7 +78,7 @@ fn drawing_vma(
     growing: Option<(Vec2, Vec2)>,
 ) -> Result<Vec<u8>, DraftError> {
     use vimmer_script::{
-        BROWSER_VMA_BYTES, BROWSER_VMA_STROKES, Stroke, canonical_strokes, encode_strokes,
+        BROWSER_VMA_BYTES, BROWSER_VMA_STROKES, Stroke, encode_strokes, normalize_strokes,
     };
 
     const RANGE: DraftError = DraftError::Limit("Drawing exceeds the VMA coordinate range");
@@ -127,8 +127,7 @@ fn drawing_vma(
         stroke.start = std::array::from_fn(|i| stroke.start[i] - min[i]);
     }
     // Merge adjacent edges and omit redundant dots before applying the gallery byte limit.
-    let canonical =
-        canonical_strokes(&encode_strokes(&strokes), usize::MAX).map_err(DraftError::Note)?;
+    let canonical = normalize_strokes(&strokes).map_err(DraftError::Note)?;
     let bytes = encode_strokes(&canonical);
     if canonical.len() > BROWSER_VMA_STROKES || bytes.len() > BROWSER_VMA_BYTES {
         return Err(SIZE);
@@ -351,7 +350,8 @@ mod tests {
             ink.dot([x, 0], Vec2::ZERO);
         }
         let bytes = drawing_vma(&ink, [0, 0], None).unwrap();
-        assert!(bytes.len() > 8192);
+        assert!(bytes.len() < 8192);
+        assert_eq!(vimmer_script::decode_vma(&bytes, 3000).unwrap().len(), 3000);
         vimmer_script::validate_mint_vma(
             &bytes,
             vimmer_script::BROWSER_VMA_BYTES,

@@ -7,21 +7,22 @@ use vimmer_script::{
 fn strict_does_not_mean_simply_decodable() {
     let square = compile_vms("glkhjg").unwrap();
     assert_eq!(square, compile_vms("gjhklg").unwrap());
-    assert!(validate_mint_vma(&square, 20, 4).is_ok());
-    assert!(validate_mint_vma(&square, 19, 4).is_err());
-    assert!(validate_mint_vma(&square, 20, 3).is_err());
+    assert!(validate_mint_vma(&square, square.len(), 4).is_ok());
+    assert!(validate_mint_vma(&square, square.len() - 1, 4).is_err());
+    assert!(validate_mint_vma(&square, square.len(), 3).is_err());
+    let line = stroke([0, 0], [1, 0]);
+    let dot = stroke([0, 0], [0, 0]);
     for records in [
         &[][..],
-        &[0, 0, 2, 0, 0, 0, 2, 0], // duplicate line
-        &[2, 0, 2, 0],             // unanchored
-        &[0, 0, 2, 0, 2, 0, 2, 0], // touching segments
-        &[0, 0, 0, 0, 0, 0, 2, 0], // dot at the start
-        &[0, 0, 2, 0, 2, 0, 0, 0], // dot at the end
-        &[2, 0, 0, 0, 1, 0, 0, 0], // reversed order
-        &[128, 0, 0, 0, 0],        // nonminimal field
+        &[line, line],
+        &[stroke([1, 0], [1, 0])],
+        &[line, stroke([1, 0], [1, 0])],
+        &[dot, line],
+        &[line, stroke([1, 0], [0, 0])],
+        &[stroke([1, 0], [0, 0]), dot],
     ] {
-        let mut bytes = b"VMA\x01".to_vec();
-        bytes.extend(records);
+        let bytes = encode_strokes(records);
+        assert_eq!(decode_vma(&bytes, 16).unwrap(), records);
         assert!(validate_mint_vma(&bytes, 127, 16).is_err());
     }
 }
@@ -39,13 +40,13 @@ fn arbitrary_stroke_round_trips_as_geometry_and_vms() {
         [up_left]
     );
     let normalized = [stroke([0, 2], [1, -2])];
-    let bytes = b"VMA\x01\0\x04\x02\x03";
+    let bytes = b"VMA\x02\xfe\x08\x00\x10\x42\xb0";
     assert_eq!(
         canonical_strokes(&encode_strokes(&[up_left]), 1).unwrap(),
         normalized
     );
     assert_eq!(encode_strokes(&normalized), bytes);
-    assert!(validate_mint_vma(bytes, 8, 1).is_ok());
+    assert!(validate_mint_vma(bytes, bytes.len(), 1).is_ok());
     let script = decompile_vma(bytes).unwrap();
     assert_eq!(vimmer_script::compile_vms(&script).unwrap(), bytes);
 }

@@ -150,7 +150,7 @@ fn pipe_geometry_and_formats() {
         im.write_to(&mut data, fmt).unwrap();
         let script = success(run(&["convert", "--fit", "2x1"], data.get_ref()));
         let bin = success(run(&["convert", "--from", "vms", "-", "-"], &script));
-        assert!(bin.starts_with(b"VMA\x01"));
+        assert!(bin.starts_with(vimmer_script::MAGIC));
         let strokes = String::from_utf8(success(run(&["vma", "dump"], &bin))).unwrap();
         let lines: Vec<_> = strokes
             .lines()
@@ -317,7 +317,7 @@ fn convert_text_fits_each_utf8_symbol_and_preserves_lines() {
     )));
     assert!(small[0] <= 20 && small[1] <= 24 && small[0] < w);
     let binary = success(run(&["convert", "--from", "vms"], &vertical));
-    assert!(binary.starts_with(b"VMA\x01"));
+    assert!(binary.starts_with(vimmer_script::MAGIC));
 }
 
 #[test]
@@ -368,7 +368,7 @@ fn convert_renders_svg_at_the_fit_grid_before_thresholding() {
         success(run(&["convert"], include_bytes!("../assets/vimmy.svg")))
     );
     let picture = success(run(&["convert", "--from", "vms"], &drawing));
-    assert!(picture.starts_with(b"VMA\x01") && picture.len() > 4);
+    assert!(picture.starts_with(vimmer_script::MAGIC) && picture.len() > 4);
 }
 
 #[test]
@@ -474,17 +474,17 @@ fn decompile_round_trip_through_pipes() {
         assert_eq!(success(run(&["convert", "--from", "vms"], &redraw)), pic);
     }
     // Dump remains literal; recompiling the decompiled isolated dot anchors it.
-    let dot = b"VMA\x01\x02\x02\x00\x00";
+    let dot = b"VMA\x02\xff\x00\x10";
     assert_eq!(success(run(&["vma", "dump"], dot)), b"1 1 1 1\n");
     let redraw = success(run(&["convert", "--from", "vma"], dot));
     assert_eq!(
         success(run(&["convert", "--from", "vms"], &redraw)),
-        b"VMA\x01\0\0\0\0"
+        b"VMA\x02\xe0"
     );
 }
 #[test]
 fn off_axis_strokes_round_trip_through_vms() {
-    let line = b"VMA\x01\0\x04\x02\x03";
+    let line = b"VMA\x02\xfe\x08\x00\x10\x42\xb0";
     assert_eq!(success(run(&["vma", "dump"], line)), b"0 2 1 0\n");
     let script = success(run(&["convert", "--from", "vma"], line));
     assert_eq!(success(run(&["convert", "--from", "vms"], &script)), line);
@@ -679,7 +679,7 @@ fn vimmy_exports_match_from_source_and_compiled_strokes() {
 #[test]
 fn webp_preserves_noncanonical_vma_and_supports_pixel_import() {
     // A translated stroke with an odd byte count exercises RIFF padding.
-    let original = b"VMA\x01\x80\x01\x02\0\0";
+    let original = b"VMA\x02\xff\x01\x80\x01\x00";
     let webp = success(run(&["convert", "--from", "vma", "--to", "webp"], original));
     assert_eq!(webp.len() % 2, 0);
     assert_eq!(success(run(&["convert", "--to", "vma"], &webp)), original);
@@ -698,7 +698,7 @@ fn webp_preserves_noncanonical_vma_and_supports_pixel_import() {
 
 #[test]
 fn webp_rejects_broken_duplicate_and_stale_drawings() {
-    let vma = b"VMA\x01\0\0\x02\0";
+    let vma = b"VMA\x02\xc0\x08";
     let webp = success(run(&["convert", "--from", "vma", "--to", "webp"], vma));
     let offset = webp.len() - vma.len();
     assert_eq!(&webp[offset..], vma);
@@ -712,7 +712,7 @@ fn webp_rejects_broken_duplicate_and_stale_drawings() {
     broken[offset] = 0;
     reject(&broken, "invalid embedded VMA");
     let mut stale = webp.clone();
-    stale[offset + 6] = 0;
+    stale[offset + 5] = 10;
     reject(&stale, "does not match preview");
     let mut duplicate = webp.clone();
     duplicate.extend_from_slice(&webp[offset - 8..]);

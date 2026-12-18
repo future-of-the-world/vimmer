@@ -1,5 +1,5 @@
 //! Still-picture normalization shared by native tools, browser compilation and mint validation.
-use crate::{Diagnostic, MAGIC, Point, Stroke, decode_vma, trace};
+use crate::{Diagnostic, Point, Stroke, decode_vma, encode_strokes, trace};
 use std::collections::{BTreeMap, BTreeSet};
 
 const AXES: [Point; 4] = [[0, 1], [1, -1], [1, 0], [1, 1]];
@@ -142,46 +142,47 @@ pub fn compile_with_budget(source: &str, budget: usize) -> Result<Vec<u8>, Diagn
     Ok(encode_strokes(&strokes))
 }
 
-// Header, then four zigzag varints per record: delta from the previous start,
-// followed by the delta from this start to its end. A zero stroke delta is a dot.
-fn put_signed(n: i64, out: &mut Vec<u8>) {
-    let mut n = ((n << 1) ^ (n >> 63)) as u64;
-    while n >= 128 {
-        out.push(n as u8 | 128);
-        n >>= 7;
-    }
-    out.push(n as u8);
-}
-pub fn encode_strokes(strokes: &[Stroke]) -> Vec<u8> {
-    let mut out = MAGIC.to_vec();
-    let mut prev = [0; 2];
-    for s in strokes {
-        for (x, p) in s.start.into_iter().zip(prev) {
-            put_signed(x - p, &mut out);
-        }
-        for d in s.delta {
-            put_signed(d, &mut out);
-        }
-        prev = s.start;
-    }
-    out
-}
-
-fn read_picture(bytes: &[u8], limit: usize) -> Result<Picture, &'static str> {
+fn picture(strokes: &[Stroke]) -> Picture {
     let mut picture = Picture::default();
-    for stroke in decode_vma(bytes, limit)? {
+    for stroke in strokes {
         picture.segment(stroke.start, stroke.end());
     }
-    Ok(picture)
+    picture
+}
+
+pub fn normalize_strokes(strokes: &[Stroke]) -> Result<Vec<Stroke>, &'static str> {
+    for s in strokes {
+        for (x, d) in s.start.into_iter().zip(s.delta) {
+            if i32::try_from(x).is_err() || i32::try_from(x.saturating_add(d)).is_err() {
+                return Err("coordinate outside VMA range");
+            }
+        }
+    }
+    picture(strokes).finish(None)
 }
 
 pub fn canonical_strokes(bytes: &[u8], limit: usize) -> Result<Vec<Stroke>, &'static str> {
-    read_picture(bytes, limit)?.finish(None)
+    picture(&decode_vma(bytes, limit)?).finish(None)
 }
 
-// Bounds are policy supplied by the caller, not limits of the file format.
-// The dot work limit mirrors the TON validator's budget of one off-axis
-// direction check per payload byte, keeping mint work bounded by its funding.
+// Keep the existing geometry budget independent of physical compression.
+// Charge one unit per seven significant bits (at least one) for each signed
+// start offset and vector component, plus four per drawing.
+fn dot_budget(strokes: &[Stroke]) -> usize {
+    let mut previous = [0; 2];
+    let mut units = 4;
+    for s in strokes {
+        for i in 0..2 {
+            for n in [s.start[i] - previous[i], s.delta[i]] {
+                let bits = ((n << 1) ^ (n >> 63)) as u64;
+                units += ((64 - bits.leading_zeros()).max(1) as usize).div_ceil(7);
+            }
+        }
+        previous = s.start;
+    }
+    units
+}
+
 pub fn validate_mint_vma(
     bytes: &[u8],
     max_bytes: usize,
@@ -190,7 +191,8 @@ pub fn validate_mint_vma(
     if bytes.len() > max_bytes {
         return Err("mint VMA too large");
     }
-    let strokes = read_picture(bytes, max_strokes)?.finish(Some(bytes.len()))?;
+    let decoded = decode_vma(bytes, max_strokes)?;
+    let strokes = picture(&decoded).finish(Some(dot_budget(&decoded)))?;
     if strokes.is_empty() {
         return Err("empty scratch");
     }

@@ -123,11 +123,8 @@ mod tests {
         for source in ["glkhjg", "gjhklg", "k ljh", "gkljhkljhg"] {
             assert_eq!(compile(source).unwrap(), bytes);
         }
-        // Half-cell side length 2. Record order is start, then stroke delta.
-        assert_eq!(
-            &bytes,
-            b"VMA\x01\x00\x00\x00\x04\x00\x00\x04\x00\x00\x04\x04\x00\x04\x03\x00\x04"
-        );
+        // Two verticals followed by two horizontal spans.
+        assert_eq!(&bytes, b"VMA\x02\xfe\x1d\x00\x01\x20\x01\xe4\xff\x00\x02");
         let strokes = decode(&bytes).unwrap();
         assert_eq!(encode(&strokes), bytes);
     }
@@ -204,7 +201,7 @@ mod tests {
         assert_eq!(dump_text(&diagonal).unwrap(), b"0 2 2 0\n");
         assert_eq!(compile(&decompile(&diagonal).unwrap()).unwrap(), diagonal);
         assert_eq!(compile("").unwrap(), MAGIC);
-        assert_eq!(compile("'glhg").unwrap(), b"VMA\x01\0\0\0\0");
+        assert_eq!(compile("'glhg").unwrap(), b"VMA\x02\xe0");
         assert_eq!(compile("'l").unwrap(), compile("'h").unwrap());
         for (a, b) in [(";jl;", ";kl;"), ("l", "k"), ("'l", "'al"), ("'l", "l")] {
             assert_ne!(compile(a).unwrap(), compile(b).unwrap(), "{a} vs {b}");
@@ -252,10 +249,10 @@ mod tests {
     #[test]
     fn rejects_malformed_binary() {
         for b in [
-            b"VMA\x02".as_slice(),
-            b"VMA\x01\x00",
-            b"VMA\x01\x80\x00\x00\x00",
-            b"VMA\x01\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff",
+            b"VMA\x01".as_slice(),
+            b"VMA\x02\x00",
+            b"VMA\x02\xff\x80\x00\x00",
+            b"VMA\x02\xfe\xff\xff\xff\xff\xff",
         ] {
             assert!(decode(b).is_err());
         }

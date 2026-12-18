@@ -596,8 +596,8 @@ for (const name of names) {
     await input.evaluate(element => element.remove());
 
     const fixture = new URL('/preview-fixture.vma', base);
-    // One 4-half-cell horizontal stroke: header, start deltas, then stroke deltas.
-    await page.route(fixture.href, route => route.fulfill({ body: Buffer.from([86, 77, 65, 1, 0, 0, 8, 0]) }));
+    // One 4-half-cell horizontal stroke: first row at x=0, length delta +4.
+    await page.route(fixture.href, route => route.fulfill({ body: Buffer.from([86, 77, 65, 2, 192, 8]) }));
     await page.route(new URL('/preview-fixture.vms', base).href, route => route.fulfill({ body: 'kl' }));
     for (const extension of ['vma', 'vms']) {
       await page.evaluate(extension => {
@@ -634,7 +634,7 @@ for (const name of names) {
       const inheritedColor = opaqueColor();
       (await createVmsPreview(canvas, 'ljlk', { ink: '#123456', pen: '#765432' })).render(0, true);
       const customPen = opaqueColor();
-      const drawing = await createVmaPreview(canvas, Uint8Array.of(86, 77, 65, 1, 0, 0, 8, 0));
+      const drawing = await createVmaPreview(canvas, Uint8Array.of(86, 77, 65, 2, 192, 8));
       const drawingDuration = drawing.duration;
       drawing.render();
       canvas.width = 100;
@@ -672,7 +672,7 @@ for (const name of names) {
     }, previewCore);
     assert(standalone.sourceDuration > 0 && standalone.drawingDuration === 0);
     assert(standalone.changed && standalone.ink);
-    assert.deepEqual(standalone.encoded, [86, 77, 65, 1, 0, 4, 2, 3]);
+    assert.deepEqual(standalone.encoded, [86, 77, 65, 2, 254, 8, 0, 16, 66, 176]);
     assert.equal(standalone.offAxis.offAxis, true);
     assert.equal(standalone.offAxisPath, 'M0 -2L1 0');
     assert.deepEqual(standalone.traceColor, [66, 73, 64]);
