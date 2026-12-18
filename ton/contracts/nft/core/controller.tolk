@@ -59,6 +59,10 @@ fun settle(mutate c: Controller, seq:uint64, request:Request, incoming:coins, er
         pay(p.treasury,p.price-f.total());
         pay(c.collection,f.collection);
         pay(p.validator,f.validator);
+        if (f.workers > 0) {
+            createMessage({dest:p.validator,value:f.workers,bounce:BounceMode.NoBounce,
+                body:FundWorkers {}}).send(SEND_MODE_PAY_FEES_SEPARATELY);
+        }
         pay(allocation.pricing,f.pricing);
         pay(destinations.drawings,f.drawings);
         pay(destinations.names,f.names);

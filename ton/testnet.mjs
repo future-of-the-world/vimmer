@@ -20,12 +20,13 @@ const help = `Usage: node ton/testnet.mjs COMMAND [OPTIONS]
   plan-controller COLLECTION ADMIN VALIDATOR TREASURY MINT_TON [FUNDING]
   plan-authorize COLLECTION CONTROLLER
   plan-policy PRICING TREASURY MINT_TON MINT_PAUSED [FUNDING]
-      FUNDING: YEARS COLLECTION_TON CONTROLLER_TON VALIDATOR_TON PRICING_TON DRAWINGS_TON NAMES_TON
-      New pricing defaults to 100 years and 0.005 0.005 0.005 0.005 0.015 0.015 from the fee.
+      FUNDING: YEARS COLLECTION CONTROLLER VALIDATOR WORKERS PRICING DRAWINGS NAMES (amounts in GRAM)
+      Defaults: 100 years and 0.06 GRAM from the fee, split 0.005 0.005 0.005 0.010 0.005 0.015 0.015.
       Omit FUNDING on policy updates to retain the current settings.
   plan-set-pricing CONTROLLER PRICING
   plan-validator VALIDATOR_RELEASE
-  validator-capacity VALIDATOR             Read outstanding reservations and oldest job
+  validator-capacity VALIDATOR             Read local reservations and discover worker addresses
+      Query each worker address separately; expire a job on the account that holds it.
   plan-expire-scan VALIDATOR JOB           Release an expired validation and request its refund
       Attaches 0.05 TON; any depleted cleanup reserve (up to 0.02 TON) and fees come from it.
   plan-preview COLLECTION HTTPS_PREFIX EXTENSION
@@ -117,7 +118,7 @@ export async function plan([cmd,...args],{only,network='testnet'}={}) {
   const parse = value => parseAddress(value,target);
   if (only !== undefined && (cmd !== 'deploy' || only !== 'collection')) throw Error('--only collection is supported only for deploy');
   if (cmd.startsWith('plan-') && !target.testOnly) throw Error('Core plans are testnet-only');
-  const arity = { 'plan-core':[4,11], 'plan-controller':[5,12], 'plan-authorize':[2], 'plan-policy':[4,11],
+  const arity = { 'plan-core':[4,12], 'plan-controller':[5,13], 'plan-authorize':[2], 'plan-policy':[4,12],
     'plan-preview':[3], 'plan-mint':[9], 'plan-set-pricing':[2], 'plan-validator':[1], 'plan-expire-scan':[2], 'plan-resume':[2], deploy:[2,3,4,5,6], config:[7], 'deploy-validator':[1,2], 'set-validator':[2], 'nominate-admin':[2], 'accept-admin':[1],
     'set-item-template':[1,2], mint:[5], 'reclaim-mint':[2], 'retry-ack':[2], offer:[7], accept:[2], cancel:[2] };
   if (!Object.hasOwn(arity,cmd) || !arity[cmd].includes(args.length)) throw Error(help);
@@ -125,8 +126,8 @@ export async function plan([cmd,...args],{only,network='testnet'}={}) {
   function funding(start) {
     if (args.length===start) return undefined;
     const years = Number(uint(args[start],16));
-    const [collection,controller,validator,pricing,drawings,names] = args.slice(start+1).map(coins);
-    return {years,collection,controller,validator,pricing,drawings,names};
+    const [collection,controller,validator,workers,pricing,drawings,names] = args.slice(start+1).map(coins);
+    return {years,collection,controller,validator,workers,pricing,drawings,names};
   }
   const send = (body,value=actionAllowance) => messages.push({address:str(parse(a)),amount:value.toString(),payload:boc(body)});
   function deploy(name,init,value) {
@@ -314,7 +315,14 @@ async function main(args) {
   if (!args.length || args.includes('--help')) { console.log(help); return; }
   if (args[0] === 'validator-capacity' && args.length === 2) {
     const [active,maxJobs,reservedCells,cellBudget,oldest,expires] = await getter(args[1],'get_capacity');
-    console.log({active,maxJobs,reservedCells,cellBudget,oldestJob:oldest || null,
+    const [slot,count,workerReserveNano,funded] = await getter(args[1],'get_pool');
+    if (count<0n || count>3n) throw Error('Unexpected worker count');
+    const workers = [];
+    for (let i=1n;i<=count;i++) {
+      const [address] = await getter(args[1],'get_worker',[num(i)]);
+      workers.push({slot:i,address:asAddress(address),funded:!!(funded & (1n<<(i-1n)))});
+    }
+    console.log({slot,workerReserveNano,workers,active,maxJobs,reservedCells,cellBudget,oldestJob:oldest || null,
       expiresAt:expires ? new Date(Number(expires)*1000).toISOString() : null});
     return;
   }
@@ -325,7 +333,7 @@ async function main(args) {
     const [revision,treasury,mintFeeNano,paused,reserveNano,storageUnitNano,years,allocation] = await getter(pricing,'get_quote');
     const [itemCodeCells] = await getter(args[1],'get_item_cells');
     const split = allocation.beginParse();
-    const fundingNano = Object.fromEntries(['collection','controller','validator','pricing','drawings','names']
+    const fundingNano = Object.fromEntries(['collection','controller','validator','workers','pricing','drawings','names']
       .map(key=>[key,split.loadCoins()]));
     if (!Address.parse(asAddress(collection)).equals(Address.parse(args[1]))) throw Error('Controller for wrong collection');
     console.log({controller,route,pricing,revision,admin:asAddress(admin),treasury:asAddress(treasury),mintFeeNano,

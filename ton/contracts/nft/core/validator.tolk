@@ -34,6 +34,7 @@ struct Ticket {
     job:uint64
     round:uint32
     expires:uint32
+    retry:bool
     cells:uint16
 }
 struct Job {
@@ -47,14 +48,146 @@ struct Service {
     active:uint8
     reserved:uint16
     jobs:map<uint64,Cell<Job>>
+    parent:address?
+    slot:uint8
+    cursor:uint8
+    pool:coins
+    funded:map<uint8,uint32>
+}
+
+// The same immutable code runs in both roles. Only a primary has a
+// null parent. The worker's address commits to its parent, release and slot.
+const WORKERS = 3
+const SEED = grams("0.02")
+const PRIMARY_FLOOR = grams("0.04")
+const YEAR = 31536000
+
+struct (0x5844454c) Delegate {
+    slot:uint8
+    issuer:address
+    seq:uint64
+    payer:address
+    expires:uint32
+    seed:bool
+    retry:bool
+    art:cell
+}
+struct (0x4e455854) NextWorker { slot:uint8; issuer:address; expires:uint32; check:Cell<Check> }
+struct (0x58444f4e) Report { slot:uint8; issuer:address; decision:Cell<Decision> }
+
+fun Service.worker(self,slot:uint8):AutoDeployAddress {
+    assert (self.parent == null && slot > 0 && slot <= WORKERS) throw 413;
+    val data = Service {release:self.release,seq:0,active:0,reserved:0,jobs:[],
+        parent:contract.getAddress(),slot,cursor:0,pool:0,funded:[]};
+    return {stateInit:{code:contract.getCode(),data:data.toCell()}};
+}
+
+// The pool is an earmark within the primary balance. Never spend the
+// protected primary balance or an outstanding job's cleanup allowance.
+fun Service.available(self,balance:coins):coins {
+    return min(self.pool,max(0,balance-PRIMARY_FLOOR-self.active*CLEANUP));
+}
+
+fun Service.contribute(mutate self,base:coins,value:coins) {
+    assert (self.parent == null) throw 413;
+    self.pool += value;
+    // Contributions never deploy a dormant slot. Replenish only deployed
+    // workers, at most once per year each, using the current storage rate.
+    // Leave room for idle data and fees as well as the compiled code.
+    if (!self.funded.isEmpty()) {
+        val (cells,_,_) = contract.getCode().calculateSizeStrict(512);
+        val rent = calculateStorageFee(0,YEAR,(cells+8)*1023,cells+8);
+        var remaining = self.available(base);
+        var slot = 1;
+        repeat (WORKERS) {
+            val last = self.funded.get(slot);
+            if (last.isFound && last.loadValue()+YEAR <= blockchain.now() && remaining >= rent) {
+                self.funded.set(slot,blockchain.now());
+                self.pool -= rent;
+                remaining -= rent;
+                createMessage({dest:self.worker(slot).calculateAddress(),value:rent,
+                    bounce:BounceMode.NoBounce,body:createEmptyCell()}).send(0);
+            }
+            slot += 1;
+        }
+    }
+    contract.setData(self.toCell());
+}
+
+fun sendVerdict(dest:address,decision:Decision,value:coins,mode:int) {
+    val service = Service.fromCell(contract.getData());
+    if (service.parent == null) {
+        createMessage({dest,value,bounce:BounceMode.NoBounce,body:decision}).send(mode);
+    } else {
+        createMessage({dest:service.parent!,value,bounce:BounceMode.NoBounce,
+            body:Report {slot:service.slot,issuer:dest,decision:decision.toCell()}}).send(mode);
+    }
+}
+
+// One alternate is permitted only on an explicit capacity refusal.
+// Neither silence nor a bounce is a reason to run the same job twice.
+fun Service.dispatch(mutate self,issuer:address,check:Check,expires:uint32,base:coins,prior:int) {
+    val slot = 1 + (prior == 0 ? self.cursor as int : prior)%WORKERS;
+    val seed = !self.funded.exists(slot);
+    if (blockchain.now() >= expires || (seed && self.available(base) < SEED)) {
+        answer(issuer,check.seq,check.payer,blockchain.now() >= expires ? 417 : BUSY,null,base);
+        return;
+    }
+    self.cursor = slot%WORKERS;
+    var keep = base;
+    if (seed) {
+        self.funded.set(slot,blockchain.now());
+        self.pool -= SEED;
+        keep -= SEED;
+    }
+    contract.setData(self.toCell());
+    reserveGramsOnBalance(keep,RESERVE_MODE_EXACT_AMOUNT);
+    val task = Delegate {slot,issuer,seq:check.seq,payer:check.payer,expires,seed,retry:prior==0,art:check.art};
+    createMessage({dest:self.worker(slot),value:0,bounce:BounceMode.RichBounceOnlyRootCell,body:task})
+        .send(SEND_MODE_CARRY_ALL_BALANCE | SEND_MODE_BOUNCE_ON_ACTION_FAIL);
+}
+
+fun onBouncedMessage(in:InMessageBounced) {
+    if (in.bouncedBody.preloadUint(32) != 0xfffffffe) { return; }
+    var body = RichBounceBody.fromSlice(in.bouncedBody).originalBody.beginParse();
+    if (body.loadUint(32) != 0x5844454c) { return; }
+    var service = Service.fromCell(contract.getData());
+    val slot = body.loadUint(8);
+    assert (in.senderAddress == service.worker(slot).calculateAddress()) throw 413;
+    val issuer = body.loadAddress();
+    val seq = body.loadUint(64);
+    val payer = body.loadAddress();
+    body.skipBits(32); // original deadline
+    var keep = contract.getOriginalBalance()-in.valueCoins;
+    if (body.loadBool()) {
+        val returned = min(SEED,in.valueCoins);
+        service.funded.delete(slot);
+        service.pool += returned;
+        keep += returned;
+        contract.setData(service.toCell());
+    }
+    answer(issuer,seq,payer,415,null,keep);
+}
+
+fun Service.refuse(mutate self,issuer:address,check:Check,expires:uint32,retry:bool,
+                   error:int,base:coins,budget:coins) {
+    if (error == BUSY && self.parent == null && budget >= grams("0.16")) {
+        self.dispatch(issuer,check,expires,base,0);
+    } else if (error == BUSY && self.parent != null && retry && budget >= grams("0.24")) {
+        reserveGramsOnBalance(base,RESERVE_MODE_EXACT_AMOUNT);
+        createMessage({dest:self.parent!,value:0,bounce:BounceMode.NoBounce,
+            body:NextWorker {slot:self.slot,issuer,expires,check:check.toCell()}})
+            .send(SEND_MODE_CARRY_ALL_BALANCE);
+    } else {
+        answer(issuer,check.seq,check.payer,error,null,base);
+    }
 }
 
 // Only the first checkpoint retains a cleanup allowance. All other
 // balance (including other jobs' allowances) stays reserved on every send.
 fun answer(dest:address,seq:uint64,payer:address,error:int,issue:cell?,base:coins) {
     reserveGramsOnBalance(base,RESERVE_MODE_EXACT_AMOUNT);
-    createMessage({dest,value:0,bounce:BounceMode.NoBounce,
-        body:Decision {seq,payer,code:error as uint32,issue}}).send(SEND_MODE_CARRY_ALL_BALANCE);
+    sendVerdict(dest,Decision {seq,payer,code:error as uint32,issue},0,SEND_MODE_CARRY_ALL_BALANCE);
 }
 
 fun removeJob(mutate service:Service,ticket:Ticket) {
@@ -69,8 +202,7 @@ fun expire(mutate service:Service,ticket:Ticket) {
     removeJob(mutate service,ticket);
     // Only the recorded issuer receives the decision. Send mode 0
     // takes its forwarding fees from the job's cleanup allowance.
-    createMessage({dest:ticket.issuer,value:CLEANUP,bounce:BounceMode.NoBounce,
-        body:Decision {seq:ticket.seq,payer:ticket.payer,code:417,issue:null}}).send(0);
+    sendVerdict(ticket.issuer,Decision {seq:ticket.seq,payer:ticket.payer,code:417,issue:null},CLEANUP,0);
 }
 
 fun checkpoint(mutate service:Service,ticket:Ticket,data:Bundle,scan:Cell<CanvasScan>?,base:coins) {
@@ -121,10 +253,11 @@ fun validate(mutate service:Service,original:Ticket,mutate data:Bundle,saved:Cel
             reverse.push(data.leaves.mustGet(i));
         }
         assert (ticket.id == hashBytes(reverse,cells,data.count)) throw BAD_VMA;
-        scan = startCanvasScan(data.leaves.mustGet(0),data.size,data.leaves,data.count);
+        var indexCells:int;
+        (scan,indexCells) = startCanvasScan(data.leaves.mustGet(0),data.size,data.leaves,data.count);
         // Framing checkpoints have no geometry. Reserve the entire scan
         // before any index grows and retain that reservation until completion.
-        val cellsNeeded = ticket.cells + scan.indexCells(data.size);
+        val cellsNeeded = ticket.cells + indexCells;
         assert (service.reserved + cellsNeeded <= JOB_CELLS) throw BUSY;
         ticket.cells = cellsNeeded;
     } else {
@@ -150,6 +283,24 @@ fun validate(mutate service:Service,original:Ticket,mutate data:Bundle,saved:Cel
 // never draw down another job to make the current one whole.
 fun retained(balance:coins, remaining:int):coins {
     return min(balance,max(balance-CLEANUP,remaining*CLEANUP));
+}
+
+// Primary admissions have increasing deadlines. A delayed handoff or
+// retry can reach a worker out of order. Inspect at most MAX_JOBS tickets
+// there so an older deadline cannot hide behind a more recent one.
+fun Service.oldest(self):(int,int) {
+    var entry = self.jobs.findFirst();
+    var (job,expires) = (0,0);
+    while (entry.isFound) {
+        val deadline = entry.loadValue().load().ticket.load().expires;
+        if (job == 0 || deadline < expires) {
+            job = entry.getKey();
+            expires = deadline;
+        }
+        if (self.parent == null) { break; }
+        entry = self.jobs.iterateNext(entry);
+    }
+    return (job,expires);
 }
 
 fun onInternalMessage(in: InMessage) {
@@ -178,7 +329,18 @@ fun onInternalMessage(in: InMessage) {
         }
         var data = job.bundle.load();
         try { validate(mutate service,ticket,mutate data,job.scan,in.valueCoins,base); }
-        catch (error) { answer(ticket.issuer,ticket.seq,ticket.payer,error,null,base); }
+        catch (error) {
+            // Capacity can be known only after a framing checkpoint. The
+            // old job has already been removed, so no scan remains in flight.
+            if (error == BUSY) {
+                val art = Submission {id:ticket.id,content:data.content}.toCell();
+                val draft = Draft {handle:ticket.name,art}.toCell();
+                val check = Check {seq:ticket.seq,payer:ticket.payer,art:draft};
+                service.refuse(ticket.issuer,check,ticket.expires,ticket.retry,error,base,in.valueCoins);
+            } else {
+                answer(ticket.issuer,ticket.seq,ticket.payer,error,null,base);
+            }
+        }
         return;
     }
     if (op == 0x45585052) {
@@ -192,19 +354,53 @@ fun onInternalMessage(in: InMessage) {
         change(in.senderAddress);
         return;
     }
-    val check = Check.fromSlice(in.body);
-    // Job numbers are assigned at admission and never change. With a fixed
-    // lifetime the first key is always the earliest deadline. Sweep at most
-    // one per funded request, so cleanup never loops over an arbitrary queue.
-    val first = service.jobs.findFirst();
-    if (first.isFound && base >= service.active*CLEANUP && in.valueCoins >= grams("0.09")) {
-        val oldest = first.loadValue().load().ticket.load();
-        if (blockchain.now() >= oldest.expires) {
-            expire(mutate service,oldest);
+    if (op == 0x504f4f4c) {
+        service.contribute(base,in.valueCoins);
+        return;
+    }
+    if (op == 0x4e455854) {
+        val next = NextWorker.fromSlice(in.body);
+        assert (in.senderAddress == service.worker(next.slot).calculateAddress()) throw 413;
+        service.dispatch(next.issuer,next.check.load(),next.expires,base,next.slot);
+        return;
+    }
+    if (op == 0x58444f4e) {
+        val report = Report.fromSlice(in.body);
+        assert (in.senderAddress == service.worker(report.slot).calculateAddress()) throw 413;
+        createMessage({dest:report.issuer,value:0,bounce:BounceMode.NoBounce,body:report.decision.load()})
+            .send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
+        return;
+    }
+    var issuer = in.senderAddress;
+    var expires = blockchain.now()+LIFETIME;
+    var retry = false;
+    var check:Check;
+    var budget = in.valueCoins;
+    if (service.parent != null) {
+        assert (in.senderAddress == service.parent!) throw 413;
+        val msg = Delegate.fromSlice(in.body);
+        assert (msg.slot == service.slot) throw 413;
+        issuer = msg.issuer;
+        expires = msg.expires;
+        retry = msg.retry;
+        if (msg.seed) {
+            base += SEED;
+            budget -= SEED;
+        }
+        check = Check {seq:msg.seq,payer:msg.payer,art:msg.art};
+    } else {
+        check = Check.fromSlice(in.body);
+    }
+    // Sweep at most one expired job per funded request.
+    if (service.active > 0 && base >= service.active*CLEANUP && budget >= grams("0.09")) {
+        val (job,deadline) = service.oldest();
+        if (job != 0 && blockchain.now() >= deadline) {
+            expire(mutate service,service.jobs.mustGet(job).load().ticket.load());
             base -= CLEANUP;
         }
     }
     try {
+        assert (blockchain.now() < expires) throw 417;
         assert (service.active < MAX_JOBS) throw BUSY;
         val mint = Draft.fromCell(check.art);
         canonicalHandle(mint.handle);
@@ -221,19 +417,33 @@ fun onInternalMessage(in: InMessage) {
         val (physical,_,_) = msg.content.calculateSizeStrict(2560);
         val cells = physical + 2*data.count + 12;
         assert (service.reserved + cells <= JOB_CELLS) throw BUSY;
-        val ticket = Ticket {issuer:in.senderAddress,seq:check.seq,payer:check.payer,id:msg.id,name:mint.handle,
-            job:service.seq+1,round:0,expires:blockchain.now()+LIFETIME,cells};
-        validate(mutate service,ticket,mutate data,null,in.valueCoins,base);
+        val ticket = Ticket {issuer,seq:check.seq,payer:check.payer,id:msg.id,name:mint.handle,
+            job:service.seq+1,round:0,expires,retry,cells};
+        validate(mutate service,ticket,mutate data,null,budget,base);
     } catch (error) {
-        answer(in.senderAddress,check.seq,check.payer,error,null,base);
+        service.refuse(issuer,check,expires,retry,error,base,budget);
     }
+}
+
+get fun get_worker(slot:uint8):address {
+    return Service.fromCell(contract.getData()).worker(slot).calculateAddress();
+}
+
+get fun get_pool():(int,int,coins,int) {
+    val service = Service.fromCell(contract.getData());
+    var mask = 0;
+    var slot = 1;
+    repeat (WORKERS) {
+        if (service.funded.exists(slot)) { mask |= 1<<(slot-1); }
+        slot += 1;
+    }
+    return (service.slot,service.parent == null ? WORKERS : 0,service.pool,mask);
 }
 
 get fun get_capacity():(int,int,int,int,int,int) {
     val service = Service.fromCell(contract.getData());
-    val first = service.jobs.findFirst();
-    val expires = first.isFound ? first.loadValue().load().ticket.load().expires as int : 0;
-    return (service.active,MAX_JOBS,service.reserved,JOB_CELLS,first.isFound ? first.getKey() as int : 0,expires);
+    val (oldest,expires) = service.oldest();
+    return (service.active,MAX_JOBS,service.reserved,JOB_CELLS,oldest,expires);
 }
 
 get fun get_limits():(int,int) { return (CANVAS_BYTES,CANVAS_STROKES); }

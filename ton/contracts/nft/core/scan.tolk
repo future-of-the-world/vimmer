@@ -130,6 +130,7 @@ struct CanvasScan {
     dotPending: bool
     dotAfter: uint16
     points: uint249
+    afterColumn: bool
 }
 
 // Sorted by supporting line then interval start. Earlier intervals on
@@ -215,7 +216,10 @@ fun rowSuffix(leaves: map<uint16, cell>, total: int, width: int): slice {
 // already covered by the minimum logical budget (4 + 4 per stroke).
 // Pack their coordinates behind a sentinel bit. Zero selects the general
 // index. Only read short tails here; the full scan still checks every row.
-fun sparseDots(tail: slice): int {
+// Also prove whether every row starts strictly to the right of x=0.
+// A partial lookahead cannot establish this property.
+fun inspectRows(tail: slice): (int,bool) {
+    var right = true;
     var (x, y, fx, fl) = (0, 0, 0, 0);
     var leaf: uint16 = 0;
     var points = 1;
@@ -223,14 +227,14 @@ fun sparseDots(tail: slice): int {
     repeat (8) {
         val len = span(mutate tail, mutate leaf, [], mutate x, mutate y, mutate fx, mutate fl, started);
         started = true;
-        if (len == 0) {
-            if (points >= (1<<248)) { return 0; }
-            points = (points<<62)|(x<<31)|y;
+        right = right && x>0;
+        if (len == 0 && points != 0) {
+            points = points >= (1<<248) ? 0 : (points<<62)|(x<<31)|y;
         }
         x += len;
-        if (tail.isEmpty()) { return points; }
+        if (tail.isEmpty()) { return (points,right); }
     }
-    return 0;
+    return (0,false);
 }
 
 fun checkDots(points: int, x: int, y: int, dx: int, dy: int) {
@@ -244,7 +248,7 @@ fun checkDots(points: int, x: int, y: int, dx: int, dy: int) {
     }
 }
 
-fun startCanvasScan(payload: cell, size: int, leaves: map<uint16, cell>, total: int): CanvasScan {
+fun startCanvasScan(payload: cell, size: int, leaves: map<uint16, cell>, total: int): (CanvasScan,int) {
     var s = payload.beginParse();
     assert (s.loadUint(32) == 0x564d4102) throw BAD_VMA;
     var flags = 0;
@@ -268,24 +272,30 @@ fun startCanvasScan(payload: cell, size: int, leaves: map<uint16, cell>, total: 
     val stride = (widths>>16)+((widths>>11)&31)+((widths>>6)&31)+(widths&63);
     assert (remaining*stride <= (size-4)*8) throw BAD_VMA;
     var points = 0;
+    var afterColumn = false;
+    var rowBytes = 0;
     if ((flags&DOTS) != 0) {
         val header = payload.beginParse().remainingBitsCount()-s.remainingBitsCount();
         val suffix = size*8-header-((remaining*stride+7)/8)*8;
         assert (suffix > 0) throw BAD_VMA;
+        rowBytes = suffix/8;
         if (suffix <= 512) {
-            points = sparseDots(rowSuffix(leaves, total, suffix));
+            val (dots,right) = inspectRows(rowSuffix(leaves, total, suffix));
+            points = dots;
+            afterColumn = right && (widths>>16)==0;
         }
     }
-    return {points, dotBudget: 4, cursor: beginCell().storeSlice(s).endCell(), ends: [], extra: [],
+    val scan = CanvasScan {points, afterColumn, dotBudget: 4, cursor: beginCell().storeSlice(s).endCell(), ends: [], extra: [],
         known: [], x: 0, y: 0, count: 0, workLeft: MAX_WORK, leaf: 0, touchesX: false, touchesY: false,
         flags, remain: remaining, widths, used: 0, prev: -1, separated: true, allAxes: true, seenDot: false,
         firstX: 0, firstLen: 0, started: false, dotPending: false, dotAfter: 0};
+    return (scan,scan.indexCells(rowBytes));
 }
 
 // Bound future checkpoint dictionaries before processing the first vector.
 // Each Patricia map with n inline entries uses at most 2n cells. Follow
 // the scanner's actual branches even for flags that are later rejected.
-fun CanvasScan.indexCells(self, size:int):int {
+fun CanvasScan.indexCells(self, rowBytes:int):int {
     val vectors = self.remain as int;
     if (vectors == 0) { return 0; }
     val indexDots = (self.flags&DOTS) != 0 && self.points == 0;
@@ -297,7 +307,8 @@ fun CanvasScan.indexCells(self, size:int):int {
     if ((self.flags&AXES) != 0) { return 2*vectors; }
     // One interval per vector, eight directions per page. Positions
     // include rows too; each row needs at least one byte.
-    return 2*(vectors + (vectors+7)/8 + min(CANVAS_STROKES,vectors+size));
+    val starts = self.afterColumn ? 1 : vectors;
+    return 2*(vectors + (vectors+7)/8 + min(CANVAS_STROKES,starts+rowBytes));
 }
 
 @inline
@@ -354,6 +365,7 @@ fun CanvasScan.vectors(mutate self, mutate s: slice, leaves: map<uint16, cell>):
     val indexDots = (self.flags&DOTS) != 0 && points == 0;
     val separate = (self.flags&SEPARATE) != 0;
     val column = !indexDots && a == 0;
+    val afterColumn = self.afterColumn;
     val indexed = !separate || indexDots;
     val checkLines = indexed || points != 0;
     var known = self.known;
@@ -443,7 +455,11 @@ fun CanvasScan.vectors(mutate self, mutate s: slice, leaves: map<uint16, cell>):
                         val p = (x<<31)|y;
                         val before = prev < 0 ? 0 : prev>>63;
                         dotBudget += stepCost(before, p)+bytesFor(dx)+bytesFor(dy);
-                        if (prev < 0 || before != p) { known.set(p, true); }
+                        // With every vector at x=0 and every row at x>0,
+                        // only the final vector can neighbour a row insertion.
+                        if (afterColumn ? remaining == 1 : (prev < 0 || before != p)) {
+                            known.set(p, true);
+                        }
                     }
                 }
             }

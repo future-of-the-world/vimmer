@@ -57,6 +57,8 @@ export async function verifyGallery(bundle, rpc) {
           Cell.fromBase64(state.code).hash().toString('hex') !== expected) throw Error('Unexpected '+component+' code hash');
       const info = await rpc.getMethod(target,getter,deadline);
       if (component === 'validator') {
+        const pool = await rpc.getMethod(target,'get_pool',deadline);
+        if (integer(pool[0])!==0n || integer(pool[1])!==3n) throw Error('Expected the primary Validator');
         if (integer(info[0]) !== BigInt(canvasBudget.bytes) || integer(info[1]) !== BigInt(canvasBudget.strokes)) throw Error('Unexpected validator limits');
       } else {
         address(info[1]);

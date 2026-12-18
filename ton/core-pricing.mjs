@@ -1,13 +1,13 @@
 import { beginCell } from '@ton/core';
 
 export const defaultFunding = Object.freeze({
-  collection:5_000_000n, controller:5_000_000n, validator:5_000_000n, pricing:5_000_000n,
+  collection:5_000_000n, controller:5_000_000n, validator:5_000_000n, workers:10_000_000n, pricing:5_000_000n,
   drawings:15_000_000n, names:15_000_000n, years:100,
 });
 
 function fundingCell(price,funding) {
-  const {collection,controller,validator,pricing,drawings,names,years} = funding;
-  const amounts = [collection,controller,validator,pricing,drawings,names];
+  const {collection,controller,validator,workers,pricing,drawings,names,years} = funding;
+  const amounts = [collection,controller,validator,workers,pricing,drawings,names];
   if (!Number.isInteger(years) || years<1 || years>65535) throw Error('Invalid storage term');
   if (amounts.reduce((sum,n)=>sum+n,0n)>price) throw Error('Infrastructure reserve exceeds mint price');
   const cell = beginCell();

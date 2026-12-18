@@ -139,6 +139,11 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
     const pricing = stackValue(data,2,'address'), validator = stackValue(data,3,'address');
     await verifyComponent(pricing,'pricing');
     await verifyComponent(validator,'validator');
+    // Workers use the same code, but only the primary accepts Controller requests.
+    const pool = await get(validator,'get_pool');
+    if (stackValue(pool,0,'num')!==0n || stackValue(pool,1,'num')!==3n) {
+      throw mintError('Expected the primary Validator','CONTROLLER_MISMATCH');
+    }
     const quote = await get(pricing,'get_quote');
     const codeCells = stackValue(await get(vimmersContract,'get_item_cells'),0,'num');
     return {controller,pricing,validator,route:stackValue(data,0,'num'),revision:stackValue(quote,0,'num'),

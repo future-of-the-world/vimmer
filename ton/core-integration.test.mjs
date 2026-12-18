@@ -59,6 +59,9 @@ test('unsigned core plans, verified gallery quotes, NFT reads and preview use th
   await assert.rejects(verifyGallery(source,{...rpc,getMethod:(address,method,args)=>
     method==='get_registry_code' ? [['num','0'],['num','0']] : rpc.getMethod(address,method,args)}),
     /Unexpected initializer/);
+  const workerRole = [['num','1'],['num','0'],['num','0'],['num','0']];
+  await assert.rejects(verifyGallery(source,{...rpc,getMethod:(address,method,args)=>
+    method==='get_pool' ? workerRole : rpc.getMethod(address,method,args)}),/primary Validator/);
   const transport = { wait:async()=>{}, fetcher:async (url,{body})=>{
     if (!body) return Response.json({ok:true,result:await rpc.getState(Address.parse(new URL(url).searchParams.get('address')))});
     const {address,method,stack} = JSON.parse(body);
@@ -72,6 +75,11 @@ test('unsigned core plans, verified gallery quotes, NFT reads and preview use th
   const bytes = Buffer.from('564d4102e0','hex');
   const file = join(dir,'test.vma');
   writeFileSync(file,bytes);
+  const misrouted = createReader(config,{...transport,fetcher:(url,opts)=>
+    opts.body && JSON.parse(opts.body).method==='get_pool'
+      ? Response.json({ok:true,result:{exit_code:0,stack:workerRole}})
+      : transport.fetcher(url,opts)});
+  await assert.rejects(prepare(bytes,'Cat',misrouted),{mintCode:'CONTROLLER_MISMATCH'});
   const quote = await prepare(bytes,'Cat');
   const tariff = async pricing=>[
     (await rpc.getMethod(Address.parse(pricing),'get_quote'))[5][1],
@@ -84,8 +92,10 @@ test('unsigned core plans, verified gallery quotes, NFT reads and preview use th
   assert.equal(result.handle,'Cat');
   assert.equal((await chain.getContract(Address.parse(result.address))).balance,quote.storage);
   const update = ['plan-policy',contracts.pricing.address,str(treasury),'0.2','0',
-    '25','0.005','0.005','0.005','0.005','0.015','0.015'];
+    '25','0.005','0.005','0.005','0.012','0.005','0.015','0.015'];
   await replay(admin,(await plan(update)).transaction.messages);
+  const terms = await rpc.getMethod(Address.parse(contracts.pricing.address),'get_quote');
+  assert.equal(BigInt(terms[4][1]),toNano('0.062'));
   const adjusted = await prepare(Buffer.from('564d4102e2','hex'),'Dog');
   assert.equal(adjusted.storage*4n,quote.storage);
   await assert.rejects(plan([...update.slice(0,-1),'1']),/exceeds/);
