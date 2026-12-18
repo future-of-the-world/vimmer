@@ -175,7 +175,7 @@ struct Grid {
     quad: Option<Handle<mobile_grid::GridMaterial>>,
 }
 
-fn wide_grid(scale: f32, mobile: bool) -> bool {
+fn wide_canvas(scale: f32, mobile: bool) -> bool {
     // Desktop mesh tessellation stalls at 16, 9 and 4 px per cell.
     scale >= if mobile { 20.0 } else { CELL / 16.0 }
 }
@@ -1392,7 +1392,7 @@ fn paint(
     let quad = grid
         .quad
         .as_ref()
-        .filter(|_| canvas && wide_grid(scale, prefs.mobile_viewer));
+        .filter(|_| canvas && wide_canvas(scale, prefs.mobile_viewer));
     let use_mesh = quad.is_none();
     // The quad must follow a whole-cell anchor even on native desktop.
     let recycle = !use_mesh || (cfg!(target_arch = "wasm32") && canvas);
@@ -1885,12 +1885,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn desktop_wide_grid_keeps_the_mobile_threshold_independent() {
+    fn desktop_wide_canvas_keeps_the_mobile_threshold_independent() {
         for pitch in [80.0, 24.0, 16.0, 9.0, 4.0] {
-            assert_eq!(wide_grid(CELL / pitch, false), pitch <= 16.0);
+            assert_eq!(wide_canvas(CELL / pitch, false), pitch <= 16.0);
         }
         for scale in [1.0, 2.0, 3.0, 5.0, 10.0, 20.0, 30.0] {
-            assert_eq!(wide_grid(scale, true), scale >= 20.0);
+            assert_eq!(wide_canvas(scale, true), scale >= 20.0);
         }
     }
 

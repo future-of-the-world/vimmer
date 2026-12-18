@@ -1,5 +1,5 @@
 //! Attempt/visit-local ink stored as exact, undirected cell edges. Retracing never grows
-//! history; rendering samples only the viewport, not the entire explored world.
+//! history. Wide Canvas views can retain bounded drawings instead of resampling each pan.
 
 use crate::{
     Preferences, art,
@@ -405,10 +405,12 @@ pub fn paint(
         min.y.floor() as i32,
         max.y.ceil() as i32,
     ];
-    let wide_mobile = prefs.mobile_viewer && scale >= 20.0;
+    let wide_canvas =
+        game.mode == crate::game::Mode::Canvas && crate::wide_canvas(scale, prefs.mobile_viewer);
     let playing = buffer.is_some_and(|buffer| buffer.owns_movement(&motion));
     #[cfg(target_arch = "wasm32")]
-    let tiled = wide_mobile
+    let tiled = prefs.mobile_viewer
+        && wide_canvas
         && motion.ink.vectors.is_empty()
         && playing
         && canvas.live.update(
@@ -429,12 +431,26 @@ pub fn paint(
     } else {
         #[cfg(target_arch = "wasm32")]
         canvas.live.clear(&mut commands);
+        let cached = canvas.cached;
+        let overview = if !wide_canvas || playing {
+            None
+        } else if !prefs.mobile_viewer {
+            canvas
+                .overview
+                .desktop_bounds(&motion, game.revision, pose.origin, bounds, cached)
+        } else if !motion.moving() {
+            canvas
+                .overview
+                .bounds(&motion.ink, game.revision, pose.origin)
+        } else {
+            None
+        };
         paint_settled(
             &motion,
             pose.origin,
             game.revision,
             bounds,
-            wide_mobile && !playing,
+            overview,
             &mut canvas,
             &mut meshes,
             &mut strokes,
@@ -466,16 +482,11 @@ fn paint_settled(
     origin: Cell,
     attempt: u64,
     bounds: [i32; 4],
-    allow_overview: bool,
+    overview: Option<pan::Bounds>,
     canvas: &mut Canvas,
     meshes: &mut Assets<Mesh>,
     strokes: &mut Query<&mut Visibility, With<Stroke>>,
 ) {
-    let overview = if allow_overview && !motion.moving() {
-        canvas.overview.bounds(&motion.ink, attempt, origin)
-    } else {
-        None
-    };
     let sample_bounds = overview.unwrap_or(bounds);
     let key = (attempt, motion.ink.revision, origin, sample_bounds);
     if canvas.cached != Some(key) {
@@ -546,13 +557,9 @@ mod tests {
         }
     }
 
-    fn paint_app() -> App {
-        let mut app = App::new();
+    fn install_ink(app: &mut App) {
         app.init_resource::<Assets<Mesh>>()
             .init_resource::<Assets<ColorMaterial>>()
-            .init_resource::<Preferences>()
-            .init_resource::<Motion>()
-            .insert_resource(Game::new(DEFAULT_SEED))
             .add_systems(
                 Startup,
                 |mut commands: Commands,
@@ -560,7 +567,15 @@ mod tests {
                  mut materials: ResMut<Assets<ColorMaterial>>| {
                     spawn(&mut commands, &mut meshes, &mut materials);
                 },
-            )
+            );
+    }
+
+    fn paint_app() -> App {
+        let mut app = App::new();
+        install_ink(&mut app);
+        app.init_resource::<Preferences>()
+            .init_resource::<Motion>()
+            .insert_resource(Game::new(DEFAULT_SEED))
             .add_systems(Update, paint);
         app.world_mut().spawn((
             Window {
@@ -571,6 +586,52 @@ mod tests {
         ));
         app.update();
         app
+    }
+
+    #[test]
+    fn wide_desktop_canvas_reuses_settled_ink_until_the_drawing_changes() {
+        use crate::tests::{advance, mode_app, tap};
+
+        let mut app = mode_app(Mode::Canvas);
+        install_ink(&mut app);
+        app.add_systems(PostUpdate, paint);
+        app.world_mut()
+            .resource_mut::<Motion>()
+            .ink
+            .record([0, 0], [60, 0]);
+        advance(&mut app, 0.0);
+        let key = |app: &App| app.world().resource::<Canvas>().cached.unwrap();
+        assert!(key(&app).3[1] < 60);
+        tap(&mut app, &[KeyCode::KeyI]);
+        tap(&mut app, &[KeyCode::KeyI]);
+        let complete = key(&app);
+        assert!(complete.3[1] >= 59);
+        for button in [
+            KeyCode::ArrowRight,
+            KeyCode::KeyI,
+            KeyCode::ArrowDown,
+            KeyCode::KeyI,
+        ] {
+            tap(&mut app, &[button]);
+            assert_eq!(key(&app), complete);
+        }
+        app.world_mut()
+            .resource_mut::<Motion>()
+            .ink
+            .record([60, 0], [4, 0]);
+        advance(&mut app, 0.0);
+        assert_ne!(key(&app).1, complete.1);
+        // A fresh revision renders the viewport, not a second complete mesh.
+        assert!(key(&app).3[1] > 63);
+        tap(&mut app, &[KeyCode::ArrowRight]);
+        assert_eq!(key(&app).3[1], 63);
+        app.world_mut().resource_mut::<Motion>().clear_ink();
+        advance(&mut app, 0.0);
+        let settled = app.world().resource::<Canvas>().entities[0];
+        assert_eq!(
+            app.world().get::<Visibility>(settled),
+            Some(&Visibility::Hidden)
+        );
     }
 
     #[test]

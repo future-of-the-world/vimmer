@@ -1,4 +1,4 @@
-//! A bounded whole-drawing cache for settled ink in wide, read-only Canvas views.
+//! A bounded whole-drawing cache for settled ink in wide Canvas views.
 use super::{Cell, Paths};
 
 pub(super) type Bounds = [i32; 4];
@@ -14,6 +14,28 @@ pub(super) struct Overview {
 }
 
 impl Overview {
+    pub(super) fn desktop_bounds(
+        &mut self,
+        motion: &super::Motion,
+        attempt: u64,
+        origin: Cell,
+        bounds: Bounds,
+        cached: Option<(u64, u64, Cell, Bounds)>,
+    ) -> Option<Bounds> {
+        // Promote a viewport mesh only when the view changes over unchanged
+        // ink. A pause between steps shouldn't upload the whole drawing.
+        let (scene, revision, base, old) = cached?;
+        let version = (attempt, motion.ink.revision(), origin);
+        if (scene, revision, base) != version || old == bounds {
+            return None;
+        }
+        if motion.moving() || motion.replaying() {
+            // Keep an already complete mesh until the stroke actually changes.
+            return (self.checked == Some((version, Some(old)))).then_some(old);
+        }
+        self.bounds(&motion.ink, attempt, origin)
+    }
+
     pub(super) fn bounds(&mut self, ink: &Paths, attempt: u64, origin: Cell) -> Option<Bounds> {
         let version = (attempt, ink.revision(), origin);
         if let Some((old, bounds)) = self.checked
