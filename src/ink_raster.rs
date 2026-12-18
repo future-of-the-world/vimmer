@@ -55,7 +55,9 @@ pub(super) fn render(strokes: &[Segment]) -> Option<RgbaImage> {
             .iter()
             .filter(|s| s.is_dot())
             .map(|s| local(s.start));
-        if dots >= 128 && (1.0..=32.0).contains(&width) {
+        if dots >= 128 && width <= 12. {
+            spans::dots(points, transform, &paint, &mut pixmap)?;
+        } else if dots >= 128 && width <= 32. {
             dense_dots(points, transform, &paint, &mut pixmap.as_mut())?;
         } else {
             for p in points {
@@ -82,10 +84,35 @@ pub(super) fn render(strokes: &[Segment]) -> Option<RgbaImage> {
                 line_cap: LineCap::Round,
                 ..Stroke::default()
             };
-            if !horizontal
-                || width > 8.
-                || spans::fill(&path, &style, transform, &paint, &mut pixmap).is_none()
+            if width <= 8.
+                && let Some(coverage) =
+                    spans::coverage(&path, &style, transform, &paint, horizontal)
             {
+                let mut ink = coverage_colors();
+                if dots == 0 {
+                    // With no underlying dots there are only 256 possible
+                    // colors. Demultiply the palette instead of every pixel.
+                    for color in &mut ink {
+                        demultiply(color);
+                    }
+                    let mut pixels = pixmap.take();
+                    for (dst, alpha) in pixels.as_chunks_mut::<4>().0.iter_mut().zip(coverage) {
+                        *dst = ink[alpha as usize];
+                    }
+                    return RgbaImage::from_raw(SIZE, SIZE, pixels);
+                }
+                for (dst, alpha) in pixmap
+                    .data_mut()
+                    .as_chunks_mut::<4>()
+                    .0
+                    .iter_mut()
+                    .zip(coverage)
+                {
+                    if alpha != 0 {
+                        composite(dst, u32::from(alpha), &ink);
+                    }
+                }
+            } else {
                 pixmap.stroke_path(&path, &paint, &style, transform, None);
             }
         }
@@ -95,9 +122,13 @@ pub(super) fn render(strokes: &[Segment]) -> Option<RgbaImage> {
 
 // usvg converts each quarter of our circle into one cubic. Use the same
 // tangent length (4/3 * tan(pi/8)) and round the control points only once.
+fn circle_arm() -> f64 {
+    f64::from(RADIUS) * 4. / 3. * (std::f64::consts::SQRT_2 - 1.)
+}
+
 fn circle(Point { x, y }: Point) -> Option<Path> {
     let mut path = PathBuilder::new();
-    let arm = f64::from(RADIUS) * 4. / 3. * (std::f64::consts::SQRT_2 - 1.);
+    let arm = circle_arm();
     let (x0, x1) = ((f64::from(x) - arm) as f32, (f64::from(x) + arm) as f32);
     let (y0, y1) = ((f64::from(y) - arm) as f32, (f64::from(y) + arm) as f32);
     path.move_to(x + RADIUS, y);
@@ -109,17 +140,21 @@ fn circle(Point { x, y }: Point) -> Option<Path> {
     path.finish()
 }
 
+fn demultiply(p: &mut [u8; 4]) {
+    if matches!(p[3], 1..=254) {
+        let alpha = f64::from(p[3]) / 255.;
+        for channel in &mut p[..3] {
+            *channel = (f64::from(*channel) / alpha + 0.5) as u8;
+        }
+    }
+}
+
 fn rgba(pixmap: Pixmap) -> RgbaImage {
     // Reuse the raster buffer. Transparent and opaque pixels already have
     // straight RGBA values; match tiny-skia's f64 demultiply for edge pixels.
     let mut pixels = pixmap.take();
     for p in pixels.as_chunks_mut::<4>().0 {
-        if matches!(p[3], 1..=254) {
-            let alpha = f64::from(p[3]) / 255.;
-            for channel in &mut p[..3] {
-                *channel = (f64::from(*channel) / alpha + 0.5) as u8;
-            }
-        }
+        demultiply(p);
     }
     RgbaImage::from_raw(SIZE, SIZE, pixels).unwrap()
 }
@@ -504,6 +539,66 @@ mod tests {
     }
 
     #[test]
+    fn dot_crossing_the_256px_boundary_retains_its_last_sample() {
+        // The extra Y extremum in this dot contributes alpha 16 at (324,256).
+        let mut strokes: Vec<_> = (0..128)
+            .map(|x| Stroke {
+                start: [x, 0],
+                delta: [0, 0],
+            })
+            .collect();
+        for start in [[251, 262], [363, 523]] {
+            strokes.push(Stroke {
+                start,
+                delta: [0, 0],
+            });
+        }
+        compare(&strokes);
+    }
+
+    #[test]
+    fn dense_dot_and_mixed_caps_match_across_fast_path_boundaries() {
+        for extent in [62, 63, 94, 95, 512, 766, 767, 8192] {
+            let mut strokes: Vec<_> = (0..256)
+                .map(|i| Stroke {
+                    start: [i % 16 * extent / 16, i / 16 * extent / 16],
+                    delta: [0, 0],
+                })
+                .collect();
+            strokes.push(Stroke {
+                start: [extent, extent],
+                delta: [0, 0],
+            });
+            compare(&strokes);
+            strokes.push(Stroke {
+                start: [extent, 0],
+                delta: [-extent, extent],
+            });
+            strokes.push(Stroke {
+                start: [0, 0],
+                delta: [extent, extent / 2],
+            });
+            compare(&strokes);
+        }
+    }
+
+    #[test]
+    fn horizontal_union_matches_with_bridging_caps_and_unsorted_input() {
+        let mut strokes = vec![];
+        for x in (0..500).step_by(5) {
+            for y in [0, 1, 2, 4] {
+                strokes.push(Stroke {
+                    start: [x, y],
+                    delta: [4, 0],
+                });
+            }
+        }
+        compare(&strokes);
+        strokes.reverse();
+        compare(&strokes);
+    }
+
+    #[test]
     fn dense_dots_at_the_image_boundary_keep_clip_rounding() {
         let mut strokes: Vec<_> = (0..128)
             .map(|x| Stroke {
@@ -548,7 +643,8 @@ mod tests {
 }
 
 // Coverage math here and in ink_spans.rs adapted from tiny-skia's
-// scan/hairline_aa.rs, scan/path_aa.rs and edge.rs.
+// scan/hairline_aa.rs, scan/path_aa.rs and edge.rs, and tiny-skia-path's
+// stroker.rs and path_geometry.rs.
 // Copyright 2011 The Android Open Source Project
 // Copyright (c) 2011 Google Inc. All rights reserved.
 // Copyright (c) 2020 Yevhenii Reizner All rights reserved.
