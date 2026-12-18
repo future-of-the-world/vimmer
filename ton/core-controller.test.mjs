@@ -2,9 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { Blockchain, internal } from '@ton/sandbox';
-import { Address, beginCell, contractAddress, toNano } from '@ton/core';
-import { code } from './testnet.mjs';
-import { canvasBudget, contentTree, submission, validatorData, validationAllowance } from './core-validator.mjs';
+import { Address, beginCell, Cell, contractAddress, toNano } from '@ton/core';
+import { code, plan as makePlan } from './testnet.mjs';
+import { canvasBudget, contentTree, expireScan, submission, validatorData, validationAllowance } from './core-validator.mjs';
 import { actionAllowance, reclaimBody, setValidatorBody } from './client.mjs';
 import { initializer,page,lookup } from './core-registry-fixture.mjs';
 import { registryData, authorize, resume } from './core-collection.mjs';
@@ -192,6 +192,199 @@ test('expired validation is refundable, late verdict cannot resurrect it',async(
   for await (const tx of iter) assert(!tx.description.aborted);
   assert.equal(await status(dot),0);
   assert.equal(await escrow(),0n);
+});
+
+const rows = Buffer.concat([dot,Buffer.alloc(1023,16)]);
+const capacity = async ({chain,validator}) =>
+  (await chain.runGetMethod(validator,'get_capacity')).stack.map(x=>Number(x.value));
+
+async function holdScan(fixture,bytes=rows) {
+  const stream = await fixture.queued(bytes);
+  let tx;
+  do {
+    tx = (await stream.next()).value;
+    assert(tx && !tx.description.aborted);
+  } while (op(tx)!==0x43484b21);
+  const next = tx.outMessages.get(0);
+  assert.equal(next.body.beginParse().preloadUint(32),0x5343414e);
+  return stream;
+}
+
+test('permissionless expiry refunds the payer, never the caller; delayed allowance returns once',async()=>{
+  const f = await setup();
+  const {alice,bob,chain,escrow,send,status,validator,treasury} = f;
+  const balance = async()=> (await chain.getContract(validator)).balance;
+  const initial = await balance();
+  const stream = await holdScan(f);
+  assert.equal(await balance(),initial+toNano('0.02'));
+  const [active,,reserved,,id,deadline] = await capacity(f);
+  assert.equal(active,1);
+  assert(reserved>0);
+  assert.equal(deadline,chain.now+3600);
+  const plan = await makePlan(['plan-expire-scan',validator.toRawString(),String(id)]);
+  const [message] = plan.transaction.messages;
+  const body = Cell.fromBase64(message.payload);
+  assert(body.equals(expireScan(id)));
+  assert(Address.parse(message.address).equals(validator));
+  chain.now = deadline-1;
+  const clean = ()=>send(bob,body,validator,BigInt(message.amount));
+  assert((await clean()).transactions.some(t=>t.description.computePhase.exitCode===417));
+  chain.now = deadline;
+  assert((await send(bob,body,validator,toNano('0.01'))).transactions.some(t=>t.description.computePhase.exitCode===412));
+  assert.equal(await escrow(),price);
+  const bobBefore = await bob.getBalance();
+  const receipt = await clean();
+  success(receipt);
+  assert.equal(rejected(receipt),price);
+  assert(receipt.transactions.find(t=>op(t)===0x52454a32).inMessage.info.dest.equals(alice.address));
+  assert(await bob.getBalance()<=bobBefore);
+  assert.equal(await escrow(),0n);
+  assert.equal((await capacity(f))[0],0);
+  assert.equal((await capacity(f))[2],0);
+  assert((await clean()).transactions.some(t=>t.description.computePhase.exitCode===417));
+  const delayed = [];
+  for await (const tx of stream) delayed.push(tx);
+  success({transactions:delayed});
+  assert(delayed.some(t=>t.inMessage?.info.dest.equals(alice.address) && t.inMessage.info.value.coins>0n));
+  assert(!delayed.some(t=>[0x52454a32,0x44454349].includes(op(t)) || t.inMessage?.info.dest.equals(treasury.address)));
+  assert.equal(await status(rows),0);
+});
+
+test('explicit expiry can cover a depleted reserve without taking another job’s allowance',async()=>{
+  const f = await setup();
+  const {chain,validator,escrow,send,bob} = f;
+  const first = await holdScan(f);
+  const second = await holdScan(f);
+  const [,,,,id,expires] = await capacity(f);
+  chain.now=expires;
+  // Simulate long-unpaid storage leaving only one of the two allowances.
+  const account = await chain.getContract(validator);
+  const state = account.account;
+  state.account.storage.balance.coins = toNano('0.02');
+  state.account.storageStats.lastPaid = chain.now;
+  account.account = state;
+  const before = await bob.getBalance();
+  const receipt = await send(bob,expireScan(id),validator,actionAllowance);
+  success(receipt);
+  assert.equal(rejected(receipt),price);
+  assert.equal(account.balance,toNano('0.02'));
+  assert(before-await bob.getBalance()>=toNano('0.02'));
+  assert.equal(await escrow(),price);
+  for (const stream of [first,second]) for await (const tx of stream) assert(!tx.description.aborted);
+  assert.equal(await escrow(),0n);
+  assert.equal((await capacity(f))[0],0);
+});
+
+test('one automatic expiry per new check does not shift deadlines or debit the next payer',async()=>{
+  const f = await setup();
+  const {chain,escrow,validator,mint,send,alice,bob,pricing,controller} = f;
+  const start = (await chain.getContract(validator)).balance;
+  const stream = await holdScan(f);
+  const deadline = chain.now+3600;
+  chain.now+=10;
+  const second = await holdScan(f);
+  // A checkpoint update must not refresh the original deadline or reorder jobs.
+  const intermediate = (await stream.next()).value;
+  assert.equal(op(intermediate),0x5343414e);
+  assert.equal((await capacity(f))[5],deadline);
+  const replay = await chain.sendMessage(internal({from:validator,to:validator,
+    value:toNano('0.1'),body:intermediate.inMessage.body}));
+  assert.equal(replay.transactions[0].description.computePhase.exitCode,417);
+  assert.equal((await capacity(f))[0],2);
+  assert.equal(await escrow(),2n*price);
+  const before = (await chain.getContract(validator)).balance;
+  assert(before>=start+toNano('0.04'));
+  chain.now=deadline;
+  const request = submission(dot,controller,{handle:'New',revision:1,route:1});
+  const result = await send(bob,request,pricing,price+allowance(dot));
+  success(result);
+  assert.equal(rejected(result),price);
+  assert(result.transactions.find(t=>op(t)===0x52454a32).inMessage.info.dest.equals(alice.address));
+  assert.equal(await escrow(),price);
+  const [jobs,,,,oldest,expiry] = await capacity(f);
+  assert.equal(jobs,1);
+  assert.equal(oldest,2);
+  assert.equal(expiry,deadline+10);
+  assert.equal(await f.status(dot),2);
+  // Payer reclamation and a later sweep are independent, not two refunds.
+  chain.now=expiry;
+  assert.equal(rejected(await send(alice,reclaimBody(2))),price);
+  const third = await mint(Buffer.from('564d4102e2','hex'),'Third');
+  success(third);
+  assert.equal(rejected(third),undefined);
+  assert.equal(await escrow(),0n);
+  for (const it of [stream,second]) for await (const tx of it) assert(!tx.description.aborted);
+  assert.equal((await capacity(f))[0],0);
+});
+
+test('an indexed scan reserves its peak before a competing large request can grow',async()=>{
+  const f = await setup();
+  const {chain,escrow,validator,mint,status} = f;
+  // 8187 non-axis directions (13/4/15 bits) followed by five dots.
+  const vectors = Buffer.alloc(8187*4);
+  for (let y=0;y<8187;y++) {
+    vectors.writeUInt32BE(((y<<19)|((8+y%8)<<15)|(2*(8193+y)-1))>>>0,y*4);
+  }
+  const bytes = Buffer.concat([Buffer.from('564d4102fea2ff0700690f','hex'),vectors,Buffer.of(248,224,224,224,224)]);
+  const cells = async()=> (await chain.getContract(validator)).account.account.storageStats.used.cells;
+  const initial = await cells();
+  const stream = await holdScan(f,bytes);
+  // Framing can checkpoint before geometry. Stop as soon as the full
+  // reservation is visible, without building the tens of thousands of cells.
+  for (let i=0;i<5 && (await capacity(f))[2]<30000;i++) {
+    assert(!(await stream.next()).value.description.aborted);
+  }
+  const snapshot = await capacity(f);
+  assert.equal(snapshot[0],1);
+  assert(snapshot[2]>snapshot[3]/2);
+  assert((await cells())-initial<1000n);
+  const refused = await mint(bytes,'Second');
+  success(refused);
+  assert.equal(rejected(refused),price);
+  assert.equal(refused.transactions.find(t=>op(t)===0x52454a32).inMessage.body.beginParse().skip(32).loadUint(32),429);
+  assert.deepEqual(await capacity(f),snapshot);
+  assert.equal(await escrow(),price);
+  success(await mint(dot,'Small'));
+  assert.equal(await status(dot),2);
+  assert.deepEqual(await capacity(f),snapshot);
+  chain.now=snapshot[5];
+  const pending = [];
+  for await (const tx of stream) pending.push(tx);
+  success({transactions:pending});
+  assert.equal(rejected({transactions:pending}),price);
+  assert.equal(await status(bytes),0);
+  assert.equal(await cells(),initial);
+  assert.equal((await capacity(f))[2],0);
+  assert.equal(await escrow(),0n);
+});
+
+test('at the slot limit a new mint gets its fee back and can proceed after cleanup',async()=>{
+  const f = await setup();
+  const {chain,validator,escrow,mint,status} = f;
+  const [,limit] = await capacity(f);
+  assert.equal(limit,32);
+  const held = [];
+  for (let i=0;i<limit;i++) held.push(await holdScan(f));
+  const full = await capacity(f);
+  assert.equal(full[0],limit);
+  assert(full[2]>0 && full[2]<full[3]);
+  const refused = await mint();
+  success(refused);
+  assert.equal(rejected(refused),price);
+  assert.equal(refused.transactions.find(t=>op(t)===0x52454a32).inMessage.body.beginParse().skip(32).loadUint(32),429);
+  assert.deepEqual(await capacity(f),full);
+  assert.equal(await status(dot),0);
+  assert.equal(await escrow(),BigInt(limit)*price);
+  chain.now = full[5];
+  const retry = await mint();
+  success(retry);
+  assert.equal(rejected(retry),price); // one old request expired
+  assert.equal(await status(dot),2);
+  assert.equal((await capacity(f))[0],limit-1);
+  for (const stream of held) for await (const tx of stream) assert(!tx.description.aborted);
+  assert.equal(await escrow(),0n);
+  assert.deepEqual(await capacity(f),[0,limit,0,60000,0,0]);
+  assert((await chain.getContract(validator)).balance>toNano('0.39'));
 });
 
 test('only the validator can advance a checkpoint; expiry refunds once even if scanning finishes',async()=>{

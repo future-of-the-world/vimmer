@@ -11,7 +11,8 @@ export const canvasBudget = { bytes:256*1024, strokes:8192 };
 // the source or its base64 representation. No signing or wallet access here.
 export const maxMintBoc = 65_535 - 512;
 export const validatorData = release => beginCell().storeUint(release,32).storeUint(0,64)
-  .storeDict(null).endCell();
+  .storeUint(0,8).storeUint(0,16).storeDict(null).endCell();
+export const expireScan = job => beginCell().storeUint(0x45585052,32).storeUint(job,64).endCell();
 
 // Refundable work allowance, not a fee. Use the canonical Wasm check's
 // counters; these estimates are never sent to or trusted by the validator.

@@ -9,7 +9,7 @@ import { registryData, registryLookup, authorize, resume, setPreview } from './c
 import { controllerData, setPricing } from './core-controller.mjs';
 import { pricingData, policy, itemStorage } from './core-pricing.mjs';
 import { canvasEngine } from './canvas-engine.mjs';
-import { canvasBudget, submission, validationAllowance, validatorData } from './core-validator.mjs';
+import { canvasBudget, submission, validationAllowance, validatorData, expireScan } from './core-validator.mjs';
 import { acceptAdminBody, acceptOfferBody, actionAllowance, cancelOfferBody, collectionData,
   mintAllowance, mintBody, nominateAdminBody, offerAllowance, packVma, placeOfferBody, reclaimBody,
   retryAckBody, setConfigBody, setItemTemplateBody, setValidatorBody, validName, nameRule } from './client.mjs';
@@ -25,6 +25,9 @@ const help = `Usage: node ton/testnet.mjs COMMAND [OPTIONS]
       Omit FUNDING on policy updates to retain the current settings.
   plan-set-pricing CONTROLLER PRICING
   plan-validator VALIDATOR_RELEASE
+  validator-capacity VALIDATOR             Read outstanding reservations and oldest job
+  plan-expire-scan VALIDATOR JOB           Release an expired validation and request its refund
+      Attaches 0.05 TON; any depleted cleanup reserve (up to 0.02 TON) and fees come from it.
   plan-preview COLLECTION HTTPS_PREFIX EXTENSION
   plan-mint CONTROLLER ROUTE PRICING REVISION MINT_FEE_TON UNIT_NANO ITEM_CODE_CELLS NAME FILE.vma
       Use storageUnitNano and itemCodeCells from core-status.
@@ -115,7 +118,7 @@ export async function plan([cmd,...args],{only,network='testnet'}={}) {
   if (only !== undefined && (cmd !== 'deploy' || only !== 'collection')) throw Error('--only collection is supported only for deploy');
   if (cmd.startsWith('plan-') && !target.testOnly) throw Error('Core plans are testnet-only');
   const arity = { 'plan-core':[4,11], 'plan-controller':[5,12], 'plan-authorize':[2], 'plan-policy':[4,11],
-    'plan-preview':[3], 'plan-mint':[9], 'plan-set-pricing':[2], 'plan-validator':[1], 'plan-resume':[2], deploy:[2,3,4,5,6], config:[7], 'deploy-validator':[1,2], 'set-validator':[2], 'nominate-admin':[2], 'accept-admin':[1],
+    'plan-preview':[3], 'plan-mint':[9], 'plan-set-pricing':[2], 'plan-validator':[1], 'plan-expire-scan':[2], 'plan-resume':[2], deploy:[2,3,4,5,6], config:[7], 'deploy-validator':[1,2], 'set-validator':[2], 'nominate-admin':[2], 'accept-admin':[1],
     'set-item-template':[1,2], mint:[5], 'reclaim-mint':[2], 'retry-ack':[2], offer:[7], accept:[2], cancel:[2] };
   if (!Object.hasOwn(arity,cmd) || !arity[cmd].includes(args.length)) throw Error(help);
   const [a,b,c,d,e,f,g] = args, messages = [], contracts = {};
@@ -162,6 +165,7 @@ export async function plan([cmd,...args],{only,network='testnet'}={}) {
       send(setPreview(b,c));
       break;
     }
+    case 'plan-expire-scan': send(expireScan(uint(b,64))); break;
     case 'plan-resume': send(resume(uint(b,256))); break;
     case 'deploy': {
       const [validatorCode, itemCode, collectionCode] = await Promise.all(['validator-v1','item','collection'].map(code));
@@ -308,6 +312,12 @@ async function registryRead(destination,method,values) {
 
 async function main(args) {
   if (!args.length || args.includes('--help')) { console.log(help); return; }
+  if (args[0] === 'validator-capacity' && args.length === 2) {
+    const [active,maxJobs,reservedCells,cellBudget,oldest,expires] = await getter(args[1],'get_capacity');
+    console.log({active,maxJobs,reservedCells,cellBudget,oldestJob:oldest || null,
+      expiresAt:expires ? new Date(Number(expires)*1000).toISOString() : null});
+    return;
+  }
   if (args[0] === 'core-status' && args.length === 2) {
     const controller = asAddress((await getter(args[1],'get_mint_controller'))[0]);
     const [route,admin,pricer,validator,collection] = await getter(controller,'get_config');

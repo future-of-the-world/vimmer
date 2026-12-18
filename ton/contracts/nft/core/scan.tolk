@@ -282,6 +282,24 @@ fun startCanvasScan(payload: cell, size: int, leaves: map<uint16, cell>, total: 
         firstX: 0, firstLen: 0, started: false, dotPending: false, dotAfter: 0};
 }
 
+// Bound future checkpoint dictionaries before processing the first vector.
+// Each Patricia map with n inline entries uses at most 2n cells. Follow
+// the scanner's actual branches even for flags that are later rejected.
+fun CanvasScan.indexCells(self, size:int):int {
+    val vectors = self.remain as int;
+    if (vectors == 0) { return 0; }
+    val indexDots = (self.flags&DOTS) != 0 && self.points == 0;
+    if (!indexDots) {
+        if ((self.flags&SEPARATE) != 0 && (self.points == 0 || (self.widths>>16) != 0)) { return 0; }
+        // Either supporting lines, or slopes at one start and a vertical interval.
+        return 2*(vectors+1);
+    }
+    if ((self.flags&AXES) != 0) { return 2*vectors; }
+    // One interval per vector, eight directions per page. Positions
+    // include rows too; each row needs at least one byte.
+    return 2*(vectors + (vectors+7)/8 + min(CANVAS_STROKES,vectors+size));
+}
+
 @inline
 fun checkColumn(mutate slopes: map<uint64, bool>, mutate ends: map<uint158, uint31>,
                 prev: int, y: int, dx: int, dy: int, v: int) {
@@ -346,7 +364,16 @@ fun CanvasScan.vectors(mutate self, mutate s: slice, leaves: map<uint16, cell>):
     // First occurrences arrive in paint order. Append eight 125-bit
     // (start, direction) pairs per leaf instead of indexing each pair.
     var page = beginCell();
-    var pageNo = extra.isEmpty() ? 0 : (extra.findLast().getKey() as int)+1;
+    var pageNo = 0;
+    if (!extra.isEmpty()) {
+        // Reopen the last partial page across checkpoints. This makes the
+        // direction bound independent of where the gas cutoff falls.
+        val last = extra.findLast();
+        pageNo = last.getKey();
+        val tail = last.loadValue();
+        if (tail.remainingBitsCount() == 1000) { pageNo += 1; }
+        else { page = page.storeSlice(tail); }
+    }
     while (remaining>0 && getGasConsumedAtTheMoment()<760000) {
         var raw = part(mutate s, mutate leaf, leaves, sum);
         used |= raw;
