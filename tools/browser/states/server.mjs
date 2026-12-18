@@ -34,6 +34,7 @@ for (const sections of [gallery, site]) {
 }
 // Keep diagnostic links working without listing duplicate mint screens.
 const visibleCount = pages.size;
+for (const state of ['long','fit']) pages.set('/text/' + state, pages.get('/text/size'));
 for (const [state, example] of Object.entries({
   getter:'rpc', stack:'rpc', uncertain:'confirming', approving:'confirming', declined:'bill',
 })) {

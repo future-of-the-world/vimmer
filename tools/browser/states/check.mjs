@@ -23,6 +23,8 @@ try {
     const paths = await page.locator('section a').evaluateAll(links=>links.map(link=>link.pathname));
     assert(paths.includes('/mint/invalid-drawing') && paths.includes('/export/unfinished'));
     assert.equal(new Set(paths).size, paths.length);
+    assert(paths.includes('/text/size'));
+    assert(!paths.includes('/text/long') && !paths.includes('/text/fit'));
     await page.getByRole('searchbox').fill('Drawing too complex to export');
     assert.equal(await page.locator('section a:visible').count(), 1);
     const duplicates = ['getter','stack','uncertain','approving','declined'].map(key=>'/mint/'+key);
