@@ -8,7 +8,8 @@ import { tonNetwork } from './network.mjs';
 import { registryData, authorize, resume, setPreview } from './core-collection.mjs';
 import { controllerData, setPricing } from './core-controller.mjs';
 import { pricingData, policy } from './core-pricing.mjs';
-import { submission, validationAllowance, validatorData } from './core-validator.mjs';
+import { canvasEngine } from './canvas-engine.mjs';
+import { canvasBudget, submission, validationAllowance, validatorData } from './core-validator.mjs';
 import { acceptAdminBody, acceptOfferBody, actionAllowance, cancelOfferBody, collectionData,
   mintAllowance, mintBody, nominateAdminBody, offerAllowance, packVma, placeOfferBody, reclaimBody,
   retryAckBody, setConfigBody, setItemTemplateBody, setValidatorBody, validName, nameRule } from './client.mjs';
@@ -23,7 +24,7 @@ const help = `Usage: node ton/testnet.mjs COMMAND [OPTIONS]
   plan-validator VALIDATOR_RELEASE
   plan-preview COLLECTION HTTPS_PREFIX EXTENSION
   plan-mint CONTROLLER ROUTE PRICING REVISION MINT_FEE_TON NAME FILE.vma
-      One wallet message only; reject oversized serialized drawings.
+      Validate VMA 2 with Cargo and wasm-bindgen; require one wallet message.
   plan-resume COLLECTION DRAWING_ID
   core-status COLLECTION
   core-resolve COLLECTION NAME
@@ -179,13 +180,15 @@ export async function plan([cmd,...args],{only,network='testnet'}={}) {
     case 'set-item-template': send(setItemTemplateBody(b ? Cell.fromBase64(readFileSync(b).toString('base64')) : await code('item'))); break;
     case 'plan-mint': {
       const bytes = readFileSync(g);
+      const work = canvasEngine().validate_mint_vma(bytes,canvasBudget.bytes,canvasBudget.strokes);
       const mint = submission(bytes,parse(a),{route:uint(b,64),revision:uint(d,64),handle:f});
       contracts.drawingId = '0x'+createHash('sha256').update(bytes).digest('hex');
-      messages.push({address:str(parse(c)),amount:String(coins(e)+validationAllowance(bytes.length)),payload:boc(mint)});
+      messages.push({address:str(parse(c)),amount:String(coins(e)+validationAllowance(bytes,work)),payload:boc(mint)});
       break;
     }
     case 'mint': {
       const bytes = readFileSync(e);
+      if (bytes.subarray(0,4).toString('hex')!=='564d4101') throw Error('Legacy mint requires VMA 1');
       contracts.drawingId = '0x'+createHash('sha256').update(bytes).digest('hex');
       send(mintBody(packVma(bytes),{revision:uint(b,64),handle:d}),coins(c)+mintAllowance(bytes.length));
       break;

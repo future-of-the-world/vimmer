@@ -1082,7 +1082,8 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
     controls();
     note.textContent = 'Checking…';
     try {
-      try { await validateMintVma(bytes, mintBudget); }
+      let work;
+      try { work = await validateMintVma(bytes, mintBudget); }
       catch (error) {
         if (current()) {
           console.warn('[mint] validation', error, {bytes:bytes.length, limits:mintBudget});
@@ -1096,7 +1097,7 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
         return;
       }
       // prepareMint rejects both pending and confirmed claims, unlike confirmedMint.
-      const prepared = await reader.prepareMint(bytes, handle);
+      const prepared = await reader.prepareMint(bytes, handle, work);
       if (!current()) return;
       // Rotation can change the recipient or policy revision without changing the price.
       if (!reviewed || reviewed.price !== prepared.price || reviewed.message.amount !== prepared.message.amount ||

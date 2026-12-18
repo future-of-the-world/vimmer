@@ -196,7 +196,7 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
     return Object.assign(new Error(message), { mintCode });
   }
 
-  async function prepareMint(bytes, handle) {
+  async function prepareMint(bytes, handle, work) {
     if (!validName(handle)) throw mintError(nameRule, 'INVALID_NAME');
     const art = core ? null : packVma(bytes);
     const id = BigInt(`0x${sha256_sync(Buffer.from(bytes)).toString('hex')}`);
@@ -209,9 +209,12 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
     if (resolved !== noClaim) throw mintError('This name is already claimed (names are case-insensitive).', 'NAME_CLAIMED');
     const {controller,pricing,route,revision,mintFee:price,mintPaused} = core ? await controllerTerms() : await economics();
     if (mintPaused) throw mintError('Minting is paused on the contract.', 'MINT_PAUSED');
+    if (!core && Buffer.from(bytes.subarray(0,4)).toString('hex')!=='564d4101') {
+      throw mintError('Legacy mint requires VMA 1', 'INVALID_DRAWING');
+    }
     if (!core) return {id,price,message:message(vimmersContract,price+mintAllowance(bytes.length),mintBody(art,{revision,handle}))};
     const mint = submission(bytes,controller,{handle,route,revision});
-    return {id,price,message:message(pricing,price+validationAllowance(bytes.length),mint)};
+    return {id,price,message:message(pricing,price+validationAllowance(bytes,work),mint)};
   }
 
   const confirmedMint = async id => await claimStatus(id) === 2n ? readItem(id) : null;

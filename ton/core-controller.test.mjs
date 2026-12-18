@@ -9,9 +9,12 @@ import { reclaimBody, setValidatorBody } from './client.mjs';
 import { registryData, authorize, resume } from './core-collection.mjs';
 import { controllerData } from './core-controller.mjs';
 import { pricingData, policy } from './core-pricing.mjs';
+import { canvasEngine } from './canvas-engine.mjs';
 
 const [item,registry,service,checker,pricer] = await Promise.all(['core/item','core/collection','core/controller','core/validator','core/pricing'].map(code));
-const dot = Buffer.from('564d410100000000','hex');
+const engine = canvasEngine();
+const dot = Buffer.from('564d4102e0','hex');
+const allowance = bytes => validationAllowance(bytes,engine.validate_mint_vma(bytes,canvasBudget.bytes,canvasBudget.strokes));
 const hash = bytes => BigInt('0x'+createHash('sha256').update(bytes).digest('hex'));
 const price = toNano('0.2');
 const arg = value => ({type:'int',value});
@@ -35,13 +38,13 @@ const setup = async () => {
   const read = async (to,method,...args) => (await chain.runGetMethod(to,method,args)).stackReader;
   const status = async bytes => (await read(collection,'claim_status',arg(hash(bytes)))).readNumber();
   const escrow = async () => (await read(controller,'get_escrow')).readBigNumber();
-  const mint = async (bytes=dot,handle='Dot',revision=1,route=1) => {
+  const mint = async (bytes=dot,handle='Dot',revision=1,route=1,budget=allowance(bytes)) => {
     const request = submission(bytes,controller,{handle,revision,route});
-    return send(alice,request,pricing,price+validationAllowance(bytes.length));
+    return send(alice,request,pricing,price+budget);
   };
-  const queued = async () => {
+  const queued = async (bytes=dot) => {
     const iter = await chain.sendMessageIter(internal({from:alice.address,to:pricing,
-      value:price+validationAllowance(dot.length),body:submission(dot,controller,{handle:'Dot',revision:1,route:1})}),{allowParallel:true});
+      value:price+allowance(bytes),body:submission(bytes,controller,{handle:'Dot',revision:1,route:1})}),{allowParallel:true});
     assert(!(await iter.next()).value.description.aborted);
     return iter;
   };
@@ -62,8 +65,8 @@ test('mint pays treasury once on acknowledgement, refunds duplicates and validat
   assert.equal(paid(first)[0].inMessage.info.value.coins,price);
   assert.equal(paid(await send(alice,resume(hash(dot)),collection)).length,0);
   assert.equal(rejected(await mint(dot,'Other')),price);
-  assert.equal(rejected(await mint(Buffer.from('564d410100000200','hex'),'dot')),price);
-  assert.equal(rejected(await mint(Buffer.from('564d4101','hex'),'Bad')),price);
+  assert.equal(rejected(await mint(Buffer.from('564d4102e2','hex'),'dot')),price);
+  assert.equal(rejected(await mint(Buffer.from('564d410100000000','hex'),'Bad',1,1,toNano('0.4'))),price);
   assert.equal(await escrow(),0n);
 });
 
@@ -107,6 +110,29 @@ test('expired validation is refundable, late verdict cannot resurrect it',async(
   assert.equal(rejected(await send(alice,reclaimBody(1))),price);
   for await (const tx of iter) assert(!tx.description.aborted);
   assert.equal(await status(dot),0);
+  assert.equal(await escrow(),0n);
+});
+
+test('only the validator can advance a checkpoint; expiry refunds once even if scanning finishes',async()=>{
+  const {chain,alice,validator,escrow,status,send,queued,treasury} = await setup();
+  const bytes = Buffer.concat([dot,Buffer.alloc(1023,16)]);
+  const before = await treasury.getBalance();
+  const iter = await queued(bytes);
+  let tx;
+  do { tx = (await iter.next()).value; } while (op(tx)!==0x5343414e);
+  assert.equal(await escrow(),price);
+  const forged = await send(alice,tx.inMessage.body,validator);
+  assert(forged.transactions.some(t=>t.description.computePhase.exitCode===413));
+  chain.now += 3601;
+  assert.equal(rejected(await send(alice,reclaimBody(1))),price);
+  assert.equal(await escrow(),0n);
+  const transactions = [];
+  for await (const pending of iter) transactions.push(pending);
+  success({transactions});
+  assert(transactions.some(t=>op(t)===0x44454349));
+  assert.equal(rejected({transactions}),undefined);
+  assert.equal(await status(bytes),0);
+  assert.equal(await treasury.getBalance(),before);
   assert.equal(await escrow(),0n);
 });
 
@@ -170,9 +196,9 @@ test('validator enforces Canvas limits and rejects malformed bytes without leaki
   const limits = await read(validator,'get_limits');
   assert.equal(limits.readNumber(),canvasBudget.bytes);
   assert.equal(limits.readNumber(),canvasBudget.strokes);
-  const excessive = Buffer.concat([dot,...Array(canvasBudget.strokes).fill(Buffer.of(4,0,0,0))]);
-  for (const bad of [Buffer.concat([dot,Buffer.of(128,0,0,0,0)]),excessive]) {
-    assert.equal(rejected(await mint(bad)),price);
+  const excessive = Buffer.concat([dot,Buffer.alloc(canvasBudget.strokes)]);
+  for (const bad of [Buffer.concat([dot,Buffer.of(176,128,0)]),excessive]) {
+    assert.equal(rejected(await mint(bad,'Bad',1,1,toNano('4'))),price);
     assert.equal(await status(bad),0);
     assert.equal(await escrow(),0n);
   }
@@ -184,7 +210,7 @@ test('validator rejects substituted bytes, malformed trees and oversized logical
   const leaf = contentTree(dot);
   let repeated = leaf;
   for (let i=0;i<5;i++) repeated = branch(repeated,repeated,repeated,repeated);
-  for (const root of [contentTree(Buffer.from('564d410100000200','hex')),branch(),branch(leaf,leaf),
+  for (const root of [contentTree(Buffer.from('564d4102e2','hex')),branch(),branch(leaf,leaf),
       beginCell().storeBit(true).endCell(),repeated]) {
     const art = beginCell().storeUint(hash(dot),256).storeRef(root);
     const draft = branch(beginCell().storeStringTail('Test'),art);
@@ -196,9 +222,15 @@ test('validator rejects substituted bytes, malformed trees and oversized logical
   }
 });
 
-test('legacy boundary still mints end-to-end at quoted funding',async t=>{
+test('8192 packed verticals mint with the work quote and retain rent',async t=>{
   const {chain,mint,status,escrow,alice,collection,read} = await setup();
-  const bytes = Buffer.concat([dot,...Array(1023).fill(Buffer.from([128,128,2,128,128,2,0,0]))]);
+  // X steps 0,2,...,2 in two bits each. All other fields have width zero.
+  const bytes = Buffer.concat([Buffer.from('564d4102fef9ff070200002a','hex'),Buffer.alloc(2047,0xaa)]);
+  assert.equal(bytes.length,2059);
+  const old = 340_000_000n + 600_000n*BigInt(bytes.length) + 17_000_000n;
+  assert.equal(rejected(await mint(bytes,'Low',1,1,old)),price);
+  assert.equal(await escrow(),0n);
+  assert.equal(await status(bytes),0);
   const before = await alice.getBalance();
   const receipt = await mint(bytes);
   success(receipt);
@@ -206,7 +238,9 @@ test('legacy boundary still mints end-to-end at quoted funding',async t=>{
   assert.equal(await escrow(),0n);
   const itemAddress = (await read(collection,'get_nft_address_by_index',arg(hash(bytes)))).readAddress();
   const balance = (await chain.getContract(itemAddress)).balance;
-  t.diagnostic(`${bytes.length} bytes: ${receipt.transactions.length} transactions, ${before-await alice.getBalance()-price} nanotons above mint fee`);
+  const spent = before-await alice.getBalance()-price;
+  assert(spent>old && spent<allowance(bytes));
+  t.diagnostic(`${bytes.length} bytes, ${allowance(bytes)} allowance: ${receipt.transactions.length} transactions, ${spent} nanotons above mint fee`);
   chain.now += 365*24*60*60;
   const refill = await alice.send({to:itemAddress,value:toNano('0.01')});
   success(refill);

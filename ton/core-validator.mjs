@@ -13,9 +13,24 @@ export const maxMintBoc = 65_535 - 512;
 export const validatorData = release => beginCell().storeUint(release,32).storeUint(0,64)
   .storeDict(null).endCell();
 
-// Refundable work allowance, not a fee. The item retains size-dependent rent.
-export const validationAllowance = size => 340_000_000n + 600_000n*BigInt(size)
-  + 1_000_000n*BigInt(Math.ceil(size/127));
+// Refundable work allowance, not a fee. Use the canonical Wasm check's
+// counters; these estimates are never sent to or trusted by the validator.
+// Budget separately for transport/rent, scan paths and off-axis probes.
+// Flags in the low nibble of the first vector count byte have already been
+// verified by re-encoding. Disjoint vectors without dots need no line index.
+export function validationAllowance(bytes,[rows,vectors,dots,checks]) {
+  const axes = vectors && (bytes[5]&1);
+  const separate = vectors && (bytes[5]&8);
+  const indexed = dots || !separate ? vectors : 0;
+  const mixed = vectors && dots && !axes;
+  // Sandbox margins in nanotons. The base covers settlement and the
+  // validator's final reserve; long varints cost work even in shared cells.
+  return 340_000_000n + 60_000n*BigInt(bytes.length) + 1_000_000n*BigInt(Math.ceil(bytes.length/127))
+    + 275_000n*BigInt(rows) + 490_000n*BigInt(vectors)
+    + (axes ? 460_000n : 900_000n)*BigInt(indexed)
+    + (vectors ? 480_000n*BigInt(dots) : 0n)
+    + (mixed ? 1_300_000n*BigInt(rows+vectors) : 0n) + 400_000n*BigInt(checks);
+}
 
 export function snake(bytes) {
   let tail;

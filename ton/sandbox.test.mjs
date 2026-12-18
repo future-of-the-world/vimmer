@@ -1,27 +1,23 @@
 import { acceptAdminBody, acceptOfferBody, actionAllowance, cancelOfferBody, collectionData,
-  giftBody, mintAllowance, mintBody, mintBudget, nominateAdminBody, offerAllowance, offerKey, packVma,
+  giftBody, mintAllowance, mintBody, nominateAdminBody, offerAllowance, offerKey, packVma,
   placeOfferBody, reclaimBody, retryAckBody, setConfigBody, setItemTemplateBody, setValidatorBody } from './client.mjs';
 import { code } from './testnet.mjs';
-import { submission, validatorData, validationAllowance } from './core-validator.mjs';
-import test, { after, before } from 'node:test';
+import { canvasBudget, submission, validatorData, validationAllowance } from './core-validator.mjs';
+import { canvasEngine } from './canvas-engine.mjs';
+import test, { before } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { createRequire } from 'node:module';
-import { execFileSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
 import { Blockchain, internal } from '@ton/sandbox';
 import { beginCell, contractAddress, toNano } from '@ton/core';
 
-const root = fileURLToPath(new URL('../', import.meta.url));
+const engine = canvasEngine();
+const squareV1 = Buffer.from('564d410100000004000004000004040004030004','hex');
 const n = toNano;
 const arg = value => ({type:'int',value});
 const fingerprint = bytes => BigInt('0x'+createHash('sha256').update(bytes).digest('hex'));
 const art = bytes => beginCell().storeBuffer(Buffer.from(bytes)).endCell();
 const dot = Buffer.from('564d410100000000','hex');
-let chain, admin, alice, bob, cara, treasury, validator, validatorInit, collection, collectionInit, economics, engine, tmp, initial, itemCode;
+let chain, admin, alice, bob, cara, treasury, validator, validatorInit, collection, collectionInit, economics, initial, itemCode;
 const reader = async (target,method,...args) => (await chain.runGetMethod(target,method,args)).stackReader;
 const txAt = (receipt,address,op) => receipt.transactions.find(t => t.inMessage?.info.dest?.equals(address) &&
   (op === undefined || (t.inMessage.body.bits.length >= 32 && t.inMessage.body.beginParse().preloadUint(32) === op)));
@@ -78,18 +74,11 @@ before(async () => {
   await admin.send({to:validator,value:n('0.15'),init:validatorInit});
   await admin.send({to:collection,value:n('0.4'),init:collectionInit});
   initial = chain.snapshot();
-  tmp = mkdtempSync(join(tmpdir(),'vimmer-mint-wasm-'));
-  const cargo = args => execFileSync('cargo',args,{cwd:root,encoding:'utf8'});
-  const {target_directory} = JSON.parse(cargo(['metadata','--no-deps','--format-version','1']));
-  cargo(['build','--locked','-p','vimmer-script','--lib','--profile','preview-release','--target','wasm32-unknown-unknown','--features','preview-wasm']);
-  execFileSync('wasm-bindgen',[join(target_directory,'wasm32-unknown-unknown/preview-release/vimmer_script.wasm'),'--target','nodejs','--out-dir',tmp]);
-  engine = createRequire(import.meta.url)(join(tmp,'vimmer_script.js'));
 });
-after(() => { if (tmp) rmSync(tmp,{recursive:true,force:true}); });
 
 test('mint stores exact bytes and display case; either duplicate is rejected; treasury only earns confirmed fees', async () => {
   await chain.loadFrom(initial);
-  const bytes = engine.compile_vms('kljh'), id = fingerprint(bytes), handle = 'Ab_'+'9'.repeat(61);
+  const bytes = squareV1, id = fingerprint(bytes), handle = 'Ab_'+'9'.repeat(61);
   const first = await mint(alice,bytes,handle,1n,3);
   assert.equal(await status(id),2);
   const address = await addressOf(id);
@@ -196,7 +185,7 @@ test('only admin can rotate the validator; in-flight requests authenticate their
   exit(txAt(await send(admin,setValidatorBody(next)),collection));
   assert((await active()).equals(next));
   assert((await assigned(1n)).equals(validator));
-  const bytes = engine.compile_vms('kljh');
+  const bytes = squareV1;
   const current = await queue(bob,bytes,'New',next);
   assert((await assigned(2n)).equals(next));
   await rejectWrongValidator(next,alice,1n,dot);
@@ -208,7 +197,7 @@ test('only admin can rotate the validator; in-flight requests authenticate their
   for await (const tx of old) exit(tx);
   assert.equal(await status(fingerprint(dot)),2);
   assert.equal(await status(fingerprint(bytes)),2);
-  const afterRollback = await mint(cara,engine.compile_vms('kl'.repeat(8)),'Rollback');
+  const afterRollback = await mint(cara,strokeBytes([[0,0,2,0]]),'Rollback');
   exit(txAt(afterRollback,validator,0x43484b21));
 });
 
@@ -335,34 +324,75 @@ function strokeBytes(strokes) {
   return Uint8Array.from(bytes);
 }
 
-test('core validator matches Canvas across large coordinates, repeated dots and off-axis work', async () => {
+// Frozen VMA 1 contracts use explicit fixtures. Exercise the new core over
+// actual Check messages so hashing, checkpoints and the quote are tested too.
+async function coreOracle() {
   await chain.loadFrom(initial);
   const init = {code:await code('core/validator'),data:validatorData(1)};
   const dest = contractAddress(0,init);
   await admin.send({to:dest,value:n('0.2'),init});
-  const slopes = Array.from({length:200}, (_,i)=>[0,0,1,i+2]);
-  const points = Array.from({length:10}, (_,i)=>[2,i,0,0]);
-  const fixtures = [dot,engine.compile_vms('kl'.repeat(513)),
-    strokeBytes([...slopes,...points.slice(0,2)]),strokeBytes([...slopes,...points]),
-    strokeBytes([...slopes,[1,201,0,0]]),strokeBytes([[0,0,1,1],[0,2,2147483647,3]]),
-    strokeBytes([[0,0,0,0],[0,0,0,0]]),strokeBytes([[0,0,1,0],[1,0,1,0]]),
-    strokeBytes([[0,0,2147483647,2147483646],[1,0,2147483647,1]]),
-    strokeBytes([[0,0,1,0],[1,1,2147483646,2147483646]])];
-  for (const bytes of fixtures) {
-    let ok = true;
-    try { engine.validate_draft_vma(bytes); } catch { ok = false; }
+
+  return async (bytes,label,expected) => {
+    let work;
+    try { work = engine.validate_mint_vma(bytes,canvasBudget.bytes,canvasBudget.strokes); } catch {}
+    const ok = Boolean(work);
+    if (expected !== undefined) assert.equal(ok,expected,label);
     const signed = submission(bytes,alice.address,{handle:'Check',revision:1,route:1});
     const draft = signed.beginParse().loadRef();
     const check = beginCell().storeUint(0x43484b21,32).storeUint(1,64).storeAddress(alice.address).storeRef(draft).endCell();
-    const receipt = await send(alice,check,validationAllowance(bytes.length),dest);
+    const receipt = await send(alice,check,ok ? validationAllowance(bytes,work) : n('5'),dest);
+    for (const tx of receipt.transactions) exit(tx);
     const decision = txAt(receipt,alice.address,0x44454349).inMessage.body.beginParse();
     decision.skip(96);
     assert(decision.loadAddress().equals(alice.address));
-    assert.equal(decision.loadUint(32)===0,ok);
+    assert.equal(decision.loadUint(32)===0,ok,label);
     const issue = decision.loadMaybeRef();
     assert.equal(Boolean(issue),ok);
     if (ok) assert.equal(issue.beginParse().skip(96).loadUintBig(256),fingerprint(bytes));
+    return ok;
+  };
+}
+
+test('core packed vectors, coverage, row predictors and logical work match Canvas',async()=>{
+  const compare = await coreOracle();
+  const packed = hex => Buffer.from('564d4102'+hex,'hex');
+  for (const tail of [
+    'e0','fe1d002010c0', // dot and two touching, non-collinear diagonals
+    'fe100017c3000000009bfffffffd', // full coordinate range
+    'fe201fffe00000000000000003fffffff7ffffffe80000000fffffffffffffffffffffff3fffffff8000000000000001fffffffa',
+    'fe120000831dc0e4ff0210', // shared start, nearby uncovered dot
+    'fe0a010042f0e0', // dot before the first arbitrary direction
+    'e0b000bf0000ff0011', // extended gap, length and skipped row
+  ]) await compare(packed(tail),tail,true);
+  for (const tail of [
+    '', '0000000000', '01', 'fe0d00', 'fe0d0060', 'fe050000', 'fe0f0000', 'fe0d0000e0',
+    'fe08000081a1','fe080000a150','fe0800003f00','feffffffff0f000000','fe0d0000fe0d0000',
+    'c000','ff010200','ff800000','ffffffffff10','fe1d002010a0', // touching collinear
+    'fe0a000083b8ff0210', // dot covered by a slope
+    'fe100110841de4c0ff0001', // collinear overlap
+  ]) await compare(packed(tail),tail,false);
+  await compare(dot,'old magic',false);
+  // Four or five slopes followed by 128 dots. Five directions pass only
+  // when larger logical offsets pay for the extra work.
+  for (const [prefix,gap,valid] of [
+    ['fe3a0310841c3796f4ded0','10',true],
+    ['fe4a0310851c1bc5bc9bcdbd10','10',false],
+    ['fe4a0310851c1bc5bc9bcdbd10','b0a4ea01',true],
+  ]) await compare(packed(prefix+'dfc90700'+gap.repeat(127)),gap,valid);
+  // Exactly 125 probes. The signed +64 step from the previous start
+  // occupies two groups, unlike +63 (or -64 with the edge reversed).
+  for (const [step,ok] of [['87',false],['89',true]]) {
+    await compare(packed('fe4a0310851c1bc5bc9bcdbd10df'+step+'0100'+'10'.repeat(24)),step,ok);
   }
+  // 200 vectors from (0,0) to (1,i+2), each a one-bit X and nine-bit Y.
+  let bits = '';
+  for (let i=0;i<200;i++) bits += (512+2*(i+2)-1).toString(2);
+  const slopes = Buffer.from(bits.match(/.{8}/g).map(b=>parseInt(b,2)));
+  for (const [tail,ok] of [['f8e0',true],['f8'+'e0'.repeat(9),false],['ff900310',false]]) {
+    await compare(Buffer.concat([packed('fef218000049'),slopes,Buffer.from(tail,'hex')]),tail,ok);
+  }
+  await compare(engine.compile_vms('kl'.repeat(4096)),'8192 strokes',true);
+  await compare(engine.compile_vms('kl'.repeat(4096)+'k'),'8193 strokes',false);
 });
 
 test('max-size mint fits the reviewed budget at 8192 bytes, 66 cells and 1024 records', async () => {
@@ -382,7 +412,6 @@ test('max-size mint fits the reviewed budget at 8192 bytes, 66 cells and 1024 re
     await chain.loadFrom(initial);
     const bytes = boundaryScratch(kind);
     assert.equal(bytes.length,8192);
-    engine.validate_mint_vma(bytes,mintBudget.bytes,mintBudget.strokes);
     const result = await mint(alice,bytes,'Limit',1n,125);
     assert.equal(await status(fingerprint(bytes)),2, kind);
     assert(sent(result,collection,treasury.address,economics.mintFee));
@@ -394,13 +423,11 @@ test('off-axis mint checkpoints cover dots and enforce the byte-scaled work limi
   const lines = Array.from({length:1000}, (_, i) => [0,0,1,i+2]);
   const dots = Array.from({length:6}, (_, i) => [2,i,0,0]);
   const bytes = strokeBytes([...lines,...dots.slice(0,4)]);
-  engine.validate_mint_vma(bytes,mintBudget.bytes,mintBudget.strokes);
   const result = await mint(alice,bytes,'ManySlopes');
   assert.equal(await status(fingerprint(bytes)),2);
   assert(sent(result,collection,treasury.address,economics.mintFee));
 
   const tooMuchWork = strokeBytes([...lines,...dots]);
-  assert.throws(() => engine.validate_mint_vma(tooMuchWork,mintBudget.bytes,mintBudget.strokes), /dot work/);
   rejected(await mint(bob,tooMuchWork,'TooMuchWork'),410);
 
   // The dot lies on the last slope, so the scan must remember it across a batch.
@@ -408,32 +435,22 @@ test('off-axis mint checkpoints cover dots and enforce the byte-scaled work limi
   rejected(await mint(bob,covered,'Covered'),410);
 });
 
-test('seeded differential fuzz: WASM reference vs TVM, including fragmented varints', async t => {
-  const seed = 0x564d4101;
+test('seeded differential fuzz: WASM reference vs TVM, packed records and mutations', async t => {
+  const seed = 0x564d4102;
   let state = seed, accepted = 0, rejected = 0;
   function random(n) {
     state ^= state << 13; state ^= state >>> 17; state ^= state << 5;
     return (state >>> 0) % n;
   }
-  async function compare(bytes, width, label) {
-    let ok = true;
-    try { engine.validate_mint_vma(bytes, mintBudget.bytes, mintBudget.strokes); } catch { ok = false; }
-    const payload = packVma(bytes,width);
-    let actual;
-    try {
-      // This synchronous oracle does not have the live service's per-message gas checkpoints.
-      const r = await chain.runGetMethod(validator,'scratch_id',[{type:'cell',cell:payload}],{gasLimit:30000000n});
-      actual = r.stackReader.readBigNumber();
-    } catch (e) { if (e.exitCode !== 410) throw e; actual = null; }
-    assert.equal(actual,ok ? fingerprint(bytes) : null, `seed=${seed} case=${label} width=${width} bytes=${Buffer.from(bytes).toString('hex')}`);
-    if (ok) accepted++; else rejected++;
+  const oracle = await coreOracle();
+  async function compare(bytes,label) {
+    if (await oracle(bytes,`seed=${seed} case=${label}`)) accepted++; else rejected++;
   }
   const ops = ['h','j','k','l','f;kl;',';jl;',';hj;',';kh;',"'gfljg",'agkljhg','ddddddddddddddl'];
   for (let i = 0; i < 128; i++) {
     const source = Array.from({length:4+random(48)}, () => ops[random(ops.length)]).join('');
     const bytes = engine.compile_vms(source);
-    function width(n) { const min = Math.ceil(n/mintBudget.cells); return min+random(128-min); }
-    await compare(bytes,width(bytes.length),`${i}/original`);
+    await compare(bytes,`${i}/original`);
     let mut = Array.from(bytes);
     const at = 4+random(mut.length-4);
     switch (i%6) {
@@ -444,24 +461,18 @@ test('seeded differential fuzz: WASM reference vs TVM, including fragmented vari
       case 4: mut.splice(at,1); break;
       case 5: mut.push(...mut.slice(4)); break;
     }
-    await compare(Uint8Array.from(mut),width(mut.length),`${i}/mutation`);
+    await compare(Uint8Array.from(mut),`${i}/mutation`);
   }
-  const limit = engine.compile_vms('kl'.repeat(512));
-  await compare(limit,64,'1024 records');
-  await compare(engine.compile_vms('kl'.repeat(512)+'k'),64,'1025 records');
-  // Valid at one cell per byte, even when the magic and every field are split.
-  await compare(engine.compile_vms('ddddddddddddddddddddddddddl'),1,'single-byte chunks');
+  await compare(engine.compile_vms('kl'.repeat(512)),'1024 records');
+  await compare(engine.compile_vms('kl'.repeat(512)+'k'),'1025 records');
   assert(accepted >= 130 && rejected > 64);
   t.diagnostic(`seed 0x${seed.toString(16)}: ${accepted} accepted, ${rejected} rejected, no disagreements`);
 });
 
-test('independent TVM check agrees with Rust normalize/reencode oracle', async t => {
+test('frozen VMA 1 TVM getter accepts canonical fixtures and rejects malformed records', async t => {
   await chain.loadFrom(initial);
   let maxGas = 0n;
-  const check = async (bytes, expected) => {
-    let valid = true;
-    try { engine.validate_mint_vma(bytes,mintBudget.bytes,mintBudget.strokes); } catch { valid = false; }
-    assert.equal(valid,expected);
+  const check = async (bytes, valid) => {
     const get = chain.runGetMethod(validator,'scratch_id',[{type:'cell',cell:packVma(bytes)}]);
     if (valid) {
       const result = await get;
@@ -469,8 +480,21 @@ test('independent TVM check agrees with Rust normalize/reencode oracle', async t
       maxGas = result.gasUsed > maxGas ? result.gasUsed : maxGas;
     } else { await assert.rejects(get, e => e.exitCode === 410); }
   };
-  for (const source of ["'glhg",'f;jl;','ag;kl;g',"l'lf;kl;f;hj;",'kl'.repeat(8)]) await check(engine.compile_vms(source),true);
-  await check(engine.compile_vms('kl'.repeat(9)),true);
+  await check(dot,true);
+  await check(squareV1,true);
+  // Feed the deployed getter the same geometry in its original test framing.
+  for (const source of ["'glhg",'f;jl;','ag;kl;g',"l'lf;kl;f;hj;",'kl'.repeat(8),'kl'.repeat(9)]) {
+    const trace = engine.preview_vma(engine.compile_vms(source));
+    const strokes = [];
+    for (let i=0;i<trace.length;i+=5) {
+      const [x,y,u,v] = trace.subarray(i,i+4);
+      strokes.push([x,y,u-x,v-y]);
+    }
+    await check(strokeBytes(strokes),true);
+  }
+  await check(strokeBytes(Array.from({length:1025},(_,i)=>[i*2,0,0,0])),false);
+  const fragmented = await chain.runGetMethod(validator,'scratch_id',[{type:'cell',cell:packVma(squareV1,1)}]);
+  assert.equal(fragmented.stackReader.readBigNumber(),fingerprint(squareV1));
   for (const tail of [[],[0,0],[0,0,0],[0,0,128,0,0],[0,0,0xff,0xff,0xff,0xff,0xff,0x01]]) {
     await check(Uint8Array.from([...header,...tail]),false);
   }
@@ -492,7 +516,7 @@ test('independent TVM check agrees with Rust normalize/reencode oracle', async t
     [[0,0,0,2],[0,0,2,0],[0,0,2,4]], // shared start, signed delta ordering
     [[0,2147483647,2147483647,-2147483647]], // full anchored range
   ]) await check(strokeBytes(strokes),true);
-  const square = art(engine.compile_vms('kljh'));
+  const square = art(squareV1);
   const exotic = beginCell().storeUint(2,8).storeUint(0,256).endCell({exotic:true});
   for (const malformed of [exotic, beginCell().storeSlice(square.beginParse()).storeBit(0).endCell(),beginCell().storeSlice(square.beginParse()).storeRef(square).endCell()]) {
     rejected(await send(bob,rawMint(malformed)),410);

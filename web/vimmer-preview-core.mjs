@@ -10,7 +10,7 @@ function loadEngine() {
 }
 
 export async function validateMintVma(bytes, { bytes: maxBytes, strokes }) {
-  (await loadEngine()).validate_mint_vma(bytes, maxBytes, strokes);
+  return (await loadEngine()).validate_mint_vma(bytes, maxBytes, strokes);
 }
 
 export async function compileVmsToVma(source) {
