@@ -970,6 +970,13 @@ fn drive(
             web_input::take_inspect_intent(),
         )
     };
+    if !prefs.mobile_viewer && !map.active && context.allowed {
+        map.navigate_canvas(
+            map_keys,
+            context.seconds,
+            motion.pose(prefs.motion.reduced()),
+        );
+    }
     prefs.minimap_size = normal;
     if map.active || was_active {
         pointer.captured = None;
@@ -1360,7 +1367,7 @@ fn paint(
     let size = Vec2::new(window.width(), window.height());
     let fullmap = map.as_ref().is_some_and(|m| m.active);
     let utility = scene::UtilityLayout::for_game(size, game.as_deref());
-    let pose = motion.pose(prefs.motion.reduced());
+    let pose = crate::map_view::display_pose(map.as_deref(), motion.pose(prefs.motion.reduced()));
     // The fullmap paper is already projected in screen coordinates relative
     // to the followed pose. Leave the mobile Canvas camera parked underneath.
     let (center, scale) = if fullmap {

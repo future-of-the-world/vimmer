@@ -28,6 +28,39 @@ fn app(active: bool) -> App {
     app
 }
 #[test]
+fn normal_canvas_pan_and_follow_are_independent_of_movement() {
+    fn cameras(app: &App) -> (Vec2, Vec2) {
+        let world = app.world();
+        let pose = world.resource::<Motion>().pose(false);
+        let view = map_view::display_pose(Some(world.resource::<map_view::MapState>()), pose);
+        let origin = crate::world::relative(pose.origin, [0, 0]) * motion::CELL;
+        (origin + pose.camera, origin + view.camera)
+    }
+
+    let mut app = mode_app(Mode::Canvas);
+    advance(&mut app, 0.0);
+    let (start, _) = cameras(&app);
+    let position = app.world().resource::<Motion>().exact_position();
+    tap(&mut app, &[KeyCode::ArrowRight, KeyCode::ArrowUp]);
+    let parked = start + Vec2::splat(motion::CELL);
+    assert_eq!(cameras(&app), (start, parked));
+    assert_eq!(app.world().resource::<Motion>().exact_position(), position);
+
+    tap(&mut app, &[KeyCode::KeyL]);
+    assert_ne!(app.world().resource::<Motion>().exact_position(), position);
+    assert_eq!(cameras(&app).1, parked);
+    tap(&mut app, &[KeyCode::Backslash]);
+    let (followed, view) = cameras(&app);
+    assert_eq!(view, followed);
+    tap(&mut app, &[KeyCode::Backslash]);
+    for _ in 0..5 {
+        tap(&mut app, &[KeyCode::KeyJ]);
+    }
+    assert_eq!(cameras(&app).1, followed);
+    assert_ne!(cameras(&app).0, followed);
+}
+
+#[test]
 fn live_recorded_batch_completion_and_hub_match_normal_in_all_motion_modes() {
     for mode in [MotionMode::Full, MotionMode::Reduced, MotionMode::None] {
         let mut normal = app(false);

@@ -423,7 +423,8 @@ fn paint(
     let scale = scene::ui_scale(size);
     let mode = game.as_ref().map_or(Mode::Hub, |game| game.mode);
     let utility_layout = scene::UtilityLayout::for_game(size, game.as_deref());
-    let camera = motion.pose(prefs.motion.reduced()).camera;
+    let camera =
+        crate::map_view::display_pose(map.as_deref(), motion.pose(prefs.motion.reduced())).camera;
     let padding = PADDING * scale;
     let fullmap = map.as_ref().is_some_and(|m| m.active);
     let coordinate_fit = texts

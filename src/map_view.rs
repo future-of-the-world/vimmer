@@ -1,7 +1,10 @@
 //! Presentation-only navigation, with exact integer origins for unbounded worlds.
-use crate::world::{Cell, offset};
 #[cfg(any(target_arch = "wasm32", test))]
-use crate::{motion::CELL, web_view::MOBILE_ZOOM_FACTORS};
+use crate::web_view::MOBILE_ZOOM_FACTORS;
+use crate::{
+    motion::{CELL, Pose},
+    world::{Cell, offset},
+};
 use bevy::prelude::*;
 
 #[cfg(any(target_arch = "wasm32", test))]
@@ -162,6 +165,7 @@ pub struct MapState {
     hold: Hold,
     blocked: [bool; 8],
     pan_time: [f32; 4],
+    canvas_center: Option<MapPoint>,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Projection {
@@ -263,7 +267,62 @@ pub fn layout(size: Vec2, scene: Option<MapScene>) -> Rect {
         max: Vec2::new(size.x * 0.5 - 18.0, size.y * 0.5 - top_inset),
     }
 }
+// All rendering, including HUD placement and ink culling, uses the same
+// viewport even when motion rebases the world around Vimmy.
+pub(crate) fn display_pose(map: Option<&MapState>, mut pose: Pose) -> Pose {
+    if let Some(center) = map.filter(|m| !m.active).and_then(|m| m.canvas_center) {
+        pose.camera = center.relative(pose.origin) * CELL;
+    }
+    pose
+}
+
 impl MapState {
+    // Run after advance to share its focus and mode-transition release latches.
+    pub(crate) fn navigate_canvas(&mut self, keys: Keys, seconds: f32, pose: Pose) {
+        if self.active || !matches!(self.scene, Some(MapScene::Canvas { .. })) {
+            return;
+        }
+        let followed = || MapPoint::new(pose.origin, pose.camera / CELL);
+        if keys.fresh[7] && !self.blocked[7] {
+            self.canvas_center = self.canvas_center.is_none().then(followed);
+            self.blocked[7] = true;
+        }
+        let pan = self.pan(keys, seconds);
+        if pan != Vec2::ZERO {
+            self.canvas_center = Some(self.canvas_center.unwrap_or_else(followed).shifted(pan));
+        }
+    }
+
+    fn pan(&mut self, keys: Keys, seconds: f32) -> Vec2 {
+        let mut pan = Vec2::ZERO;
+        for axis in 0..2 {
+            let a = 3 + axis * 2;
+            if keys.down[a] && keys.down[a + 1] {
+                self.pan_time[axis * 2] = 0.0;
+                self.pan_time[axis * 2 + 1] = 0.0;
+                continue;
+            }
+            for side in 0..2 {
+                let i = a + side;
+                let t = &mut self.pan_time[axis * 2 + side];
+                if !keys.down[i] || self.blocked[i] {
+                    *t = 0.0;
+                    continue;
+                }
+                let amount = if keys.fresh[i] {
+                    *t = 0.0;
+                    1.0
+                } else {
+                    let old = (*t - 0.30).max(0.0);
+                    *t += seconds;
+                    ((*t - 0.30).max(0.0) - old) * 12.0
+                };
+                pan[axis] += amount * if side == 0 { -1.0 } else { 1.0 };
+            }
+        }
+        pan
+    }
+
     fn reset(&mut self) {
         self.framing = Framing::Follow;
         self.pitch = 0.0;
@@ -276,6 +335,7 @@ impl MapState {
     pub fn reconcile(&mut self, scene: Option<MapScene>, player: MapPoint) {
         if self.scene != scene {
             self.scene = scene;
+            self.canvas_center = None;
             if scene.is_none() {
                 self.active = false;
             }
@@ -288,6 +348,7 @@ impl MapState {
     }
     fn open_following(&mut self, player: MapPoint) {
         self.active = true;
+        self.pan_time = [0.0; 4];
         self.anchor = player;
         // Recenter without discarding the scene's zoom.
         self.framing = Framing::Follow;
@@ -610,32 +671,7 @@ impl MapState {
         {
             self.center = p.center_point();
         }
-        let mut pan = Vec2::ZERO;
-        for axis in 0..2 {
-            let a = 3 + axis * 2;
-            if keys.down[a] && keys.down[a + 1] {
-                self.pan_time[axis * 2] = 0.0;
-                self.pan_time[axis * 2 + 1] = 0.0;
-                continue;
-            }
-            for side in 0..2 {
-                let i = a + side;
-                let t = &mut self.pan_time[axis * 2 + side];
-                if !keys.down[i] || self.blocked[i] {
-                    *t = 0.0;
-                    continue;
-                }
-                let amount = if fresh[i] {
-                    *t = 0.0;
-                    1.0
-                } else {
-                    let old = (*t - 0.30).max(0.0);
-                    *t += context.seconds;
-                    ((*t - 0.30).max(0.0) - old) * 12.0
-                };
-                pan[axis] += amount * if side == 0 { -1.0 } else { 1.0 };
-            }
-        }
+        let pan = self.pan(keys, context.seconds);
         if pan != Vec2::ZERO {
             // One tap pans one ruler interval. Use the new pitch if this frame also zoomed.
             let cells_per_step = stride_at_pitch(self.pitch, 1.0) as f32;

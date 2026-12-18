@@ -734,7 +734,7 @@ pub fn paint(
             canvas.cached = Some(key);
         }
     }
-    let pose = motion.pose(prefs.motion.reduced());
+    let pose = crate::map_view::display_pose(Some(&fullmap), motion.pose(prefs.motion.reduced()));
     let font_size = grid.ruler_font();
     let top_inset = ruler_top_inset(font_size);
     let ruler_step = grid.ruler_step(player);

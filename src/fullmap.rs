@@ -739,7 +739,8 @@ pub fn paint(
         game.revision,
         motion.ink.revision(),
     );
-    let camera = motion.pose(prefs.motion.reduced()).camera;
+    let camera =
+        crate::map_view::display_pose(Some(&map), motion.pose(prefs.motion.reduced())).camera;
     let (root, mut visibility) = root.into_inner();
     visibility.set_if_neq(if projection.is_some() {
         Visibility::Inherited
