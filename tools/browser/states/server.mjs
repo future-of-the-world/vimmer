@@ -84,15 +84,19 @@ onpageshow=filter;
 function snapshot(info) {
   const {group,state} = info;
   const canvas = !info.gallery && !['home','tour'].includes(group);
-  const webgl = group==='canvas' && state==='error';
+  const webgl = group==='canvas' && ['error','heart'].includes(state);
   const standalone = webgl || (state==='missing' && (group==='home' || group==='gallery'));
   const file = standalone ? '404.html' : info.gallery ? 'vimmers/index.html' : canvas ? 'canvas/index.html' :
     group === 'tour' ? 'tour/index.html' : 'index.html';
   let html = read(file).replace(' data-phone-redirect','');
   if (standalone) {
     if (webgl) html = html.replace('Page not found — Vimmer','Vimmer')
-      .replace('<h1>Page not found</h1>', '<h1 style="margin-bottom:1.5rem">' + escape(info.label) + '</h1>')
+      .replace('<h1>Page not found</h1>', '<h1 style="margin-bottom:1.5rem">' + escape(site.canvas.error) + '</h1>')
       .replace(/<p>.*?<\/p>/,'');
+    if (webgl && state==='heart') {
+      const art = readFileSync(new URL('./heart.svg',import.meta.url),'utf8');
+      html = html.replace(/<svg[\s\S]*?<\/svg>/, art);
+    }
     html = html.replace('<!-- SITE_DOMAIN -->Home', info.gallery?domains.vimmers:domains.vimmer);
   } else if (info.gallery) {
     html = html.replace(/data-ton-module="[^"]*"/, 'data-ton-module="/mock/gallery.mjs"')

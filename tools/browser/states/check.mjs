@@ -158,10 +158,11 @@ try {
           assert(await page.locator('#draft-action').isDisabled());
         }
       } else if ((group==='text' && !['recording','multiline'].includes(state)) ||
-                 path==='/canvas/error' || path==='/canvas/missing') {
-        const webgl = path==='/canvas/error';
+                 path==='/canvas/error' || path==='/canvas/heart' || path==='/canvas/missing') {
+        const heart = path==='/canvas/heart';
+        const webgl = heart || path==='/canvas/error';
         const note = page.locator(group==='text' ? '#canvas-text output' : webgl ? 'h1' : '#error');
-        assert.equal(await note.textContent(), site[group][state], path);
+        assert.equal(await note.textContent(), webgl ? site.canvas.error : site[group][state], path);
         assert(!site[group][state].endsWith('.'), path);
         if (mobile) await page.setViewportSize({width:320,height:844});
         assert(await note.evaluate(el=>{
@@ -171,7 +172,8 @@ try {
         }),path);
         if (mobile) await page.setViewportSize({width:390,height:844});
         if (webgl) {
-          assert(await page.getByRole('img',{name:'Sad Vimmy'}).isVisible());
+          const name = heart ? 'Crying Vimmy, a broken heart and the WebGL logo' : 'Sad Vimmy';
+          assert(await page.getByRole('img',{name}).isVisible());
           assert.equal(await page.getByRole('link',{name:domains.vimmer+' →',exact:true}).getAttribute('href'), '/');
           await Promise.all([page.waitForURL(origin+'/'),page.keyboard.press(mobile?'Escape':'Enter')]);
         }

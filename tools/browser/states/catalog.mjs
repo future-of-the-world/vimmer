@@ -68,7 +68,7 @@ export const gallery = {
 export const site = {
   home: { canvas: 'Canvas selected', tour: 'Interactive tour selected', gallery: 'Vimmers selected', missing: `Page not found · Sad Vimmy · ${domains.vimmer} →` },
   canvas: { loading: 'Loading…', empty: 'Blank Canvas', drawing: 'Drawing on Canvas', fullmap: 'Fullmap',
-    error: 'WebGL2 required',
+    error: 'WebGL2 required', heart: 'WebGL2 required · Broken heart experiment',
     missing: 'No drawing received',
     'doom-loading': 'Doom loading · Shift+Esc return', 'doom-error': 'Doom unavailable · R retry · Shift+Esc return' },
   export: {

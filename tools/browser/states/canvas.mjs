@@ -7,7 +7,7 @@ export async function show({$,key,wait,sleep}) {
     $('#canvas-loading p').style.visibility='visible';
     return;
   }
-  if (group==='canvas' && state==='error') return;
+  if (group==='canvas' && ['error','heart'].includes(state)) return;
   if (group==='canvas' && state==='missing') {
     $('#canvas-loading').remove();
     $('#error').hidden=false;
