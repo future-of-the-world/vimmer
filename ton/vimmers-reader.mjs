@@ -3,6 +3,7 @@ import { sha256_sync } from '@ton/crypto';
 import { Buffer } from 'buffer';
 import { itemStorage } from './core-pricing.mjs';
 import { registryLookup } from './core-collection.mjs';
+import { acceptsService } from './core-release.mjs';
 import { canvasBudget, submission, validationAllowance } from './core-validator.mjs';
 import { collectionAddress, publicRpc, tonNetwork } from './network.mjs';
 import { acceptOfferBody, actionAllowance, cancelOfferBody, mintAllowance, mintBody, nameRule,
@@ -125,7 +126,7 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
     url.searchParams.set('address',address.toRawString());
     const {ok,result} = await request(url.href,{method:'GET'},'getAddressInformation');
     if (!ok || result?.state !== 'active' || !result.code ||
-        Cell.fromBase64(result.code).hash().toString('hex') !== config[component+'CodeHash']) {
+        !acceptsService(config,component,Cell.fromBase64(result.code).hash().toString('hex'))) {
       throw mintError('Unexpected mint '+component,'CONTROLLER_MISMATCH');
     }
   }

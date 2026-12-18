@@ -1,6 +1,8 @@
+import { execFileSync } from 'node:child_process';
+import { previous } from './core-release.mjs';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Address, beginCell, Cell, contractAddress, storeStateInit, toNano } from '@ton/core';
 import { runTolkCompiler } from '@ton/tolk-js';
@@ -13,11 +15,16 @@ import { canvasBudget, submission, validationAllowance, validatorData, expireSca
 import { acceptAdminBody, acceptOfferBody, actionAllowance, cancelOfferBody, collectionData,
   mintAllowance, mintBody, nominateAdminBody, offerAllowance, packVma, placeOfferBody, reclaimBody,
   retryAckBody, setConfigBody, setItemTemplateBody, setValidatorBody, validName, nameRule } from './client.mjs';
-import { adminCommands, validatorRolloutCommand, walletVersions } from './testnet-local-sign.mjs';
+import { checkTargets, createTonRpc, adminCommands, validatorRolloutCommand, walletVersions } from './testnet-local-sign.mjs';
 
 const help = `Usage: node ton/testnet.mjs COMMAND [OPTIONS]
   plan-core TREASURY ADMIN VALIDATOR_RELEASE MINT_TON [FUNDING]
   plan-controller COLLECTION ADMIN VALIDATOR TREASURY MINT_TON [FUNDING]
+  plan-services COLLECTION ADMIN TREASURY MINT_TON INSTANCE RELEASE [FUNDING]
+      Testnet only. Use a fresh nonzero uint32 INSTANCE on every replacement.
+      RELEASE: current or 50ed994 (requires the pinned Git history and locked compiler).
+      Checks Collection and unused service addresses. Verify deployment before handover.
+      Use the new get_quote revision, not the previous quote or an assumed 1.
   plan-authorize COLLECTION CONTROLLER
   plan-policy PRICING TREASURY MINT_TON MINT_PAUSED [FUNDING]
       FUNDING: YEARS COLLECTION CONTROLLER VALIDATOR WORKERS PRICING DRAWINGS NAMES (amounts in GRAM)
@@ -113,18 +120,44 @@ const flag = s => {
   if (s !== '0' && s !== '1') throw Error('Pause flags must be 0 or 1');
   return s === '1';
 };
-export async function code(name) {
-  const r = await runTolkCompiler({entrypointFileName:`contracts/nft/${name}.tolk`,fsReadCallback:f=>readFileSync(join(dir,f),'utf8')});
+export function code(name) {
+  return compile(name,f=>readFileSync(join(dir,f),'utf8'));
+}
+
+async function compile(name,fsReadCallback) {
+  const r = await runTolkCompiler({entrypointFileName:`contracts/nft/${name}.tolk`,fsReadCallback});
   if (r.status !== 'ok') throw Error(r.message);
   return Cell.fromBase64(r.codeBoc64);
 }
-export async function plan([cmd,...args],{only,network='testnet',read=getter}={}) {
+// Read only the pinned Tolk sources, never scripts from a historical tree.
+// Check the compiler output independently before creating any StateInit.
+async function historicalServices() {
+  const sources = new Map();
+  function source(file) {
+    const path = posix.normalize(file);
+    if (!path.startsWith('contracts/nft/') || !path.endsWith('.tolk')) throw Error('Unexpected contract path');
+    if (!sources.has(path)) {
+      sources.set(path,execFileSync('git',['--no-replace-objects','cat-file','blob',previous.commit+':ton/'+path],
+        {cwd:dir,encoding:'utf8'}));
+    }
+    return sources.get(path);
+  }
+  const result = {};
+  for (const role of ['validator','pricing','controller']) {
+    const binary = await compile('core/'+role,source);
+    if (binary.hash().toString('hex')!==previous[role]) throw Error('Historical '+role+' code hash mismatch');
+    result[role] = binary;
+  }
+  return result;
+}
+
+export async function plan([cmd,...args],{only,network='testnet',read=getter,getState}={}) {
   const target = tonNetwork(network);
   const str = (address,bounceable=true) => address.toString({testOnly:target.testOnly,bounceable});
   const parse = value => parseAddress(value,target);
   if (only !== undefined && (cmd !== 'deploy' || only !== 'collection')) throw Error('--only collection is supported only for deploy');
   if (cmd.startsWith('plan-') && !target.testOnly) throw Error('Core plans are testnet-only');
-  const arity = { 'plan-core':[4,12], 'plan-controller':[5,13], 'plan-authorize':[2], 'plan-policy':[4,12],
+  const arity = { 'plan-core':[4,12], 'plan-services':[6,14], 'plan-controller':[5,13], 'plan-authorize':[2], 'plan-policy':[4,12],
     'plan-preview':[3], 'plan-mint':[9], 'plan-set-pricing':[2], 'plan-validator':[2], 'plan-set-validator':[2],
     'plan-drain':[3], 'plan-handover':[3], 'plan-retire':[2], 'plan-expire-scan':[2], 'plan-resume':[2], deploy:[2,3,4,5,6], config:[7], 'deploy-validator':[1,2], 'set-validator':[2], 'nominate-admin':[2], 'accept-admin':[1],
     'set-item-template':[1,2], mint:[5], 'reclaim-mint':[2], 'retry-ack':[2], offer:[7], accept:[2], cancel:[2] };
@@ -160,6 +193,30 @@ export async function plan([cmd,...args],{only,network='testnet',read=getter}={}
         data:registryData(parse(b),new Address(0,Buffer.alloc(32)),itemCode,initializer,page)},'0.4');
       deploy('controller',{code:controller,
         data:controllerData(collection,parse(b),validator,pricing)},'0.4');
+      break;
+    }
+    case 'plan-services': {
+      const root = parse(a), admin = parse(b), treasury = parse(c), price = coins(d);
+      const instance = uint(e,32), historical = f===previous.commit.slice(0,7) || f===previous.commit;
+      if (!instance) throw Error('Use a fresh nonzero deployment instance');
+      if (!historical && f!=='current') throw Error('Unapproved service release');
+      const policy = funding(6);
+      const state = getState ?? createTonRpc(network).getState;
+      const expected = (await code('core/collection')).hash().toString('hex');
+      const collection = await state(root);
+      if (collection.state!=='active' || !collection.code ||
+          Cell.fromBase64(collection.code).hash().toString('hex')!==expected ||
+          (historical && expected!==previous.collection)) throw Error('Incompatible Collection');
+      const release = historical ? await historicalServices() : {
+        validator:await code('core/validator'),pricing:await code('core/pricing'),controller:await code('core/controller'),
+      };
+      const validator = deploy('validator',{code:release.validator,data:validatorData(instance,admin)},'0.15');
+      const pricing = deploy('pricing',{code:release.pricing,
+        data:pricingData(admin,treasury,price,policy,instance,historical)},'0.15');
+      deploy('controller',{code:release.controller,
+        data:controllerData(root,admin,validator,pricing,instance,historical)},'0.4');
+      const targets = Object.entries(contracts).map(([name,value])=>({name,address:parse(value.address)}));
+      await checkTargets({messages:targets},state);
       break;
     }
     case 'plan-controller': {

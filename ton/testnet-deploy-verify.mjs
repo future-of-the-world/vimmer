@@ -1,6 +1,7 @@
 import { Address, Cell } from '@ton/core';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { acceptsService } from './core-release.mjs';
 import { code } from './testnet.mjs';
 import { canvasBudget } from './core-validator.mjs';
 import { createTonRpc, deploymentReview } from './testnet-local-sign.mjs';
@@ -46,7 +47,7 @@ export async function verifyGallery(bundle, rpc) {
     const service = await rpc.getState(controller,deadline);
     const hash = (await code('core/controller')).hash().toString('hex');
     if (config.controllerCodeHash !== hash || service.state !== 'active' || !service.code ||
-        Cell.fromBase64(service.code).hash().toString('hex') !== hash) throw Error('Unexpected controller code hash');
+        !acceptsService(config,'controller',Cell.fromBase64(service.code).hash().toString('hex'))) throw Error('Unexpected controller code hash');
     const terms = await rpc.getMethod(controller,'get_config',deadline);
     if (integer(terms[5])!==0n) throw Error('Controller is draining');
     if (!address(terms[4]).equals(collection)) throw Error('Controller is not bound to this collection');
@@ -55,7 +56,7 @@ export async function verifyGallery(bundle, rpc) {
       const state = await rpc.getState(target,deadline);
       const expected = (await code('core/'+component)).hash().toString('hex');
       if (config[component+'CodeHash'] !== expected || state.state !== 'active' || !state.code ||
-          Cell.fromBase64(state.code).hash().toString('hex') !== expected) throw Error('Unexpected '+component+' code hash');
+          !acceptsService(config,component,Cell.fromBase64(state.code).hash().toString('hex'))) throw Error('Unexpected '+component+' code hash');
       const info = await rpc.getMethod(target,getter,deadline);
       if (component === 'validator') {
         const pool = await rpc.getMethod(target,'get_pool',deadline);

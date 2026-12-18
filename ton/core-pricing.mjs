@@ -15,10 +15,15 @@ function fundingCell(price,funding) {
   return cell.storeUint(years,16).endCell();
 }
 
-export function pricingData(admin,treasury,price,funding=defaultFunding) {
+export function pricingData(admin,treasury,price,funding=defaultFunding,instance=0,historical=false) {
   if (admin.workChain || treasury.workChain) throw Error('Use basechain addresses');
-  return beginCell().storeAddress(admin).storeAddress(treasury)
-    .storeUint(1,64).storeCoins(price).storeBit(false).storeRef(fundingCell(price,funding)).storeAddress(null).endCell();
+  // Historical Pricing has no instance field. Seed its existing revision
+  // counter instead: neither policy nor the quote format needs to change.
+  const revision = historical ? BigInt(instance)+1n : 1n;
+  const data = beginCell().storeAddress(admin).storeAddress(treasury)
+    .storeUint(revision,64).storeCoins(price).storeBit(false).storeRef(fundingCell(price,funding)).storeAddress(null);
+  if (!historical) data.storeUint(instance,32);
+  return data.endCell();
 }
 export const policy = (treasury,price,paused,funding) => beginCell().storeUint(0x504f4c59,32)
   .storeAddress(treasury).storeCoins(price).storeBit(paused)

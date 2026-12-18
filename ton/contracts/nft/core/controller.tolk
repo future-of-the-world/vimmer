@@ -41,6 +41,7 @@ struct Controller {
     paused:bool
     successor:address?
     permits:map<uint64,uint256>
+    instance:uint32
 }
 
 fun settle(mutate c: Controller, seq:uint64, request:Request, incoming:coins, error:int, pages:Cell<Pages>? = null) {
@@ -199,6 +200,7 @@ get fun get_migration():(int,address,bool) {
     val s = Controller.fromCell(contract.getData());
     return (0x4354524c,s.collection,s.successor != null);
 }
+get fun get_instance():int { return Controller.fromCell(contract.getData()).instance; }
 get fun get_successor():address? { return Controller.fromCell(contract.getData()).successor; }
 struct Snapshot { permits:map<uint64,uint256> }
 get fun get_drain():(bool,cell) {

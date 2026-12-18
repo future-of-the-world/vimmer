@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Blockchain } from '@ton/sandbox';
+import { Blockchain, internal } from '@ton/sandbox';
 import { Address, Cell, loadStateInit, toNano } from '@ton/core';
 import { plan, deploymentOptions } from './testnet.mjs';
 import { verifyGallery } from './testnet-deploy-verify.mjs';
@@ -13,8 +13,9 @@ import { createReader } from './vimmers-reader.mjs';
 import { canvasEngine } from './canvas-engine.mjs';
 import { canvasBudget, maxMintBoc } from './core-validator.mjs';
 
-test('unsigned core plans, verified gallery quotes, NFT reads and preview use the same sandbox contracts',async t=>{
+async function fixture(t) {
   const chain = await Blockchain.create();
+  chain.now = 1900000000;
   const [admin,treasury,artist] = await Promise.all(['admin','treasury','artist'].map(n=>chain.treasury(n)));
   const str = x => x.address.toString({testOnly:true});
   const dir = mkdtempSync(join(tmpdir(),'vimmer-core-'));
@@ -56,12 +57,6 @@ test('unsigned core plans, verified gallery quotes, NFT reads and preview use th
     },
   };
   assert.equal(await verifyGallery(source,rpc),'testnet');
-  await assert.rejects(verifyGallery(source,{...rpc,getMethod:(address,method,args)=>
-    method==='get_registry_code' ? [['num','0'],['num','0']] : rpc.getMethod(address,method,args)}),
-    /Unexpected initializer/);
-  const workerRole = [['num','1'],['num','0'],['num','0'],['num','0']];
-  await assert.rejects(verifyGallery(source,{...rpc,getMethod:(address,method,args)=>
-    method==='get_pool' ? workerRole : rpc.getMethod(address,method,args)}),/primary Validator/);
   const transport = { wait:async()=>{}, fetcher:async (url,{body})=>{
     if (!body) return Response.json({ok:true,result:await rpc.getState(Address.parse(new URL(url).searchParams.get('address')))});
     const {address,method,stack} = JSON.parse(body);
@@ -72,6 +67,17 @@ test('unsigned core plans, verified gallery quotes, NFT reads and preview use th
   const engine = canvasEngine();
   const prepare = async (data,handle,client=reader) => client.prepareMint(data,handle,
     engine.validate_mint_vma(data,canvasBudget.bytes,canvasBudget.strokes));
+  return {chain,admin,artist,treasury,str,dir,contracts,collection,controller,prepare,reader,rpc,source,config,transport,replay};
+}
+
+test('unsigned core plans, verified gallery quotes, NFT reads and preview use the same sandbox contracts',async t=>{
+  const {chain,admin,artist,treasury,str,dir,contracts,collection,controller,prepare,reader,rpc,source,config,transport,replay} = await fixture(t);
+  await assert.rejects(verifyGallery(source,{...rpc,getMethod:(address,method,args)=>
+    method==='get_registry_code' ? [['num','0'],['num','0']] : rpc.getMethod(address,method,args)}),
+    /Unexpected initializer/);
+  const workerRole = [['num','1'],['num','0'],['num','0'],['num','0']];
+  await assert.rejects(verifyGallery(source,{...rpc,getMethod:(address,method,args)=>
+    method==='get_pool' ? workerRole : rpc.getMethod(address,method,args)}),/primary Validator/);
   const bytes = Buffer.from('564d4102e0','hex');
   const file = join(dir,'test.vma');
   writeFileSync(file,bytes);
@@ -162,4 +168,141 @@ test('unsigned core plans, verified gallery quotes, NFT reads and preview use th
   writeFileSync(file,rejected);
   await assert.rejects(plan(args),{mintCode:'MESSAGE_TOO_LARGE'});
   await assert.rejects(prepare(rejected,'Scatter'),{mintCode:'MESSAGE_TOO_LARGE'});
+});
+
+test('retired implementations return at fresh addresses with their original code and policy',async t=>{
+  const {chain,admin,artist,treasury,str,collection,prepare,reader,rpc,source,config,transport,replay} = await fixture(t);
+  const roles = ['controller','pricing','validator'];
+  const state = async address=>{
+    const account = await chain.getContract(address);
+    if (account.accountState?.type==='active') return rpc.getState(address);
+    return {state:'uninitialized',last_transaction_id:{lt:'0'}};
+  };
+  const read = async (address,method,args=[])=>(await chain.runGetMethod(Address.parse(address),method,args)).stack
+    .map(x=>x.type==='int' ? x.value : x.cell);
+  const options = {getState:state,read};
+  const action = async (...args)=>replay(admin,(await plan(['plan-'+args[0],...args.slice(1)],options)).transaction.messages);
+  const services = (instance,release)=>['plan-services',collection.address,str(admin),str(treasury),'0.2',instance,release];
+  const deploy = async (instance,release)=>{
+    const deployment = await plan(services(instance,release),options);
+    const group = deployment.contracts;
+    assert.equal(deployment.transaction.messages.length,3);
+    const before = await admin.getBalance();
+    await replay(admin,deployment.transaction.messages);
+    const cost = before-await admin.getBalance();
+    assert(cost>toNano('0.7') && cost<toNano('0.75'));
+    t.diagnostic(release+' instance '+instance+': '+cost+' nanounits for three services, including funding');
+    for (const role of roles) {
+      const account = await state(Address.parse(group[role].address));
+      assert.equal(Cell.fromBase64(account.code).hash().toString('hex'),group[role].codeHash);
+      if (release==='current') assert.equal((await read(group[role].address,'get_instance'))[0],BigInt(instance));
+    }
+    const [revision,,fee,paused,reserve,,years,funding] = await read(group.pricing.address,'get_quote');
+    assert.equal(revision,release==='current'?1n:BigInt(instance)+1n);
+    assert.deepEqual([fee,paused,reserve,years],[toNano('0.2'),0n,toNano('0.06'),100n]);
+    assert.equal((await read(group.controller.address,'get_escrow'))[0],0n);
+    const [worker] = await read(group.validator.address,'get_worker',[{type:'int',value:1n}]);
+    return {...group,worker:worker.beginParse().loadAddress(),funding};
+  };
+
+  const a = services('11','50ed994');
+  assert.throws(()=>deploymentOptions([...a,'--send']),/unsigned/);
+  await assert.rejects(plan(a,{network:'mainnet'}),/testnet-only/);
+  await assert.rejects(plan(services('0','current'),options),/nonzero/);
+  await assert.rejects(plan(services('12','d6590d7'),options),/Unapproved/);
+  await assert.rejects(plan(a,{getState:async()=>({state:'frozen'})}),/Incompatible Collection/);
+  const first = await deploy('11','50ed994');
+  await action('authorize',collection.address,first.controller.address);
+  assert.equal(await verifyGallery(source,rpc),'testnet');
+  const bytes = Buffer.from('564d4102e0','hex');
+  const restricted = createReader({...config,rollbackCommit:undefined},transport);
+  await assert.rejects(prepare(bytes,'Test',restricted),{mintCode:'CONTROLLER_MISMATCH'});
+  const one = await prepare(bytes,'Original');
+  await replay(artist,[one.message]);
+  const original = await reader.confirmedMint(one.id);
+
+  async function replace(old,next,index) {
+    // Saturate the primary with paused sandbox iterators, then cross the
+    // cutover with an actual worker checkpoint. No off-chain permit list.
+    const queued = async quote=>chain.sendMessageIter(internal({from:artist.address,
+      to:Address.parse(quote.message.address),value:BigInt(quote.message.amount),
+      body:Cell.fromBase64(quote.message.payload)}),{allowParallel:true});
+    const hold = async (quote,expected)=>{
+      const it = await queued(quote);
+      for (;;) {
+        const tx = (await it.next()).value;
+        assert(tx && !tx.description.aborted);
+        const body = tx.outMessages.get(0)?.body;
+        if (body && body.bits.length>=32 && body.beginParse().preloadUint(32)===0x5343414e) {
+          assert(tx.inMessage.info.dest.equals(expected));
+          return it;
+        }
+      }
+    };
+    const primary = await prepare(Buffer.concat([bytes,Buffer.alloc(1023+index,16)]),'Primary'+index);
+    const held = [];
+    for (let i=0;i<32;i++) held.push(await hold(primary,Address.parse(old.validator.address)));
+    const drawing = Buffer.concat([bytes,Buffer.alloc(1050+index,16)]);
+    const delegated = await prepare(drawing,'Delegated'+index);
+    const worker = await hold(delegated,old.worker);
+    await action('drain',old.controller.address,'1','1');
+    await action('handover',collection.address,old.controller.address,next.controller.address);
+    await action('policy',old.pricing.address,str(treasury),'0.2','1');
+    assert.equal(await verifyGallery(source,rpc),'testnet');
+    const fresh = await prepare(Buffer.from([86,77,65,2,224+2*index]),'Fresh'+index);
+    assert(Address.parse(fresh.message.address).equals(Address.parse(next.pricing.address)));
+    await replay(artist,[fresh.message]);
+    for (const it of [worker,held.pop()]) {
+      let paid = 0;
+      for await (const tx of it) {
+        assert(!tx.description.aborted);
+        if (tx.inMessage.info.dest.equals(treasury.address)) {
+          assert.equal(tx.inMessage.info.value.coins,toNano('0.14'));
+          paid++;
+        }
+      }
+      assert.equal(paid,1);
+    }
+    assert.deepEqual(Buffer.from(await reader.previewBytes(delegated.id)),drawing);
+    chain.now+=3600;
+    for (const it of held) {
+      let refunds = 0;
+      for await (const tx of it) {
+        assert(!tx.description.aborted);
+        const msg = tx.inMessage;
+        if (msg.body.bits.length>=32 && msg.body.beginParse().preloadUint(32)===0x52454a32) {
+          assert(msg.info.dest.equals(artist.address));
+          assert.equal(msg.info.value.coins,toNano('0.2'));
+          refunds++;
+        }
+      }
+      assert.equal(refunds,1);
+    }
+    assert.equal((await read(old.controller.address,'get_escrow'))[0],0n);
+    for (const role of roles) {
+      const target = await chain.getContract(Address.parse(next[role].address));
+      const before = target.balance;
+      await action('retire',old[role].address,next[role].address);
+      assert(target.balance>before+toNano('0.05'));
+      const [successor] = await read(old[role].address,'get_successor');
+      assert(successor.beginParse().loadAddress().equals(target.address));
+    }
+    assert.equal((await chain.getContract(old.worker)).balance,toNano('0.005'));
+    assert.equal((await reader.confirmedMint(one.id)).address,original.address);
+    assert.deepEqual(Buffer.from(await reader.previewBytes(one.id)),bytes);
+  }
+
+  const second = await deploy('12','current');
+  await replace(first,second,1);
+  await assert.rejects(plan(a,options),/on-chain activity/);
+  const third = await deploy('13','50ed994');
+  for (const role of roles) {
+    assert.equal(first[role].codeHash,third[role].codeHash);
+    assert.notEqual(first[role].codeHash,second[role].codeHash);
+    assert.equal(new Set([first,second,third].map(g=>g[role].address)).size,3);
+  }
+  assert(first.funding.equals(third.funding));
+  assert.equal(new Set([first,second,third].map(g=>g.worker.toRawString())).size,3);
+  await replace(second,third,2);
+  assert.equal((await read(third.controller.address,'get_escrow'))[0],0n);
 });

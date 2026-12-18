@@ -1,5 +1,6 @@
 import { collectionAddress, publicRpc, tonNetwork } from './network.mjs';
 import { build } from 'esbuild';
+import { previous } from './core-release.mjs';
 import { code } from './testnet.mjs';
 import { fileURLToPath } from 'node:url';
 
@@ -22,6 +23,9 @@ config.collectionCodeHash = process.env.VIMMER_TON_COLLECTION_CODE_HASH ?? legac
 if (config.collectionCodeHash !== legacy) {
   if (config.collectionCodeHash !== (await code('core/collection')).hash().toString('hex')) {
     throw Error('Unrecognized collection code hash');
+  }
+  if (config.network==='testnet' && config.collectionCodeHash===previous.collection) {
+    config.rollbackCommit = previous.commit;
   }
   for (const component of ['controller','pricing','validator']) {
     config[component+'CodeHash'] = (await code('core/'+component)).hash().toString('hex');

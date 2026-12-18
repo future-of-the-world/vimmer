@@ -485,6 +485,7 @@ get fun get_migration():(int,address,bool) {
     val s = Service.fromCell(contract.getData());
     return (s.slot == 0 ? 0x56414c32 : 0,s.authority,s.successor != null);
 }
+get fun get_instance():int { return Service.fromCell(contract.getData()).release; }
 get fun get_successor():address? { return Service.fromCell(contract.getData()).successor; }
 get fun get_worker(slot:uint8):address {
     return Service.fromCell(contract.getData()).worker(slot).calculateAddress();

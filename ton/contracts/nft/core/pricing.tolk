@@ -12,6 +12,7 @@ struct Pricing {
     paused:bool
     funding:Cell<Funding>
     successor:address?
+    instance:uint32
 }
 
 // Quote in nanotons per distinct cell. A full cell bounds bit rent even
@@ -69,6 +70,7 @@ get fun get_migration():(int,address,bool) {
     val s = Pricing.fromCell(contract.getData());
     return (0x50524943,s.admin,s.successor != null);
 }
+get fun get_instance():int { return Pricing.fromCell(contract.getData()).instance; }
 get fun get_successor():address? { return Pricing.fromCell(contract.getData()).successor; }
 get fun get_quote():(int,address,coins,bool,coins,coins,int,cell) {
     val t = Pricing.fromCell(contract.getData());

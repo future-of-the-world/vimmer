@@ -150,6 +150,7 @@ pub fn build(out: &Path) -> io::Result<()> {
             "ton/client.mjs",
             "ton/core-collection.mjs",
             "ton/core-controller.mjs",
+            "ton/core-release.mjs",
             "ton/core-pricing.mjs",
             "ton/core-validator.mjs",
             "ton/contracts/nft",
