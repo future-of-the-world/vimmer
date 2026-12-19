@@ -111,6 +111,23 @@ async function openContext(options, {holdDraftChecks = false} = {}) {
             else window.artCacheHit = true;
             return {...item, bytes:bytes ?? item.bytes};
           })),
+          discoverMints: async payer => {
+            if (!window.historyCase) return [];
+            const bytes = items[1].bytes;
+            const hash = new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
+            const id = Array.from(hash,b=>b.toString(16).padStart(2,'0')).join('');
+            return [{id,payer,handle:'Recovered',bytes,token:'aaa',validUntil:1}];
+          },
+          mintOutcome: async id => {
+            if (window.historyCase==='name' && !window.outageSeen) {
+              window.outageSeen=true;
+              throw Error('RPC unavailable');
+            }
+            await new Promise(resolve=>{window.releaseOutcome=resolve;});
+            const item = window.historyCase==='drawing' ? {id:id.toString(16).padStart(64,'0'),
+              ownerKey:'first',handle:'Winner',bytes:items[1].bytes,address:'other-wallet-nft'} : null;
+            return {state:window.historyCase,item};
+          },
           confirmedMint: async id => {
             window.claimReads = (window.claimReads ?? 0) + 1;
             if (window.archiveMint && BigInt('0x'+window.archiveMint.id) === id)
@@ -666,7 +683,7 @@ try {
   await openWallet.click();
   const confirmed = delayed.page.getByRole('listitem', {name:'During_quote', exact:true});
   await delayed.dialog.locator('#mint-info:not([hidden])').waitFor();
-  assert.equal(await confirmed.locator('.drawing-mark').textContent(), 'MINTING');
+  assert.equal(await confirmed.locator('.drawing-mark').textContent(), 'DRAFT');
   assert.equal(await delayed.dialog.locator('#draft-note').textContent(), '');
   assert(await isFocused(delayed.dialog), 'waiting keeps keyboard navigation inside the draft');
   await delayed.page.evaluate(() => window.deliver());
@@ -676,6 +693,7 @@ try {
   assert.equal(await delayed.page.evaluate(() => window.mintSends.length), 1);
   await delayed.page.evaluate(() => window.approveMint());
   await delayed.dialog.getByText('Waiting for confirmation').waitFor();
+  assert.equal(await confirmed.locator('.drawing-mark').textContent(), 'MINTING');
   assert(await openWallet.isHidden(), 'submitted requests cannot reopen the wallet');
   assert(await isFocused(delayed.dialog), 'focus returns after the signing dialog closes');
   await delayed.page.keyboard.press('j');
@@ -756,7 +774,7 @@ try {
   await openAgain.click();
   async function expectTracking() {
     await failed.dialog.locator('#mint-info:not([hidden])').waitFor();
-    assert.equal(await unverifiedDraft.locator('.drawing-mark').textContent(), 'MINTING');
+    assert.equal(await unverifiedDraft.locator('.drawing-mark').textContent(), 'DRAFT');
     assert.equal(await failed.dialog.locator('#draft-note').textContent(), 'Waiting for confirmation');
     assert(await failed.mint.isHidden() && await openAgain.isHidden());
     assert.equal(await failed.dialog.getByRole('button', {name:/Review|Check again|Submit again/}).count(), 0);
@@ -829,6 +847,45 @@ try {
   await unverifiedDraft.locator('.drawing-mark[hidden]').waitFor({state:'attached'});
   assert.equal(await unverifiedDraft.count(), 1, 'a pending claim resolves after reload without another send');
   await slow.close();
+
+  for (const [outcome,message] of [
+    ['name','Name already taken — mint price refunded'],
+    ['refunded','Mint failed — mint price refunded'],
+    ['drawing','Drawing already minted — mint price refunded'],
+  ]) {
+    const device = await openContext({viewport:{width:320,height:680}}, {holdDraftChecks:true});
+    const page = await device.newPage();
+    await page.addInitScript(state=>{
+      window.restoreWallet=true;
+      window.historyCase=state;
+    },outcome);
+    await page.goto(gallery);
+    const card = page.getByRole('listitem',{name:'Recovered',exact:true});
+    await card.waitFor();
+    assert.equal(await card.locator('.drawing-mark').textContent(),'MINTING');
+    await card.click();
+    await page.locator('#draft-picture svg path').first().waitFor({state:'attached'});
+    await page.waitForFunction(()=>!!window.releaseOutcome);
+    if (outcome==='name') {
+      assert(await page.evaluate(()=>window.outageSeen));
+      assert.equal(await card.locator('.drawing-mark').textContent(),'MINTING');
+    }
+    await page.evaluate(()=>window.releaseOutcome());
+    const notice = page.getByText(message,{exact:true});
+    await notice.waitFor();
+    assert(await notice.evaluate(el=>el.getClientRects().length===1 && el.parentElement.scrollWidth<=el.parentElement.clientWidth));
+    if (outcome==='drawing') {
+      await page.locator('#drawing-detail[open]').waitFor();
+      assert.match(await page.locator('#detail-ton').getAttribute('href'),/other-wallet-nft$/);
+      assert.equal(await page.locator('li[aria-label="Winner"] .drawing-mark').textContent(),'');
+    } else {
+      assert.equal(await card.locator('.drawing-mark').textContent(),'DRAFT');
+      assert(await page.locator('#draft-name-input').isEnabled());
+      assert.equal(await page.locator('#draft-name-input').inputValue(),'Recovered');
+    }
+    assert.equal(await page.evaluate(()=>window.mintSends),undefined);
+    await device.close();
+  }
   console.log('Drawing handoff, same-tab wallet switching, preview sizing, responsive drafts and mint limits passed.');
 } finally {
   await browser.close();

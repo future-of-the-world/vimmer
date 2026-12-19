@@ -249,7 +249,7 @@ function update() {
     const { element, item } = entry;
     const name = item.handle.toLowerCase();
     element.hidden = !prefix || !name.startsWith(prefix);
-    markCard(entry, owns(item) ? 'YOURS' : '');
+    markCard(entry, '');
     if (!element.hidden) first ??= element;
     if (name === prefix) exact ??= element;
   }
@@ -522,7 +522,38 @@ function setAccount(next, network) {
       cards.splice(i, 1);
     }
     scan();
+    if (walletKey() && reader?.discoverMints) void recoverWallet(walletKey(),accountEpoch);
   } else update();
+}
+
+// A discarded or edited refund must not be re-imported at every reconnect.
+// This local acknowledgement is never used as evidence of payment.
+function handled(token,write=false) {
+  try {
+    const key = 'vimmers:handled:'+collectionKey();
+    const seen = JSON.parse(localStorage.getItem(key) || '[]');
+    if (seen.includes(token)) return true;
+    if (write) localStorage.setItem(key,JSON.stringify([token,...seen.slice(0,63)]));
+  } catch { /* Local storage is optional. */ }
+  return false;
+}
+
+async function recoverWallet(payer,epoch) {
+  try {
+    await restored;
+    const attempts = await reader.discoverMints(payer);
+    for (const {id,bytes,handle,outcome,...attempt} of attempts) {
+      if (epoch!==accountEpoch) return;
+      if (handled(attempt.token)) continue;
+      const mint = {...attempt,collection:collectionKey(),attempt:attempt.token,state:'MINTING',submitted:true};
+      const known = localDrawings.get(id);
+      if (known) { known.recover(mint); continue; }
+      const record = {id:crypto.randomUUID(),bytes:new Uint8Array(bytes),handle,mint};
+      await addDraft(record,false,true);
+    }
+  } catch (error) {
+    console.warn('[mint] wallet history',error);
+  }
 }
 
 async function enableWallet(backend, network) {
@@ -616,6 +647,13 @@ document.addEventListener('visibilitychange', () => {
   if (!document.hidden) for (const local of localDrawings.values()) local.resume();
 });
 
+function mintNotice(message,id,editor) {
+  const target = editor?.activeNote() ?? (detail.open && detailItem?.id===id ? drawNote : walletNote);
+  const text = node('span',message,'mint-notice');
+  target.replaceChildren(text);
+  setTimeout(()=>text.remove(),5500);
+}
+
 function mintFeedback(error) {
   switch (error?.mintCode) {
     case 'INVALID_NAME': return node('span', 'Letters, numbers and underscores only', 'long-hint');
@@ -649,7 +687,7 @@ async function drawingId(bytes) {
 
 // The storage key belongs to a local edit. The content hash identifies the
 // drawing across handoffs, the public archive and individual claim reads.
-async function addDraft(record, fresh = false) {
+async function addDraft(record, fresh = false, recovered = false) {
   const id = await drawingId(record.bytes);
   const known = localDrawings.get(id);
   if (known) {
@@ -659,6 +697,9 @@ async function addDraft(record, fresh = false) {
   let editor, entry, item, reading, polling;
   const local = { open, confirm, check, restore, resume, state: 'DRAFT', setState,
     stale: owner => item?.cached && item.ownerKey === owner,
+    recover(mint) {
+      if (!item && local.state==='DRAFT' && !record.mint) setState('MINTING',mint);
+    },
     match(row) {
       // Restored bytes were hashed above. Refresh only ownership for a known mint.
       if (!item || item.address !== row.address) return check();
@@ -666,13 +707,17 @@ async function addDraft(record, fresh = false) {
     },
   };
   localDrawings.set(id, local);
+  if (recovered) {
+    try { await saveDraft(record); }
+    catch (error) { console.warn('[mint] recovered draft',error); }
+  }
 
   function open() {
     if (item) return openDetail(item);
     (editor ??= createDraftEditor(record, fresh, shelve, unshelve, local)).show();
   }
   function markDraft() {
-    markCard(entry, local.state === 'DRAFT' ? 'DRAFT' : 'MINTING');
+    markCard(entry, local.state === 'MINTING' ? 'MINTING' : 'DRAFT');
   }
   function shelve(focus = false) {
     if (item) return;
@@ -718,7 +763,7 @@ async function addDraft(record, fresh = false) {
     editor?.sync();
     resume();
   }
-  function confirm(next) {
+  function confirm(next, competing=false) {
     if (next.id !== id || localDrawings.get(id) !== local) return;
     if (!item) {
       if (!entry) shelve();
@@ -738,23 +783,48 @@ async function addDraft(record, fresh = false) {
     }
     clearTimeout(polling);
     polling = undefined;
-    editor?.confirmed(item);
+    editor?.confirmed(item,competing);
   }
   async function readClaim() {
-    let result;
-    try { result = await reader.confirmedMint(BigInt('0x' + id)); }
-    catch { /* An RPC outage is not proof that a mint failed. */ }
-    finally { reading = null; }
-    if (result && localDrawings.get(id) === local) {
-      confirm(result);
-      update();
-    }
+    const attempt = record.mint;
+    const key = BigInt('0x'+id);
+    try {
+      if (attempt?.token && reader.mintOutcome) {
+        const result = await reader.mintOutcome(key,attempt);
+        if (!result || item || record.mint!==attempt || localDrawings.get(id)!==local) return;
+        if (result.state==='submitted') {
+          if (!attempt.submitted) setState('MINTING',{...attempt,submitted:true});
+          return;
+        }
+        const notice = {
+          drawing:'Drawing already minted — mint price refunded',
+          name:'Name already taken — mint price refunded',
+          refunded:'Mint failed — mint price refunded',
+          declined:'Mint failed — funds returned',
+        }[result.state];
+        if (!notice && !result.item) return;
+        handled(attempt.token,true);
+        if (result.item) confirm(result.item,!!notice);
+        else setState('DRAFT');
+        update();
+        if (notice) mintNotice(notice,id,editor);
+        return;
+      }
+      const result = await reader.confirmedMint(key);
+      if (result && !record.mint?.token && localDrawings.get(id)===local) {
+        confirm(result);
+        update();
+      }
+    } catch (error) {
+      // Neither missing history nor an RPC outage proves a refund.
+      console.warn('[mint] confirmation',error);
+    } finally { reading = null; }
   }
   function check() {
     if (reader) return reading ??= readClaim();
   }
   async function resume() {
-    if (!reader || item || local.state === 'DRAFT' || document.hidden) return;
+    if (!reader || item || local.state === 'DRAFT' || local.state === 'APPROVING' || document.hidden) return;
     clearTimeout(polling);
     const attempt = record.mint;
     await check();
@@ -770,9 +840,12 @@ async function addDraft(record, fresh = false) {
     if (existing) {
       cards.splice(cards.indexOf(existing), 1);
       entry = existing;
-      confirm(existing.item);
-      update();
-      return;
+      if (!record.mint?.token) {
+        confirm(existing.item);
+        update();
+        return;
+      }
+      draftCards.add(entry);
     }
     const saved = record.mint;
     if (saved?.collection === collectionKey()) {
@@ -1096,8 +1169,16 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
         }
         return;
       }
+      // A late wallet response may have reached the chain while this tab
+      // was offline. Don't offer another payment when the first is visible.
+      if (previous?.token && reader.mintOutcome) {
+        const outcome = await reader.mintOutcome(BigInt('0x'+await drawingId(bytes)),previous);
+        if (!current()) return;
+        if (outcome) { await local.check(); return; }
+      }
       // prepareMint rejects both pending and confirmed claims, unlike confirmedMint.
-      const prepared = await reader.prepareMint(bytes, handle, work);
+      const attemptId = reviewed?.attemptId ?? crypto.randomUUID();
+      const prepared = { ...await reader.prepareMint(bytes, handle, work, attemptId), attemptId };
       if (!current()) return;
       // Rotation can change the recipient or policy revision without changing the price.
       if (!reviewed || reviewed.price !== prepared.price || reviewed.message.amount !== prepared.message.amount ||
@@ -1123,7 +1204,7 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
       if (current()) {
         console.warn('[mint]', error?.mintCode ?? 'PREFLIGHT_FAILED', error);
         note.replaceChildren(mintFeedback(error));
-        if (previous) void local.check();
+        if (previous || error?.mintCode==='DRAWING_CLAIMED') void local.check();
       }
     } finally {
       working = false;
@@ -1136,7 +1217,7 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
   });
 
   function newAttempt(prepared, payer) {
-    return { collection: collectionKey(), attempt: crypto.randomUUID(), state: 'APPROVING',
+    return { collection: collectionKey(), attempt: prepared.attemptId, ...prepared.tracking, state: 'APPROVING',
       payer, validUntil: walletExpiry(), price: prepared.price, amount: prepared.message.amount };
   }
 
@@ -1148,7 +1229,7 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
     // Keep TON Connect inside the active dialog while the wallet handles the request.
     shelveDraft();
     local.setState('APPROVING', attempt);
-    const current = () => record.mint?.attempt === attempt.attempt;
+    const current = () => record.mint?.attempt === attempt.attempt && !record.mint.submitted;
     const timeout = setTimeout(() => {
       if (!current()) return;
       local.setState('PENDING');
@@ -1203,10 +1284,10 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
     }
     sync();
   }
-  return { show: showDraft, sync, enqueue, confirmed(item) {
+  return { show: showDraft, sync, enqueue, activeNote:()=>draft.open ? note : null, confirmed(item,competing) {
     if (!draft.open) return;
     closeDraft();
-    if (owns(item) || finding) openDetail(item);
+    if (competing || owns(item) || finding) openDetail(item);
     else mine.focus();
   } };
 }

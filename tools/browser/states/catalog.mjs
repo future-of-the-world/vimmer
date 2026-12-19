@@ -46,7 +46,7 @@ export const gallery = {
     unavailable: loadError,
     noscript: 'Enable JavaScript to view the drawings', missing: `Page not found · Sad Vimmy · ${domains.vimmers} →`,
   },
-  find: { empty: 'Type or paste a name', loading: 'Searching · no results yet', prefix: 'Prefix matches · YOURS',
+  find: { empty: 'Type or paste a name', loading: 'Searching · no results yet', prefix: 'Prefix matches',
     exact: 'Exact match first', missing: 'No names start with missing',
     error: loadError, 'long-query': 'No names start with a long search query' },
   wallet: { picker:'Connect your TON wallet · Scan with your mobile wallet · Available wallets', all:'View all wallets · TON Connect', 'draft-picker':'Connect wallet inside draft',
