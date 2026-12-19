@@ -41,8 +41,8 @@ fn normal_canvas_pan_and_follow_are_independent_of_movement() {
     advance(&mut app, 0.0);
     let (start, _) = cameras(&app);
     let position = app.world().resource::<Motion>().exact_position();
-    tap(&mut app, &[KeyCode::ArrowRight, KeyCode::ArrowUp]);
-    let parked = start + Vec2::splat(motion::CELL);
+    tap(&mut app, &[KeyCode::ArrowRight, KeyCode::ArrowDown]);
+    let parked = start + Vec2::new(motion::CELL, -motion::CELL);
     assert_eq!(cameras(&app), (start, parked));
     assert_eq!(app.world().resource::<Motion>().exact_position(), position);
 
@@ -51,6 +51,7 @@ fn normal_canvas_pan_and_follow_are_independent_of_movement() {
     assert_eq!(cameras(&app).1, parked);
     tap(&mut app, &[KeyCode::Backslash]);
     let (followed, view) = cameras(&app);
+    assert_eq!(view, parked);
     assert_eq!(view, followed);
     tap(&mut app, &[KeyCode::Backslash]);
     for _ in 0..5 {
@@ -58,6 +59,13 @@ fn normal_canvas_pan_and_follow_are_independent_of_movement() {
     }
     assert_eq!(cameras(&app).1, followed);
     assert_ne!(cameras(&app).0, followed);
+
+    let position = app.world().resource::<Motion>().exact_position();
+    tap(&mut app, &[KeyCode::Backslash]);
+    let motion = app.world().resource::<Motion>();
+    let pose = motion.pose(false);
+    assert_eq!(pose.camera, pose.ground);
+    assert_eq!(motion.exact_position(), position);
 }
 
 #[test]

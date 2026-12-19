@@ -291,20 +291,31 @@ impl MapState {
     }
 
     // Run after advance to share its focus and mode-transition release latches.
-    pub(crate) fn navigate_canvas(&mut self, keys: Keys, seconds: f32, pose: Pose, zoom_out: i8) {
+    pub(crate) fn navigate_canvas(
+        &mut self,
+        keys: Keys,
+        seconds: f32,
+        pose: Pose,
+        zoom_out: i8,
+    ) -> Option<Vec2> {
         if self.active || !matches!(self.scene, Some(MapScene::Canvas { .. })) {
-            return;
+            return None;
         }
         self.canvas_zoom_out = self
             .canvas_zoom_out
             .saturating_add_signed(zoom_out as isize)
             .min(ZOOM.len() - 1);
         let followed = || MapPoint::new(pose.origin, pose.camera / CELL);
-        if keys.fresh[7] && !self.blocked[7] {
-            self.canvas_center = self.canvas_center.is_none().then(followed);
-            self.blocked[7] = true;
-        }
         let pan = self.pan(keys, seconds);
+        if keys.fresh[7] && !self.blocked[7] {
+            self.blocked[7] = true;
+            if pan == Vec2::ZERO {
+                if let Some(center) = self.canvas_center.take() {
+                    return Some(center.relative(pose.origin) * CELL);
+                }
+                self.canvas_center = Some(followed());
+            }
+        }
         if pan != Vec2::ZERO {
             self.canvas_center = Some(
                 self.canvas_center
@@ -312,6 +323,7 @@ impl MapState {
                     .shifted(pan * self.canvas_stop().1 as f32),
             );
         }
+        None
     }
 
     fn pan(&mut self, keys: Keys, seconds: f32) -> Vec2 {

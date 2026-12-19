@@ -963,7 +963,7 @@ fn drive(
             web_input::take_inspect_intent(),
         )
     };
-    if !prefs.mobile_viewer && !map.active && !was_active && context.allowed {
+    let resume_camera = if !prefs.mobile_viewer && !map.active && !was_active && context.allowed {
         let zoom_out = if keys.pressed(KeyCode::KeyI) && keys.pressed(KeyCode::KeyO) {
             0
         } else {
@@ -974,8 +974,10 @@ fn drive(
             context.seconds,
             motion.pose(prefs.motion.reduced()),
             zoom_out,
-        );
-    }
+        )
+    } else {
+        None
+    };
     prefs.minimap_size = normal;
     if map.active || was_active {
         pointer.captured = None;
@@ -1096,6 +1098,9 @@ fn drive(
         .and_then(|game| minimap::panel(size, prefs.minimap_size, game.mode));
     let (frame, bias) = minimap::movement_frame(size, rectangle);
     motion.set_camera_bias(bias);
+    if let Some(camera) = resume_camera {
+        motion.resume_follow(camera, frame);
+    }
     #[cfg(target_arch = "wasm32")]
     let previous_rate = text_buffer.playback_rate();
     let timed_canvas = game.as_ref().is_some_and(|game| game.mode == Mode::Canvas)

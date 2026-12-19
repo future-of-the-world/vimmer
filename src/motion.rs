@@ -509,6 +509,23 @@ impl Motion {
         &self.terrain
     }
 
+    pub fn resume_follow(&mut self, parked: Vec2, viewport: Vec2) {
+        let pose = self.pose(false);
+        let camera = if contained_camera(parked, pose.ground - self.camera_bias, viewport) == parked
+        {
+            parked
+        } else {
+            pose.ground
+        };
+        // A step interpolates its own camera endpoints until landing.
+        if let Some(step) = &mut self.step {
+            let shift = camera - pose.camera;
+            step.camera_from += shift;
+            step.camera_end += shift;
+        }
+        self.camera = camera;
+    }
+
     pub fn set_camera_bias(&mut self, bias: Vec2) {
         self.camera_bias = bias;
         if let Some(Teleport { work, .. }) = &mut self.teleport {
