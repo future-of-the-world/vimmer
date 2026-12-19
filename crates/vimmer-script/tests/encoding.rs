@@ -77,7 +77,7 @@ fn boundaries_are_applied_to_logical_strokes_not_packed_bytes() {
         .map(|i| stroke(2 * i as i64, 0, 0, 1))
         .collect();
     let bytes = encode_strokes(&strokes[..BROWSER_VMA_STROKES]);
-    assert_eq!(bytes.len(), 2058);
+    assert_eq!(bytes.len(), 8202);
     validate_mint_vma(&bytes, BROWSER_VMA_BYTES, BROWSER_VMA_STROKES).unwrap();
     let over = encode_strokes(&strokes);
     assert_eq!(

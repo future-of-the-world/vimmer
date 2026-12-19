@@ -3,7 +3,7 @@ import "../validator"
 
 // Match the browser's canonical VMA budgets, not the legacy Check service.
 const CANVAS_BYTES = 262144
-const CANVAS_STROKES = 8192
+const CANVAS_STROKES = 32768
 
 const AXES = 1
 const DOTS = 2

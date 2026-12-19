@@ -19,4 +19,4 @@ pub use vma::{MAGIC, Point, Stroke, decode_vma, encode_strokes};
 
 // Browser export, playback and preview bounds; independent of any on-chain mint limits.
 pub const BROWSER_VMA_BYTES: usize = 256 * 1024;
-pub const BROWSER_VMA_STROKES: usize = 8192;
+pub const BROWSER_VMA_STROKES: usize = 32_768;

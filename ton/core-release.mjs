@@ -5,6 +5,7 @@ const services = {
   collection:collectionHash,
   controller:'9036da1e6f61b394ba3f7a165c466f710edb54b7aa870936d2dc9661efb9abcf',
   pricing:'add45737676cad71f74b6e3300ae07174bac202056161eab6feff21ca28554d9',
+  strokes:8192,
   instanceField:true,
   recovery:true,
   receipts:true,
@@ -14,7 +15,12 @@ const services = {
 const implementations = [
   {...services,validator:'abe8c4b670421eeffe8c6908ead9c9392aa719103837a613375a03a7c9b57b40'},
   {...services,validator:'56fba53121a27eee7b06547eec557eed9f53dd1f2276d84d7fc40fea3ae0d58b',compact:true},
+  {...services,validator:'666397942f154723eebfc4e34d0599e8d65989fd9bcc67e31515a6a822af6496',compact:true,strokes:32768},
 ];
+
+export function validatorStrokes(hash) {
+  return implementations.find(entry=>entry.validator===hash)?.strokes;
+}
 
 export function compactScan(hash) {
   return implementations.some(entry=>entry.validator===hash && entry.compact);

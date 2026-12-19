@@ -346,12 +346,15 @@ mod tests {
     #[test]
     fn vma_allows_large_drawings_and_keeps_svg_available_past_the_stroke_limit() {
         let mut ink = Paths::without_spawn();
-        for x in 0..3000 {
+        let limit = vimmer_script::BROWSER_VMA_STROKES;
+        for x in 0..limit as i64 {
             ink.dot([x, 0], Vec2::ZERO);
         }
         let bytes = drawing_vma(&ink, [0, 0], None).unwrap();
-        assert!(bytes.len() < 8192);
-        assert_eq!(vimmer_script::decode_vma(&bytes, 3000).unwrap().len(), 3000);
+        assert_eq!(
+            vimmer_script::decode_vma(&bytes, limit).unwrap().len(),
+            limit
+        );
         vimmer_script::validate_mint_vma(
             &bytes,
             vimmer_script::BROWSER_VMA_BYTES,
@@ -359,9 +362,7 @@ mod tests {
         )
         .unwrap();
 
-        for x in 3000..=vimmer_script::BROWSER_VMA_STROKES {
-            ink.dot([x as i64, 0], Vec2::ZERO);
-        }
+        ink.dot([limit as i64, 0], Vec2::ZERO);
         assert!(matches!(
             drawing_vma(&ink, [0, 0], None),
             Err(DraftError::Limit(_))

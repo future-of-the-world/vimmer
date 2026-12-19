@@ -75,8 +75,6 @@ pub fn validate_mint_vma(
     Ok(work)
 }
 
-const MAX_PREVIEW_STROKES: usize = 8192;
-
 // x0, y0, x1, y1, then line/start-dot/end-dot bits in a Float64Array.
 fn push(out: &mut Vec<f64>, [x, y]: Point, [u, v]: Point, flags: u8) {
     out.extend([x as f64, y as f64, u as f64, v as f64, f64::from(flags)]);
@@ -88,7 +86,7 @@ pub fn preview_vms(source: &str, with_offsets: bool) -> Result<Vec<f64>, String>
         return Err("Vimmerscript too large for a preview".into());
     }
     let mut out = Vec::new();
-    trace_with_offsets(source, MAX_PREVIEW_STROKES, |s, offset| {
+    trace_with_offsets(source, BROWSER_VMA_STROKES, |s, offset| {
         push(&mut out, s.from, s.to, s.ink);
         if with_offsets {
             out.push(offset as f64);

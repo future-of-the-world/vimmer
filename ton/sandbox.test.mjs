@@ -400,7 +400,14 @@ test('core packed vectors, coverage, row predictors and logical work match Canva
     await compare(Buffer.concat([packed('fef218000049'),slopes,Buffer.from(tail,'hex')]),tail,ok);
   }
   await compare(engine.compile_vms('kl'.repeat(4096)),'8192 strokes',true);
-  await compare(engine.compile_vms('kl'.repeat(4096)+'k'),'8193 strokes',false);
+  // A full staircase is valid Canvas geometry but too large for one wallet message.
+  const staircase = engine.compile_vms('kl'.repeat(16384));
+  engine.validate_draft_vma(staircase);
+  assert.throws(()=>submission(staircase,alice.address,{handle:'Check',revision:1,route:1}),
+    {mintCode:'MESSAGE_TOO_LARGE'});
+  // Packed verticals isolate the stroke boundary from the wallet byte limit.
+  await compare(packed('fef9ff1f0200002a'+'aa'.repeat(8191)),'32768 strokes',true);
+  await compare(packed('fe8980200200002a'+'aa'.repeat(8191)+'80'),'32769 strokes',false);
 });
 
 test('max-size mint fits the reviewed budget at 8192 bytes, 66 cells and 1024 records', async () => {

@@ -1199,7 +1199,7 @@ test('validator enforces Canvas limits and rejects malformed bytes without leaki
   assert.equal(limits.readNumber(),canvasBudget.strokes);
   const excessive = Buffer.concat([dot,Buffer.alloc(canvasBudget.strokes)]);
   for (const bad of [Buffer.concat([dot,Buffer.of(176,128,0)]),excessive]) {
-    assert.equal(rejected(await mint(bad,'Bad',1,1,toNano('4'))),price);
+    assert.equal(rejected(await mint(bad,'Bad',1,1,toNano('15'))),price);
     assert.equal(await status(bad),0);
     assert.equal(await escrow(),0n);
   }
@@ -1240,16 +1240,13 @@ function fan(dots,covered=false) {
 }
 
 test('single-message capacity preflight distinguishes a complete lookahead from an indexed tail',async()=>{
-  // Exercise an experimental limit only in the oracle. The production
-  // stroke limit is lower than the per-job cell ceiling can currently bind.
   const {controller} = await setup();
   for (const dots of [16,17]) {
     const n = 32768-dots;
     const bytes = Buffer.concat([Buffer.from(dots===16?'564d41fef2fd1f0100815d':'564d41fee2fd1f0100815d','hex'),
       Buffer.alloc(Math.floor(n/2)-1,0xdd),n%2 ? Buffer.of(0xd0) : Buffer.alloc(0),
       Buffer.of(255,4,0),Buffer.alloc(dots-1)]);
-    assert.throws(()=>allowance(bytes),/too many strokes/);
-    const work = engine.validate_mint_vma(bytes,canvasBudget.bytes,32768);
+    const work = engine.validate_mint_vma(bytes,canvasBudget.bytes,canvasBudget.strokes);
     const mint = submission(bytes,controller,{handle:'Probe',route:1,revision:1});
     const quote = ()=>validationAllowance(bytes,work,mint);
     assert.throws(()=>validationAllowance(bytes,work,mint,false),{mintCode:'VALIDATOR_CAPACITY'});
@@ -1337,12 +1334,12 @@ test('concurrent sparse scans use bounded state across split rows; larger dot se
   assert.equal(await escrow(),0n);
 });
 
-test('8192 packed verticals mint with the work quote and retain rent',async t=>{
+test('32768 packed verticals mint with the work quote and retain rent',async t=>{
   const {chain,mint,status,escrow,alice,collection,read} = await setup();
   // X steps 0,2,...,2 in two bits each. All other fields have width zero.
-  const bytes = Buffer.concat([Buffer.from('564d41fef9ff070200002a','hex'),Buffer.alloc(2047,0xaa)]);
-  assert.equal(bytes.length,2058);
-  const old = 340_000_000n + 600_000n*BigInt(bytes.length) + 17_000_000n;
+  const bytes = Buffer.concat([Buffer.from('564d41fef9ff1f0200002a','hex'),Buffer.alloc(8191,0xaa)]);
+  assert.equal(bytes.length,8202);
+  const old = 340_000_000n + 600_000n*BigInt(bytes.length) + 65_000_000n;
   assert.equal(rejected(await mint(bytes,'Low',1,1,old)),price);
   assert.equal(await escrow(),0n);
   assert.equal(await status(bytes),0);
@@ -1352,6 +1349,8 @@ test('8192 packed verticals mint with the work quote and retain rent',async t=>{
   assert.equal(await status(bytes),2);
   assert.equal(await escrow(),0n);
   const itemAddress = (await read(collection,'get_nft_address_by_index',arg(hash(bytes)))).readAddress();
+  const data = await read(itemAddress,'get_drawing_bytes',arg(0n),arg(BigInt(bytes.length)));
+  assert.deepEqual(Buffer.from(readDrawing(data.readCell(),bytes.length)),bytes);
   const balance = (await chain.getContract(itemAddress)).balance;
   const spent = before-await alice.getBalance()-price;
   assert(spent>old && spent<allowance(bytes));

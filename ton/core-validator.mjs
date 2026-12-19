@@ -4,7 +4,7 @@ import { Buffer } from 'buffer';
 import { nameRule, validName } from './client.mjs';
 import { acceptQuote } from './core-pricing.mjs';
 
-export const canvasBudget = { bytes:256*1024, strokes:8192 };
+export const canvasBudget = { bytes:256*1024, strokes:32768 };
 // Reserve 512 bytes (more than twice the tested active V4R2/W5 overhead)
 // out of the 65,535-byte external message for the wallet envelope.
 // Size the complete indexed mint BOC (including name, routing and CRC), not
@@ -77,12 +77,12 @@ export function validationCells(bytes,work,mint,compact=true) {
 
 // Refundable allowance, not a fee. Keep the prior schedule on approved
 // older Validators and for any path without a tested tighter bound.
-export function validationAllowance(bytes,work,mint,compact=true) {
+export function validationAllowance(bytes,work,mint,compact=true,strokes=canvasBudget.strokes) {
   const [rows,vectors,dots,checks,lineEntries,shared] = work;
   const plan = scanPlan(bytes,work,compact);
   // Even the largest allowed tree (2560 cells, 64 leaves) fits below
   // this threshold. Avoid walking it twice for ordinary mints.
-  if (mint && plan.cells+2560+128+12>60000 && plan.cells+framingCells(mint)>60000) {
+  if (rows+vectors>strokes || (mint && plan.cells+2560+128+12>60000 && plan.cells+framingCells(mint)>60000)) {
     throw Object.assign(Error('Drawing exceeds Validator capacity'),{mintCode:'VALIDATOR_CAPACITY'});
   }
   const axes = vectors && (bytes[4]&1);

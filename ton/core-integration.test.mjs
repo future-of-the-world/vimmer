@@ -149,9 +149,10 @@ test('unsigned core plans, verified gallery quotes, NFT reads and preview use th
 
   // Skipped rows with long coordinates straddle cell and leaf boundaries.
   // Vary only the start to compare native subtree sharing with high entropy.
+  const wideStrokes = 8192; // 14 bytes per row; keep both fixtures within the byte budget.
   function drawing(irregular) {
     const bytes = [86,77,65,224];
-    for (let i=1;i<canvasBudget.strokes;i++) {
+    for (let i=1;i<wideStrokes;i++) {
       const x = irregular ? createHash('sha256').update(String(i)).digest().readUInt32LE() % (2**30) : 2**28;
       bytes.push(255,129,128,2); // extended position, skip 16,384 rows
       for (let n of [x,2**28]) {
@@ -180,7 +181,7 @@ test('unsigned core plans, verified gallery quotes, NFT reads and preview use th
   assert.equal(account.balance,large.storage);
   assert(account.account.account.storageStats.used.cells < BigInt(Math.ceil(wide.length/127)));
   assert.equal(large.storage,account.account.account.storageStats.used.cells*BigInt(args[6]));
-  t.diagnostic(`${wide.length} bytes, ${canvasBudget.strokes} strokes, ${size} BOC bytes: ${before-await artist.getBalance()-large.price} nanotons above mint fee`);
+  t.diagnostic(`${wide.length} bytes, ${wideStrokes} strokes, ${size} BOC bytes: ${before-await artist.getBalance()-large.price} nanotons above mint fee`);
 
   // Irregular coordinates: even a smaller source can exceed the BOC budget.
   const rejected = drawing(true);
@@ -334,6 +335,8 @@ test('retired implementations return at fresh addresses with their original code
   const bytes = Buffer.from('564d41e0','hex');
   const restricted = createReader({...config,controllerCodeHash:'wrong'},transport);
   await assert.rejects(prepare(bytes,'Test',restricted),{mintCode:'CONTROLLER_MISMATCH'});
+  const larger = Buffer.concat([bytes,Buffer.alloc(8192)]);
+  await assert.rejects(prepare(larger,'Larger'),{mintCode:'VALIDATOR_CAPACITY'});
   const one = await prepare(bytes,'Original');
   await replay(artist,[one.message]);
   const original = await reader.confirmedMint(one.id);
@@ -415,6 +418,7 @@ test('retired implementations return at fresh addresses with their original code
       new RegExp('Unexpected '+role+' code hash'));
   }
   await replace(first,second,1);
+  await prepare(larger,'Larger');
   await assert.rejects(plan(a,options),/on-chain activity/);
   const third = await deploy('13','e98dbc8');
   for (const role of roles) {
@@ -425,5 +429,6 @@ test('retired implementations return at fresh addresses with their original code
   assert(first.funding.equals(third.funding));
   assert.equal(new Set([first,second,third].map(g=>g.worker.toRawString())).size,3);
   await replace(second,third,2);
+  await assert.rejects(prepare(larger,'Larger'),{mintCode:'VALIDATOR_CAPACITY'});
   assert.equal((await read(third.controller.address,'get_escrow'))[0],0n);
 });

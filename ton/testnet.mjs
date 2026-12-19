@@ -235,19 +235,22 @@ export async function plan([cmd,...args],{only,network='testnet',read=getter,get
     }
     case 'plan-controller': {
       await verify(a,'collection');
-      checkPeer((await code('core/controller')).hash().toString('hex'),'validator',await verify(c,'validator'));
-      checkPool(await read(c,'get_pool'),await read(c,'get_limits'));
+      const checker = await verify(c,'validator');
+      checkPeer((await code('core/controller')).hash().toString('hex'),'validator',checker);
+      checkPool(await read(c,'get_pool'),await read(c,'get_limits'),checker);
       const pricing = deploy('pricing',{code:await code('core/pricing'),data:pricingData(parse(b),parse(d),coins(e),funding(5))},'0.1');
       deploy('controller',{code:await code('core/controller'),
         data:controllerData(parse(a),parse(b),parse(c),pricing)},'0.25');
       break;
     }
     case 'plan-validator': deploy('validator',{code:await code('core/validator'),data:validatorData(uint(a,32),parse(b))},'0.35'); break;
-    case 'plan-set-validator':
-      checkPeer(await verify(a,'controller'),'validator',await verify(b,'validator'));
-      checkPool(await read(b,'get_pool'),await read(b,'get_limits'));
+    case 'plan-set-validator': {
+      const checker = await verify(b,'validator');
+      checkPeer(await verify(a,'controller'),'validator',checker);
+      checkPool(await read(b,'get_pool'),await read(b,'get_limits'),checker);
       send(setValidatorBody(parse(b)));
       break;
+    }
     case 'plan-drain':
       await verify(a,'controller');
       send(beginCell().storeUint(0x44524149,32).storeUint(uint(b,64),64).storeBit(flag(c)).endCell());
@@ -376,7 +379,7 @@ export async function plan([cmd,...args],{only,network='testnet',read=getter,get
       const mint = submission(bytes,active.controller,{route:active.route,revision:active.revision,
         handle:args[7],template:active.template});
       contracts.drawingId = '0x'+createHash('sha256').update(bytes).digest('hex');
-      messages.push({address:str(parse(c)),amount:String(coins(e)+validationAllowance(bytes,work,mint,active.compact)+itemStorage(mint,uint(f,120),uint(g,16))),payload:boc(mint)});
+      messages.push({address:str(parse(c)),amount:String(coins(e)+validationAllowance(bytes,work,mint,active.compact,active.strokes)+itemStorage(mint,uint(f,120),uint(g,16))),payload:boc(mint)});
       break;
     }
     case 'reclaim-mint': send(reclaimBody(uint(b,64))); break;

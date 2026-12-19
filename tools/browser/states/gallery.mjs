@@ -64,7 +64,7 @@ export async function loadDrafts() {
   }
   return [record];
 }
-export const mintBudget = {bytes:is('invalid-drawing')?1:8192,strokes:1024};
+export const mintBudget = {bytes:is('invalid-drawing')?1:256*1024,strokes:32768};
 export const reader = {
   address:'mock', network:'testnet',
   async page(offset,owner) {

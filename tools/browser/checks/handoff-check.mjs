@@ -36,12 +36,13 @@ async function openContext(options, {holdDraftChecks = false} = {}) {
           import { galleryPage, sendDrawing } from '${handoff}';
           import init, { compile_vms } from '${previewEngine}';
           function dots(dense) {
-            // Canonical VMA with 3,000 dots, in a row or packed into a rectangle.
-            const bytes = new Uint8Array(3 + 3000);
+            // Use the full Canvas budget for the dense rectangle.
+            const count = dense ? 32768 : 3000;
+            const bytes = new Uint8Array(3 + count);
             bytes.set([86, 77, 65]);
             // Each row starts at x=0, then successive dots are one or two half-cells apart.
-            const columns = dense ? 60 : 3000;
-            for (let i = 0; i < 3000; i++) {
+            const columns = dense ? 256 : count;
+            for (let i = 0; i < count; i++) {
               bytes[3 + i] = i % columns === 0 ? 224 : dense ? 0 : 16;
             }
             return bytes;
@@ -425,7 +426,7 @@ try {
   assert.equal(await name.inputValue(), 'Large_drawing');
   await target.close();
   for (const [button, width, height] of [
-    ['Send dense drawing', 31, 26],
+    ['Send dense drawing', 129, 65],
     ['Send diamond', 5, 5],
   ]) {
     const test = await openFixtureDraft(button);
