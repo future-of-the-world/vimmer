@@ -34,6 +34,8 @@ struct Pending {
     until:uint32
     draft:Cell<Issue>?
     template:cell?
+    reported:bool
+    nameReading:Cell<Reading>? = null
 }
 struct Grace {
     old:address
@@ -60,23 +62,27 @@ fun pageInit(routing:Routing,path:uint248):AutoDeployAddress {
         collection:contract.getAddress(),path,count:0,entries:[]}.toCell()}};
 }
 
-fun targets(routing:Routing,drawingPath:uint248,namePath:uint248):Cell<Pages> {
-    return Pages {drawings:pageInit(routing,drawingPath).calculateAddress(),
-        names:pageInit(routing,namePath).calculateAddress()}.toCell();
+fun targets(routing:Routing,drawingPath:uint248,receipt:Receipt,drawing:Reading,
+            balance:coins,owner:address? = null):cell {
+    val destinations = Pages {drawings:pageInit(routing,drawingPath).calculateAddress(),
+        names:pageInit(routing,receipt.namePath).calculateAddress()};
+    if (!receipt.reported) { return destinations.toCell(); }
+    // Code plus StateInit; page data and its dictionary add 2 cells per entry.
+    val (cells,_,_) = routing.page.calculateSizeStrict(256);
+    val facts = RegistryFacts {collectionBalance:balance,fixedCells:cells+1,drawing,name:receipt.nameReading};
+    return Registration {destinations,owner,facts:facts.toCell()}.toCell();
 }
 
-fun notify(controller:address,request:uint64,id:uint256,pages:Cell<Pages>?) {
+fun notify(controller:address,request:uint64,id:uint256,pages:cell?) {
     createMessage({dest:controller,value:0,bounce:BounceMode.NoBounce,
         body:Issued {request,id,pages}}).send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
 }
 
-fun finish(mutate r:Registry,id:uint256,p:Pending,success:bool) {
+fun finish(mutate r:Registry,id:uint256,p:Pending,pages:cell? = null) {
     r.drawings.delete(id);
     r.names.delete(p.key);
     r.active -= 1;
     contract.setData(r.toCell());
-    val pages = success ? targets(r.settings.load().routing.load(),
-        pathFor(id,false,p.width),pathFor(p.key,true,p.nameWidth)) : null;
     notify(p.controller,p.request,id,pages);
 }
 
@@ -97,7 +103,7 @@ fun access(routing:Routing,cursor:Cursor,key:uint256,value:cell?) {
 
 fun stored(p:Pending,id:uint256):cell {
     if (p.step == SAVE_NAME) { return beginCell().storeUint(id,256).endCell(); }
-    return Receipt {controller:p.controller,request:p.request,issuance:p.issuance,
+    return Receipt {reported:p.reported,nameReading:p.nameReading!.load(),controller:p.controller,request:p.request,issuance:p.issuance,
         namePath:pathFor(p.key,true,p.nameWidth)}.toCell();
 }
 
@@ -124,7 +130,7 @@ fun advance(mutate r:Registry,id:uint256,mutate p:Pending,incoming:coins) {
         // An installation cannot start after the first delivery window.
         // Its own message can therefore never install after p.until.
         if (blockchain.now() >= p.until-DELIVERY_WINDOW || incoming < funding + grams("0.05")) {
-            finish(mutate r,id,p,false);
+            finish(mutate r,id,p);
             return;
         }
         val template = p.template!;
@@ -162,7 +168,7 @@ fun onBouncedMessage(in:InMessageBounced) {
         }
         val p = pending.loadValue().load();
         assert (p.step == INSTALLING) throw 413;
-        finish(mutate r,id,p,false);
+        finish(mutate r,id,p);
     } else if (op == 0x50414745) {
         val cursor = Cursor.fromSlice(body,{assertEndAfterReading:false});
         if (cursor.step == REPLAY || cursor.step == RECONCILE) { return; }
@@ -171,7 +177,7 @@ fun onBouncedMessage(in:InMessageBounced) {
         val path = pathFor(name ? p.key : cursor.id,name,p.width);
         assert (p.issuance == cursor.issuance && p.step == cursor.step && p.width == cursor.width &&
             in.senderAddress == pageInit(routing,path).calculateAddress()) throw 413;
-        if (p.step < INSTALLING) { finish(mutate r,cursor.id,p,false); }
+        if (p.step < INSTALLING) { finish(mutate r,cursor.id,p); }
         else { returnMessageFunds(p.owner); }
     }
 }
@@ -189,29 +195,24 @@ fun reconcile(routing:Routing,controller:address,request:uint64,id:uint256,width
 fun onInternalMessage(in:InMessage) {
     var r = Registry.fromCell(contract.getData());
     var settings = r.settings.load();
-    if (in.body.isEmpty()) {
-        // A draining Controller no longer receives new admissions. Forward
-        // one small pulse out of a later infrastructure contribution only
-        // after both delivery windows. Silence cannot start a retry loop.
-        if (r.after != 0 && blockchain.now() >= r.after && in.senderAddress == settings.controller &&
-                in.valueCoins >= grams("0.005")) {
-            r.after = 0;
-            contract.setData(r.toCell());
-            createMessage({dest:r.draining!,value:grams("0.003"),bounce:BounceMode.NoBounce,
-                body:Pulse {epoch:r.epoch}}).send(0);
-        }
-        return;
-    }
+    if (in.body.isEmpty()) { return; }
     var routing = settings.routing.load();
     val op = in.body.preloadUint(32);
-    if (op == 0x49535355) {
+    if (op == 0x49535355 || op == 0x49534654) {
         // Unbound issuers can only use the deployment template. A stale
         // quote must bounce before locking either identity, even if both
         // implementations have the same physical cell count.
-        val bound = in.body.remainingRefsCount() == 3;
+        val reported = op == 0x49534654;
+        var bound = in.body.remainingRefsCount() == 3;
         var msg:Issue;
         var expected = routing.originalTemplate;
-        if (bound) {
+        if (reported) {
+            val report = ReportIssue.fromSlice(in.body);
+            msg = report.issue.load();
+            assert (msg.request == report.request && msg.id == report.id && msg.owner == report.owner) throw 413;
+            bound = report.template != null;
+            if (report.template != null) { expected = report.template!; }
+        } else if (bound) {
             val target = BoundIssue.fromSlice(in.body);
             msg = target.issue;
             expected = target.template.load().hash;
@@ -239,10 +240,19 @@ fun onInternalMessage(in:InMessage) {
         // replacement validator, 16 queued drafts must fit alongside them.
         val (_,_,_,fits) = msg.toCell().calculateSize(2560);
         assert (fits) throw 412;
+        // A later admission can wake the draining issuer even when Pricing
+        // skips replenishment. Fund the pulse from the Collection, not the
+        // new request's forwarding budget. Silence never causes a retry loop.
+        if (r.after != 0 && blockchain.now() >= r.after && in.senderAddress == settings.controller &&
+                contract.getOriginalBalance()-in.valueCoins >= grams("0.005")) {
+            r.after = 0;
+            createMessage({dest:r.draining!,value:grams("0.003"),bounce:BounceMode.NoBounce,
+                body:Pulse {epoch:r.epoch}}).send(0);
+        }
         r.seq += 1;
         r.active += 1;
         r.names.set(msg.key,msg.id);
-        var p = Pending {issuance:r.seq,step:CHECK_DRAWING,width:FIRST_BITS,
+        var p = Pending {reported,issuance:r.seq,step:CHECK_DRAWING,width:FIRST_BITS,
             drawingWidth:FIRST_BITS,nameWidth:FIRST_BITS,controller:in.senderAddress,
             request:msg.request,owner:msg.owner,key:msg.key,until:in.createdAt+2*DELIVERY_WINDOW,
             draft:msg.toCell(),template:settings.template};
@@ -255,6 +265,7 @@ fun onInternalMessage(in:InMessage) {
         val path = pathFor(msg.key,byName(cursor.step),cursor.width);
         assert (in.senderAddress == pageInit(routing,path).calculateAddress()) throw 413;
         val id = cursor.id;
+        val balance = max(0,contract.getOriginalBalance()-in.valueCoins);
         if (cursor.step == RECONCILE) {
             assert (msg.key == id) throw 413;
             val requester = cursor.requester!;
@@ -262,11 +273,11 @@ fun onInternalMessage(in:InMessage) {
                 reconcile(routing,requester,cursor.issuance,id,cursor.width+4);
                 return;
             }
-            var pages:Cell<Pages>? = null;
+            var pages:cell? = null;
             if (msg.value != null) {
                 val receipt = Receipt.fromCell(msg.value!);
                 if (receipt.controller == requester && receipt.request == cursor.issuance) {
-                    pages = targets(routing,path,receipt.namePath);
+                    pages = targets(routing,path,receipt,msg.reading!.load(),balance);
                 }
             }
             notify(requester,cursor.issuance,id,pages);
@@ -278,7 +289,7 @@ fun onInternalMessage(in:InMessage) {
                 access(routing,Cursor {id,issuance:0,step:REPLAY,width:cursor.width+4},id,null);
             } else {
                 val receipt = Receipt.fromCell(msg.value!);
-                notify(receipt.controller,receipt.request,id,targets(routing,path,receipt.namePath));
+                notify(receipt.controller,receipt.request,id,targets(routing,path,receipt,msg.reading!.load(),balance));
             }
             return;
         }
@@ -287,7 +298,7 @@ fun onInternalMessage(in:InMessage) {
             msg.key == (byName(p.step) ? p.key : id)) throw 413;
         if (p.step < INSTALLING) {
             if (msg.value != null) {
-                finish(mutate r,id,p,false);
+                finish(mutate r,id,p);
                 return;
             }
             if (msg.full) { p.width += 4; }
@@ -309,10 +320,12 @@ fun onInternalMessage(in:InMessage) {
             } else {
                 assert (msg.value!.hash() == stored(p,id).hash()) throw 413;
                 if (p.step == SAVE_DRAWING) {
-                    finish(mutate r,id,p,true);
+                    val receipt = Receipt.fromCell(msg.value!);
+                    finish(mutate r,id,p,targets(routing,path,receipt,msg.reading!.load(),balance,p.owner));
                     return;
                 }
                 p.nameWidth = p.width;
+                p.nameReading = msg.reading;
                 p.step = SAVE_DRAWING;
                 p.width = p.drawingWidth;
             }
@@ -350,7 +363,7 @@ fun onInternalMessage(in:InMessage) {
         // message. A probe alone is conclusive only after both windows.
         assert (p.step == INSTALLING && (msg.observed >= p.until ||
             (msg.expiredOwner != null && msg.expiredOwner! == p.owner))) throw 413;
-        finish(mutate r,msg.id,p,false);
+        finish(mutate r,msg.id,p);
         return;
     }
     if (op == 0x5245434e) {
@@ -363,7 +376,7 @@ fun onInternalMessage(in:InMessage) {
                 assert (blockchain.now() >= p.until) throw 417;
                 if (p.step < INSTALLING) {
                     // Still probing: no activation was dispatched.
-                    finish(mutate r,msg.id,p,false);
+                    finish(mutate r,msg.id,p);
                 } else if (p.step == INSTALLING) {
                     createMessage({dest:itemInit(routing,msg.id),value:0,bounce:BounceMode.RichBounceOnlyRootCell,
                         body:Seal {issuance:p.issuance,id:msg.id}})

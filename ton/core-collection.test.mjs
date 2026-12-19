@@ -221,7 +221,7 @@ test('concurrent last-slot writes descend without migrating a full name page',as
   const data = shard.account.storage.state.state.data.beginParse();
   const collection = data.loadAddress(), path = data.loadUintBig(248);
   assert.equal(data.loadUint(16),1);
-  const entries = data.loadDict(Dictionary.Keys.BigUint(256),Dictionary.Values.BigUint(256));
+  const entries = data.loadDict(Dictionary.Keys.BigUint(256),Dictionary.Values.BigUint(55+256));
   const prefix = first.key >> 246n;
   for (let i=0;i<15998;i++) entries.set((prefix<<246n) | (hash('seed'+i)>>10n),hash('id'+i));
   shard.account.storage.state.state.data = beginCell().storeAddress(collection).storeUint(path,248)

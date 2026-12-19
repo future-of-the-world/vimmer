@@ -10,12 +10,12 @@ export const canvasBudget = { bytes:256*1024, strokes:8192 };
 // Size the complete indexed mint BOC (including name, routing and CRC), not
 // the source or its base64 representation. No signing or wallet access here.
 export const maxMintBoc = 65_535 - 512;
-export function validatorData(release,admin) {
+export function validatorData(release,admin,pool=250_000_000n) {
   if (admin?.workChain!==0) throw Error('Expected basechain Validator admin');
-  // Seed the three on-demand slots from the existing 0.15 deployment balance.
+  // Worker seeds and rent are earmarked inside the primary balance.
   return beginCell().storeUint(release,32).storeUint(0,64)
     .storeUint(0,8).storeUint(0,16).storeDict(null)
-    .storeAddress(admin).storeUint(0,8).storeUint(0,8).storeCoins(60_000_000n).storeDict(null)
+    .storeAddress(admin).storeUint(0,8).storeUint(0,8).storeCoins(pool).storeDict(null)
     .storeAddress(null).endCell();
 }
 export const expireScan = job => beginCell().storeUint(0x45585052,32).storeUint(job,64).endCell();

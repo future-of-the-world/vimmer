@@ -9,7 +9,7 @@ import { actionAllowance, reclaimBody, setValidatorBody } from './client.mjs';
 import { initializer,page,lookup } from './core-registry-fixture.mjs';
 import { registryData, authorize, resume } from './core-collection.mjs';
 import { controllerData } from './core-controller.mjs';
-import { acceptQuote, pricingData, policy, itemStorage, defaultFunding } from './core-pricing.mjs';
+import { acceptQuote, pricingData, policy, itemStorage, defaultFunding, defaultTargets } from './core-pricing.mjs';
 import { readDrawing } from './vimmers-reader.mjs';
 import { canvasEngine } from './canvas-engine.mjs';
 
@@ -28,7 +28,8 @@ const setup = async () => {
   const [admin,alice,bob,treasury] = await Promise.all(['admin','alice','bob','treasury'].map(n=>chain.treasury(n)));
   async function deploy(code,data) {
     const init = {code,data}, to = contractAddress(0,init);
-    await admin.send({to,init,value:toNano(code.equals(checker)||code.equals(pricer)?'0.15':'0.4')});
+    const amount = code.equals(checker)?'0.35':code.equals(pricer)?'0.1':code.equals(service)?'0.25':'0.4';
+    await admin.send({to,init,value:toNano(amount)});
     return to;
   }
   const collection = await deploy(registry,registryData(admin.address,new Address(0,Buffer.alloc(32)),item,initializer,page));
@@ -69,7 +70,7 @@ test('mint pays treasury once on acknowledgement, refunds duplicates and validat
   const first = await mint();
   success(first);
   assert.equal(await status(dot),2);
-  assert.equal(paid(first)[0].inMessage.info.value.coins,price-toNano('0.06'));
+  assert.equal(paid(first)[0].inMessage.info.value.coins,price-toNano('0.04'));
   assert.equal(paid(await send(alice,resume(hash(dot)),collection)).length,0);
   assert.equal(rejected(await mint(dot,'Other')),price);
   assert.equal(rejected(await mint(Buffer.from('564d4102e2','hex'),'dot')),price);
@@ -77,15 +78,72 @@ test('mint pays treasury once on acknowledgement, refunds duplicates and validat
   assert.equal(await escrow(),0n);
 });
 
+test('concurrent grants pay each ordinal once; a funded page receives nothing',async()=>{
+  const {chain,admin,alice,controller,treasury,pricing,escrow} = await setup();
+  // Only 25 years to exercise the initial tranche and the smaller marginal
+  // grant with a few records. All draws and names hit the same two pages.
+  const targets = {...defaultTargets,registryYears:25,collection:0n};
+  success(await admin.send({to:pricing,value:actionAllowance,body:policy(treasury.address,price,false,undefined,targets)}));
+  const matching = make=>{
+    const found = [];
+    let prefix;
+    for (let i=100;found.length<5;i++) {
+      const [v,key] = make(i);
+      prefix ??= key>>246n;
+      if (key>>246n===prefix) found.push(v);
+    }
+    return found;
+  };
+  const names = matching(i=>['Art'+i,BigInt('0x'+beginCell().storeStringTail('art'+i).endCell().hash().toString('hex'))]);
+  const draws = matching(i=>{
+    const bytes = Buffer.from([86,77,65,2,192,128+2*i%128,2*i>>7]);
+    return [bytes,hash(bytes)];
+  });
+  const queued = i=>chain.sendMessageIter(internal({from:alice.address,to:pricing,value:toNano('1'),
+    body:submission(draws[i],controller,{handle:names[i],route:1,revision:2})}),{allowParallel:true});
+  const held = [];
+  for (let i=0;i<4;i++) {
+    const it = await queued(i);
+    await stopAfter(it,0x444f4e49);
+    held.push(it);
+  }
+  assert.equal(await escrow(),price*4n);
+  const pages = new Map();
+  for (const it of held.reverse()) {
+    const {transactions} = await finishStream(it);
+    for (const t of transactions) {
+      const msg = t.inMessage;
+      if (msg.info.src?.equals(controller) && !msg.body.bits.length &&
+          !msg.info.dest.equals(alice.address) && !msg.info.dest.equals(treasury.address)) {
+        const key = msg.info.dest.toRawString();
+        pages.set(key,(pages.get(key)??0n)+msg.info.value.coins);
+      }
+    }
+  }
+  assert.equal(pages.size,2);
+  const unit = (await chain.runGetMethod(pricing,'get_quote')).stack[5].value*25n*110n/10000n;
+  for (const [raw,total] of pages) {
+    const to = Address.parse(raw);
+    const cells = (await chain.getContract(to)).account.account.storageStats.used.cells;
+    assert.equal(total,cells*unit+4n*30000n);
+    success(await admin.send({to,value:toNano('1')}));
+  }
+  const last = await finishStream(await queued(4));
+  const payout = last.transactions.find(t=>t.inMessage.info.dest.equals(treasury.address));
+  assert.equal(payout.inMessage.info.value.coins,price);
+  assert.equal(await escrow(),0n);
+});
+
 test('one GRAM includes all seven infrastructure allocations, with no second payout or failed-mint charge',async()=>{
   const {admin,alice,chain,collection,controller,validator,pricing,treasury,send,read,escrow} = await setup();
   const fee = toNano('1');
-  success(await send(admin,policy(treasury.address,fee,false),pricing));
+  const high = {...defaultTargets,controller:toNano('1'),pricing:toNano('1'),validator:toNano('1'),workers:toNano('1')};
+  success(await send(admin,policy(treasury.address,fee,false,undefined,high),pricing));
   const balance = async address=>(await chain.getContract(address)).balance;
   const before = await balance(controller);
   const request = submission(dot,controller,{handle:'Dot',revision:2,route:1});
   const quote = (await chain.runGetMethod(pricing,'get_quote')).stack;
-  assert.equal(quote[4].value,toNano('0.06'));
+  assert.equal(quote[4].value,toNano('0.05'));
   assert.equal(quote[6].value,100n);
   const storage = itemStorage(request,quote[5].value,(await read(collection,'get_item_cells')).readBigNumber());
   const mint = ()=>send(alice,request,pricing,fee+allowance(dot)+storage);
@@ -94,20 +152,21 @@ test('one GRAM includes all seven infrastructure allocations, with no second pay
   const paid = (receipt,address)=>receipt.transactions.filter(t=>
     t.inMessage?.info.src?.equals(controller) && t.inMessage.info.dest.equals(address))
     .map(t=>t.inMessage.info.value.coins);
-  assert.deepEqual(paid(first,treasury.address),[toNano('0.94')]);
+  assert.deepEqual(paid(first,treasury.address),[toNano('0.95')]);
   const deposit = first.transactions.find(t=>op(t)===0x504f4f4c).inMessage;
   assert(deposit.info.dest.equals(validator));
   assert.equal(deposit.info.value.coins,defaultFunding.workers);
-  assert.deepEqual(await pool({chain,validator}),[0,3,70000000,0]);
+  assert.deepEqual(await pool({chain,validator}),[0,3,255000000,0]);
   assert.equal(await balance(controller)-before,defaultFunding.controller);
   const pages = first.transactions.filter(t=>op(t)===0x50414745).map(t=>t.inMessage.info.dest);
   assert.equal(pages.length,2);
   const recipients = [pricing,collection,validator,...pages];
   for (const [i,address] of recipients.entries()) {
-    // The pool contribution above is separate from the primary allocation.
+    const amount = [defaultFunding.pricing,defaultFunding.collection,defaultFunding.validator,
+      defaultFunding.names,defaultFunding.drawings][i];
     const transfers = first.transactions.filter(t=>t.inMessage?.info.src?.equals(controller) &&
       t.inMessage.info.dest.equals(address) && t.inMessage.body.bits.length===0);
-    assert.deepEqual(transfers.map(t=>t.inMessage.info.value.coins),[toNano(i<3?'0.005':'0.015')]);
+    assert.deepEqual(transfers.map(t=>t.inMessage.info.value.coins),[amount]);
   }
   const itemAddress = (await read(collection,'get_nft_address_by_index',arg(hash(dot)))).readAddress();
   assert.equal(await balance(itemAddress),storage);
@@ -131,13 +190,14 @@ test('policy revisions pin the split and term and reject impossible allocations'
   assert(tooLow.transactions.some(t=>t.description.computePhase.exitCode===416));
   const first = await queued();
   await first.next();
-  success(await send(admin,policy(treasury.address,price,false,updated),pricing));
+  const high = {...defaultTargets,controller:toNano('1'),pricing:toNano('1'),validator:toNano('1'),workers:toNano('1')};
+  success(await send(admin,policy(treasury.address,price,false,updated,high),pricing));
   const txs = [];
   for await (const tx of first) txs.push(tx);
   const payment = txs=>txs.find(t=>t.inMessage?.info.dest.equals(treasury.address)).inMessage.info.value.coins;
-  assert.equal(payment(txs),toNano('0.14'));
+  assert.equal(payment(txs),toNano('0.16'));
   const credit = txs=>txs.find(t=>op(t)===0x504f4f4c).inMessage.info.value.coins;
-  assert.equal(credit(txs),defaultFunding.workers);
+  assert(!txs.some(t=>op(t)===0x504f4f4c));
   const storage = async bytes=>{
     const to = (await read(collection,'get_nft_address_by_index',arg(hash(bytes)))).readAddress();
     return (await chain.getContract(to)).balance;
@@ -146,7 +206,7 @@ test('policy revisions pin the split and term and reject impossible allocations'
   const next = Buffer.from('564d4102e2','hex');
   const second = await mint(next,'Dog',2);
   success(second);
-  assert.equal(payment(second.transactions),toNano('0.118'));
+  assert.equal(payment(second.transactions),toNano('0.1215'));
   assert.equal(credit(second.transactions),updated.workers);
   assert.equal(await storage(next)*4n,old);
   const [name,drawing] = second.transactions.filter(t=>op(t)===0x50414745).map(t=>t.inMessage.info.dest);
@@ -171,6 +231,64 @@ test('a changed quote or pause blocks new requests but cannot redirect existing 
   assert.equal(await escrow(),0n);
   assert((await treasury.getBalance()) > before);
   for (const rev of [1,3]) assert((await mint(dot,'Cat',rev)).transactions.some(t=>t.description.computePhase.exitCode===416));
+});
+
+test('Pricing cannot release escrow twice, exceed the cap, or replace the pinned issuer',async()=>{
+  const {chain,admin,alice,bob,pricing,controller,treasury,queued,run,next,retire,escrow,send} = await generations();
+  const stream = await queued();
+  await stopAfter(stream,0x444f4e49);
+  const instruction = (payer,amount,grant)=>beginCell().storeUint(0x53504c54,32).storeUint(1,64)
+    .storeAddress(payer).storeRef(beginCell().storeCoins(amount).storeCoins(grant)
+      .storeCoins(0).storeCoins(0).storeCoins(0).storeCoins(0).storeCoins(0).storeCoins(0)).endCell();
+  const check = async (from,payer,amount,grant,exit)=>{
+    const receipt = await chain.sendMessage(internal({from,to:controller,value:actionAllowance,
+      body:instruction(payer,toNano(amount),toNano(grant))}));
+    assert.equal(receipt.transactions[0].description.computePhase.exitCode,exit);
+    assert.equal(await escrow(),price);
+  };
+  await check(bob.address,alice.address,'0.20','0',413);
+  await check(pricing,bob.address,'0.20','0',413);
+  await check(pricing,alice.address,'0.19','0',412);
+  await check(pricing,alice.address,'0.14','0.06',412);
+  success(await run('set-pricing',controller,next.pricing));
+  await check(next.pricing,alice.address,'0.20','0',413);
+  success(await send(admin,policy(bob.address,toNano('1'),true),pricing));
+  success(await retire('pricing'));
+  const paid = await finishStream(stream);
+  assert.equal(paid.transactions.filter(t=>t.inMessage.info.dest.equals(treasury.address) &&
+    t.inMessage.info.value.coins===toNano('0.16')).length,1);
+  assert.equal(await escrow(),0n);
+  assert((await chain.getContract(pricing)).balance<=toNano('0.02'));
+  const before = await treasury.getBalance();
+  const reply = paid.transactions.find(t=>op(t)===0x53504c54).inMessage.body;
+  success(await chain.sendMessage(internal({from:pricing,to:controller,body:reply,value:actionAllowance})));
+  assert.equal(await treasury.getBalance(),before);
+});
+
+test('registration replay keeps original page readings and returns delayed change to the artist',async()=>{
+  const {collection,controller,treasury,alice,admin,send,escrow,queued,read,chain} = await setup();
+  const it = await queued();
+  await stopAfter(it,0x50414744,2);
+  const address = async (key,byName)=>{
+    const data = await read(collection,'get_registry',arg(key),arg(byName?-1n:0n),arg(10n));
+    data.readBigNumber();
+    assert(data.readBoolean());
+    return data.readAddress();
+  };
+  const key = BigInt('0x'+beginCell().storeStringTail('dot').endCell().hash().toString('hex'));
+  const pages = [await address(hash(dot),false),await address(key,true)];
+  // Later donations must not change the recorded first-write grant on replay.
+  for (const to of pages) success(await admin.send({to,value:toNano('1')}));
+  const result = await send(alice,resume(hash(dot)),collection,actionAllowance);
+  success(result);
+  for (const page of pages) assert.equal(result.transactions.filter(t=>t.inMessage.info.src?.equals(controller) &&
+    t.inMessage.info.dest.equals(page) && t.inMessage.info.value.coins===defaultFunding.names).length,1);
+  const before = await alice.getBalance(), retained=(await chain.getContract(controller)).balance;
+  const late = await finishStream(it);
+  assert(!late.transactions.some(t=>t.inMessage.info.dest.equals(treasury.address)));
+  assert((await alice.getBalance())>before);
+  assert.equal((await chain.getContract(controller)).balance,retained);
+  assert.equal(await escrow(),0n);
 });
 
 test('only the collection can settle; no timeout refund once issuance is submitted',async()=>{
@@ -394,10 +512,10 @@ test('draining bars delayed quotes, preserves escrow through cutover and allows 
   success(fresh);
   assert.equal(await status(dot),2);
   assert.equal(fresh.transactions.filter(t=>t.inMessage?.info.dest.equals(bob.address) &&
-    t.inMessage.info.value.coins===toNano('0.24')).length,1);
+    t.inMessage.info.value.coins===toNano('0.26')).length,1);
   const settled = await finishStream(old);
   assert.equal(settled.transactions.filter(t=>t.inMessage?.info.dest.equals(f.treasury.address) &&
-    t.inMessage.info.value.coins===toNano('0.14')).length,1);
+    t.inMessage.info.value.coins===toNano('0.16')).length,1);
   assert.equal(await escrow(),0n);
   assert.equal(await status(rows),2);
   assert.equal((await chain.runGetMethod(collection,'get_handover')).stack[1].value,0n);
@@ -420,7 +538,7 @@ test('handover includes submitted issues and emergency revocation refunds before
     for (;;) {
       const tx = (await it.next()).value;
       assert(tx && !tx.description.aborted);
-      if (op({inMessage:tx.outMessages.get(0)})===0x49535355) break;
+      if (op({inMessage:tx.outMessages.get(0)})===0x49534654) break;
     }
     success(await drain(controller));
     success(await rotate(controller,next.controller));
@@ -552,7 +670,7 @@ test('primary and all three workers finish under pinned terms across a full serv
   for (const {stream,bytes} of jobs) {
     const receipt = await finishStream(stream);
     assert.equal(receipt.transactions.filter(tx=>tx.inMessage?.info.dest.equals(f.treasury.address) &&
-      tx.inMessage.info.value.coins===toNano('0.14')).length,1);
+      tx.inMessage.info.value.coins===toNano('0.16')).length,1);
     const address = (await read(collection,'get_nft_address_by_index',arg(hash(bytes)))).readAddress();
     const data = await read(address,'get_drawing_bytes',arg(0n),arg(BigInt(bytes.length)));
     assert.deepEqual(Buffer.from(readDrawing(data.readCell(),bytes.length)),bytes);
@@ -569,7 +687,9 @@ test('primary and all three workers finish under pinned terms across a full serv
   const retained = await total(old);
   const net = credit-debit;
   assert.equal(retained,toNano('0.095'));
-  assert(net>toNano('0.6') && net<available-retained);
+  // No fixed retained percentage of these sales: all three services met
+  // their balance targets. Bound the actual migration cost, not revenue.
+  assert(net>available-retained-toNano('0.01') && net<available-retained);
   t.diagnostic('nanounits: '+JSON.stringify({start,available,retained,credit,debit,net,
     migrationCost:available-retained-net,cutoverCost:wallet-before},(_,v)=>typeof v==='bigint'?String(v):v));
   assert.equal((await pool({...f,validator:next.validator}))[3],0);
@@ -624,7 +744,7 @@ test('indexed overflow uses three workers, retries only once, and protects the p
   const workers = await Promise.all([1,2,3].map(i=>worker(f,i)));
   const accounts = [validator,...workers];
   assert.equal(new Set(accounts.map(a=>a.toRawString())).size,4);
-  assert.deepEqual(await pool(f),[0,3,60000000,0]);
+  assert.deepEqual(await pool(f),[0,3,250000000,0]);
   const held = [];
   for (let i=1;i<=12;i++) held.push(await holdScan(f,indexedFan(i)));
   for (const address of accounts) {
@@ -632,7 +752,7 @@ test('indexed overflow uses three workers, retries only once, and protects the p
     assert.equal(jobs,3);
     assert(reserved>limit*0.9 && reserved<=limit);
   }
-  assert.deepEqual(await pool(f),[0,3,0,7]);
+  assert.deepEqual(await pool(f),[0,3,190000000,7]);
   const budget = await capacity(f);
   const bytes = indexedFan(13);
   const refused = await mint(bytes,'Extra');
@@ -667,7 +787,7 @@ test('worker rent accumulates on the primary and replenishes only activated slot
   const delegated = await mint();
   success(delegated);
   assert.equal(delegated.transactions.filter(t=>op(t)===0x5844454c).length,1);
-  assert.deepEqual(await pool(f),[0,3,50000000,1]);
+  assert.deepEqual(await pool(f),[0,3,230000000,1]);
   assert.equal(await balance(first),toNano('0.02'));
   assert.equal(await balance(unused),0n);
   chain.now+=3600;
@@ -686,12 +806,12 @@ test('worker rent accumulates on the primary and replenishes only activated slot
   assert(await balance(first)>=toNano('0.02'));
   assert.equal(await balance(unused),0n);
   const [,,reserve,mask] = await pool(f);
-  assert(reserve>0 && reserve<60000000);
+  assert(reserve>0 && reserve<230000000);
   assert.equal(mask,1);
   const again = await mint(Buffer.from('564d4102e4','hex'),'SameYear');
   success(again);
   assert.equal(payments(again).length,0);
-  assert.equal((await pool(f))[2],reserve+10000000);
+  assert.equal((await pool(f))[2],reserve);
 });
 
 test('a bounced first dispatch restores its seed and refunds without rerouting',async()=>{
@@ -702,12 +822,12 @@ test('a bounced first dispatch restores its seed and refunds without rerouting',
   const address = await worker(f,1);
   // A non-worker at the destination rejects the internal Delegate.
   await chain.setShardAccount(address,createShardAccount({address,code:checker,
-    data:validatorData(1,f.admin.address),balance:toNano('0.15')}));
+    data:validatorData(1,f.admin.address),balance:toNano('0.35')}));
   const before = (await chain.getContract(validator)).balance;
   const failed = await mint(indexedFan(4),'Blocked');
   assert.equal(failed.transactions.filter(t=>op(t)===0x5844454c).length,1);
   assert.equal(rejected(failed),price);
-  assert.deepEqual(await pool(f),[0,3,60000000,0]);
+  assert.deepEqual(await pool(f),[0,3,250000000,0]);
   assert.equal((await chain.getContract(validator)).balance,before);
   assert.equal(await escrow(),3n*price);
   chain.now+=3600;
@@ -845,9 +965,9 @@ async function stopAfter(stream,opcode,occurrence=1) {
 
 test('one later admission reconciles every interruption and late delivery cannot double settle',async()=>{
   for (const [cut,n,installed] of [
-    [0x50524943,1,false], [0x43484b21,1,false], [0x44454349,1,false], [0x49535355,1,false],
+    [0x50524943,1,false], [0x43484b21,1,false], [0x44454349,1,false], [0x49534654,1,false],
     [0x494e5354,1,true], [0x53454144,1,true], [0x50414745,1,true], [0x50414744,1,true],
-    [0x50414745,2,true], [0x50414744,2,true],
+    [0x50414745,2,true], [0x50414744,2,true], [0x444f4e49,1,true], [0x46414354,1,true],
   ]) {
     const f = await setup();
     const {chain,alice,bob,controller,collection,treasury,send,status,escrow,read} = f;
@@ -869,7 +989,7 @@ test('one later admission reconciles every interruption and late delivery cannot
     const all = [...result.transactions,...late];
     const payouts = all.filter(t=>t.inMessage?.info.dest.equals(treasury.address));
     assert.deepEqual(payouts.map(t=>t.inMessage.info.value.coins),
-      Array(installed ? 2 : 1).fill(price-toNano('0.06')));
+      Array(installed ? 2 : 1).fill(price-toNano('0.04')));
     const refunds = all.filter(t=>op(t)===0x52454a32);
     assert.equal(refunds.length,installed ? 0 : 1);
     if (!installed) {
@@ -887,7 +1007,7 @@ test('one later admission reconciles every interruption and late delivery cannot
 });
 
 test('an overdue installation cannot replace a new owner after both locks are released',async()=>{
-  for (const cut of [0x44454349,0x49535355]) {
+  for (const cut of [0x44454349,0x49534654]) {
     const {chain,queued,controller,collection,pricing,bob,read,escrow,mint,send} = await setup();
     const delayed = await queued();
     await stopAfter(delayed,cut);
@@ -956,13 +1076,15 @@ test('primary traffic frees an expired worker checkpoint without funding it from
   assert.equal(await f.escrow(),0n);
   assert.equal(await f.status(dot),2);
   const after = (await f.chain.getContract(f.controller)).balance;
-  assert(after>=before-price-actionAllowance+defaultFunding.controller-toNano('0.001'));
+  assert(after>=before-price-actionAllowance-toNano('0.001'));
   assert.equal(rejected(await finishStream(pending)),undefined);
 });
 
 test('a later settlement can wake the draining Controller without new mint authority',async()=>{
   const f = await generations();
   const {next,chain,controller,collection,escrow,status,send,alice} = f;
+  // A fully funded Collection gets no optional settlement transfer.
+  success(await f.admin.send({to:collection,value:toNano('1')}));
   const it = await f.queued();
   await stopAfter(it,0x494e5354);
   const second = await f.queued(Buffer.from('564d4102e2','hex'));
@@ -975,6 +1097,7 @@ test('a later settlement can wake the draining Controller without new mint autho
       {handle:'Next'+i,revision:1,route:1});
     const result = await send(alice,request,next.pricing,toNano('1'));
     success(result);
+    assert(!result.transactions.some(t=>t.inMessage?.info.dest.equals(collection) && !t.inMessage.body.bits.length));
     assert.equal(await escrow(),i===0?price:0n);
   }
   assert.equal(await status(dot),2);
@@ -1022,7 +1145,7 @@ test('the CLI resume value settles every interrupted installation and page ackno
     assert.equal(await status(dot),2);
     assert.equal(await escrow(),0n);
     const payments = replay.transactions.filter(t=>t.inMessage?.info.dest.equals(treasury.address));
-    assert.deepEqual(payments.map(t=>t.inMessage.info.value.coins),[price-toNano('0.06')]);
+    assert.deepEqual(payments.map(t=>t.inMessage.info.value.coins),[price-toNano('0.04')]);
   }
 });
 

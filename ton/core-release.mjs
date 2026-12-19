@@ -1,6 +1,6 @@
 // Approval is by compiled code, not source revision or deployment order.
 // The layout determines where to encode a new instance in StateInit.
-export const collectionHash = 'cbc938214a7f99f99d0e817b048b54e8a47c6f121d68f4e3ae9accaf08203478';
+export const collectionHash = '72f0e0caf155fa8c4eaeea266b64f3be76f1b6a1cfd4105ca28f615338bae8bb';
 const implementations = [
   {
     collection:collectionHash,
@@ -43,6 +43,17 @@ const implementations = [
     receipts:true,
     bindsTemplate:true,
   },
+  {
+    collection:collectionHash,
+    controller:'9036da1e6f61b394ba3f7a165c466f710edb54b7aa870936d2dc9661efb9abcf',
+    validator:'5e9d2d0acf2c0fe99df2d9b5d7d1e701ea3ee90d79042c881c900dd141366c1c',
+    pricing:'add45737676cad71f74b6e3300ae07174bac202056161eab6feff21ca28554d9',
+    instanceField:true,
+    recovery:true,
+    receipts:true,
+    bindsTemplate:true,
+    settlement:true,
+  },
 ];
 
 export function bindsTemplate(controller) {
@@ -58,7 +69,8 @@ export function approvedService(role,hash) {
 export function checkPeer(controller,role,hash) {
   const issuer = implementations.find(entry=>entry.controller===controller);
   const feature = role==='pricing' ? 'receipts' : 'recovery';
-  if (!issuer || !implementations.some(entry=>entry[role]===hash && (!issuer[feature] || entry[feature]))) {
+  if (!issuer || !implementations.some(entry=>entry[role]===hash &&
+      entry.settlement===issuer.settlement && (!issuer[feature] || entry[feature]))) {
     throw Error('Incompatible '+role+' implementation');
   }
 }
@@ -71,7 +83,7 @@ export function serviceLayout(collection,hashes) {
   const match = implementations.find(entry=>entry.collection===collection &&
     ['controller','pricing','validator'].every(role=>entry[role]===hashes[role]));
   if (!match) throw Error('Unapproved service implementation');
-  return {instanceField:match.instanceField,recovery:!!match.recovery};
+  return {instanceField:match.instanceField,recovery:!!match.recovery,settlement:!!match.settlement};
 }
 
 export function acceptsService(config,role,hash) {

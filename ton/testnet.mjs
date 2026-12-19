@@ -10,7 +10,7 @@ import { runTolkCompiler } from '@ton/tolk-js';
 import { tonNetwork } from './network.mjs';
 import { registryData, registryLookup, authorize, resume, setPreview } from './core-collection.mjs';
 import { controllerData, setPricing } from './core-controller.mjs';
-import { pricingData, policy, itemStorage } from './core-pricing.mjs';
+import { pricingData, policy, itemStorage, readTargets } from './core-pricing.mjs';
 import { canvasEngine } from './canvas-engine.mjs';
 import { canvasBudget, submission, validationAllowance, validatorData, expireScan } from './core-validator.mjs';
 import { acceptAdminBody, acceptOfferBody, actionAllowance, cancelOfferBody, collectionData,
@@ -27,10 +27,12 @@ const help = `Usage: node ton/testnet.mjs COMMAND [OPTIONS]
       Checks Collection and unused service addresses. Verify deployment before handover.
       Use the new get_quote revision, not the previous quote or an assumed 1.
   plan-authorize COLLECTION CONTROLLER   Verify the replacement or use the zero address to revoke
-  plan-policy PRICING TREASURY MINT_TON MINT_PAUSED [FUNDING]
+  plan-policy PRICING TREASURY MINT_TON MINT_PAUSED [FUNDING [TARGETS]]
       FUNDING: YEARS COLLECTION CONTROLLER VALIDATOR WORKERS PRICING DRAWINGS NAMES (amounts in GRAM)
-      Defaults: 100 years and 0.06 GRAM from the fee, split 0.005 0.005 0.005 0.010 0.005 0.015 0.015.
-      Omit FUNDING on policy updates to retain the current settings.
+      Defaults: 100 Item years; ceilings 0.005 0.001 0.003 0.005 0.001 0.0175 0.0175 (0.05 GRAM total).
+      TARGETS: COLLECTION CONTROLLER VALIDATOR WORKERS PRICING THRESHOLD_PERCENT MARGIN_PERCENT REGISTRY_YEARS
+      Defaults: 1.1 0.25 0.10 0.25 0.10 75 10 100. Omitted settings are retained on policy updates.
+      Older fixed-split services pay the full allocations and cannot accept TARGETS.
   plan-set-pricing CONTROLLER PRICING
   plan-validator VALIDATOR_RELEASE ADMIN
   plan-set-validator CONTROLLER VALIDATOR
@@ -165,7 +167,7 @@ export async function plan([cmd,...args],{only,network='testnet',read=getter,get
   const parse = value => parseAddress(value,target);
   if (only !== undefined && (cmd !== 'deploy' || only !== 'collection')) throw Error('--only collection is supported only for deploy');
   if (cmd.startsWith('plan-') && !target.testOnly) throw Error('Core plans are testnet-only');
-  const arity = { 'plan-core':[4,12], 'plan-services':[6,14], 'plan-controller':[5,13], 'plan-authorize':[2], 'plan-policy':[4,12],
+  const arity = { 'plan-core':[4,12], 'plan-services':[6,14], 'plan-controller':[5,13], 'plan-authorize':[2], 'plan-policy':[4,12,20],
     'plan-preview':[3], 'plan-mint':[9], 'plan-set-pricing':[2], 'plan-validator':[2], 'plan-set-validator':[2],
     'plan-drain':[3], 'plan-handover':[3], 'plan-retire':[2], 'plan-expire-scan':[2], 'plan-resume':[2], 'plan-recover':[2], deploy:[2,3,4,5,6], config:[7], 'deploy-validator':[1,2], 'set-validator':[2], 'nominate-admin':[2], 'accept-admin':[1],
     'set-item-template':[1,2], mint:[5], 'reclaim-mint':[2], 'retry-ack':[2], offer:[7], accept:[2], cancel:[2] };
@@ -174,7 +176,7 @@ export async function plan([cmd,...args],{only,network='testnet',read=getter,get
   function funding(start) {
     if (args.length===start) return undefined;
     const years = Number(uint(args[start],16));
-    const [collection,controller,validator,workers,pricing,drawings,names] = args.slice(start+1).map(coins);
+    const [collection,controller,validator,workers,pricing,drawings,names] = args.slice(start+1,start+8).map(coins);
     return {years,collection,controller,validator,workers,pricing,drawings,names};
   }
   const state = getState ?? createTonRpc(network).getState;
@@ -198,13 +200,13 @@ export async function plan([cmd,...args],{only,network='testnet',read=getter,get
     case 'plan-core': {
       const [validatorCode,itemCode,registry,controller,pricer,initializer,page] = await Promise.all(
         ['core/validator','core/item','core/collection','core/controller','core/pricing','core/initializer','core/page'].map(code));
-      const validator = deploy('validator',{code:validatorCode,data:validatorData(uint(c,32),parse(b))},'0.15');
-      const pricing = deploy('pricing',{code:pricer,data:pricingData(parse(b),parse(a),coins(d),funding(4))},'0.15');
+      const validator = deploy('validator',{code:validatorCode,data:validatorData(uint(c,32),parse(b))},'0.35');
+      const pricing = deploy('pricing',{code:pricer,data:pricingData(parse(b),parse(a),coins(d),funding(4))},'0.1');
       // No issuer until the admin explicitly authorizes the deployed controller.
       const collection = deploy('collection',{code:registry,
         data:registryData(parse(b),new Address(0,Buffer.alloc(32)),itemCode,initializer,page)},'0.4');
       deploy('controller',{code:controller,
-        data:controllerData(collection,parse(b),validator,pricing)},'0.4');
+        data:controllerData(collection,parse(b),validator,pricing)},'0.25');
       break;
     }
     case 'plan-services': {
@@ -221,11 +223,13 @@ export async function plan([cmd,...args],{only,network='testnet',read=getter,get
       // No policy or quote format depends on the deployment order.
       const field = release.instanceField ? instance : null;
       const revision = release.instanceField ? 1n : instance+1n;
-      const validator = deploy('validator',{code:release.validator,data:validatorData(instance,admin)},'0.15');
+      const dynamic = release.settlement;
+      const validator = deploy('validator',{code:release.validator,
+        data:validatorData(instance,admin,dynamic ? undefined : 60_000_000n)},dynamic ? '0.35' : '0.15');
       const pricing = deploy('pricing',{code:release.pricing,
-        data:pricingData(admin,treasury,price,policy,field,revision)},'0.15');
+        data:pricingData(admin,treasury,price,policy,field,revision,dynamic ? undefined : null)},dynamic ? '0.1' : '0.15');
       deploy('controller',{code:release.controller,
-        data:controllerData(root,admin,validator,pricing,field,release.recovery)},'0.4');
+        data:controllerData(root,admin,validator,pricing,field,release.recovery)},dynamic ? '0.25' : '0.4');
       const targets = Object.entries(contracts).map(([name,value])=>({name,address:parse(value.address)}));
       await checkTargets({messages:targets},state);
       break;
@@ -234,12 +238,12 @@ export async function plan([cmd,...args],{only,network='testnet',read=getter,get
       await verify(a,'collection');
       checkPeer((await code('core/controller')).hash().toString('hex'),'validator',await verify(c,'validator'));
       checkPool(await read(c,'get_pool'),await read(c,'get_limits'));
-      const pricing = deploy('pricing',{code:await code('core/pricing'),data:pricingData(parse(b),parse(d),coins(e),funding(5))},'0.15');
+      const pricing = deploy('pricing',{code:await code('core/pricing'),data:pricingData(parse(b),parse(d),coins(e),funding(5))},'0.1');
       deploy('controller',{code:await code('core/controller'),
-        data:controllerData(parse(a),parse(b),parse(c),pricing)},'0.4');
+        data:controllerData(parse(a),parse(b),parse(c),pricing)},'0.25');
       break;
     }
-    case 'plan-validator': deploy('validator',{code:await code('core/validator'),data:validatorData(uint(a,32),parse(b))},'0.15'); break;
+    case 'plan-validator': deploy('validator',{code:await code('core/validator'),data:validatorData(uint(a,32),parse(b))},'0.35'); break;
     case 'plan-set-validator':
       checkPeer(await verify(a,'controller'),'validator',await verify(b,'validator'));
       checkPool(await read(b,'get_pool'),await read(b,'get_limits'));
@@ -307,10 +311,18 @@ export async function plan([cmd,...args],{only,network='testnet',read=getter,get
       send(authorize(next));
       break;
     }
-    case 'plan-policy':
-      send(policy(parse(b),coins(c),flag(d),funding(4)));
+    case 'plan-policy': {
+      let targets;
+      if (args.length===20) {
+        const [collection,controller,validator,workers,pricing] = args.slice(12,17).map(coins);
+        targets = {collection,controller,validator,workers,pricing,threshold:Number(uint(args[17],8)),
+          margin:Number(uint(args[18],8)),registryYears:Number(uint(args[19],16))};
+      }
+      send(policy(parse(b),coins(c),flag(d),funding(4),targets));
       await verify(a,'pricing');
+      if (targets && !(await read(a,'get_quote'))[8]) throw Error('Pricing does not support replenishment targets');
       break;
+    }
     case 'plan-preview': {
       if (!/^https:\/\/[!-~]+\/$/.test(b) || !/^\.[a-z0-9]+$/.test(c) || b.length+c.length>62) throw Error('Invalid preview URL');
       await verify(a,'collection');
@@ -496,14 +508,14 @@ async function main(args) {
     const controller = asAddress((await getter(args[1],'get_mint_controller'))[0]);
     const [route,admin,pricer,validator,collection,draining] = await getter(controller,'get_config');
     const pricing = asAddress(pricer);
-    const [revision,treasury,mintFeeNano,paused,reserveNano,storageUnitNano,years,allocation] = await getter(pricing,'get_quote');
+    const [revision,treasury,mintFeeNano,paused,reserveNano,storageUnitNano,years,allocation,targets] = await getter(pricing,'get_quote');
     const [itemCodeCells] = await getter(args[1],'get_item_cells');
     const split = allocation.beginParse();
     const fundingNano = Object.fromEntries(['collection','controller','validator','workers','pricing','drawings','names']
       .map(key=>[key,split.loadCoins()]));
     if (!Address.parse(asAddress(collection)).equals(Address.parse(args[1]))) throw Error('Controller for wrong collection');
     console.log({controller,draining:draining!==0n,route,pricing,revision,admin:asAddress(admin),treasury:asAddress(treasury),mintFeeNano,
-      reserveNano,storageUnitNano,years,itemCodeCells,fundingNano,paused:paused!==0n,validator:asAddress(validator)});
+      reserveNano,storageUnitNano,years,itemCodeCells,fundingNano,targets:targets ? readTargets(targets) : null,paused:paused!==0n,validator:asAddress(validator)});
     return;
   }
   if (args[0] === 'status' && args.length === 2) {

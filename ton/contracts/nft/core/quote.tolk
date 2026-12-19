@@ -1,4 +1,4 @@
-// All amounts are part of the advertised price, never surcharges.
+// Maximum grants within the mint price, not mandatory deductions.
 struct Funding {
     collection:coins
     controller:coins
@@ -12,6 +12,30 @@ struct Funding {
 fun Funding.total(self):int {
     return self.collection + self.controller + self.validator + self.workers + self.pricing + self.drawings + self.names;
 }
+// The issuer pins the ceiling and carries the rest of the economic
+// terms unchanged. Pricing never supplies an executable address or body.
+struct Agreement { cap:coins; snapshot:cell }
+struct (0x46414354) Calculate {
+    seq:uint64
+    payer:address
+    price:coins
+    controllerFree:coins
+    validator:cell
+    registry:cell
+    snapshot:cell
+}
+struct Split {
+    treasury:coins
+    collection:coins
+    controller:coins
+    validator:coins
+    workers:coins
+    pricing:coins
+    drawings:coins
+    names:coins
+}
+struct (0x53504c54) Distribution { seq:uint64; payer:address; split:Cell<Split> }
+
 struct (0x50524943) Priced {
     payer:address
     treasury:address
@@ -19,7 +43,7 @@ struct (0x50524943) Priced {
     route:uint64
     expires:uint32
     unit:coins
-    funding:Cell<Funding>
+    agreement:Cell<Agreement>
     submission:cell
 }
 // Optional correlation on the existing wallet payment. Keep the token

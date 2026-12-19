@@ -1,5 +1,6 @@
 import { Cell } from '@ton/core';
 import { acceptsService, approvedService, bindsTemplate, checkPeer, collectionHash, supportsReceipts } from './core-release.mjs';
+import { readTargets } from './core-pricing.mjs';
 import { canvasBudget } from './core-validator.mjs';
 
 // The gallery, deployment check and unsigned plans must all apply the same
@@ -21,6 +22,7 @@ export function checkPool(pool,limits) {
 
 export function checkQuote(quote) {
   const [revision,treasury,price,paused,reserve,unit,years,allocation] = quote;
+  if (quote[8]) readTargets(quote[8]);
   const split = allocation.beginParse();
   let total = 0n;
   for (let i=0;i<7;i++) total+=split.loadCoins();

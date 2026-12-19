@@ -90,25 +90,47 @@ fun Service.available(self,balance:coins):coins {
     return min(self.pool,max(0,balance-PRIMARY_FLOOR-self.active*CLEANUP));
 }
 
+fun Service.overdue(self):int {
+    var count = 0;
+    var slot = 1;
+    repeat (WORKERS) {
+        val last = self.funded.get(slot);
+        if (last.isFound && last.loadValue()+YEAR <= blockchain.now()) { count += 1; }
+        slot += 1;
+    }
+    return count;
+}
+
+// Never report in-flight scan allowances as available operating funds.
+fun Service.balances(self,base:coins):Cell<Balances> {
+    val free = max(0,base-self.active*CLEANUP);
+    val workers = self.available(base);
+    return Balances {primary:free-workers,workers,due:self.overdue() > 0}.toCell();
+}
+
 fun Service.contribute(mutate self,base:coins,value:coins) {
     assert (self.slot == 0) throw 413;
     self.pool += value;
-    // Contributions never deploy a dormant slot. Replenish only deployed
-    // workers, at most once per year each, using the current storage rate.
-    // Leave room for idle data and fees as well as the compiled code.
-    if (!self.funded.isEmpty()) {
+    val due = self.overdue();
+    if (due > 0) {
         val (cells,_,_) = contract.getCode().calculateSizeStrict(512);
         val rent = calculateStorageFee(0,YEAR,(cells+8)*1023,cells+8);
-        var remaining = self.available(base);
+        // Divide before iterating so earlier slots cannot starve the rest.
+        // Partial payments advance only the period they actually cover.
+        val share = self.available(base) / due;
+        reserveGramsOnBalance(min(base,PRIMARY_FLOOR+self.active*CLEANUP),RESERVE_MODE_EXACT_AMOUNT);
         var slot = 1;
         repeat (WORKERS) {
             val last = self.funded.get(slot);
-            if (last.isFound && last.loadValue()+YEAR <= blockchain.now() && remaining >= rent) {
-                self.funded.set(slot,blockchain.now());
-                self.pool -= rent;
-                remaining -= rent;
-                createMessage({dest:self.worker(slot).calculateAddress(),value:rent,
-                    bounce:BounceMode.NoBounce,body:createEmptyCell()}).send(0);
+            if (last.isFound && last.loadValue()+YEAR <= blockchain.now()) {
+                val age = blockchain.now()-last.loadValue();
+                val amount = min(share,(age*rent+YEAR-1)/YEAR);
+                if (amount >= grams("0.001")) {
+                    self.funded.set(slot,last.loadValue()+min(age,amount*YEAR/rent));
+                    self.pool -= amount;
+                    createMessage({dest:self.worker(slot).calculateAddress(),value:amount,
+                        bounce:BounceMode.NoBounce,body:createEmptyCell()}).send(0);
+                }
             }
             slot += 1;
         }
@@ -189,7 +211,12 @@ fun Service.refuse(mutate self,issuer:address,check:Check,expires:uint32,retry:b
 // balance (including other jobs' allowances) stays reserved on every send.
 fun answer(dest:address,seq:uint64,payer:address,error:int,issue:cell?,base:coins) {
     reserveGramsOnBalance(base,RESERVE_MODE_EXACT_AMOUNT);
-    sendVerdict(dest,Decision {seq,payer,code:error as uint32,issue},0,SEND_MODE_CARRY_ALL_BALANCE);
+    var decision = Decision {seq,payer,code:error as uint32,issue};
+    if (error == 0) {
+        val service = Service.fromCell(contract.getData());
+        if (service.slot == 0) { decision.balances = service.balances(base); }
+    }
+    sendVerdict(dest,decision,0,SEND_MODE_CARRY_ALL_BALANCE);
 }
 
 fun removeJob(mutate service:Service,ticket:Ticket) {
@@ -446,7 +473,9 @@ fun onInternalMessage(in: InMessage) {
     if (op == 0x58444f4e) {
         val report = Report.fromSlice(in.body);
         assert (in.senderAddress == service.worker(report.slot).calculateAddress()) throw 413;
-        createMessage({dest:report.issuer,value:0,bounce:BounceMode.NoBounce,body:report.decision.load()})
+        var decision = report.decision.load();
+        if (decision.code == 0) { decision.balances = service.balances(base); }
+        createMessage({dest:report.issuer,value:0,bounce:BounceMode.NoBounce,body:decision})
             .send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
         return;
     }

@@ -19,7 +19,7 @@ struct Terms {
 }
 struct Allocation {
     pricing:address
-    funding:Cell<Funding>
+    agreement:Cell<Agreement>
     unit:coins
     token:uint128
     template:uint256?
@@ -36,6 +36,8 @@ struct Request {
     payment: Cell<Payment>
     id: uint256
     submitted: bool
+    validatorBalances:Cell<Balances>? = null
+    registration:Cell<Registration>? = null
     due:uint32
 }
 struct Controller {
@@ -73,7 +75,20 @@ fun Controller.wake(mutate self,base:coins):coins {
     return RECOVERY;
 }
 
-fun settle(mutate c: Controller, seq:uint64, request:Request, incoming:coins, error:int, pages:Cell<Pages>? = null) {
+// An issued NFT can only advance to payout, never back to a refund.
+// Pricing gets a funded calculation request, not the escrowed mint price.
+fun Controller.calculate(self,seq:uint64,req:Request,before:coins) {
+    val p = req.payment.load();
+    val a = p.allocation.load();
+    assert (before >= self.escrow+self.reserved) throw 412;
+    reserveGramsOnBalance(before,RESERVE_MODE_EXACT_AMOUNT);
+    createMessage({dest:a.pricing,value:0,bounce:BounceMode.RichBounceOnlyRootCell,
+        body:Calculate {seq,payer:p.payer,price:p.price,controllerFree:before-self.escrow-self.reserved,
+            validator:req.validatorBalances!,registry:req.registration!.load().facts,
+            snapshot:a.agreement.load().snapshot}}).send(SEND_MODE_CARRY_ALL_BALANCE);
+}
+
+fun settle(mutate c: Controller, seq:uint64, request:Request, incoming:coins, error:int, split:Cell<Split>? = null) {
     val p = request.payment.load();
     var before = contract.getOriginalBalance() - incoming;
     assert (before >= c.escrow+c.reserved) throw 412;
@@ -91,12 +106,14 @@ fun settle(mutate c: Controller, seq:uint64, request:Request, incoming:coins, er
         createMessage({dest:p.payer,value:p.price,bounce:BounceMode.NoBounce,
             body:Rejected {code:error as uint32,token:allocation.token}}).send(SEND_MODE_PAY_FEES_SEPARATELY);
     } else {
-        // Only the authenticated Collection result identifies the two
-        // actual pages, including after a split or a settlement replay.
-        val destinations = pages!.load();
-        val f = allocation.funding.load();
+        // Only the original Pricing may choose amounts. Destinations come
+        // exclusively from authenticated admission and Collection records.
+        val destinations = request.registration!.load().destinations;
+        val f = split!.load();
+        val grants = f.collection+f.controller+f.validator+f.workers+f.pricing+f.drawings+f.names;
+        assert (grants <= allocation.agreement.load().cap && f.treasury+grants == p.price) throw 412;
         reserveGramsOnBalance(before-p.price+f.controller,RESERVE_MODE_EXACT_AMOUNT);
-        pay(p.treasury,p.price-f.total());
+        pay(p.treasury,f.treasury);
         pay(c.collection,f.collection);
         pay(p.validator,f.validator);
         if (f.workers > 0) {
@@ -119,17 +136,23 @@ fun onBouncedMessage(in: InMessageBounced) {
     val op = body.loadUint(32);
     val seq = body.loadUint(64);
     var c = Controller.fromCell(contract.getData());
+    if (op == 0x46414354) {
+        // A failed calculation is retryable. Never reject the installed NFT.
+        returnMessageFunds(body.loadAddress());
+        return;
+    }
     val entry = c.requests.get(seq);
     if (!entry.isFound) {
-        if (op == 0x49535355 && in.senderAddress == c.collection) {
+        if (op == 0x49534654 && in.senderAddress == c.collection) {
             body.skipBits(256);
             returnMessageFunds(body.loadAddress());
         }
         return;
     }
     val req = entry.loadValue().load();
+    if (req.registration != null) { returnMessageFunds(req.payment.load().payer); return; }
     if (req.submitted) {
-        assert (op == 0x49535355 && in.senderAddress == c.collection && body.loadUint(256) == req.id) throw 413;
+        assert (op == 0x49534654 && in.senderAddress == c.collection && body.loadUint(256) == req.id) throw 413;
     } else {
         val p = req.payment.load();
         assert (op == 0x43484b21 && in.senderAddress == p.validator && body.loadAddress() == p.payer) throw 413;
@@ -166,7 +189,9 @@ fun onInternalMessage(in: InMessage) {
         val req = entry.loadValue().load();
         val p = req.payment.load();
         assert (msg.payer == p.payer && blockchain.now() >= req.due) throw 417;
-        if (req.submitted) {
+        if (req.registration != null) {
+            c.calculate(msg.seq,req,contract.getOriginalBalance()-in.valueCoins);
+        } else if (req.submitted) {
             // Only a Collection result can release a submitted request.
             createMessage({dest:c.collection,value:0,bounce:BounceMode.NoBounce,
                 body:Reconcile {request:msg.seq,id:req.id,due:req.due}}).send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
@@ -221,7 +246,7 @@ fun onInternalMessage(in: InMessage) {
             token = tracked.token;
         } else { msg = Priced.fromSlice(in.body); }
         assert (!c.paused && msg.route == terms.revision && blockchain.now() < msg.expires) throw 416;
-        assert (msg.unit > 0 && msg.funding.load().total() <= msg.price) throw 416;
+        assert (msg.unit > 0 && msg.agreement.load().cap <= msg.price) throw 416;
         // A template commitment is routing information, not artwork.
         // Leave the validator input and the original drain permit distinct.
         var draft = msg.submission;
@@ -231,7 +256,7 @@ fun onInternalMessage(in: InMessage) {
             template = bound.template;
             draft = bound.draft.toCell();
         }
-        val allocation = Allocation {pricing:in.senderAddress,funding:msg.funding,unit:msg.unit,token,template};
+        val allocation = Allocation {pricing:in.senderAddress,agreement:msg.agreement,unit:msg.unit,token,template};
         val payment = Payment {allocation:allocation.toCell(),payer:msg.payer,treasury:msg.treasury,validator:terms.validator,
             price:msg.price,expires:msg.expires};
         assert (in.valueCoins > msg.price+RECOVERY) throw 412;
@@ -253,10 +278,42 @@ fun onInternalMessage(in: InMessage) {
         val msg = Issued.fromSlice(in.body);
         assert (in.senderAddress == c.collection) throw 413;
         val entry = c.requests.get(msg.request);
-        if (!entry.isFound) { return; }
-        val req = entry.loadValue().load();
+        if (!entry.isFound) {
+            if (msg.pages != null) {
+                val owner = Registration.fromCell(msg.pages!).owner;
+                if (owner != null) { returnMessageFunds(owner!); }
+            }
+            return;
+        }
+        var req = entry.loadValue().load();
         assert (req.submitted && req.id == msg.id) throw 413;
-        settle(mutate c,msg.request,req,in.valueCoins,msg.pages != null ? 0 : 415,msg.pages);
+        if (req.registration != null) { returnMessageFunds(req.payment.load().payer); return; }
+        if (msg.pages == null) {
+            settle(mutate c,msg.request,req,in.valueCoins,415);
+            return;
+        }
+        req.registration = msg.pages! as Cell<Registration>;
+        // Reuse the original recovery allowance if it has not been spent.
+        val automatic = c.deadlines.delete(deadlineKey(msg.request,req.due));
+        req.due = blockchain.now()+3600;
+        if (automatic) { c.deadlines.set(deadlineKey(msg.request,req.due),true); }
+        c.requests.set(msg.request,req.toCell());
+        contract.setData(c.toCell());
+        c.calculate(msg.request,req,contract.getOriginalBalance()-in.valueCoins);
+        return;
+    }
+    if (op == 0x53504c54) {
+        val msg = Distribution.fromSlice(in.body);
+        val entry = c.requests.get(msg.seq);
+        if (!entry.isFound) {
+            if (in.valueCoins >= grams("0.001")) { returnMessageFunds(msg.payer); }
+            return;
+        }
+        val req = entry.loadValue().load();
+        val p = req.payment.load();
+        assert (req.registration != null && in.senderAddress == p.allocation.load().pricing &&
+            msg.payer == p.payer) throw 413;
+        settle(mutate c,msg.seq,req,in.valueCoins,0,msg.split);
         return;
     }
     if (op == 0x45585021) {
@@ -288,19 +345,15 @@ fun onInternalMessage(in: InMessage) {
     assert (issue.request == msg.seq && issue.owner == p.payer) throw 413;
     req.id = issue.id;
     req.submitted = true;
+    req.validatorBalances = msg.balances!;
     c.deadlines.delete(deadlineKey(msg.seq,req.due));
     req.due = blockchain.now()+2*DELIVERY_WINDOW;
     c.deadlines.set(deadlineKey(msg.seq,req.due),true);
     c.requests.set(msg.seq,req.toCell());
     contract.setData(c.toCell());
-    if (allocation.template != null) {
-        val template = Template {hash:allocation.template!}.toCell();
-        createMessage({dest:c.collection,value:0,bounce:BounceMode.RichBounceOnlyRootCell,
-            body:BoundIssue {issue,template}}).send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
-    } else {
-        createMessage({dest:c.collection,value:0,bounce:BounceMode.RichBounceOnlyRootCell,
-            body:issue}).send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
-    }
+    createMessage({dest:c.collection,value:0,bounce:BounceMode.RichBounceOnlyRootCell,
+        body:ReportIssue {request:msg.seq,id:req.id,owner:p.payer,template:allocation.template,issue:issue.toCell()}})
+        .send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
 }
 
 // Unsigned migration plans compare the service role and its authority

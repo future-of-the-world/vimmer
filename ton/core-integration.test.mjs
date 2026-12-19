@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Blockchain, internal } from '@ton/sandbox';
 import { Address, Cell, loadStateInit, toNano } from '@ton/core';
+import { readTargets } from './core-pricing.mjs';
 import { setItemTemplateBody } from './client.mjs';
 import { plan as makePlan, deploymentOptions } from './testnet.mjs';
 import { verifyGallery } from './testnet-deploy-verify.mjs';
@@ -116,9 +117,16 @@ test('unsigned core plans, verified gallery quotes, NFT reads and preview use th
   assert.equal((await chain.getContract(Address.parse(result.address))).balance,quote.storage);
   const update = ['plan-policy',contracts.pricing.address,str(treasury),'0.2','0',
     '25','0.005','0.005','0.005','0.012','0.005','0.015','0.015'];
+  const targets = ['1.2','0.3','0.1','0.2','0.08','70','15','120'];
+  await assert.rejects(plan([...update,...targets.slice(0,5),'101','10','100']),/Invalid replenishment/);
+  await replay(admin,(await plan([...update,...targets])).transaction.messages);
   await replay(admin,(await plan(update)).transaction.messages);
   const terms = await rpc.getMethod(Address.parse(contracts.pricing.address),'get_quote');
   assert.equal(BigInt(terms[4][1]),toNano('0.062'));
+  assert.deepEqual(readTargets(Cell.fromBase64(terms[8][1].bytes)),{
+    collection:toNano('1.2'),controller:toNano('0.3'),validator:toNano('0.1'),workers:toNano('0.2'),
+    pricing:toNano('0.08'),threshold:70,margin:15,registryYears:120,
+  });
   const adjusted = await prepare(Buffer.from('564d4102e2','hex'),'Dog');
   assert.equal(adjusted.storage*4n,quote.storage);
   await assert.rejects(plan([...update.slice(0,-1),'1']),/exceeds/);
@@ -307,7 +315,7 @@ test('retired implementations return at fresh addresses with their original code
     }
     const [revision,,fee,paused,reserve,,years,funding] = await read(group.pricing.address,'get_quote');
     assert.equal(revision,release==='HEAD'?1n:BigInt(instance)+1n);
-    assert.deepEqual([fee,paused,reserve,years],[toNano('0.2'),0n,toNano('0.06'),100n]);
+    assert.deepEqual([fee,paused,reserve,years],[toNano('0.2'),0n,toNano('0.05'),100n]);
     assert.equal((await read(group.controller.address,'get_escrow'))[0],0n);
     const [worker] = await read(group.validator.address,'get_worker',[{type:'int',value:1n}]);
     return {...group,worker:worker.beginParse().loadAddress(),funding};
@@ -366,7 +374,7 @@ test('retired implementations return at fresh addresses with their original code
       for await (const tx of it) {
         assert(!tx.description.aborted);
         if (tx.inMessage.info.dest.equals(treasury.address)) {
-          assert.equal(tx.inMessage.info.value.coins,toNano('0.14'));
+          assert.equal(tx.inMessage.info.value.coins,toNano(index===1?'0.15':'0.16'));
           paid++;
         }
       }

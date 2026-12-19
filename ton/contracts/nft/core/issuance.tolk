@@ -27,8 +27,18 @@ struct (0x47524345) Handover {
     deadline:uint32
     permits:map<uint64,uint256>
 }
+// Keep request, ID and owner in the bounce root. Older issuers receive
+// just Pages; a reporting issuer also receives authenticated storage facts.
+struct (0x49534654) ReportIssue {
+    request:uint64
+    id:uint256
+    owner:address
+    template:uint256?
+    issue:Cell<Issue>
+}
 struct Pages { drawings:address; names:address }
-struct (0x444f4e49) Issued { request: uint64; id: uint256; pages:Cell<Pages>? }
+struct Registration { destinations:Pages; owner:address?; facts:cell }
+struct (0x444f4e49) Issued { request: uint64; id: uint256; pages:cell? }
 // The return address is always the authenticated sender, never a body field.
 struct (0x5245434e) Reconcile { request:uint64; id:uint256; due:uint32 }
 struct (0x50554c53) Pulse { epoch:uint64 }
