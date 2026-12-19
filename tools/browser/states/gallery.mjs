@@ -80,6 +80,10 @@ export const reader = {
     const empty = is('cached') || is('empty') && group === 'gallery';
     return {items:empty?[]:items.filter(x=>!owner || owner===x.ownerKey),done:true};
   },
+  async search(prefix) {
+    const {items} = await this.page();
+    return {items:items.filter(item=>item.handle.toLowerCase().startsWith(prefix)), after:null};
+  },
   drawings:async rows=>rows,
   confirmedMint:()=>held,
   async prepareMint() {

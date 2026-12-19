@@ -1,6 +1,7 @@
-import { Address, beginCell, Cell, Dictionary } from '@ton/core';
+import { Address, beginCell, Cell, contractAddress, Dictionary } from '@ton/core';
 import { sha256_sync } from '@ton/crypto';
 import { Buffer } from 'buffer';
+import { identity } from './core-item.mjs';
 import { itemStorage } from './core-pricing.mjs';
 import { registryLookup } from './core-collection.mjs';
 import { supportsReceipts } from './core-release.mjs';
@@ -86,11 +87,15 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
   function request(url, options, method) {
     const task = queue.then(async () => {
       for (let attempt = 0; ; attempt++) {
+        options.signal?.throwIfAborted();
         const delay = nextRequest - now();
         if (delay > 0) await wait(delay);
+        options.signal?.throwIfAborted();
         nextRequest = now() + 1100;
+        const timeout = AbortSignal.timeout(12000);
         const response = await fetcher(url, {
-          credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(12000), ...options,
+          credentials: 'omit', redirect: 'error', ...options,
+          signal: options.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
         });
         if (response.status === 429 && attempt < 2) {
           nextRequest = now() + 1500 * (attempt + 1);
@@ -104,9 +109,9 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
     return task;
   }
 
-  async function get(address, method, stack = []) {
+  async function get(address, method, stack = [], signal) {
     const { ok, result } = await request(rpc, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      signal, method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ address: address.toRawString(), method, stack }),
     }, method);
     if (!ok || ![0, 1].includes(result?.exit_code) || !Array.isArray(result.stack)) {
@@ -157,15 +162,15 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
   const matchesId = (bytes, id) => bytes instanceof Uint8Array && bytes.length > 0 && bytes.length <= (core ? canvasBudget.bytes : 8192) &&
     sha256_sync(Buffer.from(bytes)).toString('hex') === id;
 
-  async function readBytes(address,id,individual) {
-    const info = await get(address,'get_drawing_info');
+  async function readBytes(address,id,individual,signal) {
+    const info = await get(address,'get_drawing_info',[],signal);
     const size = Number(stackValue(info,2,'num'));
     if (stackValue(info,0,'num') !== id || !stackValue(info,1,'cell').equals(individual) ||
         size < 1 || size > canvasBudget.bytes) throw Error('Invalid item drawing descriptor');
     const bytes = new Uint8Array(size);
     for (let offset=0;offset<size;) {
       const length = Math.min(16384,size-offset);
-      const result = await get(address,'get_drawing_bytes',[numberArg(offset),numberArg(length)]);
+      const result = await get(address,'get_drawing_bytes',[numberArg(offset),numberArg(length)],signal);
       const part = readDrawing(stackValue(result,0,'cell'),length);
       if (part.length !== length) throw Error('Incomplete item drawing');
       bytes.set(part,offset);
@@ -174,14 +179,14 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
     return bytes;
   }
 
-  async function readArt(address, id) {
-    const data = await get(address, 'get_nft_data');
+  async function readArt(address, id, signal) {
+    const data = await get(address, 'get_nft_data', [], signal);
     if (stackValue(data, 0, 'num') !== -1n || stackValue(data, 1, 'num') !== id || !stackValue(data, 2, 'address').equals(vimmersContract)) {
       throw new Error('Item does not match its claim');
     }
     const owner = stackValue(data, 3, 'address');
     const art = stackValue(data, 4, 'cell');
-    const bytes = core ? await readBytes(address,id,art) : readDrawing(art);
+    const bytes = core ? await readBytes(address,id,art,signal) : readDrawing(art);
     if (!matchesId(bytes, hexId(id))) throw new Error('Drawing does not match its on-chain ID');
     return { owner, art, bytes };
   }
@@ -322,27 +327,57 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
     return { items, offset: offset + rows.length, done: rows.length < limit };
   }
 
+  // Discovery is a hint, not an authority for names, ownership or content.
+  // Derive the addresses locally from the same initializer as the Collection.
+  async function search(prefix, after, cache, signal) {
+    const params = new URLSearchParams({q:prefix});
+    if (after) params.set('after',after);
+    const response = await fetcher('/api/search?'+params, {
+      credentials:'omit', redirect:'error', signal:AbortSignal.any([signal,AbortSignal.timeout(12000)]),
+    });
+    if (!response.ok) throw Error('Search HTTP '+response.status);
+    const {rows,more} = await response.json();
+    if (!Array.isArray(rows) || rows.length>50 || typeof more!=='boolean' || (more && rows.length!==50)) {
+      throw Error('Invalid search page');
+    }
+    const code = Cell.fromBase64(config.initializer);
+    if (code.hash().toString('hex')!==config.mintCode.initializer) throw Error('Unexpected initializer');
+    let cursor = after || '';
+    const items = rows.map(({name,id})=>{
+      if (!validName(name) || name!==name.toLowerCase() || !name.startsWith(prefix) ||
+          name<=cursor || typeof id!=='string' || !/^[0-9a-f]{64}$/.test(id)) throw Error('Invalid search result');
+      cursor = name;
+      const data = identity(vimmersContract,BigInt('0x'+id));
+      return {id,address:format(contractAddress(0,{code,data})),searchName:name};
+    });
+    return { items:await drawings(items,cache,signal), after:more ? cursor : null };
+  }
+
   // Only for the reviewed Drawing and Artwork layouts in core/types.tolk.
   function decodeCore(item, data) {
     if (!data.loadAddress().equals(vimmersContract) || hexId(data.loadUintBig(256)) !== item.id) return;
     data.skip(64); // issuance
-    if (data.loadAddress().toRawString() !== item.ownerKey) return;
+    const owner = data.loadAddress();
+    if (item.ownerKey && owner.toRawString() !== item.ownerKey) return;
     const art = data.loadRef().beginParse(), tree = data.loadRef();
     data.endParse();
     const name = art.loadRef().beginParse();
-    if (name.remainingRefs || name.remainingBits > 512 || name.loadStringTail() !== item.handle) return;
+    if (name.remainingRefs || name.remainingBits > 512) return;
+    const handle = name.loadStringTail();
+    if (!validName(handle) || (item.handle && item.handle !== handle)) return;
     const size = art.loadUint(32);
     if (!size || size > canvasBudget.bytes || !art.loadBuffer(32).equals(tree.hash())) return;
     art.endParse();
     const bytes = readContentTree(tree);
-    if (bytes.length === size && matchesId(bytes, item.id)) return Uint8Array.from(bytes);
+    if (bytes.length === size && matchesId(bytes, item.id)) return {owner,handle,bytes:Uint8Array.from(bytes)};
   }
 
   function decodeArtwork(item, state) {
-    if (state?.status !== 'active' || state.code_hash !== itemCodeHash || item.codeHash !== itemCodeHash ||
-        state.data_hash !== item.dataHash || state.code_boc.length > 36_000 || state.data_boc.length > 500_000) return;
+    if (!itemCodeHash || state?.status !== 'active' || state.code_hash !== itemCodeHash ||
+        (!item.searchName && (item.codeHash !== itemCodeHash || state.data_hash !== item.dataHash)) ||
+        state.code_boc.length > 36_000 || state.data_boc.length > 500_000) return;
     const root = Cell.fromBase64(state.data_boc);
-    if (root.isExotic || root.hash().toString('base64') !== item.dataHash ||
+    if (root.isExotic || root.hash().toString('base64') !== state.data_hash ||
         Cell.fromBase64(state.code_boc).hash().toString('base64') !== itemCodeHash) return;
     const data = root.beginParse();
     if (core) return decodeCore(item, data);
@@ -355,14 +390,14 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
     data.loadMaybeRef(); // offers
     data.loadMaybeRef(); // lastSale
     data.endParse();
-    if (matchesId(bytes, item.id)) return bytes;
+    if (matchesId(bytes, item.id)) return {bytes};
   }
 
-  async function accountStates(items) {
+  async function accountStates(items, signal) {
     const url = new URL('/api/v3/accountStates', origin);
     url.searchParams.set('include_boc', 'true');
     for (const item of items) url.searchParams.append('address', item.address);
-    const { accounts } = await request(url.href, { method: 'GET' }, 'accountStates');
+    const { accounts } = await request(url.href, { method: 'GET', signal }, 'accountStates');
     const states = new Map();
     for (const state of accounts) {
       try { states.set(format(Address.parse(state.address)), state); }
@@ -371,31 +406,37 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
     return states;
   }
 
-  async function drawings(items, cache) {
+  async function drawings(items, cache, signal) {
     const rows = await Promise.all(items.map(async item => {
       const key = [config.network, format(vimmersContract), item.address, item.id];
-      const bytes = await cache.get(key).catch(() => undefined);
+      // A search hint has no authenticated name or owner, even on an art cache hit.
+      const bytes = item.searchName ? undefined : await cache.get(key).catch(() => undefined);
       return { item, key, bytes: matchesId(bytes, item.id) ? bytes : undefined };
     }));
     const missing = rows.filter(row => !row.bytes);
     // Bound URL length and response size; cache hits never consume batch slots.
     for (let i = 0; i < missing.length; i += 50) {
       const batch = missing.slice(i, i + 50);
-      const known = batch.filter(row => itemCodeHash && row.item.codeHash === itemCodeHash);
+      const known = batch.filter(({item}) => item.searchName || (itemCodeHash && item.codeHash === itemCodeHash));
       let states;
       if (known.length) {
-        try { states = await accountStates(known.map(row => row.item)); }
+        try { states = await accountStates(known.map(row => row.item), signal); }
         catch { /* The V2 getter can still be available when the index is down. */ }
       }
       for (const row of batch) {
         const { item, key } = row;
-        try { row.bytes = decodeArtwork(item, states?.get(item.address)); }
+        signal?.throwIfAborted();
+        let data;
+        try { data = decodeArtwork(item, states?.get(item.address)); }
         catch { /* Fall back only for this malformed or incompatible item. */ }
-        if (!row.bytes) {
-          const { owner, bytes } = await readArt(Address.parse(item.address), BigInt('0x' + item.id));
-          row.item = { ...item, owner: format(owner), ownerKey: owner.toRawString() };
-          row.bytes = bytes;
+        data ??= await readArt(Address.parse(item.address), BigInt('0x' + item.id), signal);
+        if (data.owner) row.item = { ...item, owner: format(data.owner), ownerKey: data.owner.toRawString() };
+        if (item.searchName) {
+          const handle = data.handle ?? data.art.beginParse().loadStringTail();
+          if (!validName(handle) || handle.toLowerCase()!==item.searchName) throw Error('Search name does not match Item');
+          row.item.handle = handle;
         }
+        row.bytes = data.bytes;
         await cache.put(key, row.bytes).catch(() => {});
       }
     }
@@ -454,5 +495,5 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
   }
   const gallery = { page, drawings, prepareMint, confirmedMint, previewBytes,
     address:format(vimmersContract), network:config.network };
-  return core ? { ...gallery, discoverMints, mintOutcome } : { ...gallery, market, prepareOffer, offerPage, getOffer, prepareOfferAction };
+  return core ? { ...gallery, search, discoverMints, mintOutcome } : { ...gallery, market, prepareOffer, offerPage, getOffer, prepareOfferAction };
 }

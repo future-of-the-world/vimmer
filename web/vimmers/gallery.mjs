@@ -273,9 +273,65 @@ function renderShelf() {
   } else status.textContent = '';
 }
 
-// Keep the collection name index separate from the connected wallet's shelf.
-// Changing a prefix reuses the same metadata without fetching unrelated drawings.
+// Only a complete prefix covers more specific queries. The matching cards
+// already contain verified artwork; never treat a partial page as complete.
+const searched = new Map();
+function findByName(prefix) {
+  const controller = new AbortController();
+  const view = archive = { controller };
+  const { signal } = controller;
+  const now = Date.now();
+  for (const [name,until] of searched) if (now >= until) searched.delete(name);
+  view.complete = !/^[a-z0-9_]{1,64}$/.test(prefix) ||
+    [...searched.keys()].some(name => prefix.startsWith(name));
+  update();
+  if (view.complete) return;
+
+  let after;
+  const observer = new IntersectionObserver(entries => {
+    if (signal.aborted || !entries.some(entry => entry.isIntersecting)) return;
+    observer.disconnect();
+    void load();
+  }, { rootMargin: '400px' });
+  async function load() {
+    try {
+      await restored;
+      if (signal.aborted) return;
+      const page = await reader.search(prefix, after, drawingCache, signal);
+      if (signal.aborted) return;
+      for (const item of page.items) {
+        const local = localDrawings.get(item.id);
+        if (local) await local.match(item);
+        else card(item);
+        if (signal.aborted) return;
+      }
+      after = page.after;
+      if (!after) {
+        view.complete = true;
+        searched.set(prefix, now + (page.items.length ? 60000 : 15000));
+      }
+      update();
+      if (!after) return;
+      const last = ui.drawings.querySelectorAll('li:not([hidden])');
+      if (!last.length) return load();
+      observer.observe(last[last.length-1]);
+    } catch (error) {
+      if (signal.aborted) return;
+      console.warn('[gallery] search',error);
+      view.error = true;
+      update();
+    }
+  }
+  const timer = setTimeout(load,300);
+  signal.addEventListener('abort', () => {
+    clearTimeout(timer);
+    observer.disconnect();
+  }, { once:true });
+}
+
 function scan() {
+  archive?.controller?.abort();
+  if (finding && reader?.search) return findByName(query.value.trim().toLowerCase());
   const owner = finding ? undefined : walletKey();
   if (!reader || (!finding && !owner)) {
     archive = undefined;
@@ -520,6 +576,7 @@ function setAccount(next, network) {
   syncDraft();
   if (changed) {
     indexes.clear();
+    searched.clear();
     for (let i = cards.length - 1; i >= 0; i--) {
       if (localDrawings.has(cards[i].item.id)) continue;
       cards[i].element.remove();

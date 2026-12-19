@@ -193,8 +193,13 @@ test('unsigned core plans, verified gallery quotes, NFT reads and preview use th
       collection_address:collection.address,owner_address:nft.ownerKey,content:{name:nft.handle}});
   }
   const requests = [];
+  let hint = {name:'wide',id:wideItem.id};
   const gallery = createReader(config,{...transport,fetcher:async(url,options)=>{
-    const req = new URL(url);
+    const req = new URL(url,'https://vimmers.dev');
+    if (req.pathname==='/api/search') {
+      requests.push(req.search);
+      return Response.json({rows:[hint],more:false});
+    }
     requests.push(req.pathname);
     if (options.body) return transport.fetcher(url,options);
     return Response.json(req.pathname.endsWith('/nft/items') ? {nft_items:rows} : {accounts});
@@ -209,6 +214,27 @@ test('unsigned core plans, verified gallery quotes, NFT reads and preview use th
   const refreshed = await gallery.drawings(items,cache);
   assert.equal(refreshed[0].ownerKey,artist.address.toRawString());
   assert.equal(requests.length,6); // One batch and three getters for Cat alone.
+
+  const find = (prefix,after,signal=new AbortController().signal)=>gallery.search(prefix,after,cache,signal);
+  const found = await find('wi');
+  assert.deepEqual(requests.slice(6),['?q=wi','/api/v3/accountStates']);
+  assert.equal(found.after,null);
+  assert.equal(found.items[0].handle,'Wide');
+  assert.equal(found.items[0].address,wideItem.address);
+  assert.equal(found.items[0].ownerKey,artist.address.toRawString());
+  assert.deepEqual(Buffer.from(found.items[0].bytes),wide);
+  await assert.rejects(find('wi','wide'),/Invalid search result/);
+  hint = {name:'wrong',id:wideItem.id};
+  await assert.rejects(find('wr'),/Search name does not match/);
+  hint = {name:'cat',id:result.id};
+  accounts.length = 0;
+  assert.equal((await find('c')).items[0].handle,'Cat');
+  assert.equal(requests.at(-1),'/api/v2/runGetMethod');
+  const aborted = new AbortController();
+  aborted.abort();
+  const prior = requests.length;
+  await assert.rejects(find('c',null,aborted.signal),{name:'AbortError'});
+  assert(!requests.slice(prior).includes('/api/v3/accountStates'));
   t.diagnostic(`${wide.length} bytes, ${wideStrokes} strokes, ${size} BOC bytes: ${before-await artist.getBalance()-large.price} nanotons above mint fee`);
 
   // Irregular coordinates: even a smaller source can exceed the BOC budget.

@@ -25,7 +25,9 @@ if (config.collectionCodeHash !== legacy) {
   }
   config.mintCode = {};
   for (const component of ['initializer','page','item']) {
-    config.mintCode[component] = (await code('core/'+component)).hash().toString('hex');
+    const compiled = await code('core/'+component);
+    config.mintCode[component] = compiled.hash().toString('hex');
+    if (component==='initializer') config.initializer = compiled.toBoc().toString('base64');
   }
   for (const component of ['controller','pricing','validator']) {
     config[component+'CodeHash'] = (await code('core/'+component)).hash().toString('hex');

@@ -96,6 +96,19 @@ async function openContext(options, {holdDraftChecks = false} = {}) {
             const price = window.newPrice ?? 50_000_000n;
             return {id:BigInt('0x' + window.claimId), price, message:{address:window.controller,amount:String(price + 200_000_000n),payload:handle}};
           },
+          search: window.coreFind ? async (prefix,after,cache,signal) => {
+            (window.searches ??= []).push([prefix,after ?? null]);
+            if (prefix==='slow') await new Promise((resolve,reject) => signal.addEventListener('abort',()=>{
+              window.searchAborted = true;
+              reject(signal.reason);
+            }));
+            if (prefix==='error') throw Error('Search unavailable');
+            const names = prefix==='batch' ? Array.from({length:51},(_,i)=>'Batch'+String(i).padStart(2,'0'))
+              : ['Cat','Catfish','Dog'];
+            const matches = names.filter(name=>name.toLowerCase().startsWith(prefix) && (!after || name.toLowerCase()>after));
+            return {items:matches.slice(0,50).map(handle=>({...items[1],handle,id:handle})),
+              after:matches.length>50 ? matches[49].toLowerCase() : null};
+          } : undefined,
           page: async (offset,owner) => {
             (window.archiveRequests ??= []).push([offset, owner ?? null]);
             if (holdDraftChecks) await new Promise(resolve => { window.releaseArchivePage = resolve; });
@@ -589,6 +602,42 @@ try {
   await batches.evaluate(() => window.releaseLastDrawing());
   await batches.getByRole('listitem', { name:'Batch50', exact:true }).waitFor();
   await batches.close();
+
+  const search = await slow.newPage();
+  await search.addInitScript(() => { window.coreFind = true; });
+  await search.goto(gallery);
+  await search.locator('#wallet-button:enabled').waitFor();
+  await search.getByRole('button',{name:'Find',exact:true}).click();
+  const input = search.getByRole('textbox',{name:'Find by name'});
+  const match = name => search.getByRole('listitem',{name,exact:true});
+  await input.fill('bad?');
+  await input.fill('');
+  await search.waitForTimeout(350);
+  assert.equal(await search.evaluate(()=>window.searches),undefined);
+  await input.fill('s');
+  await input.fill('slow');
+  await search.waitForFunction(()=>window.searches?.length);
+  await input.fill('CaT');
+  await match('Catfish').waitFor();
+  assert(await search.evaluate(()=>window.searchAborted));
+  await input.press('Enter');
+  assert(await isFocused(match('Cat')));
+  await input.fill('catf');
+  await search.waitForTimeout(350);
+  assert(await match('Cat').isHidden());
+  assert.deepEqual(await search.evaluate(()=>window.searches),[['slow',null],['cat',null]]);
+  await input.fill('batch');
+  await match('Batch49').waitFor();
+  assert.equal(await match('Batch50').count(),0);
+  await match('Batch49').scrollIntoViewIfNeeded();
+  await match('Batch50').waitFor();
+  assert.deepEqual(await search.evaluate(()=>window.searches.slice(-2)),[['batch',null],['batch','batch49']]);
+  await input.fill('missing');
+  await search.getByText('No names start with missing',{exact:true}).waitFor();
+  await input.fill('error');
+  await search.getByText('Could not load drawings — reload page',{exact:true}).waitFor();
+  assert.equal(await search.evaluate(()=>window.archiveRequests),undefined);
+  await search.close();
 
   const slowSender = await slow.newPage();
   await slowSender.goto(desktop + '/large-drawing-test');

@@ -40,6 +40,9 @@ export async function verifyGallery(bundle, rpc) {
       const staged = ['initializer','page','item'].includes(role) ? config.mintCode?.[role] : config[role+'CodeHash'];
       if (staged!==expected) throw Error('Unexpected '+role+' code hash in staged gallery');
     }
+    if (Cell.fromBase64(config.initializer).hash().toString('hex')!==config.mintCode.initializer) {
+      throw Error('Unexpected discovery initializer');
+    }
     const route = await checkRoute(collection,{
       config,expected:config.mintCode,
       state:target=>target.equals(collection) ? state : rpc.getState(target,deadline),
