@@ -90,15 +90,17 @@ function snapshot(info) {
     group === 'tour' ? 'tour/index.html' : 'index.html';
   let html = read(file).replace(' data-phone-redirect','');
   if (standalone) {
-    if (webgl) html = html.replace('Page not found — Vimmer','Vimmer')
-      .replace('<h1>Page not found</h1>', '<h1 style="margin-bottom:1.5rem">' + escape(site.canvas.error) + '</h1>')
-      .replace(/<p>.*?<\/p>/,'');
+    if (webgl) {
+      html = html.replace('Page not found — Vimmer','Vimmer')
+        .replace('<h1>Page not found</h1>', '<h1>' + escape(site.canvas.error) + '</h1>');
+      html = state==='error' ? html.replace('Vimmy couldn’t find this page','Vimmy needs WebGL2 to draw')
+        : html.replace('<h1>', '<h1 style="margin-bottom:1.5rem">').replace(/<p>.*?<\/p>/,'');
+    }
     if (webgl && state==='glance') {
       html = html.replace('</style>', 'h1 { font-size: clamp(1.2rem, 4vw, 2rem); }\n  </style>');
     }
     if (webgl && state!=='error') {
-      const source = state==='glance' ? '../../../web/canvas/glance.svg' : './heart.svg';
-      const art = readFileSync(new URL(source,import.meta.url),'utf8');
+      const art = readFileSync(new URL(`./${state}.svg`,import.meta.url),'utf8');
       html = html.replace(/<svg[\s\S]*?<\/svg>/, art);
     }
     html = html.replace('<!-- SITE_DOMAIN -->Home', info.gallery?domains.vimmers:domains.vimmer);

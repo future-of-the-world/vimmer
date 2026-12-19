@@ -10,7 +10,7 @@
   <title>Canvas — Vimmer</title>
   <link rel="stylesheet" href="/typography.css">
   <link rel="stylesheet" href="/drawing-dialog.css">
-  <style>
+  <style id="canvas-style">
     :root { color-scheme: light; color: #424940; background: #d4d6d1; }
     html, body, main { margin: 0; width: 100%; height: 100%; overflow: hidden; }
     canvas { display: block; width: 100%; height: 100%; outline: none; touch-action: none; -webkit-user-select: none; user-select: none; }
@@ -64,15 +64,6 @@
     #sound-hint:not([hidden]) { position: fixed; inset: 0; display: grid; align-items: end; justify-items: center; padding: 1rem; touch-action: manipulation; }
     #sound-hint span { padding: .6rem; background: #d4d6d1; text-align: center; }
     #error { position: fixed; inset: 24px; white-space: pre-wrap; overflow-wrap: anywhere; }
-    #webgl-error {
-      display: grid; place-items: center; overflow: auto; touch-action: auto;
-      color: #353b34; text-align: center; line-height: 1.6;
-    }
-    #webgl-error > div { padding: 2rem 1rem; }
-    #webgl-error svg { display: block; margin: 0 auto 1rem; }
-    #webgl-error h1 { margin: 0 0 1.5rem; font-size: clamp(1.2rem, 4vw, 2rem); line-height: 1.12; }
-    #webgl-error a { display: inline-block; padding: .55rem .9rem; background: #353b34; color: #f2f3ee; text-decoration: none; }
-    #webgl-error a:focus-visible { outline: 2px solid #353b34; outline-offset: 4px; }
     #doom-status { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 48px); padding: 8px 12px; background: #d4d6d1; color: #424940; text-align: center; pointer-events: none; }
     #drawing-export:focus { outline: none; }
     #drawing-export > p { margin-block-start: 0; }
@@ -117,13 +108,8 @@
   <div id="canvas-loading"><p role="status">Loading…</p></div>
   <p id="error" role="alert" hidden></p>
   <template id="webgl-fallback">
-    <main id="webgl-error">
-      <div>
-        <!-- WEBGL_ART -->
-        <h1>WebGL2 required</h1>
-        <a href="/">vimmer.dev →</a>
-      </div>
-    </main>
+    <main id="webgl-error"><!-- ERROR_BODY --></main>
+    <style>/* ERROR_STYLE */</style>
   </template>
   <output id="doom-status" role="status" hidden></output>
   <dialog id="drawing-export" class="drawing-dialog" aria-label="Your Drawing">
@@ -180,7 +166,8 @@
     const tourTab = lesson && window.opener;
     let readCanvasKeyScope = () => 0;
     let webglUnavailable = () => false;
-    const webglScreen = document.querySelector("#webgl-fallback").content.firstElementChild;
+    const webglFallback = document.querySelector("#webgl-fallback").content;
+    const webglScreen = webglFallback.querySelector("main");
     window.addEventListener("keydown", event => {
       if (!webglScreen.isConnected || event.defaultPrevented || event.repeat || event.isComposing ||
           event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
@@ -209,6 +196,7 @@
       if (webglScreen.isConnected) return;
       if (webglUnavailable()) {
         document.title = "WebGL2 required — Vimmer";
+        document.querySelector("#canvas-style").replaceWith(webglFallback.querySelector("style"));
         document.body.replaceChildren(webglScreen);
         return;
       }

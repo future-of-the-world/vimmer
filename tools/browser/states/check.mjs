@@ -172,6 +172,7 @@ try {
         }),path);
         if (mobile) await page.setViewportSize({width:390,height:844});
         if (webgl) {
+          if (state==='error') assert.equal(await page.locator('main p').textContent(), 'Vimmy needs WebGL2 to draw');
           const name = state==='glance' ? 'Teary Vimmy looking across a broken heart at the WebGL logo' :
             state==='heart' ? 'Crying Vimmy, a broken heart and the WebGL logo' : 'Sad Vimmy';
           assert(await page.getByRole('img',{name}).isVisible());

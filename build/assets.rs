@@ -296,11 +296,26 @@ pub fn prepare(root: &Path, doom: bool, ton_mode: Option<&str>) -> io::Result<Ar
             replace(&mut text, "__VIMMER_TON_MODULE__", module)?;
         }
         if name == "canvas/index.html" {
+            // Embed the 404 layout so the WebGL fallback needs no second request.
+            let page = fs::read_to_string("web/404.html")?;
+            for (tag, token) in [
+                ("style", "/* ERROR_STYLE */"),
+                ("main", "<!-- ERROR_BODY -->"),
+            ] {
+                let content = page
+                    .split_once(&format!("<{tag}>"))
+                    .and_then(|(_, rest)| rest.split_once(&format!("</{tag}>")))
+                    .ok_or_else(|| io::Error::other(format!("missing {tag} in web/404.html")))?
+                    .0;
+                replace(&mut text, token, content)?;
+            }
+            replace(&mut text, "Page not found", "WebGL2 required")?;
             replace(
                 &mut text,
-                "<!-- WEBGL_ART -->",
-                &fs::read_to_string("web/canvas/glance.svg")?,
+                "Vimmy couldn’t find this page",
+                "Vimmy needs WebGL2 to draw",
             )?;
+            replace(&mut text, "<!-- SITE_DOMAIN -->Home", "vimmer.dev")?;
             let doom_url = site.urls.get(DOOM).map(serde_json::to_string).transpose()?;
             replace(
                 &mut text,
