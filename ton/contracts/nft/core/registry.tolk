@@ -31,7 +31,7 @@ struct Cursor {
 }
 // Preserve the ordinal and pre-grant balance on the actual write, not
 // on a later retry. Two inline readings plus a receipt still fit a leaf
-// (643 + 1 + 2*55 bits plus a 267-bit label even for a single key).
+// (643 + 2*55 bits plus a 267-bit label even for a single key).
 struct Reading { ordinal:uint14; micrograms:uint41 }
 struct RegistryFacts {
     collectionBalance:coins
@@ -40,7 +40,6 @@ struct RegistryFacts {
     name:Reading
 }
 struct Receipt {
-    reported:bool
     nameReading:Reading
     controller:address
     request:uint64

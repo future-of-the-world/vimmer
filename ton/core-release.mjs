@@ -1,6 +1,6 @@
 // Approval is by compiled code, not source revision or deployment order.
 // The layout determines where to encode a new instance in StateInit.
-export const collectionHash = '72f0e0caf155fa8c4eaeea266b64f3be76f1b6a1cfd4105ca28f615338bae8bb';
+export const collectionHash = '486442bbe07e31491d5a922a0018eab7c952d6d6a31ae76ffa15e575a698bc6a';
 const services = {
   collection:collectionHash,
   controller:'9036da1e6f61b394ba3f7a165c466f710edb54b7aa870936d2dc9661efb9abcf',

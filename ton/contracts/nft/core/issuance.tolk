@@ -12,11 +12,6 @@ struct (0x49535355) Issue {
     artwork: cell
     content: cell
 }
-// The wallet commits to the template, independently of the Validator's
-// drawing checks. The extra reference leaves the bounce header unchanged.
-struct Template { hash:uint256 }
-struct BoundIssue { issue:Issue; template:Cell<Template> }
-
 // A drain permit binds the original submission, owner and storage rate.
 // The Validator still produces the derived name key and physical cell count.
 struct Permit { owner:address; unit:coins; draft:cell }
@@ -27,8 +22,8 @@ struct (0x47524345) Handover {
     deadline:uint32
     permits:map<uint64,uint256>
 }
-// Keep request, ID and owner in the bounce root. Older issuers receive
-// just Pages; a reporting issuer also receives authenticated storage facts.
+// Keep request, ID and owner in the bounce root. The optional wallet
+// commitment stays separate from the Validator's drawing checks.
 struct (0x49534654) ReportIssue {
     request:uint64
     id:uint256

@@ -34,7 +34,6 @@ struct Pending {
     until:uint32
     draft:Cell<Issue>?
     template:cell?
-    reported:bool
     nameReading:Cell<Reading>? = null
 }
 struct Grace {
@@ -66,7 +65,6 @@ fun targets(routing:Routing,drawingPath:uint248,receipt:Receipt,drawing:Reading,
             balance:coins,owner:address? = null):cell {
     val destinations = Pages {drawings:pageInit(routing,drawingPath).calculateAddress(),
         names:pageInit(routing,receipt.namePath).calculateAddress()};
-    if (!receipt.reported) { return destinations.toCell(); }
     // Code plus StateInit; page data and its dictionary add 2 cells per entry.
     val (cells,_,_) = routing.page.calculateSizeStrict(256);
     val facts = RegistryFacts {collectionBalance:balance,fixedCells:cells+1,drawing,name:receipt.nameReading};
@@ -103,7 +101,7 @@ fun access(routing:Routing,cursor:Cursor,key:uint256,value:cell?) {
 
 fun stored(p:Pending,id:uint256):cell {
     if (p.step == SAVE_NAME) { return beginCell().storeUint(id,256).endCell(); }
-    return Receipt {reported:p.reported,nameReading:p.nameReading!.load(),controller:p.controller,request:p.request,issuance:p.issuance,
+    return Receipt {nameReading:p.nameReading!.load(),controller:p.controller,request:p.request,issuance:p.issuance,
         namePath:pathFor(p.key,true,p.nameWidth)}.toCell();
 }
 
@@ -198,25 +196,12 @@ fun onInternalMessage(in:InMessage) {
     if (in.body.isEmpty()) { return; }
     var routing = settings.routing.load();
     val op = in.body.preloadUint(32);
-    if (op == 0x49535355 || op == 0x49534654) {
-        // Unbound issuers can only use the deployment template. A stale
-        // quote must bounce before locking either identity, even if both
-        // implementations have the same physical cell count.
-        val reported = op == 0x49534654;
-        var bound = in.body.remainingRefsCount() == 3;
-        var msg:Issue;
-        var expected = routing.originalTemplate;
-        if (reported) {
-            val report = ReportIssue.fromSlice(in.body);
-            msg = report.issue.load();
-            assert (msg.request == report.request && msg.id == report.id && msg.owner == report.owner) throw 413;
-            bound = report.template != null;
-            if (report.template != null) { expected = report.template!; }
-        } else if (bound) {
-            val target = BoundIssue.fromSlice(in.body);
-            msg = target.issue;
-            expected = target.template.load().hash;
-        } else { msg = Issue.fromSlice(in.body); }
+    if (op == 0x49534654) {
+        val report = ReportIssue.fromSlice(in.body);
+        val msg = report.issue.load();
+        assert (msg.request == report.request && msg.id == report.id && msg.owner == report.owner) throw 413;
+        // A submission without a commitment may only use the deployment template.
+        val expected = report.template ?? routing.originalTemplate;
         assert (settings.template.hash() == expected) throw 416;
         assert (blockchain.now() < in.createdAt + DELIVERY_WINDOW) throw 417;
         if (in.senderAddress != settings.controller) {
@@ -225,7 +210,7 @@ fun onInternalMessage(in:InMessage) {
             assert (in.senderAddress == grace.old && blockchain.now() < grace.deadline) throw 413;
             val art = Submission {id:msg.id,content:msg.content}.toCell();
             val raw = Draft {handle:Artwork.fromCell(msg.artwork).name,art};
-            val draft:cell = bound ? BoundDraft {template:expected,draft:raw}.toCell() as cell : raw.toCell() as cell;
+            val draft:cell = report.template != null ? BoundDraft {template:expected,draft:raw}.toCell() as cell : raw.toCell() as cell;
             val permit = Permit {owner:msg.owner,unit:msg.unit,draft};
             assert (grace.permits.mustGet(msg.request,413) == permit.toCell().hash()) throw 413;
             grace.permits.delete(msg.request);
@@ -238,7 +223,7 @@ fun onInternalMessage(in:InMessage) {
         assert (r.active < 16 && routing.count + 2*r.active + 2 <= 8192) throw 412;
         // 8192 directory keys take at most 16383 cells. Even for a
         // replacement validator, 16 queued drafts must fit alongside them.
-        val (_,_,_,fits) = msg.toCell().calculateSize(2560);
+        val (_,_,_,fits) = report.issue.calculateSize(2560);
         assert (fits) throw 412;
         // A later admission can wake the draining issuer even when Pricing
         // skips replenishment. Fund the pulse from the Collection, not the
@@ -252,10 +237,10 @@ fun onInternalMessage(in:InMessage) {
         r.seq += 1;
         r.active += 1;
         r.names.set(msg.key,msg.id);
-        var p = Pending {reported,issuance:r.seq,step:CHECK_DRAWING,width:FIRST_BITS,
+        var p = Pending {issuance:r.seq,step:CHECK_DRAWING,width:FIRST_BITS,
             drawingWidth:FIRST_BITS,nameWidth:FIRST_BITS,controller:in.senderAddress,
             request:msg.request,owner:msg.owner,key:msg.key,until:in.createdAt+2*DELIVERY_WINDOW,
-            draft:msg.toCell(),template:settings.template};
+            draft:report.issue,template:settings.template};
         advance(mutate r,msg.id,mutate p,in.valueCoins);
         return;
     }

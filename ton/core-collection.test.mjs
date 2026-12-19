@@ -35,9 +35,11 @@ const setup = async () => {
     const {descriptor,content} = artwork(bytes,name);
     const id = hash(bytes);
     const key = nameKey(name);
-    const body = beginCell().storeUint(0x49535355,32).storeUint(1,64).storeUint(id,256)
+    const issue = beginCell().storeUint(0x49535355,32).storeUint(1,64).storeUint(id,256)
       .storeAddress(owner.address).storeUint(key,256).storeUint(5,16).storeCoins(6_496_300n)
       .storeRef(descriptor).storeRef(wrong ? beginCell().endCell() : content).endCell();
+    const body = beginCell().storeUint(0x49534654,32).storeUint(1,64).storeUint(id,256)
+      .storeAddress(owner.address).storeBit(false).storeRef(issue).endCell();
     return {id,key,body,name};
   };
   return {chain,admin,controller,owner,send,read,status,address,make,to,resolve};
@@ -47,6 +49,12 @@ test('only the controller can issue; identities and metadata survive template an
   const {admin,controller,owner,send,read,status,address,make,resolve} = await setup();
   const bytes = Buffer.from('564d41e0','hex');
   const {body,id,key} = make(bytes);
+  // The Validator payload is not an issuance request, even with a template ref.
+  const issue = body.refs[0];
+  await send(controller,issue,413);
+  await send(controller,beginCell().storeSlice(issue.beginParse())
+    .storeRef(beginCell().storeBuffer(item.hash()).endCell()).endCell(),413);
+  assert.equal(await status(id),0);
   await send(owner,body,413);
   await send(controller,body);
   assert.equal(await status(id),2);
@@ -80,7 +88,7 @@ test('only the controller can issue; identities and metadata survive template an
   await send(owner,acceptAdminBody(),413);
   await send(admin,setItemTemplateBody(registry),413);
   await send(owner,setItemTemplateBody(registry));
-  await send(controller,make(Buffer.of(42),'Other').body,416); // unbound legacy issuer
+  await send(controller,make(Buffer.of(42),'Other').body,416); // no template commitment
   await send(owner,setPreview('https://other.example/','.png'));
   assert.equal(await image(),'https://other.example/'+hex+'.png');
   assert(original.equals(await address(id)));
