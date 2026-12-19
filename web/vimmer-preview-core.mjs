@@ -108,9 +108,10 @@ function layout(records, stride, width, height, exactInk) {
 }
 
 function addDot(path, x, y, r) {
+  // fill() closes each subpath. Explicit closePath() per dot makes dense
+  // Path2D construction quadratic in Chrome.
   path.moveTo(x + r, y);
   path.arc(x, y, r, 0, 2 * Math.PI);
-  path.closePath();
 }
 
 function paint(ctx, { points, times, inkWidth }, stride, width, height, elapsed, showPen, ink, pen) {
