@@ -6,7 +6,7 @@ import { registryLookup } from './core-collection.mjs';
 import { supportsReceipts } from './core-release.mjs';
 import { checkedCode, checkRoute } from './core-verify.mjs';
 import { walletMints, walletPage } from './mint-history.mjs';
-import { canvasBudget, submission, validationAllowance } from './core-validator.mjs';
+import { canvasBudget, readContentTree, submission, validationAllowance } from './core-validator.mjs';
 import { collectionAddress, publicRpc, tonNetwork } from './network.mjs';
 import { acceptOfferBody, actionAllowance, cancelOfferBody, nameRule,
   offerAllowance, offerKey, offerStorage, placeOfferBody, validName } from './client.mjs';
@@ -14,7 +14,7 @@ import { acceptOfferBody, actionAllowance, cancelOfferBody, nameRule,
 const noClaim = -1n;
 // Only decode the ItemData layout compiled from contracts/nft/item.tolk.
 // A different template can retain the getter ABI without retaining this layout.
-const itemCodeHash = 'qUtlbrpLaR0OSO5GT9bpTRsWmSVtVR6GYkWYwdVag5w=';
+const legacyItemCodeHash = 'qUtlbrpLaR0OSO5GT9bpTRsWmSVtVR6GYkWYwdVag5w=';
 const maxId = (1n << 256n) - 1n;
 const nameKey = BigInt(`0x${sha256_sync('name').toString('hex')}`);
 const hexId = id => id.toString(16).padStart(64, '0');
@@ -72,6 +72,9 @@ function readName(content) {
 export function createReader(config, { fetcher = fetch, wait = ms => new Promise(resolve => setTimeout(resolve, ms)), now = Date.now } = {}) {
   const network = tonNetwork(config.network);
   const core = Boolean(config.controllerCodeHash);
+  const itemCodeHash = core
+    ? config.mintCode?.item && Buffer.from(config.mintCode.item,'hex').toString('base64')
+    : legacyItemCodeHash;
   const {testOnly, origin} = network;
   const vimmersContract = collectionAddress(config.vimmersAddress, network);
   const rpc = publicRpc(network, config.rpc);
@@ -319,13 +322,30 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
     return { items, offset: offset + rows.length, done: rows.length < limit };
   }
 
+  // Only for the reviewed Drawing and Artwork layouts in core/types.tolk.
+  function decodeCore(item, data) {
+    if (!data.loadAddress().equals(vimmersContract) || hexId(data.loadUintBig(256)) !== item.id) return;
+    data.skip(64); // issuance
+    if (data.loadAddress().toRawString() !== item.ownerKey) return;
+    const art = data.loadRef().beginParse(), tree = data.loadRef();
+    data.endParse();
+    const name = art.loadRef().beginParse();
+    if (name.remainingRefs || name.remainingBits > 512 || name.loadStringTail() !== item.handle) return;
+    const size = art.loadUint(32);
+    if (!size || size > canvasBudget.bytes || !art.loadBuffer(32).equals(tree.hash())) return;
+    art.endParse();
+    const bytes = readContentTree(tree);
+    if (bytes.length === size && matchesId(bytes, item.id)) return Uint8Array.from(bytes);
+  }
+
   function decodeArtwork(item, state) {
     if (state?.status !== 'active' || state.code_hash !== itemCodeHash || item.codeHash !== itemCodeHash ||
-        state.data_hash !== item.dataHash) return;
+        state.data_hash !== item.dataHash || state.code_boc.length > 36_000 || state.data_boc.length > 500_000) return;
     const root = Cell.fromBase64(state.data_boc);
     if (root.isExotic || root.hash().toString('base64') !== item.dataHash ||
         Cell.fromBase64(state.code_boc).hash().toString('base64') !== itemCodeHash) return;
     const data = root.beginParse();
+    if (core) return decodeCore(item, data);
     if (hexId(data.loadUintBig(256)) !== item.id || !data.loadAddress().equals(vimmersContract) ||
         data.loadAddress().toRawString() !== item.ownerKey || !data.loadBit()) return;
     data.skip(64); // epoch
@@ -343,7 +363,12 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
     url.searchParams.set('include_boc', 'true');
     for (const item of items) url.searchParams.append('address', item.address);
     const { accounts } = await request(url.href, { method: 'GET' }, 'accountStates');
-    return new Map(accounts.map(state => [format(Address.parse(state.address)), state]));
+    const states = new Map();
+    for (const state of accounts) {
+      try { states.set(format(Address.parse(state.address)), state); }
+      catch { /* An unusable address must not discard the rest of the batch. */ }
+    }
+    return states;
   }
 
   async function drawings(items, cache) {
@@ -356,7 +381,7 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
     // Bound URL length and response size; cache hits never consume batch slots.
     for (let i = 0; i < missing.length; i += 50) {
       const batch = missing.slice(i, i + 50);
-      const known = core ? [] : batch.filter(row => row.item.codeHash === itemCodeHash);
+      const known = batch.filter(row => itemCodeHash && row.item.codeHash === itemCodeHash);
       let states;
       if (known.length) {
         try { states = await accountStates(known.map(row => row.item)); }

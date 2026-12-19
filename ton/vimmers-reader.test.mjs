@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Address, beginCell } from '@ton/core';
+import { Address, beginCell, Cell } from '@ton/core';
 import { createHash } from 'node:crypto';
 import { code } from './testnet.mjs';
+import { artwork } from './core-item.mjs';
 import { createReader, readDrawing } from './vimmers-reader.mjs';
 
 const config = { vimmersAddress: `0:${'f'.repeat(64)}`, network: 'testnet', rpc: 'https://rpc.invalid' };
@@ -86,6 +87,63 @@ test('batch uncached state reads by address, verify ItemData, and fall back only
   await assert.rejects(reader.drawings(items.slice(0,2), cache), /Item does not match/);
   assert.deepEqual(methods, ['get_nft_data']);
   assert(saved.has(items[0].id) && !saved.has(items[1].id));
+});
+
+test('core batches verify code, descriptor, tree and drawing identity before caching', async () => {
+  const template = await code('core/item');
+  const codeHash = template.hash().toString('base64');
+  const core = {...config, controllerCodeHash:'core', mintCode:{item:template.hash().toString('hex')}};
+  const states = new Map(), saved = new Map(), batches = [], methods = [];
+  const rows = Array.from({length:100}, (_,i) => {
+    const bytes = Buffer.concat([Buffer.from('564d41e0','hex'),Buffer.alloc(i)]);
+    const id = createHash('sha256').update(bytes).digest('hex');
+    const address = '0:' + (i+10).toString(16).padStart(64,'0');
+    const {descriptor,content} = artwork(bytes,'Compass');
+    const data = beginCell().storeAddress(Address.parse(config.vimmersAddress)).storeBuffer(Buffer.from(id,'hex'))
+      .storeUint(i+1,64).storeAddress(Address.parse(owner)).storeRef(descriptor).storeRef(content).endCell();
+    const dataHash = data.hash().toString('base64');
+    states.set(address,{address,status:'active',code_hash:codeHash,data_hash:dataHash,
+      code_boc:template.toBoc().toString('base64'),data_boc:data.toBoc().toString('base64')});
+    return {...row,address,index:BigInt('0x'+id).toString(),code_hash:codeHash,data_hash:dataHash};
+  });
+  const reader = createReader(core,{wait:async()=>{},fetcher:async(url,{body})=>{
+    if (body) { methods.push(JSON.parse(body).method); return result(1); }
+    const request = new URL(url);
+    if (request.pathname.endsWith('/nft/items')) return Response.json({nft_items:rows});
+    assert.equal(request.searchParams.get('include_boc'),'true');
+    const addresses = request.searchParams.getAll('address').map(a=>Address.parse(a).toRawString());
+    batches.push(addresses.length);
+    return Response.json({accounts:[{},...addresses.reverse().map(a=>states.get(a))]});
+  }});
+  const {items} = await reader.page();
+  const cache = {get:async key=>saved.get(key.at(-1)),put:async(key,data)=>saved.set(key.at(-1),data)};
+  const loaded = await reader.drawings(items,cache);
+  assert.deepEqual(loaded.map(item=>item.bytes.slice().buffer.byteLength),items.map((_,i)=>i+4));
+  await reader.drawings(items,cache);
+  assert.deepEqual(batches,[50,50]);
+  assert.deepEqual(methods,[]);
+  saved.clear();
+  const address = rows[0].address, state = states.get(address);
+  for (const change of [{code_boc:state.data_boc},{data_hash:'stale'},{data_boc:'invalid'},null]) {
+    states.set(address,change && {...state,...change});
+    await assert.rejects(reader.drawings(items.slice(0,1),cache), /Item does not match/);
+  }
+  // Even when the index and account hashes agree, the descriptor must bind
+  // the actual tree and the reconstructed bytes must match the drawing ID.
+  const data = Cell.fromBase64(state.data_boc);
+  const other = Cell.fromBase64(states.get(rows[1].address).data_boc);
+  for (const refs of [[data.refs[0],other.refs[1]],other.refs]) {
+    const changed = new Cell({bits:data.bits,refs});
+    const dataHash = changed.hash().toString('base64');
+    states.set(address,{...state,data_hash:dataHash,data_boc:changed.toBoc().toString('base64')});
+    await assert.rejects(reader.drawings([{...items[0],dataHash}],cache), /Item does not match/);
+  }
+  states.set(address,state);
+  const calls = batches.length;
+  await assert.rejects(reader.drawings([{...items[0],codeHash:'unknown'}],cache), /Item does not match/);
+  assert.equal(batches.length,calls);
+  assert.deepEqual(methods,Array(7).fill('get_nft_data'));
+  assert.equal(saved.size,0);
 });
 
 test('only hash-verified artwork is cached; cache failures never block chain reads', async () => {

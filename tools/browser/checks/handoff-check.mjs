@@ -101,11 +101,14 @@ async function openContext(options, {holdDraftChecks = false} = {}) {
             if (holdDraftChecks) await new Promise(resolve => { window.releaseArchivePage = resolve; });
             if (window.paginateArchive && offset === 0) return { items: [], offset: 100, done: false };
             const rows = window.emptyWalletShelf ? [] : items.filter(item => !owner || item.ownerKey === owner);
+            if (window.batchArchive) return {done:true, items:Array.from({length:51}, (_,i) =>
+              ({...items[1], id:'batch'+i, handle:'Batch'+i}))};
             if (window.archiveMint) rows.push({...window.archiveMint, bytes:items[1].bytes});
             return { items:rows, done:true };
           },
           drawings: async (matches,cache) => Promise.all(matches.map(async item => {
             (window.artRequests ??= []).push(item.id);
+            if (item.id === 'batch50') await new Promise(resolve => { window.releaseLastDrawing = resolve; });
             const key = ['test', item.id];
             const bytes = await cache.get(key);
             if (!bytes) await cache.put(key, item.bytes);
@@ -571,6 +574,21 @@ try {
   assert.equal(await loadingGallery.getByRole('link', { name: 'Testnet contract', exact: false }).count(), 0);
   assert.equal(await loadingGallery.getByRole('button', { name: 'Refresh', exact: true }).count(), 0);
   await loadingGallery.close();
+
+  const batches = await slow.newPage();
+  await batches.addInitScript(() => { window.batchArchive = true; });
+  await batches.goto(gallery);
+  await batches.locator('#wallet-button:enabled').waitFor();
+  await batches.getByRole('button', { name:'Find', exact:true }).click();
+  await batches.getByRole('textbox', { name:'Find by name' }).fill('Batch');
+  await batches.waitForFunction(() => window.releaseArchivePage);
+  await batches.evaluate(() => window.releaseArchivePage());
+  await batches.waitForFunction(() => window.releaseLastDrawing);
+  await batches.getByRole('listitem', { name:'Batch49', exact:true }).waitFor();
+  assert.equal(await batches.getByRole('listitem', { name:'Batch50', exact:true }).count(), 0);
+  await batches.evaluate(() => window.releaseLastDrawing());
+  await batches.getByRole('listitem', { name:'Batch50', exact:true }).waitFor();
+  await batches.close();
 
   const slowSender = await slow.newPage();
   await slowSender.goto(desktop + '/large-drawing-test');

@@ -133,6 +133,24 @@ export function contentTree(bytes, width=4064) {
   return nodes[0];
 }
 
+export function readContentTree(root) {
+  // Traverse logical occurrences, including shared subtrees, within the
+  // same limits as submission. Never expand an arbitrary wallet DAG.
+  const chunks = [];
+  let size = 0, visits = 0;
+  function collect(cell,depth) {
+    if (++visits>8300 || depth>132 || cell.isExotic || cell.bits.length%8) throw Error('Invalid content tree');
+    if (cell.bits.length) {
+      size+=cell.bits.length/8;
+      if (size>canvasBudget.bytes) throw Error('Oversized drawing');
+      chunks.push(cell.beginParse().loadBuffer(cell.bits.length/8));
+    }
+    for (const child of cell.refs) collect(child,depth+1);
+  }
+  collect(root,0);
+  return Buffer.concat(chunks);
+}
+
 export function submission(bytes,controller,{handle,route,revision,token,template}) {
   if (!validName(handle)) throw Error(nameRule);
   if (!bytes.length || bytes.length > canvasBudget.bytes) throw Error('Outside the Canvas byte budget');

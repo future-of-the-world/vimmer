@@ -314,15 +314,19 @@ async function loadMatches(view, owner) {
             view.rows.delete(row.id);
           }
         }
-        if (remote.length) {
-          const items = await reader.drawings(remote, drawingCache);
+        // Publish each batch before waiting on another public RPC request.
+        const batchSize = 50;
+        for (let i = 0; i < remote.length; i += batchSize) {
+          if (i && finding && query.value.trim().toLowerCase() !== prefix) break;
+          const items = await reader.drawings(remote.slice(i, i + batchSize), drawingCache);
           if (archive !== view) return;
           for (const item of items) {
             if (!localDrawings.has(item.id)) card(item);
             view.rows.delete(item.id);
           }
+          update();
         }
-        update();
+        if (!remote.length) update();
       } else if (!view.done) {
         const page = await reader.page(view.offset, owner);
         for (const item of page.items) view.rows.set(item.id, item);

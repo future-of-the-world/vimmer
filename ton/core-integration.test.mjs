@@ -181,6 +181,34 @@ test('unsigned core plans, verified gallery quotes, NFT reads and preview use th
   assert.equal(account.balance,large.storage);
   assert(account.account.account.storageStats.used.cells < BigInt(Math.ceil(wide.length/127)));
   assert.equal(large.storage,account.account.account.storageStats.used.cells*BigInt(args[6]));
+
+  // Read actual installed data, including the shared subtrees in Wide.
+  const accounts = [], rows = [];
+  for (const nft of [result,wideItem]) {
+    const {code,data} = (await chain.getContract(Address.parse(nft.address))).accountState.state;
+    const hashes = {code_hash:code.hash().toString('base64'),data_hash:data.hash().toString('base64')};
+    accounts.unshift({...hashes,address:nft.address,status:'active',code_boc:code.toBoc().toString('base64'),
+      data_boc:data.toBoc().toString('base64')});
+    rows.push({...hashes,address:nft.address,init:true,index:String(BigInt('0x'+nft.id)),
+      collection_address:collection.address,owner_address:nft.ownerKey,content:{name:nft.handle}});
+  }
+  const requests = [];
+  const gallery = createReader(config,{...transport,fetcher:async(url,options)=>{
+    const req = new URL(url);
+    requests.push(req.pathname);
+    if (options.body) return transport.fetcher(url,options);
+    return Response.json(req.pathname.endsWith('/nft/items') ? {nft_items:rows} : {accounts});
+  }});
+  const items = (await gallery.page()).items;
+  const cache = {get:async()=>undefined,put:async()=>{}};
+  const loaded = await gallery.drawings(items,cache);
+  assert.deepEqual(loaded.map(item=>Buffer.from(item.bytes)),[bytes,wide]);
+  assert.deepEqual(requests,['/api/v3/nft/items','/api/v3/accountStates']);
+  // A stale index owner must not override a fresher getter result.
+  items[0].ownerKey = admin.address.toRawString();
+  const refreshed = await gallery.drawings(items,cache);
+  assert.equal(refreshed[0].ownerKey,artist.address.toRawString());
+  assert.equal(requests.length,6); // One batch and three getters for Cat alone.
   t.diagnostic(`${wide.length} bytes, ${wideStrokes} strokes, ${size} BOC bytes: ${before-await artist.getBalance()-large.price} nanotons above mint fee`);
 
   // Irregular coordinates: even a smaller source can exceed the BOC budget.

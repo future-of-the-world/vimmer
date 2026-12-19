@@ -2,7 +2,7 @@ import { Address, Cell, loadTransaction } from '@ton/core';
 import { Buffer } from 'buffer';
 import { sha256_sync } from '@ton/crypto';
 import { validName } from './client.mjs';
-import { canvasBudget, submission } from './core-validator.mjs';
+import { readContentTree, submission } from './core-validator.mjs';
 
 // Read only the wallet's own outgoing quotes and incoming receipts. An
 // identical drawing, a name lookup or current NFT ownership cannot tell us
@@ -21,21 +21,7 @@ function quote(message) {
   if (!validName(handle)) return;
   const art = draft.loadRef().beginParse();
   const id = art.loadBuffer(32).toString('hex');
-  // Traverse logical occurrences, including shared subtrees, within the
-  // same limits as submission. Never expand an arbitrary wallet DAG.
-  const chunks = [];
-  let size = 0, visits = 0;
-  function collect(cell,depth) {
-    if (++visits>8300 || depth>132 || cell.isExotic || cell.bits.length%8) throw Error('Invalid content tree');
-    if (cell.bits.length) {
-      size+=cell.bits.length/8;
-      if (size>canvasBudget.bytes) throw Error('Oversized drawing');
-      chunks.push(cell.beginParse().loadBuffer(cell.bits.length/8));
-    }
-    for (const child of cell.refs) collect(child,depth+1);
-  }
-  collect(art.loadRef(),0);
-  const bytes = Buffer.concat(chunks);
+  const bytes = readContentTree(art.loadRef());
   if (sha256_sync(bytes).toString('hex')!==id ||
       !submission(bytes,controller,{handle,route,revision,token,template}).equals(message.body)) return;
   return {id,bytes,handle,controller:controller.toRawString(),pricing:message.info.dest.toRawString(),
