@@ -121,14 +121,17 @@ export async function search(request,env,context,scope,cache) {
   if (request.method !== 'GET') return new Response(null,{status:405,headers:{Allow:'GET'}});
   const q = url.searchParams.get('q')?.trim().toLowerCase();
   const after = url.searchParams.get('after')?.toLowerCase();
-  if (!validName(q) || (after != null && (!validName(after) || !after.startsWith(q)))) {
+  const limits = url.searchParams.getAll('limit');
+  const limit = Number(limits[0] ?? 50);
+  if (!validName(q) || (after != null && (!validName(after) || !after.startsWith(q))) ||
+      limits.length > 1 || (limits.length && !/^\d+$/.test(limits[0])) || limit < 1 || limit > 50) {
     return new Response(null,{status:400});
   }
   const key = request.headers.get('CF-Connecting-IP');
   if (!(await env.SEARCH_LIMIT.limit({key:key || 'unknown'})).success) {
     return new Response(null,{status:429,headers:{'Retry-After':'60'}});
   }
-  const cacheKey = new Request(url.origin+'/api/search?'+new URLSearchParams({scope,q,after:after ?? ''}));
+  const cacheKey = new Request(url.origin+'/api/search?'+new URLSearchParams({scope,q,after:after ?? '',limit}));
   const hit = await cache.match(cacheKey).catch(()=>undefined);
   if (hit) return hit;
   const {DB} = env;
@@ -137,8 +140,8 @@ export async function search(request,env,context,scope,cache) {
   // ASCII handles sort below '{'. Literal ranges keep '_' literal and
   // allow a primary-key seek even for a common prefix or a deep page.
   const {results} = await DB.prepare(`SELECT name,lower(hex(id)) AS id FROM drawings
-    WHERE name ${after ? '>' : '>='} ? AND name < ? ORDER BY name LIMIT 51`).bind(after || q,q+'{').all();
-  const response = Response.json({rows:results.slice(0,50),more:results.length>50},{
+    WHERE name ${after ? '>' : '>='} ? AND name < ? ORDER BY name LIMIT ?`).bind(after || q,q+'{',limit+1).all();
+  const response = Response.json({rows:results.slice(0,limit),more:results.length>limit},{
     headers:{'Cache-Control':'public, max-age='+(results.length ? 60 : 15)},
   });
   context.waitUntil(cache.put(cacheKey,response.clone()).catch(()=>{}));

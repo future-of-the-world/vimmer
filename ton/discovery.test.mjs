@@ -121,6 +121,9 @@ test('search validates, limits, normalizes cache keys and pages literal prefixes
   const find = (q,ip='client',scope='test')=>search(new Request('https://vimmers.dev/api/search?q='+q,
     {headers:{'CF-Connecting-IP':ip}}),env,{waitUntil:p=>pending.push(p)},scope,edge);
   for (const q of ['', 'a'.repeat(65),'cat%25','cat&after=dog']) assert.equal((await find(q)).status,400);
+  for (const limit of ['', '0','-1','51','1.5','1e1','abc','2&limit=3']) {
+    assert.equal((await find('cat&limit='+limit)).status,400);
+  }
   assert.equal((await find('Cat')).status,503);
   DB.prepare("INSERT INTO checkpoint VALUES(1,'test','0','',1)").run();
   for (const name of ['cat','cat_','cat_1',...Array.from({length:60},(_,i)=>'cat'+i)]) {
@@ -134,13 +137,19 @@ test('search validates, limits, normalizes cache keys and pages literal prefixes
   assert.equal(rows[0].name,'cat');
   assert.match(rows[0].id,/^[a-f0-9]{64}$/);
   await Promise.all(pending);
+  const one = await (await find('cat&limit=1')).json();
+  assert.deepEqual(one,{rows:rows.slice(0,1),more:true});
+  const three = await (await find('cat&limit=3&after='+one.rows[0].name)).json();
+  assert.deepEqual(three,{rows:rows.slice(1,4),more:true});
   assert.equal((await find('cat','limited')).status,429);
   assert.equal((await find('cat','client','other')).status,503);
   const next = await (await find('cat&after='+rows.at(-1).name)).json();
   assert(!next.more);
+  assert.deepEqual(await (await find('cat&limit=13&after='+rows.at(-1).name)).json(),next);
   assert.equal(new Set([...rows,...next.rows].map(r=>r.name)).size,63);
   assert.deepEqual((await (await find('cat_')).json()).rows.map(r=>r.name),['cat_','cat_1']);
   assert.match((await find('unknown')).headers.get('Cache-Control'),/max-age=15/);
   DB.prepare('DELETE FROM drawings').run();
   assert.deepEqual((await (await find('cat')).json()).rows,rows);
+  assert.deepEqual((await (await find('cat&limit=50')).json()).rows,rows);
 });
