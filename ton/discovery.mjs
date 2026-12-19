@@ -1,0 +1,146 @@
+import { Address, Cell, contractAddress } from '@ton/core';
+import { Buffer } from 'buffer';
+import { validName } from './client.mjs';
+import { identity } from './core-item.mjs';
+import { collectionAddress, tonNetwork } from './network.mjs';
+
+const pageSize = 30;
+const zeroHash = '0'.repeat(64);
+
+function transactionHash(hash) {
+  if (typeof hash !== 'string') throw Error('Missing transaction hash');
+  if (/^[0-9a-f]{64}$/i.test(hash)) return hash.toLowerCase();
+  if (!/^[a-zA-Z0-9+/]{43}=$/.test(hash)) throw Error('Invalid transaction hash');
+  return Buffer.from(hash,'base64').toString('hex');
+}
+
+// Follow the permanent Collection, not a particular Controller. A filtered
+// stream of successes alone cannot tell us when the index skipped a message.
+function registrations(tx, collection, ids) {
+  if (!Array.isArray(tx.out_msgs)) throw Error('Missing outgoing messages');
+  for (const msg of tx.out_msgs) {
+    // V3 may supply the opcode as hex or an integer. When absent, check
+    // the body itself rather than advancing past an unclassified message.
+    if (msg.opcode != null && Number(msg.opcode) !== 0x444f4e49) continue;
+    if (!Address.parse(msg.source).equals(collection)) throw Error('Unexpected issuance source');
+    const body = Cell.fromBase64(msg.message_content.body).beginParse();
+    if (body.remainingBits < 32 || body.loadUint(32) !== 0x444f4e49) {
+      if (msg.opcode == null) continue;
+      throw Error('Invalid issuance notification');
+    }
+    body.skip(64);
+    const id = body.loadUintBig(256);
+    // Issued without registration facts is a refusal, not an NFT.
+    if (body.loadMaybeRef()) ids.add(String(id));
+    body.endParse();
+  }
+}
+
+export function discovery(config, initializer, fetcher = fetch) {
+  const network = tonNetwork(config.network);
+  const collection = collectionAddress(config.vimmersAddress,network);
+  const address = collection.toRawString();
+  const scope = network.name+':'+address;
+  if (initializer.hash().toString('hex') !== config.mintCode.initializer) throw Error('Wrong initializer');
+
+  async function sync({DB, TONCENTER_API_KEY}) {
+    let cursor = await DB.prepare('SELECT * FROM checkpoint WHERE singleton=1').first();
+    if (!cursor) {
+      await DB.prepare('INSERT OR IGNORE INTO checkpoint VALUES (1,?,?,?,0)').bind(scope,'0',zeroHash).run();
+      cursor = await DB.prepare('SELECT * FROM checkpoint WHERE singleton=1').first();
+    }
+    if (cursor.collection !== scope) throw Error('Wrong discovery database');
+
+    let next = 0;
+    async function read(path,params) {
+      const delay = next-Date.now();
+      if (delay > 0) await new Promise(resolve=>setTimeout(resolve,delay));
+      next = Date.now() + (TONCENTER_API_KEY ? 110 : 1100);
+      const response = await fetcher(network.origin+'/api/v3/'+path+'?'+params,{
+        headers:TONCENTER_API_KEY ? {'X-API-Key':TONCENTER_API_KEY} : {},
+        redirect:'manual',signal:AbortSignal.timeout(12000),
+      });
+      if (!response.ok) throw Error('Discovery '+path+' HTTP '+response.status);
+      return response.json();
+    }
+
+    const {transactions} = await read('transactions',new URLSearchParams({
+      account:address,start_lt:String(BigInt(cursor.lt)+1n),sort:'asc',limit:String(pageSize),
+    }));
+    if (!Array.isArray(transactions) || transactions.length > pageSize) throw Error('Invalid transaction page');
+    let {lt,hash} = cursor;
+    const ids = new Set();
+    for (const tx of transactions) {
+      // Leave an unfinalized tail for the next poll without stalling prior registrations.
+      if (tx.emulated || (tx.finality != null && ![2,'finalized'].includes(tx.finality))) break;
+      if (!Address.parse(tx.account).equals(collection) || tx.prev_trans_lt !== lt ||
+          transactionHash(tx.prev_trans_hash) !== hash || typeof tx.lt !== 'string' ||
+          !/^\d+$/.test(tx.lt) || BigInt(tx.lt)<=BigInt(lt)) {
+        throw Error('Incomplete Collection history');
+      }
+      registrations(tx,collection,ids);
+      lt = tx.lt;
+      hash = transactionHash(tx.hash);
+    }
+
+    if (lt === cursor.lt && (cursor.ready || lt === '0')) return;
+    const writes = [];
+    if (ids.size) {
+      const params = new URLSearchParams({collection_address:address,limit:String(ids.size)});
+      for (const id of ids) params.append('index',id);
+      const {nft_items} = await read('nft/items',params);
+      for (const item of nft_items) {
+        if (!ids.delete(item.index) || !item.init || !Address.parse(item.collection_address).equals(collection) ||
+            !validName(item.content?.name)) throw Error('Invalid indexed NFT');
+        const id = BigInt(item.index);
+        const data = identity(collection,id);
+        if (!contractAddress(0,{code:initializer,data}).equals(Address.parse(item.address))) {
+          throw Error('Unexpected indexed Item address');
+        }
+        // Replays are harmless. A conflicting identity fails the NOT NULL
+        // constraint and rolls back the entire page, including its cursor.
+        writes.push(DB.prepare(`INSERT INTO drawings(name,id) VALUES (?,?)
+          ON CONFLICT(name) DO UPDATE SET id=NULL WHERE id<>excluded.id`)
+          .bind(item.content.name.toLowerCase(),Buffer.from(id.toString(16).padStart(64,'0'),'hex')));
+      }
+      if (ids.size) throw Error('NFT index has not caught up');
+    }
+    // Never rewind a newer checkpoint when scheduled invocations overlap.
+    writes.push(DB.prepare(`UPDATE checkpoint SET lt=?,hash=?,ready=?
+      WHERE singleton=1 AND collection=? AND lt=? AND hash=?`)
+      .bind(lt,hash,Number(cursor.ready || transactions.length<pageSize),scope,cursor.lt,cursor.hash));
+    await DB.batch(writes);
+  }
+
+  return {scope,sync};
+}
+
+export async function search(request,env,context,scope,cache) {
+  const url = new URL(request.url);
+  if (url.pathname !== '/api/search') return env.ASSETS.fetch(request);
+  if (request.method !== 'GET') return new Response(null,{status:405,headers:{Allow:'GET'}});
+  const q = url.searchParams.get('q')?.trim().toLowerCase();
+  const after = url.searchParams.get('after')?.toLowerCase();
+  if (!validName(q) || (after != null && (!validName(after) || !after.startsWith(q)))) {
+    return new Response(null,{status:400});
+  }
+  const key = request.headers.get('CF-Connecting-IP');
+  if (!(await env.SEARCH_LIMIT.limit({key:key || 'unknown'})).success) {
+    return new Response(null,{status:429,headers:{'Retry-After':'60'}});
+  }
+  const cacheKey = new Request(url.origin+'/api/search?'+new URLSearchParams({scope,q,after:after ?? ''}));
+  const hit = await cache.match(cacheKey).catch(()=>undefined);
+  if (hit) return hit;
+  const {DB} = env;
+  const ready = await DB.prepare('SELECT ready FROM checkpoint WHERE singleton=1 AND collection=?').bind(scope).first();
+  if (!ready?.ready) return new Response(null,{status:503,headers:{'Retry-After':'60'}});
+  // ASCII handles sort below '{'. Literal ranges keep '_' literal and
+  // allow a primary-key seek even for a common prefix or a deep page.
+  const {results} = await DB.prepare(`SELECT name,lower(hex(id)) AS id FROM drawings
+    WHERE name ${after ? '>' : '>='} ? AND name < ? ORDER BY name LIMIT 51`).bind(after || q,q+'{').all();
+  const response = Response.json({rows:results.slice(0,50),more:results.length>50},{
+    headers:{'Cache-Control':'public, max-age='+(results.length ? 60 : 15)},
+  });
+  context.waitUntil(cache.put(cacheKey,response.clone()).catch(()=>{}));
+  return response;
+}
