@@ -3,7 +3,8 @@ import { sha256_sync } from '@ton/crypto';
 import { Buffer } from 'buffer';
 import { itemStorage } from './core-pricing.mjs';
 import { registryLookup } from './core-collection.mjs';
-import { acceptsService } from './core-release.mjs';
+import { acceptsService, supportsReceipts } from './core-release.mjs';
+import { walletMints, walletPage } from './mint-history.mjs';
 import { canvasBudget, submission, validationAllowance } from './core-validator.mjs';
 import { collectionAddress, publicRpc, tonNetwork } from './network.mjs';
 import { acceptOfferBody, actionAllowance, cancelOfferBody, mintAllowance, mintBody, nameRule,
@@ -125,20 +126,21 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
     const url = new URL('/api/v2/getAddressInformation',origin);
     url.searchParams.set('address',address.toRawString());
     const {ok,result} = await request(url.href,{method:'GET'},'getAddressInformation');
-    if (!ok || result?.state !== 'active' || !result.code ||
-        !acceptsService(config,component,Cell.fromBase64(result.code).hash().toString('hex'))) {
+    const hash = ok && result?.state==='active' && result.code && Cell.fromBase64(result.code).hash().toString('hex');
+    if (!hash || !acceptsService(config,component,hash)) {
       throw mintError('Unexpected mint '+component,'CONTROLLER_MISMATCH');
     }
+    return hash;
   }
 
   async function controllerTerms() {
     // Re-discover all wallet recipients on each quote, including after rotation.
     const controller = stackValue(await get(vimmersContract,'get_mint_controller'),0,'address');
-    await verifyComponent(controller,'controller');
+    const issuer = await verifyComponent(controller,'controller');
     const data = await get(controller,'get_config');
     if (!stackValue(data,4,'address').equals(vimmersContract)) throw mintError('Wrong collection','CONTROLLER_MISMATCH');
     const pricing = stackValue(data,2,'address'), validator = stackValue(data,3,'address');
-    await verifyComponent(pricing,'pricing');
+    const pricer = await verifyComponent(pricing,'pricing');
     await verifyComponent(validator,'validator');
     // Workers use the same code, but only the primary accepts Controller requests.
     const pool = await get(validator,'get_pool');
@@ -147,7 +149,7 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
     }
     const quote = await get(pricing,'get_quote');
     const codeCells = stackValue(await get(vimmersContract,'get_item_cells'),0,'num');
-    return {controller,pricing,validator,route:stackValue(data,0,'num'),revision:stackValue(quote,0,'num'),
+    return {controller,pricing,validator,receipts:supportsReceipts(issuer,pricer),route:stackValue(data,0,'num'),revision:stackValue(quote,0,'num'),
       codeCells,unit:stackValue(quote,5,'num'),mintFee:stackValue(quote,2,'num'),mintPaused:
         stackValue(quote,3,'num') !== 0n || stackValue(data,5,'num') !== 0n || stackValue(pool,4,'num') !== 0n};
   }
@@ -212,7 +214,7 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
     return Object.assign(new Error(message), { mintCode });
   }
 
-  async function prepareMint(bytes, handle, work) {
+  async function prepareMint(bytes, handle, work, attempt) {
     if (!validName(handle)) throw mintError(nameRule, 'INVALID_NAME');
     const art = core ? null : packVma(bytes);
     const id = BigInt(`0x${sha256_sync(Buffer.from(bytes)).toString('hex')}`);
@@ -222,18 +224,95 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
     const resolved = core ? await registryLookup(registryRead,vimmersContract,key(),true)
       : stackValue(await get(vimmersContract,'resolve_handle',[cellArg(name)]),0,'num');
     if (resolved !== noClaim) throw mintError('This name is already claimed (names are case-insensitive).', 'NAME_CLAIMED');
-    const {controller,pricing,route,revision,mintFee:price,mintPaused,codeCells,unit} = core ? await controllerTerms() : await economics();
+    const {controller,pricing,route,revision,mintFee:price,mintPaused,codeCells,unit,receipts} = core ? await controllerTerms() : await economics();
     if (mintPaused) throw mintError('Minting is paused on the contract.', 'MINT_PAUSED');
     if (!core && Buffer.from(bytes.subarray(0,4)).toString('hex')!=='564d4101') {
       throw mintError('Legacy mint requires VMA 1', 'INVALID_DRAWING');
     }
     if (!core) return {id,price,message:message(vimmersContract,price+mintAllowance(bytes.length),mintBody(art,{revision,handle}))};
-    const mint = submission(bytes,controller,{handle,route,revision});
+    const token = receipts && attempt ? BigInt('0x'+attempt.replaceAll('-','')) : undefined;
+    const mint = submission(bytes,controller,{handle,route,revision,token});
     const storage = itemStorage(mint,unit,codeCells);
-    return {id,price,storage,message:message(pricing,price+validationAllowance(bytes,work)+storage,mint)};
+    const tracking = token ? {token:token.toString(16),controller:controller.toRawString(),pricing:pricing.toRawString()} : null;
+    return {id,price,storage,tracking,message:message(pricing,price+validationAllowance(bytes,work)+storage,mint)};
   }
 
   const confirmedMint = async id => await claimStatus(id) === 2n ? readItem(id) : null;
+
+  // One shared wallet read for simultaneous cards. A missing receipt (or an
+  // unavailable index) is not evidence that funds have been returned.
+  let recent;
+  async function history(payer,token) {
+    if (recent?.payer!==payer || now()-recent.time>=3000) recent = {payer,time:now(),pages:new Map()};
+    const {pages} = recent;
+    const transactions = [];
+    // Reconnect scans recent activity. Follow older pages only for a
+    // specific saved payment, with a bound on public RPC consumption.
+    for (let i=0;i<(token ? 8 : 1);i++) {
+      const cursor = transactions.at(-1);
+      if (!pages.has(i)) {
+        const url = new URL('/api/v2/getTransactions',origin);
+        url.searchParams.set('address',payer);
+        url.searchParams.set('limit','32');
+        if (cursor) {
+          url.searchParams.set('lt',String(cursor.prevTransactionLt));
+          url.searchParams.set('hash',hexId(cursor.prevTransactionHash));
+          url.searchParams.set('archival','true');
+        }
+        pages.set(i,request(url.href,{method:'GET'},'getTransactions').then(({ok,result})=>{
+          if (!ok || !Array.isArray(result) || result.length>32) throw Error('Wallet history unavailable');
+          return walletPage(payer,result);
+        }));
+      }
+      const page = await pages.get(i);
+      if (cursor && page[0]?.lt!==cursor.prevTransactionLt) throw Error('Incomplete wallet history');
+      transactions.push(...page);
+      const attempts = walletMints(payer,transactions);
+      if (!token || attempts.some(a=>a.token===token) || page.length<32 || !page.at(-1).prevTransactionLt) return attempts;
+    }
+    return [];
+  }
+
+  async function discoverMints(payer) {
+    const found = [], seen = new Set(), verified = new Set();
+    for (const attempt of await history(payer)) {
+      const {id,controller,pricing,outcome} = attempt;
+      if (seen.has(id)) continue;
+      const key = controller+':'+pricing;
+      if (!verified.has(key)) {
+        const issuer = Address.parse(controller);
+        const code = await verifyComponent(issuer,'controller');
+        const tariff = await verifyComponent(Address.parse(pricing),'pricing');
+        if (!supportsReceipts(code,tariff) ||
+            !stackValue(await get(issuer,'get_config'),4,'address').equals(vimmersContract)) continue;
+        verified.add(key);
+      }
+      seen.add(id);
+      // The gallery already discovers completed NFTs through ownership.
+      if (outcome?.state!=='minted') found.push(attempt);
+    }
+    return found;
+  }
+
+  async function mintOutcome(id,mint) {
+    const attempt = (await history(mint.payer,mint.token)).find(a=>a.id===hexId(id) && a.token===mint.token &&
+      a.controller===mint.controller && a.pricing===mint.pricing);
+    if (!attempt) return null;
+    const {outcome,handle} = attempt;
+    if (!outcome) return {state:'submitted'};
+    if (outcome.state==='refunded' && mint.price!=null && outcome.value!==BigInt(mint.price)) {
+      throw Error('Unexpected mint refund amount');
+    }
+    const status = await claimStatus(id);
+    if (status===1n || (outcome.state==='minted' && status!==2n)) return {state:'submitted'};
+    const item = status===2n ? await readItem(id) : null;
+    if (outcome.state==='minted') return {state:'minted',item};
+    if (outcome.state==='declined') return {state:'declined',item};
+    if (item) return {state:'drawing',item};
+    const key = BigInt('0x'+beginCell().storeStringTail(handle.toLowerCase()).endCell().hash().toString('hex'));
+    const name = await registryLookup(registryRead,vimmersContract,key,true);
+    return {state:name!==noClaim && name!==id ? 'name' : 'refunded'};
+  }
 
   async function page(offset = 0, ownerKey) {
     const url = new URL('/api/v3/nft/items', origin);
@@ -368,5 +447,5 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
   }
   const gallery = { page, drawings, prepareMint, confirmedMint, previewBytes,
     address:format(vimmersContract), network:config.network };
-  return core ? gallery : { ...gallery, market, prepareOffer, offerPage, getOffer, prepareOfferAction };
+  return core ? { ...gallery, discoverMints, mintOutcome } : { ...gallery, market, prepareOffer, offerPage, getOffer, prepareOfferAction };
 }

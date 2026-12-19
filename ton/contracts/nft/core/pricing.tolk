@@ -27,7 +27,16 @@ fun storageUnit(policy:Funding):coins {
 fun onBouncedMessage(in: InMessageBounced) {
     if (in.bouncedBody.preloadUint(32) != 0xfffffffe) { return; }
     var body = RichBounceBody.fromSlice(in.bouncedBody).originalBody.beginParse();
-    if (body.loadUint(32) == 0x50524943) { returnMessageFunds(body.loadAddress()); }
+    val op = body.loadUint(32);
+    if (op == 0x50524943) { returnMessageFunds(body.loadAddress()); }
+    if (op == 0x504d494e) {
+        val token = body.loadUint(128);
+        decline(body.loadAddress(),token);
+    }
+}
+fun decline(payer:address,token:uint128) {
+    createMessage({dest:payer,value:0,bounce:BounceMode.NoBounce,body:Declined {token}})
+        .send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
 }
 fun onInternalMessage(in: InMessage) {
     if (in.body.isEmpty()) { return; }
@@ -39,8 +48,8 @@ fun onInternalMessage(in: InMessage) {
         migrate(terms.successor!,grams("0.02"),in.valueCoins);
         return;
     }
-    assert (terms.successor == null) throw 416;
     if (in.body.preloadUint(32) == 0x504f4c59) {
+        assert (terms.successor == null) throw 416;
         assert (in.senderAddress == terms.admin) throw 413;
         val msg = Policy.fromSlice(in.body);
         assert (msg.treasury.getWorkchain() == 0 && msg.treasury != contract.getAddress()) throw 416;
@@ -55,14 +64,33 @@ fun onInternalMessage(in: InMessage) {
         returnMessageFunds(in.senderAddress);
         return;
     }
-    val quote = AcceptQuote.fromSlice(in.body);
-    assert (!terms.paused && quote.revision == terms.revision) throw 416;
+    var quote:AcceptQuote;
+    var token:uint128 = 0;
+    if (in.body.preloadUint(32) == 0x514d494e) {
+        val msg = MintQuote.fromSlice(in.body);
+        assert (msg.token != 0) throw 416;
+        token = msg.token;
+        quote = AcceptQuote {controller:msg.controller,route:msg.route,revision:msg.revision,submission:msg.submission};
+    } else { quote = AcceptQuote.fromSlice(in.body); }
     val policy = terms.funding.load();
-    assert (in.valueCoins > terms.price && policy.total() <= terms.price) throw 412;
-    createMessage({dest:quote.controller,value:0,bounce:BounceMode.RichBounceOnlyRootCell,
-        body:Priced {payer:in.senderAddress,treasury:terms.treasury,price:terms.price,
-            unit:storageUnit(policy),funding:terms.funding,route:quote.route,expires:blockchain.now()+3600,submission:quote.submission}})
-        .send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE | SEND_MODE_BOUNCE_ON_ACTION_FAIL);
+    val active = terms.successor == null && !terms.paused && quote.revision == terms.revision;
+    val funded = in.valueCoins > terms.price && policy.total() <= terms.price;
+    if (token != 0 && (!active || !funded)) {
+        decline(in.senderAddress,token);
+        return;
+    }
+    assert (active) throw 416;
+    assert (funded) throw 412;
+    val priced = Priced {payer:in.senderAddress,treasury:terms.treasury,price:terms.price,
+        unit:storageUnit(policy),funding:terms.funding,route:quote.route,
+        expires:blockchain.now()+3600,submission:quote.submission};
+    val mode = SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE | SEND_MODE_BOUNCE_ON_ACTION_FAIL;
+    if (token != 0) {
+        createMessage({dest:quote.controller,value:0,bounce:BounceMode.RichBounceOnlyRootCell,
+            body:MintPrice {token,payer:in.senderAddress,terms:priced.toCell()}}).send(mode);
+    } else {
+        createMessage({dest:quote.controller,value:0,bounce:BounceMode.RichBounceOnlyRootCell,body:priced}).send(mode);
+    }
 }
 // Unsigned migration plans compare the service role and its authority
 // (Collection for Controllers); workers only return funds to their parent.

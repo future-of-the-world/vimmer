@@ -75,7 +75,7 @@ export function contentTree(bytes, width=4064) {
   return nodes[0];
 }
 
-export function submission(bytes,controller,{handle,route,revision}) {
+export function submission(bytes,controller,{handle,route,revision,token}) {
   if (!validName(handle)) throw Error(nameRule);
   if (!bytes.length || bytes.length > canvasBudget.bytes) throw Error('Outside the Canvas byte budget');
   const data = Buffer.from(bytes);
@@ -87,7 +87,7 @@ export function submission(bytes,controller,{handle,route,revision}) {
     const tree = contentTree(data,width);
     const art = beginCell().storeBuffer(id).storeRef(tree).endCell();
     const draft = beginCell().storeRef(name).storeRef(art).endCell();
-    const mint = acceptQuote(controller,route,revision,draft);
+    const mint = acceptQuote(controller,route,revision,draft,token);
     const length = mint.toBoc({idx:true}).length;
     if (length<size) { size = length; best = mint; }
     if (data.length<=width) break; // wider leaves would produce the same snake

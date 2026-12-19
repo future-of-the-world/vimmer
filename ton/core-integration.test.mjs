@@ -170,6 +170,74 @@ test('unsigned core plans, verified gallery quotes, NFT reads and preview use th
   await assert.rejects(prepare(rejected,'Scatter'),{mintCode:'MESSAGE_TOO_LARGE'});
 });
 
+test('wallet history identifies the submitted attempt, refund and actual winner without a saved draft',async t=>{
+  const {chain,admin,artist,treasury,str,contracts,collection,prepare,reader,rpc,config,transport,replay} = await fixture(t);
+  const payer = artist.address.toRawString();
+  const bytes = Buffer.from('564d4102e0','hex'), other = Buffer.from('564d4102e2','hex');
+  const competitor = await chain.treasury('competitor');
+  const freshReader = (records)=>createReader(config,{...transport,fetcher:async(url,options)=>{
+    if (!url.includes('/getTransactions')) return transport.fetcher(url,options);
+    const wallet = Address.parse(new URL(url).searchParams.get('address'));
+    assert(wallet.equals(artist.address));
+    const result = records ?? (await chain.getTransactions(wallet,{limit:32})).map(t=>({data:t.raw.toBoc().toString('base64')}));
+    return Response.json({ok:true,result});
+  }});
+  const engine = canvasEngine();
+  const submit = async (data,name,token)=>{
+    const work = engine.validate_mint_vma(data,canvasBudget.bytes,canvasBudget.strokes);
+    const prepared = await reader.prepareMint(data,name,work,token);
+    assert.equal(prepared.tracking.token,token);
+    return prepared;
+  };
+  const tracked = (quote)=>({payer,...quote.tracking,amount:quote.message.amount,price:quote.price});
+  const drawing = await submit(bytes,'First','aa');
+  const name = await submit(other,'fIRST','bb');
+  const win = await prepare(bytes,'First');
+  await replay(competitor,[win.message]);
+  await replay(artist,[drawing.message,name.message]);
+  const payments = (await chain.getTransactions(artist.address,{limit:32}))
+    .filter(tx=>tx.outMessages.size).map(tx=>({data:tx.raw.toBoc().toString('base64')}));
+  const pending = freshReader(payments);
+  assert.equal((await pending.mintOutcome(drawing.id,tracked(drawing))).state,'submitted');
+  assert.equal((await pending.discoverMints(payer)).length,2);
+  const recovered = freshReader();
+  const attempts = await recovered.discoverMints(payer);
+  assert.equal(attempts.length,2);
+  assert.deepEqual(Buffer.from(attempts[0].bytes),other);
+  assert.equal(attempts[0].handle,'fIRST');
+  assert.equal((await recovered.mintOutcome(name.id,tracked(name))).state,'name');
+  const lost = await recovered.mintOutcome(drawing.id,tracked(drawing));
+  assert.equal(lost.state,'drawing');
+  assert.equal(lost.item.ownerKey,competitor.address.toRawString());
+  assert.equal(await recovered.mintOutcome(name.id,{...tracked(name),token:'ff'}),null);
+  await assert.rejects(recovered.mintOutcome(name.id,{...tracked(name),price:1n}),/refund amount/);
+  const again = await submit(other,'Free','cc');
+  await replay(artist,[again.message]);
+  const after = freshReader();
+  const success = await after.mintOutcome(again.id,tracked(again));
+  assert.equal(success.state,'minted');
+  assert.equal(success.item.ownerKey,payer);
+  assert.equal((await after.discoverMints(payer)).length,1);
+  const stale = await submit(Buffer.from('564d4102e4','hex'),'Stale','dd');
+  await replay(admin,(await plan(['plan-policy',contracts.pricing.address,str(treasury),'0.3','0'])).transaction.messages);
+  await replay(artist,[stale.message]);
+  assert.equal((await freshReader().mintOutcome(stale.id,tracked(stale))).state,'declined');
+  const bounced = await submit(Buffer.from('564d4102e4','hex'),'Bounced','ee');
+  await replay(admin,(await plan(['plan-drain',contracts.controller.address,'1','1'])).transaction.messages);
+  const {message} = bounced;
+  const refusal = await artist.send({to:Address.parse(message.address),body:Cell.fromBase64(message.payload),
+    value:BigInt(message.amount)});
+  assert(refusal.transactions.some(t=>t.description.computePhase.exitCode===416));
+  assert.equal((await freshReader().mintOutcome(bounced.id,tracked(bounced))).state,'declined');
+  const next = await plan(['plan-controller',collection.address,str(admin),contracts.validator.address,str(treasury),'0.4']);
+  await replay(admin,next.transaction.messages);
+  await replay(admin,(await plan(['plan-authorize',collection.address,next.contracts.controller.address])).transaction.messages);
+  assert.equal((await freshReader().mintOutcome(drawing.id,tracked(drawing))).state,'drawing');
+  assert.equal((await freshReader().discoverMints(payer)).length,2);
+  assert.equal(await freshReader([]).mintOutcome(again.id,tracked(again)),null);
+  await assert.rejects(freshReader([{}]).mintOutcome(again.id,tracked(again)),/Invalid wallet/);
+});
+
 test('retired implementations return at fresh addresses with their original code and policy',async t=>{
   const {chain,admin,artist,treasury,str,collection,prepare,reader,rpc,source,config,transport,replay} = await fixture(t);
   const roles = ['controller','pricing','validator'];

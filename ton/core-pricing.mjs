@@ -25,8 +25,12 @@ export function pricingData(admin,treasury,price,funding=defaultFunding,instance
 export const policy = (treasury,price,paused,funding) => beginCell().storeUint(0x504f4c59,32)
   .storeAddress(treasury).storeCoins(price).storeBit(paused)
   .storeMaybeRef(funding ? fundingCell(price,funding) : null).endCell();
-export const acceptQuote = (controller,route,revision,draft) => beginCell().storeUint(0x51554f54,32)
-  .storeAddress(controller).storeUint(route,64).storeUint(revision,64).storeRef(draft).endCell();
+export function acceptQuote(controller,route,revision,draft,token) {
+  const body = beginCell();
+  if (token) body.storeUint(0x514d494e,32).storeUint(token,128);
+  else body.storeUint(0x51554f54,32);
+  return body.storeAddress(controller).storeUint(route,64).storeUint(revision,64).storeRef(draft).endCell();
+}
 
 // Count the selected transport tree, not the logical byte length. The
 // descriptor, Item data and StateInit each add one root. As on chain,

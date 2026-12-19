@@ -24,7 +24,20 @@ const implementations = [
     instanceField:true,
     recovery:true,
   },
+  {
+    collection:collectionHash,
+    controller:'6cfa4a1eedd129262b7bb7848272d9da909cb333d3d7e8e1b2b6134af85dff12',
+    validator:'f64014be40acdb7d9333cf53e5d6a5252aa37236503f17ca1c9ccb49444bdbfd',
+    pricing:'e65402324ed4d3adfebc9208a1b7860cb26e087e6a03a19cde9464458cc5d75a',
+    instanceField:true,
+    recovery:true,
+    receipts:true,
+  },
 ];
+
+export function supportsReceipts(controller,pricing) {
+  return implementations.some(entry=>entry.receipts && entry.controller===controller && entry.pricing===pricing);
+}
 
 export function serviceLayout(collection,hashes) {
   const match = implementations.find(entry=>entry.collection===collection &&

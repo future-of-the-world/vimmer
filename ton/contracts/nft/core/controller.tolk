@@ -10,7 +10,7 @@ const RECOVERY = grams("0.05")
 struct (0x52435652) Recover { seq:uint64; payer:address }
 struct (0x44524149) Drain { revision:uint64; paused:bool }
 struct (0x50524953) SetPricing { pricing:address }
-struct (0x52454a32) Rejected { code:uint32 }
+struct (0x52454a32) Rejected { code:uint32; token:uint128 }
 struct Terms {
     admin: address
     pricing: address
@@ -21,6 +21,7 @@ struct Allocation {
     pricing:address
     funding:Cell<Funding>
     unit:coins
+    token:uint128
 }
 struct Payment {
     allocation: Cell<Allocation>
@@ -83,15 +84,15 @@ fun settle(mutate c: Controller, seq:uint64, request:Request, incoming:coins, er
     c.requests.delete(seq);
     c.permits.delete(seq);
     contract.setData(c.toCell());
+    val allocation = p.allocation.load();
     if (error != 0) {
         reserveGramsOnBalance(before-p.price,RESERVE_MODE_EXACT_AMOUNT);
         createMessage({dest:p.payer,value:p.price,bounce:BounceMode.NoBounce,
-            body:Rejected {code:error as uint32}}).send(SEND_MODE_PAY_FEES_SEPARATELY);
+            body:Rejected {code:error as uint32,token:allocation.token}}).send(SEND_MODE_PAY_FEES_SEPARATELY);
     } else {
         // Only the authenticated Collection result identifies the two
         // actual pages, including after a split or a settlement replay.
         val destinations = pages!.load();
-        val allocation = p.allocation.load();
         val f = allocation.funding.load();
         reserveGramsOnBalance(before-p.price+f.controller,RESERVE_MODE_EXACT_AMOUNT);
         pay(p.treasury,p.price-f.total());
@@ -105,7 +106,10 @@ fun settle(mutate c: Controller, seq:uint64, request:Request, incoming:coins, er
         pay(destinations.drawings,f.drawings);
         pay(destinations.names,f.names);
     }
-    change(p.payer);
+    if (error == 0 && allocation.token != 0) {
+        createMessage({dest:p.payer,value:0,bounce:BounceMode.NoBounce,
+            body:Minted {token:allocation.token,id:request.id}}).send(SEND_MODE_CARRY_ALL_BALANCE);
+    } else { change(p.payer); }
 }
 
 fun onBouncedMessage(in: InMessageBounced) {
@@ -205,12 +209,19 @@ fun onInternalMessage(in: InMessage) {
         returnMessageFunds(in.senderAddress);
         return;
     }
-    if (op == 0x50524943) {
+    if (op == 0x50524943 || op == 0x504d494e) {
         assert (in.senderAddress == terms.pricing) throw 413;
-        val msg = Priced.fromSlice(in.body);
+        var token:uint128 = 0;
+        var msg:Priced;
+        if (op == 0x504d494e) {
+            val tracked = MintPrice.fromSlice(in.body);
+            msg = tracked.terms.load();
+            assert (tracked.payer == msg.payer && tracked.token != 0) throw 416;
+            token = tracked.token;
+        } else { msg = Priced.fromSlice(in.body); }
         assert (!c.paused && msg.route == terms.revision && blockchain.now() < msg.expires) throw 416;
         assert (msg.unit > 0 && msg.funding.load().total() <= msg.price) throw 416;
-        val allocation = Allocation {pricing:in.senderAddress,funding:msg.funding,unit:msg.unit};
+        val allocation = Allocation {pricing:in.senderAddress,funding:msg.funding,unit:msg.unit,token};
         val payment = Payment {allocation:allocation.toCell(),payer:msg.payer,treasury:msg.treasury,validator:terms.validator,
             price:msg.price,expires:msg.expires};
         assert (in.valueCoins > msg.price+RECOVERY) throw 412;
