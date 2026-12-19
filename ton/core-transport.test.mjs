@@ -6,7 +6,7 @@ import { WalletContractV4, WalletContractV5R1 } from '@ton/ton';
 import { maxMintBoc, submission } from './core-validator.mjs';
 
 const controller = new Address(0,Buffer.alloc(32,1));
-const options = {handle:'x'.repeat(64),route:1,revision:1};
+const options = {handle:'x'.repeat(64),route:1,revision:1,token:1n,template:2n};
 const noise = Buffer.concat(Array.from({length:2048},(_,i)=>createHash('sha256').update('sample'+i).digest()));
 
 test('preflight accounts for indexing and leaves room for active V4R2 and W5 external envelopes',async t=>{

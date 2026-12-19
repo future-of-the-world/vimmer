@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { serviceLayout } from './core-release.mjs';
+import { checkPeer, serviceLayout } from './core-release.mjs';
+import { checkedCode, checkPool, checkQuote, checkRoute } from './core-verify.mjs';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join, posix } from 'node:path';
@@ -25,7 +26,7 @@ const help = `Usage: node ton/testnet.mjs COMMAND [OPTIONS]
       SOURCE: HEAD or a Git commit hash. Compiled service hashes must be approved for the Collection.
       Checks Collection and unused service addresses. Verify deployment before handover.
       Use the new get_quote revision, not the previous quote or an assumed 1.
-  plan-authorize COLLECTION CONTROLLER
+  plan-authorize COLLECTION CONTROLLER   Verify the replacement or use the zero address to revoke
   plan-policy PRICING TREASURY MINT_TON MINT_PAUSED [FUNDING]
       FUNDING: YEARS COLLECTION CONTROLLER VALIDATOR WORKERS PRICING DRAWINGS NAMES (amounts in GRAM)
       Defaults: 100 years and 0.06 GRAM from the fee, split 0.005 0.005 0.005 0.010 0.005 0.015 0.015.
@@ -44,7 +45,7 @@ const help = `Usage: node ton/testnet.mjs COMMAND [OPTIONS]
       Attaches 0.05 TON; any depleted cleanup reserve (up to 0.02 TON) and fees come from it.
   plan-preview COLLECTION HTTPS_PREFIX EXTENSION
   plan-mint CONTROLLER ROUTE PRICING REVISION MINT_FEE_TON UNIT_NANO ITEM_CODE_CELLS NAME FILE.vma
-      Use storageUnitNano and itemCodeCells from core-status.
+      Use storageUnitNano and itemCodeCells from core-status. Rechecks the live testnet route and quote.
       Validate VMA 2 with Cargo and wasm-bindgen; require one wallet message.
   plan-resume COLLECTION DRAWING_ID
   plan-recover CONTROLLER REQUEST_SEQ    Fund an overdue recovery on the original Controller
@@ -151,6 +152,13 @@ async function compileServices(ref,collection) {
   return {...binaries,...serviceLayout(collection,hashes)};
 }
 
+// Compile local trust anchors, never candidate code received from an RPC.
+let anchors;
+function mintCode() {
+  return anchors ??= Promise.all(['initializer','page','item'].map(async role=>
+    [role,(await code('core/'+role)).hash().toString('hex')])).then(Object.fromEntries);
+}
+
 export async function plan([cmd,...args],{only,network='testnet',read=getter,getState}={}) {
   const target = tonNetwork(network);
   const str = (address,bounceable=true) => address.toString({testOnly:target.testOnly,bounceable});
@@ -169,9 +177,13 @@ export async function plan([cmd,...args],{only,network='testnet',read=getter,get
     const [collection,controller,validator,workers,pricing,drawings,names] = args.slice(start+1).map(coins);
     return {years,collection,controller,validator,workers,pricing,drawings,names};
   }
-  async function checkValidator(address) {
-    const [slot,count,,,retired] = await read(address,'get_pool');
-    if (slot!==0n || count!==3n || retired!==0n) throw Error('Expected an active primary Validator');
+  const state = getState ?? createTonRpc(network).getState;
+  const verify = async (value,role)=>checkedCode(await state(parse(value)),role);
+  async function route(root,replacement) {
+    const io = {state,read:(address,method)=>read(str(address),method),expected:await mintCode()};
+    const result = await checkRoute(root,io,replacement);
+    if (result.mintPaused) throw Error('Controller is draining or Pricing is paused');
+    return result;
   }
   const send = (body,value=actionAllowance) => messages.push({address:str(parse(a)),amount:value.toString(),payload:boc(body)});
   function deploy(name,init,value) {
@@ -200,7 +212,6 @@ export async function plan([cmd,...args],{only,network='testnet',read=getter,get
       const instance = uint(e,32);
       if (!instance) throw Error('Use a fresh nonzero deployment instance');
       const policy = funding(6);
-      const state = getState ?? createTonRpc(network).getState;
       const expected = (await code('core/collection')).hash().toString('hex');
       const collection = await state(root);
       if (collection.state!=='active' || !collection.code ||
@@ -220,6 +231,9 @@ export async function plan([cmd,...args],{only,network='testnet',read=getter,get
       break;
     }
     case 'plan-controller': {
+      await verify(a,'collection');
+      checkPeer((await code('core/controller')).hash().toString('hex'),'validator',await verify(c,'validator'));
+      checkPool(await read(c,'get_pool'),await read(c,'get_limits'));
       const pricing = deploy('pricing',{code:await code('core/pricing'),data:pricingData(parse(b),parse(d),coins(e),funding(5))},'0.15');
       deploy('controller',{code:await code('core/controller'),
         data:controllerData(parse(a),parse(b),parse(c),pricing)},'0.4');
@@ -227,10 +241,12 @@ export async function plan([cmd,...args],{only,network='testnet',read=getter,get
     }
     case 'plan-validator': deploy('validator',{code:await code('core/validator'),data:validatorData(uint(a,32),parse(b))},'0.15'); break;
     case 'plan-set-validator':
-      await checkValidator(b);
+      checkPeer(await verify(a,'controller'),'validator',await verify(b,'validator'));
+      checkPool(await read(b,'get_pool'),await read(b,'get_limits'));
       send(setValidatorBody(parse(b)));
       break;
     case 'plan-drain':
+      await verify(a,'controller');
       send(beginCell().storeUint(0x44524149,32).storeUint(uint(b,64),64).storeBit(flag(c)).endCell());
       break;
     case 'plan-retire': {
@@ -242,8 +258,13 @@ export async function plan([cmd,...args],{only,network='testnet',read=getter,get
           !scope.beginParse().loadAddress().equals(target.beginParse().loadAddress())) {
         throw Error('Incompatible retirement destination');
       }
-      if (role===0x4354524cn) {
+      const component = new Map([[0x4354524cn,'controller'],[0x50524943n,'pricing'],[0x56414c32n,'validator']]).get(role);
+      if (!component) throw Error('Unknown migration role');
+      await verify(a,component);
+      await verify(b,component);
+      if (component==='controller') {
         const collection = scope.beginParse().loadAddress();
+        await verify(str(collection),'collection');
         const [live] = await read(str(collection),'get_mint_controller');
         if (!live.beginParse().loadAddress().equals(dest)) throw Error('Successor is not the active Controller');
       }
@@ -253,15 +274,12 @@ export async function plan([cmd,...args],{only,network='testnet',read=getter,get
     case 'plan-handover': {
       const current = parse(b), next = parse(c), root = parse(a);
       const address = cell => cell.beginParse().loadAddress();
+      await verify(b,'controller');
       const [epoch,,chainTime] = await read(a,'get_handover');
       if (current.equals(next) || !address((await read(a,'get_mint_controller'))[0]).equals(current)) {
         throw Error('Unexpected current controller');
       }
-      const config = await read(c,'get_config');
-      if (!address(config[4]).equals(root) || config[5]!==0n) throw Error('Replacement controller not ready');
-      await checkValidator(str(address(config[3])));
-      const quote = await read(str(address(config[2])),'get_quote');
-      if (quote[3]!==0n) throw Error('Replacement Pricing is paused');
+      await route(root,next);
       const [paused,snapshot] = await read(b,'get_drain');
       if (paused!==-1n) throw Error('Drain the current controller first');
       const body = beginCell().storeUint(0x47524345,32).storeUint(epoch,64)
@@ -278,11 +296,24 @@ export async function plan([cmd,...args],{only,network='testnet',read=getter,get
       send(body);
       break;
     }
-    case 'plan-set-pricing': send(setPricing(parse(b))); break;
-    case 'plan-authorize': send(authorize(parse(b))); break;
-    case 'plan-policy': send(policy(parse(b),coins(c),flag(d),funding(4))); break;
+    case 'plan-set-pricing':
+      checkPeer(await verify(a,'controller'),'pricing',await verify(b,'pricing'));
+      checkQuote(await read(b,'get_quote'));
+      send(setPricing(parse(b))); break;
+    case 'plan-authorize': {
+      const next = parse(b);
+      if (next.equals(new Address(0,Buffer.alloc(32)))) await verify(a,'collection');
+      else await route(parse(a),next);
+      send(authorize(next));
+      break;
+    }
+    case 'plan-policy':
+      send(policy(parse(b),coins(c),flag(d),funding(4)));
+      await verify(a,'pricing');
+      break;
     case 'plan-preview': {
       if (!/^https:\/\/[!-~]+\/$/.test(b) || !/^\.[a-z0-9]+$/.test(c) || b.length+c.length>62) throw Error('Invalid preview URL');
+      await verify(a,'collection');
       send(setPreview(b,c));
       break;
     }
@@ -325,7 +356,14 @@ export async function plan([cmd,...args],{only,network='testnet',read=getter,get
     case 'plan-mint': {
       const bytes = readFileSync(args[8]);
       const work = canvasEngine().validate_mint_vma(bytes,canvasBudget.bytes,canvasBudget.strokes);
-      const mint = submission(bytes,parse(a),{route:uint(b,64),revision:uint(d,64),handle:args[7]});
+      await verify(a,'controller');
+      const config = await read(a,'get_config');
+      const active = await route(config[4].beginParse().loadAddress());
+      if (!active.controller.equals(parse(a)) || !active.pricing.equals(parse(c)) ||
+          active.route!==uint(b,64) || active.revision!==uint(d,64) || active.mintFee!==coins(e) ||
+          active.unit!==uint(f,120) || active.codeCells!==uint(g,16)) throw Error('Stale mint quote');
+      const mint = submission(bytes,active.controller,{route:active.route,revision:active.revision,
+        handle:args[7],template:active.template});
       contracts.drawingId = '0x'+createHash('sha256').update(bytes).digest('hex');
       messages.push({address:str(parse(c)),amount:String(coins(e)+validationAllowance(bytes,work)+itemStorage(mint,uint(f,120),uint(g,16))),payload:boc(mint)});
       break;

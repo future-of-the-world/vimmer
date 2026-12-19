@@ -14,6 +14,7 @@ function quote(message) {
   const controller = s.loadAddress();
   const route = s.loadUintBig(64), revision = s.loadUintBig(64);
   const draft = s.loadRef().beginParse();
+  const template = draft.remainingBits===256 ? draft.loadUintBig(256) : undefined;
   const name = draft.loadRef().beginParse();
   if (!token || name.remainingRefs || name.remainingBits>512 || name.remainingBits%8) return;
   const handle = name.loadStringTail();
@@ -36,7 +37,7 @@ function quote(message) {
   collect(art.loadRef(),0);
   const bytes = Buffer.concat(chunks);
   if (sha256_sync(bytes).toString('hex')!==id ||
-      !submission(bytes,controller,{handle,route,revision,token}).equals(message.body)) return;
+      !submission(bytes,controller,{handle,route,revision,token,template}).equals(message.body)) return;
   return {id,bytes,handle,controller:controller.toRawString(),pricing:message.info.dest.toRawString(),
     token:token.toString(16),amount:message.info.value.coins.toString()};
 }

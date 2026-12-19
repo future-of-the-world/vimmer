@@ -3,7 +3,8 @@ import { sha256_sync } from '@ton/crypto';
 import { Buffer } from 'buffer';
 import { itemStorage } from './core-pricing.mjs';
 import { registryLookup } from './core-collection.mjs';
-import { acceptsService, supportsReceipts } from './core-release.mjs';
+import { supportsReceipts } from './core-release.mjs';
+import { checkedCode, checkRoute } from './core-verify.mjs';
 import { walletMints, walletPage } from './mint-history.mjs';
 import { canvasBudget, submission, validationAllowance } from './core-validator.mjs';
 import { collectionAddress, publicRpc, tonNetwork } from './network.mjs';
@@ -122,36 +123,23 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
       saleBps:stackValue(data,5,'num'), mintPaused:stackValue(data,6,'num') === 1n,
       offersPaused:stackValue(data,7,'num') === 1n };
   }
-  async function verifyComponent(address,component) {
+  async function state(address) {
     const url = new URL('/api/v2/getAddressInformation',origin);
     url.searchParams.set('address',address.toRawString());
     const {ok,result} = await request(url.href,{method:'GET'},'getAddressInformation');
-    const hash = ok && result?.state==='active' && result.code && Cell.fromBase64(result.code).hash().toString('hex');
-    if (!hash || !acceptsService(config,component,hash)) {
-      throw mintError('Unexpected mint '+component,'CONTROLLER_MISMATCH');
-    }
-    return hash;
+    if (!ok) throw Error('Contract state unavailable');
+    return result;
   }
 
   async function controllerTerms() {
-    // Re-discover all wallet recipients on each quote, including after rotation.
-    const controller = stackValue(await get(vimmersContract,'get_mint_controller'),0,'address');
-    const issuer = await verifyComponent(controller,'controller');
-    const data = await get(controller,'get_config');
-    if (!stackValue(data,4,'address').equals(vimmersContract)) throw mintError('Wrong collection','CONTROLLER_MISMATCH');
-    const pricing = stackValue(data,2,'address'), validator = stackValue(data,3,'address');
-    const pricer = await verifyComponent(pricing,'pricing');
-    await verifyComponent(validator,'validator');
-    // Workers use the same code, but only the primary accepts Controller requests.
-    const pool = await get(validator,'get_pool');
-    if (stackValue(pool,0,'num')!==0n || stackValue(pool,1,'num')!==3n) {
-      throw mintError('Expected the primary Validator','CONTROLLER_MISMATCH');
+    // Re-read the current route and template on every payment review.
+    const read = async (address,method)=>(await get(address,method)).map(([type,value])=>
+      type==='num' ? integer(value,type) : boc(value,type));
+    try {
+      return await checkRoute(vimmersContract,{state,read,config,expected:config.mintCode});
+    } catch (error) {
+      throw Object.assign(error,{mintCode:'CONTROLLER_MISMATCH'});
     }
-    const quote = await get(pricing,'get_quote');
-    const codeCells = stackValue(await get(vimmersContract,'get_item_cells'),0,'num');
-    return {controller,pricing,validator,receipts:supportsReceipts(issuer,pricer),route:stackValue(data,0,'num'),revision:stackValue(quote,0,'num'),
-      codeCells,unit:stackValue(quote,5,'num'),mintFee:stackValue(quote,2,'num'),mintPaused:
-        stackValue(quote,3,'num') !== 0n || stackValue(data,5,'num') !== 0n || stackValue(pool,4,'num') !== 0n};
   }
 
   async function registryRead(address,method,values) {
@@ -224,14 +212,14 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
     const resolved = core ? await registryLookup(registryRead,vimmersContract,key(),true)
       : stackValue(await get(vimmersContract,'resolve_handle',[cellArg(name)]),0,'num');
     if (resolved !== noClaim) throw mintError('This name is already claimed (names are case-insensitive).', 'NAME_CLAIMED');
-    const {controller,pricing,route,revision,mintFee:price,mintPaused,codeCells,unit,receipts} = core ? await controllerTerms() : await economics();
+    const {controller,pricing,route,revision,mintFee:price,mintPaused,codeCells,unit,receipts,template} = core ? await controllerTerms() : await economics();
     if (mintPaused) throw mintError('Minting is paused on the contract.', 'MINT_PAUSED');
     if (!core && Buffer.from(bytes.subarray(0,4)).toString('hex')!=='564d4101') {
       throw mintError('Legacy mint requires VMA 1', 'INVALID_DRAWING');
     }
     if (!core) return {id,price,message:message(vimmersContract,price+mintAllowance(bytes.length),mintBody(art,{revision,handle}))};
     const token = receipts && attempt ? BigInt('0x'+attempt.replaceAll('-','')) : undefined;
-    const mint = submission(bytes,controller,{handle,route,revision,token});
+    const mint = submission(bytes,controller,{handle,route,revision,token,template});
     const storage = itemStorage(mint,unit,codeCells);
     const tracking = token ? {token:token.toString(16),controller:controller.toRawString(),pricing:pricing.toRawString()} : null;
     return {id,price,storage,tracking,message:message(pricing,price+validationAllowance(bytes,work)+storage,mint)};
@@ -281,8 +269,8 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
       const key = controller+':'+pricing;
       if (!verified.has(key)) {
         const issuer = Address.parse(controller);
-        const code = await verifyComponent(issuer,'controller');
-        const tariff = await verifyComponent(Address.parse(pricing),'pricing');
+        const code = checkedCode(await state(issuer),'controller',config);
+        const tariff = checkedCode(await state(Address.parse(pricing)),'pricing',config);
         if (!supportsReceipts(code,tariff) ||
             !stackValue(await get(issuer,'get_config'),4,'address').equals(vimmersContract)) continue;
         verified.add(key);

@@ -151,6 +151,7 @@ pub fn build(out: &Path) -> io::Result<()> {
             "ton/core-collection.mjs",
             "ton/core-controller.mjs",
             "ton/core-release.mjs",
+            "ton/core-verify.mjs",
             "ton/mint-history.mjs",
             "ton/core-pricing.mjs",
             "ton/core-validator.mjs",

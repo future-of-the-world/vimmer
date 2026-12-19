@@ -8,6 +8,7 @@ import "registry"
 struct Routing {
     initializer:cell
     page:cell
+    originalTemplate:uint256
     paths:map<uint248,bool>
     count:uint16
 }
@@ -204,14 +205,26 @@ fun onInternalMessage(in:InMessage) {
     var routing = settings.routing.load();
     val op = in.body.preloadUint(32);
     if (op == 0x49535355) {
-        val msg = Issue.fromSlice(in.body);
+        // Unbound issuers can only use the deployment template. A stale
+        // quote must bounce before locking either identity, even if both
+        // implementations have the same physical cell count.
+        val bound = in.body.remainingRefsCount() == 3;
+        var msg:Issue;
+        var expected = routing.originalTemplate;
+        if (bound) {
+            val target = BoundIssue.fromSlice(in.body);
+            msg = target.issue;
+            expected = target.template.load().hash;
+        } else { msg = Issue.fromSlice(in.body); }
+        assert (settings.template.hash() == expected) throw 416;
         assert (blockchain.now() < in.createdAt + DELIVERY_WINDOW) throw 417;
         if (in.senderAddress != settings.controller) {
             assert (r.grace != null) throw 413;
             var grace = r.grace!.load();
             assert (in.senderAddress == grace.old && blockchain.now() < grace.deadline) throw 413;
             val art = Submission {id:msg.id,content:msg.content}.toCell();
-            val draft = Draft {handle:Artwork.fromCell(msg.artwork).name,art}.toCell();
+            val raw = Draft {handle:Artwork.fromCell(msg.artwork).name,art};
+            val draft:cell = bound ? BoundDraft {template:expected,draft:raw}.toCell() as cell : raw.toCell() as cell;
             val permit = Permit {owner:msg.owner,unit:msg.unit,draft};
             assert (grace.permits.mustGet(msg.request,413) == permit.toCell().hash()) throw 413;
             grace.permits.delete(msg.request);
@@ -419,7 +432,9 @@ fun onInternalMessage(in:InMessage) {
             val (_,_,_,fits) = settings.template.calculateSize(256);
             assert (fits) throw 412;
         } else if (op == 0x41444d2b) {
-            settings.successor = NominateAdmin.fromSlice(in.body).successor;
+            val next = NominateAdmin.fromSlice(in.body).successor;
+            assert (next.getWorkchain() == 0 && next != contract.getAddress() && next != settings.admin) throw 416;
+            settings.successor = next;
         } else {
             assert (op == 0x55524c21) throw 414;
             val msg = Preview.fromSlice(in.body);
@@ -442,9 +457,9 @@ get fun get_handover():(int,int,int) {
     val r = Registry.fromCell(contract.getData());
     return (r.epoch,r.grace == null ? 0 : r.grace!.load().deadline as int,blockchain.now());
 }
-get fun get_registry_code():(int,int) {
+get fun get_registry_code():(int,int,int) {
     val routing = Registry.fromCell(contract.getData()).settings.load().routing.load();
-    return (routing.initializer.hash(),routing.page.hash());
+    return (routing.initializer.hash(),routing.page.hash(),routing.originalTemplate);
 }
 get fun get_mint_controller(): address { return Registry.fromCell(contract.getData()).settings.load().controller; }
 get fun get_admin(): address { return Registry.fromCell(contract.getData()).settings.load().admin; }

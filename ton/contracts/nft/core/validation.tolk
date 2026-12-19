@@ -6,4 +6,5 @@ struct (0x45585052) ExpireScan { job:uint64 }
 struct (0x504f4f4c) FundWorkers {}
 struct (0x53574550) SweepWorkers { payer:address }
 struct Draft { handle:cell; art:cell }
+struct BoundDraft { template:uint256; draft:Draft }
 struct Submission { id:uint256; content:cell }

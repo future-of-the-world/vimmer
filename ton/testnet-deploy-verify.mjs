@@ -1,9 +1,8 @@
 import { Address, Cell } from '@ton/core';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { acceptsService } from './core-release.mjs';
+import { checkRoute } from './core-verify.mjs';
 import { code } from './testnet.mjs';
-import { canvasBudget } from './core-validator.mjs';
 import { createTonRpc, deploymentReview } from './testnet-local-sign.mjs';
 import { networkForChain, publicRpc, tonNetwork } from './network.mjs';
 const sleep = ms => new Promise(resolve=>setTimeout(resolve,ms));
@@ -36,40 +35,18 @@ export async function verifyGallery(bundle, rpc) {
     throw Error(`The ${network.name} collection is inactive or its code hash differs from the compiled contract`);
   }
   if (config.controllerCodeHash) {
-    const routing = await rpc.getMethod(collection,'get_registry_code',deadline);
-    for (const [i,component] of ['initializer','page'].entries()) {
-      const expected = (await code('core/'+component)).hash().toString('hex');
-      if (integer(routing[i]) !== BigInt('0x'+expected)) throw Error('Unexpected '+component+' code hash');
+    for (const role of ['initializer','page','item','controller','pricing','validator']) {
+      const expected = (await code('core/'+role)).hash().toString('hex');
+      const staged = ['initializer','page','item'].includes(role) ? config.mintCode?.[role] : config[role+'CodeHash'];
+      if (staged!==expected) throw Error('Unexpected '+role+' code hash in staged gallery');
     }
-    const cells = integer((await rpc.getMethod(collection,'get_item_cells',deadline))[0]);
-    if (cells<1n || cells>256n) throw Error('Invalid Item code size');
-    const controller = address((await rpc.getMethod(collection,'get_mint_controller',deadline))[0]);
-    const service = await rpc.getState(controller,deadline);
-    const hash = (await code('core/controller')).hash().toString('hex');
-    if (config.controllerCodeHash !== hash || service.state !== 'active' || !service.code ||
-        !acceptsService(config,'controller',Cell.fromBase64(service.code).hash().toString('hex'))) throw Error('Unexpected controller code hash');
-    const terms = await rpc.getMethod(controller,'get_config',deadline);
-    if (integer(terms[5])!==0n) throw Error('Controller is draining');
-    if (!address(terms[4]).equals(collection)) throw Error('Controller is not bound to this collection');
-    for (const [component,index,getter] of [['pricing',2,'get_quote'],['validator',3,'get_limits']]) {
-      const target = address(terms[index]);
-      const state = await rpc.getState(target,deadline);
-      const expected = (await code('core/'+component)).hash().toString('hex');
-      if (config[component+'CodeHash'] !== expected || state.state !== 'active' || !state.code ||
-          !acceptsService(config,component,Cell.fromBase64(state.code).hash().toString('hex'))) throw Error('Unexpected '+component+' code hash');
-      const info = await rpc.getMethod(target,getter,deadline);
-      if (component === 'validator') {
-        const pool = await rpc.getMethod(target,'get_pool',deadline);
-        if (integer(pool[0])!==0n || integer(pool[1])!==3n) throw Error('Expected the primary Validator');
-        if (integer(pool[4])!==0n) throw Error('Validator is retired');
-        if (integer(info[0]) !== BigInt(canvasBudget.bytes) || integer(info[1]) !== BigInt(canvasBudget.strokes)) throw Error('Unexpected validator limits');
-      } else {
-        address(info[1]);
-        if (integer(info[4])>integer(info[2]) || integer(info[5])<=0n || integer(info[6])<=0n) {
-          throw Error('Invalid mint funding terms');
-        }
-      }
-    }
+    const route = await checkRoute(collection,{
+      config,expected:config.mintCode,
+      state:target=>target.equals(collection) ? state : rpc.getState(target,deadline),
+      read:async (target,method)=>(await rpc.getMethod(target,method,deadline)).map(entry=>
+        entry[0]==='num' ? integer(entry) : Cell.fromBase64(entry[1].bytes)),
+    });
+    if (route.draining) throw Error('Controller is draining');
   } else {
     address((await rpc.getMethod(collection,'get_validator',deadline))[0]);
   }

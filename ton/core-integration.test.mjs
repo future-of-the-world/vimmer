@@ -7,7 +7,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Blockchain, internal } from '@ton/sandbox';
 import { Address, Cell, loadStateInit, toNano } from '@ton/core';
-import { plan, deploymentOptions } from './testnet.mjs';
+import { setItemTemplateBody } from './client.mjs';
+import { plan as makePlan, deploymentOptions } from './testnet.mjs';
 import { verifyGallery } from './testnet-deploy-verify.mjs';
 import { createReader } from './vimmers-reader.mjs';
 import { canvasEngine } from './canvas-engine.mjs';
@@ -28,6 +29,13 @@ async function fixture(t) {
       for (const tx of result.transactions) assert.equal(tx.description.aborted,false);
     }
   }
+  const plan = (args,options)=>makePlan(args,{
+    getState:async address=>({state:'active',
+      code:(await chain.getContract(address)).accountState.state.code.toBoc().toString('base64')}),
+    read:async (address,method)=>(await chain.runGetMethod(Address.parse(address),method)).stack
+      .map(x=>x.type==='int' ? x.value : x.cell),
+    ...options,
+  });
   const command = ['plan-core',str(treasury),str(admin),'128','0.2'];
   assert.throws(()=>deploymentOptions([...command,'--send']),/unsigned/);
   await assert.rejects(plan(command,{network:'mainnet'}),/testnet-only/);
@@ -67,11 +75,11 @@ async function fixture(t) {
   const engine = canvasEngine();
   const prepare = async (data,handle,client=reader) => client.prepareMint(data,handle,
     engine.validate_mint_vma(data,canvasBudget.bytes,canvasBudget.strokes));
-  return {chain,admin,artist,treasury,str,dir,contracts,collection,controller,prepare,reader,rpc,source,config,transport,replay};
+  return {plan,chain,admin,artist,treasury,str,dir,contracts,collection,controller,prepare,reader,rpc,source,config,transport,replay};
 }
 
 test('unsigned core plans, verified gallery quotes, NFT reads and preview use the same sandbox contracts',async t=>{
-  const {chain,admin,artist,treasury,str,dir,contracts,collection,controller,prepare,reader,rpc,source,config,transport,replay} = await fixture(t);
+  const {plan,chain,admin,artist,treasury,str,dir,contracts,collection,controller,prepare,reader,rpc,source,config,transport,replay} = await fixture(t);
   await assert.rejects(verifyGallery(source,{...rpc,getMethod:(address,method,args)=>
     method==='get_registry_code' ? [['num','0'],['num','0']] : rpc.getMethod(address,method,args)}),
     /Unexpected initializer/);
@@ -98,6 +106,10 @@ test('unsigned core plans, verified gallery quotes, NFT reads and preview use th
   ];
   const cli = await plan(['plan-mint',controller.address,'3',contracts.pricing.address,'1','0.2',...await tariff(contracts.pricing.address),'Cat',file]);
   assert.deepEqual(quote.message,cli.transaction.messages[0]);
+  await assert.rejects(plan(['plan-mint',controller.address,'3',contracts.pricing.address,'1','0.3',
+    ...await tariff(contracts.pricing.address),'Cat',file]),/Stale mint quote/);
+  await assert.rejects(plan(['plan-set-pricing',controller.address,contracts.validator.address]),/pricing code hash/);
+  await assert.rejects(plan(['plan-authorize',collection.address,contracts.pricing.address]),/controller code hash/);
   await replay(artist,[quote.message]);
   const result = await reader.confirmedMint(quote.id);
   assert.equal(result.handle,'Cat');
@@ -170,8 +182,36 @@ test('unsigned core plans, verified gallery quotes, NFT reads and preview use th
   await assert.rejects(prepare(rejected,'Scatter'),{mintCode:'MESSAGE_TOO_LARGE'});
 });
 
+test('changing Item code with the same cell count blocks payment and refunds an earlier quote',async t=>{
+  const {plan,chain,admin,artist,contracts,collection,controller,prepare,reader,rpc,source,replay} = await fixture(t);
+  const bytes = Buffer.from('564d4102e0','hex');
+  const quote = await prepare(bytes,'Cat');
+  const to = Address.parse(collection.address);
+  const original = (await chain.runGetMethod(to,'get_item_template')).stackReader.readCell();
+  const cells = async ()=>(await chain.runGetMethod(to,'get_item_cells')).stackReader.readNumber();
+  const before = await cells();
+  const change = async template=>{
+    const {transactions} = await admin.send({to,value:toNano('0.05'),body:setItemTemplateBody(template)});
+    assert(transactions.every(tx=>!tx.description.aborted));
+  };
+  await change(new Cell({refs:original.refs}));
+  assert.equal(await cells(),before);
+  await assert.rejects(prepare(bytes,'Cat'),/Unexpected Item template/);
+  await assert.rejects(verifyGallery(source,rpc),/Unexpected Item template/);
+  await assert.rejects(plan(['plan-authorize',collection.address,controller.address]),/Unexpected Item template/);
+  const {transactions} = await artist.send({to:Address.parse(contracts.pricing.address),
+    value:BigInt(quote.message.amount),body:Cell.fromBase64(quote.message.payload)});
+  assert(transactions.some(tx=>tx.inMessage?.info.dest.equals(to) && tx.description.computePhase.exitCode===416));
+  assert.equal(transactions.filter(tx=>tx.inMessage?.info.dest.equals(artist.address) &&
+    tx.inMessage.info.value?.coins===quote.price).length,1);
+  assert.equal((await chain.runGetMethod(Address.parse(controller.address),'get_escrow')).stackReader.readBigNumber(),0n);
+  await change(original);
+  await replay(artist,[(await prepare(bytes,'Cat')).message]);
+  assert.deepEqual(Buffer.from(await reader.previewBytes(quote.id)),bytes);
+});
+
 test('wallet history identifies the submitted attempt, refund and actual winner without a saved draft',async t=>{
-  const {chain,admin,artist,treasury,str,contracts,collection,prepare,reader,rpc,config,transport,replay} = await fixture(t);
+  const {plan,chain,admin,artist,treasury,str,contracts,collection,prepare,reader,rpc,config,transport,replay} = await fixture(t);
   const payer = artist.address.toRawString();
   const bytes = Buffer.from('564d4102e0','hex'), other = Buffer.from('564d4102e2','hex');
   const competitor = await chain.treasury('competitor');
@@ -239,7 +279,7 @@ test('wallet history identifies the submitted attempt, refund and actual winner 
 });
 
 test('retired implementations return at fresh addresses with their original code and policy',async t=>{
-  const {chain,admin,artist,treasury,str,collection,prepare,reader,rpc,source,config,transport,replay} = await fixture(t);
+  const {plan,chain,admin,artist,treasury,str,collection,prepare,reader,rpc,source,config,transport,replay} = await fixture(t);
   const roles = ['controller','pricing','validator'];
   const state = async address=>{
     const account = await chain.getContract(address);
@@ -362,6 +402,10 @@ test('retired implementations return at fresh addresses with their original code
   }
 
   const second = await deploy('12','HEAD');
+  for (const role of ['pricing','validator']) {
+    await assert.rejects(plan(['plan-set-'+role,second.controller.address,first[role].address],options),
+      new RegExp('Incompatible '+role));
+  }
   await replace(first,second,1);
   await assert.rejects(plan(a,options),/on-chain activity/);
   const third = await deploy('13','50ed994');

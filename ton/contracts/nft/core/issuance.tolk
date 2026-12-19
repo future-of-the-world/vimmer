@@ -12,6 +12,11 @@ struct (0x49535355) Issue {
     artwork: cell
     content: cell
 }
+// The wallet commits to the template, independently of the Validator's
+// drawing checks. The extra reference leaves the bounce header unchanged.
+struct Template { hash:uint256 }
+struct BoundIssue { issue:Issue; template:Cell<Template> }
+
 // A drain permit binds the original submission, owner and storage rate.
 // The Validator still produces the derived name key and physical cell count.
 struct Permit { owner:address; unit:coins; draft:cell }

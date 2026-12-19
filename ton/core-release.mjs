@@ -1,6 +1,6 @@
 // Approval is by compiled code, not source revision or deployment order.
 // The layout determines where to encode a new instance in StateInit.
-const collectionHash = '68d71c48a18f6f3b8da4e2e542330da6db39c3837be8bbb43ec1b422229c1071';
+export const collectionHash = 'cbc938214a7f99f99d0e817b048b54e8a47c6f121d68f4e3ae9accaf08203478';
 const implementations = [
   {
     collection:collectionHash,
@@ -33,7 +33,35 @@ const implementations = [
     recovery:true,
     receipts:true,
   },
+  {
+    collection:collectionHash,
+    controller:'a00a8611305b5ec21ab2de70b8119e18df1929ed5b3c82fbb6913b1793336edc',
+    validator:'f64014be40acdb7d9333cf53e5d6a5252aa37236503f17ca1c9ccb49444bdbfd',
+    pricing:'e65402324ed4d3adfebc9208a1b7860cb26e087e6a03a19cde9464458cc5d75a',
+    instanceField:true,
+    recovery:true,
+    receipts:true,
+    bindsTemplate:true,
+  },
 ];
+
+export function bindsTemplate(controller) {
+  return implementations.some(entry=>entry.bindsTemplate && entry.controller===controller);
+}
+
+export function approvedService(role,hash) {
+  return implementations.some(entry=>entry.collection===collectionHash && entry[role]===hash);
+}
+
+// Independent rotations need not share an instance or release. Do not
+// silently remove a Controller's receipt or worker recovery capability.
+export function checkPeer(controller,role,hash) {
+  const issuer = implementations.find(entry=>entry.controller===controller);
+  const feature = role==='pricing' ? 'receipts' : 'recovery';
+  if (!issuer || !implementations.some(entry=>entry[role]===hash && (!issuer[feature] || entry[feature]))) {
+    throw Error('Incompatible '+role+' implementation');
+  }
+}
 
 export function supportsReceipts(controller,pricing) {
   return implementations.some(entry=>entry.receipts && entry.controller===controller && entry.pricing===pricing);
@@ -49,7 +77,5 @@ export function serviceLayout(collection,hashes) {
 export function acceptsService(config,role,hash) {
   const expected = config[role+'CodeHash'];
   if (config.network!=='testnet') return hash===expected;
-  const approved = value=>implementations.some(entry=>
-    entry.collection===config.collectionCodeHash && entry[role]===value);
-  return approved(expected) && approved(hash);
+  return config.collectionCodeHash===collectionHash && approvedService(role,expected) && approvedService(role,hash);
 }

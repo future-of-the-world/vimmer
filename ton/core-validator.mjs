@@ -75,7 +75,7 @@ export function contentTree(bytes, width=4064) {
   return nodes[0];
 }
 
-export function submission(bytes,controller,{handle,route,revision,token}) {
+export function submission(bytes,controller,{handle,route,revision,token,template}) {
   if (!validName(handle)) throw Error(nameRule);
   if (!bytes.length || bytes.length > canvasBudget.bytes) throw Error('Outside the Canvas byte budget');
   const data = Buffer.from(bytes);
@@ -86,7 +86,9 @@ export function submission(bytes,controller,{handle,route,revision,token}) {
     if (data.length>64*width) continue;
     const tree = contentTree(data,width);
     const art = beginCell().storeBuffer(id).storeRef(tree).endCell();
-    const draft = beginCell().storeRef(name).storeRef(art).endCell();
+    const payload = beginCell();
+    if (template!==undefined) payload.storeUint(template,256);
+    const draft = payload.storeRef(name).storeRef(art).endCell();
     const mint = acceptQuote(controller,route,revision,draft,token);
     const length = mint.toBoc({idx:true}).length;
     if (length<size) { size = length; best = mint; }

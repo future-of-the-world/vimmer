@@ -71,11 +71,16 @@ test('only the controller can issue; identities and metadata survive template an
   const hex = id.toString(16).padStart(64,'0');
   assert.equal(await image(),'https://preview.vimmers.dev/'+hex+'.webp');
   await send(owner,setPreview('https://other.example/','.png'),413);
+  await send(owner,nominateAdminBody(owner.address),413);
+  await send(admin,nominateAdminBody(admin.address),416);
+  await send(admin,nominateAdminBody(controller.address));
   await send(admin,nominateAdminBody(owner.address));
   await send(controller,acceptAdminBody(),413);
   await send(owner,acceptAdminBody());
+  await send(owner,acceptAdminBody(),413);
   await send(admin,setItemTemplateBody(registry),413);
   await send(owner,setItemTemplateBody(registry));
+  await send(controller,make(Buffer.of(42),'Other').body,416); // unbound legacy issuer
   await send(owner,setPreview('https://other.example/','.png'));
   assert.equal(await image(),'https://other.example/'+hex+'.png');
   assert(original.equals(await address(id)));

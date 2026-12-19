@@ -22,6 +22,7 @@ struct Allocation {
     funding:Cell<Funding>
     unit:coins
     token:uint128
+    template:uint256?
 }
 struct Payment {
     allocation: Cell<Allocation>
@@ -221,7 +222,16 @@ fun onInternalMessage(in: InMessage) {
         } else { msg = Priced.fromSlice(in.body); }
         assert (!c.paused && msg.route == terms.revision && blockchain.now() < msg.expires) throw 416;
         assert (msg.unit > 0 && msg.funding.load().total() <= msg.price) throw 416;
-        val allocation = Allocation {pricing:in.senderAddress,funding:msg.funding,unit:msg.unit,token};
+        // A template commitment is routing information, not artwork.
+        // Leave the validator input and the original drain permit distinct.
+        var draft = msg.submission;
+        var template:uint256? = null;
+        if (draft.beginParse().remainingBitsCount() == 256) {
+            val bound = BoundDraft.fromCell(draft);
+            template = bound.template;
+            draft = bound.draft.toCell();
+        }
+        val allocation = Allocation {pricing:in.senderAddress,funding:msg.funding,unit:msg.unit,token,template};
         val payment = Payment {allocation:allocation.toCell(),payer:msg.payer,treasury:msg.treasury,validator:terms.validator,
             price:msg.price,expires:msg.expires};
         assert (in.valueCoins > msg.price+RECOVERY) throw 412;
@@ -235,7 +245,7 @@ fun onInternalMessage(in: InMessage) {
         contract.setData(c.toCell());
         reserveGramsOnBalance(msg.price+RECOVERY-spent,RESERVE_MODE_INCREASE_BY_ORIGINAL_BALANCE);
         createMessage({dest:terms.validator,value:0,bounce:BounceMode.RichBounceOnlyRootCell,
-            body:Check {seq:c.seq,payer:msg.payer,art:msg.submission}})
+            body:Check {seq:c.seq,payer:msg.payer,art:draft}})
             .send(SEND_MODE_CARRY_ALL_BALANCE | SEND_MODE_BOUNCE_ON_ACTION_FAIL);
         return;
     }
@@ -273,7 +283,8 @@ fun onInternalMessage(in: InMessage) {
         return;
     }
     var issue = Issue.fromCell(msg.issue!);
-    issue.unit = p.allocation.load().unit;
+    val allocation = p.allocation.load();
+    issue.unit = allocation.unit;
     assert (issue.request == msg.seq && issue.owner == p.payer) throw 413;
     req.id = issue.id;
     req.submitted = true;
@@ -282,8 +293,14 @@ fun onInternalMessage(in: InMessage) {
     c.deadlines.set(deadlineKey(msg.seq,req.due),true);
     c.requests.set(msg.seq,req.toCell());
     contract.setData(c.toCell());
-    createMessage({dest:c.collection,value:0,bounce:BounceMode.RichBounceOnlyRootCell,
-        body:issue}).send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
+    if (allocation.template != null) {
+        val template = Template {hash:allocation.template!}.toCell();
+        createMessage({dest:c.collection,value:0,bounce:BounceMode.RichBounceOnlyRootCell,
+            body:BoundIssue {issue,template}}).send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
+    } else {
+        createMessage({dest:c.collection,value:0,bounce:BounceMode.RichBounceOnlyRootCell,
+            body:issue}).send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
+    }
 }
 
 // Unsigned migration plans compare the service role and its authority

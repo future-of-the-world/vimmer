@@ -345,7 +345,9 @@ async function generations() {
   const read = async (address,method)=>(await chain.runGetMethod(Address.parse(address),method)).stack
     .map(x=>x.type==='int' ? x.value : x.cell);
   async function plan(cmd,...args) {
-    const {transaction} = await makePlan(['plan-'+cmd,...args.map(a=>String(a))],{read});
+    const getState = async address=>({state:'active',
+      code:(await chain.getContract(address)).accountState.state.code.toBoc().toString('base64')});
+    const {transaction} = await makePlan(['plan-'+cmd,...args.map(a=>String(a))],{read,getState});
     const [msg] = transaction.messages;
     return Cell.fromBase64(msg.payload);
   }

@@ -23,6 +23,10 @@ if (config.collectionCodeHash !== legacy) {
   if (config.collectionCodeHash !== (await code('core/collection')).hash().toString('hex')) {
     throw Error('Unrecognized collection code hash');
   }
+  config.mintCode = {};
+  for (const component of ['initializer','page','item']) {
+    config.mintCode[component] = (await code('core/'+component)).hash().toString('hex');
+  }
   for (const component of ['controller','pricing','validator']) {
     config[component+'CodeHash'] = (await code('core/'+component)).hash().toString('hex');
   }
