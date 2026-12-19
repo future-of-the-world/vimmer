@@ -701,8 +701,9 @@ fn webp_preserves_noncanonical_vma_and_supports_pixel_import() {
 fn webp_rejects_broken_duplicate_and_stale_drawings() {
     let vma = b"VMA\xc0\x08";
     let webp = success(run(&["convert", "--from", "vma", "--to", "webp"], vma));
-    let offset = webp.len() - vma.len();
-    assert_eq!(&webp[offset..], vma);
+    let end = webp.len() - vma.len() % 2; // RIFF pads odd-sized chunks.
+    let offset = end - vma.len();
+    assert_eq!(&webp[offset..end], vma);
     let reject = |bytes: &[u8], message: &str| {
         let output = run(&["convert", "--to", "vma"], bytes);
         assert!(!output.status.success() && output.stdout.is_empty());
@@ -713,7 +714,7 @@ fn webp_rejects_broken_duplicate_and_stale_drawings() {
     broken[offset] = 0;
     reject(&broken, "invalid embedded VMA");
     let mut stale = webp.clone();
-    stale[offset + 5] = 10;
+    stale[end - 1] = 10;
     reject(&stale, "does not match preview");
     let mut duplicate = webp.clone();
     duplicate.extend_from_slice(&webp[offset - 8..]);
