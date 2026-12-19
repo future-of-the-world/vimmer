@@ -40,7 +40,7 @@ fn arbitrary_stroke_round_trips_as_geometry_and_vms() {
         [up_left]
     );
     let normalized = [stroke([0, 2], [1, -2])];
-    let bytes = b"VMA\x02\xfe\x08\x00\x10\x42\xb0";
+    let bytes = b"VMA\xfe\x08\x00\x10\x42\xb0";
     assert_eq!(
         canonical_strokes(&encode_strokes(&[up_left]), 1).unwrap(),
         normalized

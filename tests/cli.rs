@@ -368,7 +368,8 @@ fn convert_renders_svg_at_the_fit_grid_before_thresholding() {
         success(run(&["convert"], include_bytes!("../assets/vimmy.svg")))
     );
     let picture = success(run(&["convert", "--from", "vms"], &drawing));
-    assert!(picture.starts_with(vimmer_script::MAGIC) && picture.len() > 4);
+    assert!(picture.starts_with(vimmer_script::MAGIC));
+    assert!(picture.len() > vimmer_script::MAGIC.len());
 }
 
 #[test]
@@ -474,17 +475,17 @@ fn decompile_round_trip_through_pipes() {
         assert_eq!(success(run(&["convert", "--from", "vms"], &redraw)), pic);
     }
     // Dump remains literal; recompiling the decompiled isolated dot anchors it.
-    let dot = b"VMA\x02\xff\x00\x10";
+    let dot = b"VMA\xff\x00\x10";
     assert_eq!(success(run(&["vma", "dump"], dot)), b"1 1 1 1\n");
     let redraw = success(run(&["convert", "--from", "vma"], dot));
     assert_eq!(
         success(run(&["convert", "--from", "vms"], &redraw)),
-        b"VMA\x02\xe0"
+        b"VMA\xe0"
     );
 }
 #[test]
 fn off_axis_strokes_round_trip_through_vms() {
-    let line = b"VMA\x02\xfe\x08\x00\x10\x42\xb0";
+    let line = b"VMA\xfe\x08\x00\x10\x42\xb0";
     assert_eq!(success(run(&["vma", "dump"], line)), b"0 2 1 0\n");
     let script = success(run(&["convert", "--from", "vma"], line));
     assert_eq!(success(run(&["convert", "--from", "vms"], &script)), line);
@@ -679,7 +680,7 @@ fn vimmy_exports_match_from_source_and_compiled_strokes() {
 #[test]
 fn webp_preserves_noncanonical_vma_and_supports_pixel_import() {
     // A translated stroke with an odd byte count exercises RIFF padding.
-    let original = b"VMA\x02\xff\x01\x80\x01\x00";
+    let original = b"VMA\xff\x01\x80\x01\x00";
     let webp = success(run(&["convert", "--from", "vma", "--to", "webp"], original));
     assert_eq!(webp.len() % 2, 0);
     assert_eq!(success(run(&["convert", "--to", "vma"], &webp)), original);
@@ -698,7 +699,7 @@ fn webp_preserves_noncanonical_vma_and_supports_pixel_import() {
 
 #[test]
 fn webp_rejects_broken_duplicate_and_stale_drawings() {
-    let vma = b"VMA\x02\xc0\x08";
+    let vma = b"VMA\xc0\x08";
     let webp = success(run(&["convert", "--from", "vma", "--to", "webp"], vma));
     let offset = webp.len() - vma.len();
     assert_eq!(&webp[offset..], vma);

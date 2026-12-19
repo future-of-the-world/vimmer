@@ -1,6 +1,7 @@
 import { acceptAdminBody, acceptOfferBody, actionAllowance, cancelOfferBody, collectionData,
-  giftBody, mintAllowance, mintBody, nominateAdminBody, offerAllowance, offerKey, packVma,
+  giftBody, nominateAdminBody, offerAllowance, offerKey,
   placeOfferBody, reclaimBody, retryAckBody, setConfigBody, setItemTemplateBody, setValidatorBody } from './client.mjs';
+import { mintAllowance, mintBody, packVma } from './historical-mint-fixture.mjs';
 import { code } from './testnet.mjs';
 import { canvasBudget, submission, validatorData, validationAllowance } from './core-validator.mjs';
 import { canvasEngine } from './canvas-engine.mjs';
@@ -324,7 +325,7 @@ function strokeBytes(strokes) {
   return Uint8Array.from(bytes);
 }
 
-// Frozen VMA 1 contracts use explicit fixtures. Exercise the new core over
+// Frozen historical contracts use explicit fixtures. Exercise the new core over
 // actual Check messages so hashing, checkpoints and the quote are tested too.
 async function coreOracle() {
   await chain.loadFrom(initial);
@@ -355,7 +356,7 @@ async function coreOracle() {
 
 test('core packed vectors, coverage, row predictors and logical work match Canvas',async()=>{
   const compare = await coreOracle();
-  const packed = hex => Buffer.from('564d4102'+hex,'hex');
+  const packed = hex => Buffer.from('564d41'+hex,'hex');
   for (const tail of [
     'e0','fe1d002010c0', // dot and two touching, non-collinear diagonals
     'fe100017c3000000009bfffffffd', // full coordinate range
@@ -368,7 +369,7 @@ test('core packed vectors, coverage, row predictors and logical work match Canva
     'e0b000bf0000ff0011', // extended gap, length and skipped row
   ]) await compare(packed(tail),tail,true);
   for (const tail of [
-    '', '0000000000', '01', 'fe0d00', 'fe0d0060', 'fe050000', 'fe0f0000', 'fe0d0000e0',
+    '', '0000000000', '01', '02e0', 'fe0d00', 'fe0d0060', 'fe050000', 'fe0f0000', 'fe0d0000e0',
     'fe08000081a1','fe080000a150','fe0800003f00','feffffffff0f000000','fe0d0000fe0d0000',
     'c000','ff010200','ff800000','ffffffffff10','fe1d002010a0', // touching collinear
     'fe0a000083b8ff0210', // dot covered by a slope
@@ -443,7 +444,7 @@ test('off-axis mint checkpoints cover dots and enforce the byte-scaled work limi
 });
 
 test('seeded differential fuzz: WASM reference vs TVM, packed records and mutations', async t => {
-  const seed = 0x564d4102;
+  const seed = 0x564d41;
   let state = seed, accepted = 0, rejected = 0;
   function random(n) {
     state ^= state << 13; state ^= state >>> 17; state ^= state << 5;
@@ -459,14 +460,14 @@ test('seeded differential fuzz: WASM reference vs TVM, packed records and mutati
     const bytes = engine.compile_vms(source);
     await compare(bytes,`${i}/original`);
     let mut = Array.from(bytes);
-    const at = 4+random(mut.length-4);
+    const at = 3+random(mut.length-3);
     switch (i%6) {
       case 0: mut.splice(at,0,128,0); break;
       case 1: mut[at] ^= 1 << random(8); break;
       case 2: mut = mut.slice(0,at); break;
       case 3: mut.push(0,0,0,0); break;
       case 4: mut.splice(at,1); break;
-      case 5: mut.push(...mut.slice(4)); break;
+      case 5: mut.push(...mut.slice(3)); break;
     }
     await compare(Uint8Array.from(mut),`${i}/mutation`);
   }
@@ -476,7 +477,7 @@ test('seeded differential fuzz: WASM reference vs TVM, packed records and mutati
   t.diagnostic(`seed 0x${seed.toString(16)}: ${accepted} accepted, ${rejected} rejected, no disagreements`);
 });
 
-test('frozen VMA 1 TVM getter accepts canonical fixtures and rejects malformed records', async t => {
+test('frozen historical TVM getter accepts canonical fixtures and rejects malformed records', async t => {
   await chain.loadFrom(initial);
   let maxGas = 0n;
   const check = async (bytes, valid) => {

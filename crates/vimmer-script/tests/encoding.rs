@@ -11,8 +11,8 @@ fn stroke(x: i64, y: i64, u: i64, v: i64) -> Stroke {
 fn check(mut strokes: Vec<Stroke>) {
     strokes.sort_unstable();
     let bytes = encode_strokes(&strokes);
-    assert_eq!(&bytes[..4], MAGIC);
-    assert_ne!(bytes[4], 0, "expected compact geometry");
+    assert_eq!(&bytes[..MAGIC.len()], MAGIC);
+    assert_ne!(bytes[MAGIC.len()], 0, "expected compact geometry");
     assert_eq!(decode_vma(&bytes, strokes.len()).unwrap(), strokes);
     assert_eq!(
         decode_vma(&bytes, strokes.len() - 1),
@@ -77,7 +77,7 @@ fn boundaries_are_applied_to_logical_strokes_not_packed_bytes() {
         .map(|i| stroke(2 * i as i64, 0, 0, 1))
         .collect();
     let bytes = encode_strokes(&strokes[..BROWSER_VMA_STROKES]);
-    assert_eq!(bytes.len(), 2059);
+    assert_eq!(bytes.len(), 2058);
     validate_mint_vma(&bytes, BROWSER_VMA_BYTES, BROWSER_VMA_STROKES).unwrap();
     let over = encode_strokes(&strokes);
     assert_eq!(
@@ -107,7 +107,9 @@ fn compression_does_not_reduce_the_dot_work_budget() {
 
 #[test]
 fn malformed_packed_records_and_false_flags_are_rejected() {
+    assert_eq!(MAGIC, b"VMA");
     assert!(decode_vma(b"VMA\x01\0\0\0\0", 1).is_err());
+    assert!(decode_vma(b"VMA\x02\xe0", 1).is_err());
     for tail in [
         &[254, 13, 0][..],                       // truncated short vector
         &[254, 13, 0, 96],                       // unused axis

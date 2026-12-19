@@ -45,7 +45,7 @@ const setup = async () => {
 
 test('only the controller can issue; identities and metadata survive template and admin rotation',async()=>{
   const {admin,controller,owner,send,read,status,address,make,resolve} = await setup();
-  const bytes = Buffer.from('564d410100000000','hex');
+  const bytes = Buffer.from('564d41e0','hex');
   const {body,id,key} = make(bytes);
   await send(owner,body,413);
   await send(controller,body);

@@ -15,7 +15,7 @@ import { canvasEngine } from './canvas-engine.mjs';
 
 const [item,registry,service,checker,pricer] = await Promise.all(['core/item','core/collection','core/controller','core/validator','core/pricing'].map(code));
 const engine = canvasEngine();
-const dot = Buffer.from('564d4102e0','hex');
+const dot = Buffer.from('564d41e0','hex');
 const allowance = bytes => validationAllowance(bytes,engine.validate_mint_vma(bytes,canvasBudget.bytes,canvasBudget.strokes));
 const hash = bytes => BigInt('0x'+createHash('sha256').update(bytes).digest('hex'));
 const price = toNano('0.2');
@@ -73,7 +73,7 @@ test('mint pays treasury once on acknowledgement, refunds duplicates and validat
   assert.equal(paid(first)[0].inMessage.info.value.coins,price-toNano('0.04'));
   assert.equal(paid(await send(alice,resume(hash(dot)),collection)).length,0);
   assert.equal(rejected(await mint(dot,'Other')),price);
-  assert.equal(rejected(await mint(Buffer.from('564d4102e2','hex'),'dot')),price);
+  assert.equal(rejected(await mint(Buffer.from('564d41e2','hex'),'dot')),price);
   assert.equal(rejected(await mint(Buffer.from('564d410100000000','hex'),'Bad',1,1,toNano('0.4'))),price);
   assert.equal(await escrow(),0n);
 });
@@ -96,7 +96,7 @@ test('concurrent grants pay each ordinal once; a funded page receives nothing',a
   };
   const names = matching(i=>['Art'+i,BigInt('0x'+beginCell().storeStringTail('art'+i).endCell().hash().toString('hex'))]);
   const draws = matching(i=>{
-    const bytes = Buffer.from([86,77,65,2,192,128+2*i%128,2*i>>7]);
+    const bytes = Buffer.from([86,77,65,192,128+2*i%128,2*i>>7]);
     return [bytes,hash(bytes)];
   });
   const queued = i=>chain.sendMessageIter(internal({from:alice.address,to:pricing,value:toNano('1'),
@@ -203,7 +203,7 @@ test('policy revisions pin the split and term and reject impossible allocations'
     return (await chain.getContract(to)).balance;
   };
   const old = await storage(dot);
-  const next = Buffer.from('564d4102e2','hex');
+  const next = Buffer.from('564d41e2','hex');
   const second = await mint(next,'Dog',2);
   success(second);
   assert.equal(payment(second.transactions),toNano('0.1215'));
@@ -431,7 +431,7 @@ test('one automatic expiry per new check does not shift deadlines or debit the n
   // Payer reclamation and a later sweep are independent, not two refunds.
   chain.now=expiry;
   assert.equal(rejected(await send(alice,reclaimBody(2))),price);
-  const third = await mint(Buffer.from('564d4102e2','hex'),'Third');
+  const third = await mint(Buffer.from('564d41e2','hex'),'Third');
   success(third);
   assert.equal(rejected(third),undefined);
   assert.equal(await escrow(),0n);
@@ -450,7 +450,7 @@ function indexedFan(x) {
     vectors.writeUInt32BE(((y<<19)|((8+y%8)<<15)|(2*(8193+y)-1))>>>0,y*4);
   }
   const first = x===0 ? [255,246,127,0] : x<=2 ? [224+12*x] : [192+2*x,0];
-  return Buffer.concat([Buffer.from('564d4102fea2ff0700690f','hex'),vectors,Buffer.of(...first,224,224,224,224)]);
+  return Buffer.concat([Buffer.from('564d41fea2ff0700690f','hex'),vectors,Buffer.of(...first,224,224,224,224)]);
 }
 
 
@@ -525,7 +525,7 @@ test('draining bars delayed quotes, preserves escrow through cutover and allows 
   const replay = await send(f.admin,switchBody,collection);
   assert(replay.transactions.some(tx=>tx.description.computePhase.exitCode===416));
   assert((await read(collection,'get_mint_controller')).readAddress().equals(controller));
-  const newer = Buffer.from('564d4102e2','hex');
+  const newer = Buffer.from('564d41e2','hex');
   success(await f.mint(newer,'Back',1,3));
   assert.equal(await status(newer),2);
 });
@@ -795,7 +795,7 @@ test('worker rent accumulates on the primary and replenishes only activated slot
   assert.equal(await escrow(),0n);
   const year = 365*86400;
   chain.now+=year-3600;
-  const topup = await mint(Buffer.from('564d4102e2','hex'),'Year');
+  const topup = await mint(Buffer.from('564d41e2','hex'),'Year');
   success(topup);
   const payments = receipt=>receipt.transactions.filter(t=>t.inMessage?.info.src?.equals(validator) &&
     t.inMessage.info.dest.equals(first));
@@ -808,7 +808,7 @@ test('worker rent accumulates on the primary and replenishes only activated slot
   const [,,reserve,mask] = await pool(f);
   assert(reserve>0 && reserve<230000000);
   assert.equal(mask,1);
-  const again = await mint(Buffer.from('564d4102e4','hex'),'SameYear');
+  const again = await mint(Buffer.from('564d41e4','hex'),'SameYear');
   success(again);
   assert.equal(payments(again).length,0);
   assert.equal((await pool(f))[2],reserve);
@@ -909,7 +909,7 @@ test('a busy worker reroutes internally; only authenticated reports can settle o
   success(cleaned);
   assert.equal(rejected(cleaned),price);
   assert.equal(await escrow(),126n*price);
-  const retry = await mint(Buffer.from('564d4102e2','hex'),'After');
+  const retry = await mint(Buffer.from('564d41e2','hex'),'After');
   success(retry);
   assert.equal(rejected(retry),price); // one old request expired
   assert.equal((await capacity(f))[0],limit-1);
@@ -975,7 +975,7 @@ test('one later admission reconciles every interruption and late delivery cannot
     await stopAfter(stream,cut,n);
     const id = hash(dot);
     const address = (await read(collection,'get_nft_address_by_index',arg(id))).readAddress();
-    const next = Buffer.from('564d4102e2','hex');
+    const next = Buffer.from('564d41e2','hex');
     const request = submission(next,controller,{handle:'Later',revision:1,route:1});
     chain.now+=86400;
     assert.equal(await escrow(),price);
@@ -1012,7 +1012,7 @@ test('an overdue installation cannot replace a new owner after both locks are re
     const delayed = await queued();
     await stopAfter(delayed,cut);
     chain.now+=14400;
-    const recovery = await mint(Buffer.from('564d4102e2','hex'),'Other');
+    const recovery = await mint(Buffer.from('564d41e2','hex'),'Other');
     assert.equal(rejected(recovery),price);
     assert.equal(await escrow(),0n);
     success(await send(bob,submission(dot,controller,{handle:'Dot',route:1,revision:1}),pricing,toNano('1')));
@@ -1034,7 +1034,7 @@ test('lost duplicate refusals use the exact controller and request, not the winn
     const {queued,chain,alice,bob,send,escrow,status,controller,pricing,treasury,mint} = await setup();
     const it = await queued();
     await stopAfter(it,0x50524943);
-    const winner = sameDrawing ? dot : Buffer.from('564d4102e2','hex');
+    const winner = sameDrawing ? dot : Buffer.from('564d41e2','hex');
     success(await send(bob,submission(winner,controller,{handle:'Dot',revision:1,route:1}),pricing,toNano('1')));
     for (;;) {
       const t = (await it.next()).value;
@@ -1043,7 +1043,7 @@ test('lost duplicate refusals use the exact controller and request, not the winn
     }
     assert.equal(await escrow(),price);
     chain.now+=14400;
-    const result = await mint(Buffer.from('564d4102e4','hex'),'Other');
+    const result = await mint(Buffer.from('564d41e4','hex'),'Other');
     success(result);
     const late = await finishStream(it);
     const all = [...result.transactions,...late.transactions];
@@ -1087,7 +1087,7 @@ test('a later settlement can wake the draining Controller without new mint autho
   success(await f.admin.send({to:collection,value:toNano('1')}));
   const it = await f.queued();
   await stopAfter(it,0x494e5354);
-  const second = await f.queued(Buffer.from('564d4102e2','hex'));
+  const second = await f.queued(Buffer.from('564d41e2','hex'));
   await stopAfter(second,0x50524943);
   success(await f.drain(controller));
   success(await f.rotate(controller,next.controller));
@@ -1116,7 +1116,7 @@ test('an interrupted automatic probe can be funded again without a new mint',asy
   const plan = ()=>makePlan(['plan-recover',controller.toRawString(),'1'],{read});
   await assert.rejects(plan(),/not due/);
   chain.now+=14400;
-  const later = await queued(Buffer.from('564d4102e2','hex'));
+  const later = await queued(Buffer.from('564d41e2','hex'));
   await stopAfter(later,0x52435652);
   const [msg] = (await plan()).transaction.messages;
   const result = await f.send(f.bob,Cell.fromBase64(msg.payload),controller,BigInt(msg.amount));
@@ -1211,7 +1211,7 @@ test('validator rejects substituted bytes, malformed trees and oversized logical
   const leaf = contentTree(dot);
   let repeated = leaf;
   for (let i=0;i<5;i++) repeated = branch(repeated,repeated,repeated,repeated);
-  for (const root of [contentTree(Buffer.from('564d4102e2','hex')),branch(),branch(leaf,leaf),
+  for (const root of [contentTree(Buffer.from('564d41e2','hex')),branch(),branch(leaf,leaf),
       beginCell().storeBit(true).endCell(),repeated]) {
     const art = beginCell().storeUint(hash(dot),256).storeRef(root);
     const draft = branch(beginCell().storeStringTail('Test'),art);
@@ -1224,9 +1224,9 @@ test('validator rejects substituted bytes, malformed trees and oversized logical
 });
 
 // 335 vectors from x=0, with 9 bits of y, 4 of dx and 11 of signed dy.
-// The row stream begins at byte 1015, just before a leaf boundary.
+// The row stream begins at byte 1014, just before a leaf boundary.
 function fan(dots,covered=false) {
-  const prefix = Buffer.from('564d4102fee22900490b','hex');
+  const prefix = Buffer.from('564d41fee22900490b','hex');
   const vectors = Buffer.alloc(335*3);
   for (let y=0;y<335;y++) {
     const [dx,dy] = covered && y===334 ? [2,-333] : [8+y%8,513+y];
@@ -1244,7 +1244,7 @@ test('work quotes distinguish sparse fans, shared starts and indexed dots',()=>{
   assert(allowance(sparse)<allowance(indexed)/2n);
   // Two nonvertical vectors share a start, one is vertical. The other
   // two share the next start. All need direction or interval checks.
-  const shared = Buffer.from('564d4102fe400008435b63be80','hex');
+  const shared = Buffer.from('564d41fe400008435b63be80','hex');
   assert.equal(counts(shared)[4],5);
   assert(allowance(shared)>validationAllowance(shared,[0,5,0,0,0]));
 });
@@ -1296,8 +1296,8 @@ test('concurrent sparse scans use bounded state across split rows; larger dot se
 test('8192 packed verticals mint with the work quote and retain rent',async t=>{
   const {chain,mint,status,escrow,alice,collection,read} = await setup();
   // X steps 0,2,...,2 in two bits each. All other fields have width zero.
-  const bytes = Buffer.concat([Buffer.from('564d4102fef9ff070200002a','hex'),Buffer.alloc(2047,0xaa)]);
-  assert.equal(bytes.length,2059);
+  const bytes = Buffer.concat([Buffer.from('564d41fef9ff070200002a','hex'),Buffer.alloc(2047,0xaa)]);
+  assert.equal(bytes.length,2058);
   const old = 340_000_000n + 600_000n*BigInt(bytes.length) + 17_000_000n;
   assert.equal(rejected(await mint(bytes,'Low',1,1,old)),price);
   assert.equal(await escrow(),0n);

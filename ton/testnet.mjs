@@ -14,7 +14,7 @@ import { pricingData, policy, itemStorage, readTargets } from './core-pricing.mj
 import { canvasEngine } from './canvas-engine.mjs';
 import { canvasBudget, submission, validationAllowance, validatorData, expireScan } from './core-validator.mjs';
 import { acceptAdminBody, acceptOfferBody, actionAllowance, cancelOfferBody, collectionData,
-  mintAllowance, mintBody, nominateAdminBody, offerAllowance, packVma, placeOfferBody, reclaimBody,
+  nominateAdminBody, offerAllowance, placeOfferBody, reclaimBody,
   retryAckBody, setConfigBody, setItemTemplateBody, setValidatorBody, validName, nameRule } from './client.mjs';
 import { checkTargets, createTonRpc, adminCommands, validatorRolloutCommand, walletVersions } from './testnet-local-sign.mjs';
 
@@ -48,7 +48,7 @@ const help = `Usage: node ton/testnet.mjs COMMAND [OPTIONS]
   plan-preview COLLECTION HTTPS_PREFIX EXTENSION
   plan-mint CONTROLLER ROUTE PRICING REVISION MINT_FEE_TON UNIT_NANO ITEM_CODE_CELLS NAME FILE.vma
       Use storageUnitNano and itemCodeCells from core-status. Rechecks the live testnet route and quote.
-      Validate VMA 2 with Cargo and wasm-bindgen; require one wallet message.
+      Validate VMA with Cargo and wasm-bindgen; require one wallet message.
   plan-resume COLLECTION DRAWING_ID
   plan-recover CONTROLLER REQUEST_SEQ    Fund an overdue recovery on the original Controller
   core-status COLLECTION
@@ -73,7 +73,6 @@ const help = `Usage: node ton/testnet.mjs COMMAND [OPTIONS]
   nominate-admin COLLECTION SUCCESSOR
   accept-admin COLLECTION
   set-item-template COLLECTION [CODE.boc]  Future mints only; defaults to compiling item.tolk
-  mint COLLECTION REVISION MINT_FEE_TON NAME FILE.vma
   reclaim-mint COLLECTION REQUEST_SEQ      Reclaim a timed-out validation (not an offer)
   retry-ack COLLECTION DRAWING_ID          Retry acknowledgment from an initialized item
   offer COLLECTION DRAWING_ID NONCE OWNER_EPOCH REVISION PRICE_TON PLACEMENT_FEE_TON
@@ -170,7 +169,7 @@ export async function plan([cmd,...args],{only,network='testnet',read=getter,get
   const arity = { 'plan-core':[4,12], 'plan-services':[6,14], 'plan-controller':[5,13], 'plan-authorize':[2], 'plan-policy':[4,12,20],
     'plan-preview':[3], 'plan-mint':[9], 'plan-set-pricing':[2], 'plan-validator':[2], 'plan-set-validator':[2],
     'plan-drain':[3], 'plan-handover':[3], 'plan-retire':[2], 'plan-expire-scan':[2], 'plan-resume':[2], 'plan-recover':[2], deploy:[2,3,4,5,6], config:[7], 'deploy-validator':[1,2], 'set-validator':[2], 'nominate-admin':[2], 'accept-admin':[1],
-    'set-item-template':[1,2], mint:[5], 'reclaim-mint':[2], 'retry-ack':[2], offer:[7], accept:[2], cancel:[2] };
+    'set-item-template':[1,2], 'reclaim-mint':[2], 'retry-ack':[2], offer:[7], accept:[2], cancel:[2] };
   if (!Object.hasOwn(arity,cmd) || !arity[cmd].includes(args.length)) throw Error(help);
   const [a,b,c,d,e,f,g] = args, messages = [], contracts = {};
   function funding(start) {
@@ -378,13 +377,6 @@ export async function plan([cmd,...args],{only,network='testnet',read=getter,get
         handle:args[7],template:active.template});
       contracts.drawingId = '0x'+createHash('sha256').update(bytes).digest('hex');
       messages.push({address:str(parse(c)),amount:String(coins(e)+validationAllowance(bytes,work)+itemStorage(mint,uint(f,120),uint(g,16))),payload:boc(mint)});
-      break;
-    }
-    case 'mint': {
-      const bytes = readFileSync(e);
-      if (bytes.subarray(0,4).toString('hex')!=='564d4101') throw Error('Legacy mint requires VMA 1');
-      contracts.drawingId = '0x'+createHash('sha256').update(bytes).digest('hex');
-      send(mintBody(packVma(bytes),{revision:uint(b,64),handle:d}),coins(c)+mintAllowance(bytes.length));
       break;
     }
     case 'reclaim-mint': send(reclaimBody(uint(b,64))); break;

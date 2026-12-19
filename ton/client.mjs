@@ -1,25 +1,4 @@
 import { beginCell } from '@ton/core';
-import { Buffer } from 'buffer';
-
-// These are sandbox policy, not VMA format limits. packVma is also used by
-// tests with nonstandard cell boundaries; IDs are over the original bytes.
-export const mintBudget = { bytes: 8192, strokes: 1024, cells: 66 };
-// The validator spends the forwarded allowance over multiple batches, and the
-// collection returns unused TON. 0.20 TON is only the entrypoint minimum.
-export const mintAllowance = byteLength => 200_000_000n + 600_000n * BigInt(byteLength);
-export function packVma(bytes, chunkSize = 127) {
-  if (!Number.isInteger(chunkSize) || chunkSize < 1 || chunkSize > 127 ||
-      bytes.length === 0 || bytes.length > mintBudget.bytes || Math.ceil(bytes.length / chunkSize) > mintBudget.cells) {
-    throw new RangeError('outside the mint byte budget');
-  }
-  let next;
-  for (let i = Math.floor((bytes.length - 1) / chunkSize) * chunkSize; i >= 0; i -= chunkSize) {
-    const chunk = beginCell().storeBuffer(Buffer.from(bytes.subarray(i,i+chunkSize)));
-    if (next) chunk.storeRef(next);
-    next = chunk.endCell();
-  }
-  return next;
-}
 
 // TEP-62 gift: attached value pays execution and change returns to the sender.
 // No marketplace, sale price, or royalty recipient participates.
@@ -67,11 +46,6 @@ export const reclaimBody = seq => op(0x45585021).storeUint(seq,64).endCell();
 export const retryAckBody = id => op(0x52545232).storeUint(id,256).endCell();
 export const nominateAdminBody = addr => op(0x41444d2b).storeAddress(addr).endCell();
 export const acceptAdminBody = () => op(0x41444d21).endCell();
-export const mintBody = (art,{revision,handle}) => {
-  if (!validName(handle)) throw Error(nameRule);
-  return op(0x4d4e5432).storeUint(revision,64)
-    .storeRef(beginCell().storeStringTail(handle).endCell()).storeRef(art).endCell();
-};
 export const offerKey = (buyer, { nonce, epoch, price, saleBps, treasury }) =>
   BigInt('0x' + beginCell().storeAddress(buyer).storeUint(nonce,64).storeUint(epoch,64)
     .storeCoins(price).storeUint(saleBps,16).storeAddress(treasury).endCell().hash().toString('hex'));

@@ -8,8 +8,8 @@ import { checkedCode, checkRoute } from './core-verify.mjs';
 import { walletMints, walletPage } from './mint-history.mjs';
 import { canvasBudget, submission, validationAllowance } from './core-validator.mjs';
 import { collectionAddress, publicRpc, tonNetwork } from './network.mjs';
-import { acceptOfferBody, actionAllowance, cancelOfferBody, mintAllowance, mintBody, nameRule,
-  offerAllowance, offerKey, offerStorage, packVma, placeOfferBody, validName } from './client.mjs';
+import { acceptOfferBody, actionAllowance, cancelOfferBody, nameRule,
+  offerAllowance, offerKey, offerStorage, placeOfferBody, validName } from './client.mjs';
 
 const noClaim = -1n;
 // Only decode the ItemData layout compiled from contracts/nft/item.tolk.
@@ -204,20 +204,14 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
 
   async function prepareMint(bytes, handle, work, attempt) {
     if (!validName(handle)) throw mintError(nameRule, 'INVALID_NAME');
-    const art = core ? null : packVma(bytes);
     const id = BigInt(`0x${sha256_sync(Buffer.from(bytes)).toString('hex')}`);
     if (await claimStatus(id) !== 0n) throw mintError('This drawing already has an on-chain claim.', 'DRAWING_CLAIMED');
-    const name = beginCell().storeStringTail(handle).endCell();
-    const key = () => BigInt('0x'+beginCell().storeStringTail(handle.toLowerCase()).endCell().hash().toString('hex'));
-    const resolved = core ? await registryLookup(registryRead,vimmersContract,key(),true)
-      : stackValue(await get(vimmersContract,'resolve_handle',[cellArg(name)]),0,'num');
+    if (!core) throw mintError('Minting is unavailable for this collection', 'MINT_PAUSED');
+    const key = BigInt('0x'+beginCell().storeStringTail(handle.toLowerCase()).endCell().hash().toString('hex'));
+    const resolved = await registryLookup(registryRead,vimmersContract,key,true);
     if (resolved !== noClaim) throw mintError('This name is already claimed (names are case-insensitive).', 'NAME_CLAIMED');
-    const {controller,pricing,route,revision,mintFee:price,mintPaused,codeCells,unit,receipts,template} = core ? await controllerTerms() : await economics();
+    const {controller,pricing,route,revision,mintFee:price,mintPaused,codeCells,unit,receipts,template} = await controllerTerms();
     if (mintPaused) throw mintError('Minting is paused on the contract.', 'MINT_PAUSED');
-    if (!core && Buffer.from(bytes.subarray(0,4)).toString('hex')!=='564d4101') {
-      throw mintError('Legacy mint requires VMA 1', 'INVALID_DRAWING');
-    }
-    if (!core) return {id,price,message:message(vimmersContract,price+mintAllowance(bytes.length),mintBody(art,{revision,handle}))};
     const token = receipts && attempt ? BigInt('0x'+attempt.replaceAll('-','')) : undefined;
     const mint = submission(bytes,controller,{handle,route,revision,token,template});
     const storage = itemStorage(mint,unit,codeCells);

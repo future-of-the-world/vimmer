@@ -266,7 +266,7 @@ fun validate(mutate service:Service,original:Ticket,mutate data:Bundle,saved:Cel
             data.size += size;
             // At most 125 bits per vector or a tag and three u32 varints
             // per row, plus magic, vector opcode, count and widths.
-            assert (data.size <= CANVAS_BYTES && data.size <= 11+16*CANVAS_STROKES) throw BAD_VMA;
+            assert (data.size <= CANVAS_BYTES && data.size <= 10+16*CANVAS_STROKES) throw BAD_VMA;
         }
         // HASHEXT must see the whole logical stream in one invocation.
         // Leave room for traversal, hashing and saving another checkpoint.

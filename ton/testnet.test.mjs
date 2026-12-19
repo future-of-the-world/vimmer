@@ -1,13 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Address, Cell, loadStateInit, toNano } from '@ton/core';
 import { Blockchain } from '@ton/sandbox';
 import { plan } from './testnet.mjs';
+import { createHash } from 'node:crypto';
 import { offerKey } from './client.mjs';
+import { mintAllowance, mintBody, packVma } from './historical-mint-fixture.mjs';
 import { createReader } from './vimmers-reader.mjs';
 
 test('external mainnet configuration builds a gallery from an unsigned deployment plan', t => {
@@ -33,7 +35,7 @@ test('external mainnet configuration builds a gallery from an unsigned deploymen
   assert.throws(()=>run('build-vimmers.mjs',bundle),/does not match/);
 });
 
-test('offline plans replay a mint, admin and validator rotation, and a funded sale', async t => {
+test('offline plans rotate the historical validator and replay a funded sale', async () => {
   const net = await Blockchain.create();
   const [payer,admin,buyer,treasury] = await Promise.all(['payer','admin','buyer','treasury'].map(n=>net.treasury(n)));
   const str = account => account.address.toString();
@@ -61,10 +63,11 @@ test('offline plans replay a mint, admin and validator rotation, and a funded sa
   assert.deepEqual(Object.keys(replacement),['validator']);
   assert.equal(replacement.validator.address,fresh.contracts.validator.address);
   await replay(payer,['set-validator',collection,replacement.validator.address]);
-  const dir = mkdtempSync(join(tmpdir(),'vimmer-testnet-'));
-  t.after(() => rmSync(dir,{recursive:true,force:true}));
-  const file = join(dir,'dot.vma'); writeFileSync(file,Buffer.from('564d410100000000','hex'));
-  const {drawingId} = await replay(payer,['mint',collection,'2','0.75','First_Dot',file]);
+  // Seed the frozen contract directly. No client command creates these mints.
+  const bytes = Buffer.from('564d410100000000','hex');
+  const drawingId = '0x'+createHash('sha256').update(bytes).digest('hex');
+  await payer.send({to:Address.parse(collection),value:toNano('0.75')+mintAllowance(bytes.length),
+    body:mintBody(packVma(bytes),{revision:2n,handle:'First_Dot'})});
   const get = async (target,method,args=[]) => (await net.runGetMethod(Address.parse(target),method,args)).stackReader;
   const args = [{type:'int',value:BigInt(drawingId)}];
   assert.equal((await get(collection,'claim_status',args)).readNumber(),2);

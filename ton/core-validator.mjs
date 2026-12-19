@@ -27,8 +27,8 @@ export const expireScan = job => beginCell().storeUint(0x45585052,32).storeUint(
 // Flags in the low nibble of the first vector count byte have already been
 // verified by re-encoding. Disjoint vectors without dots need no line index.
 export function validationAllowance(bytes,[rows,vectors,dots,checks,lineEntries=vectors]) {
-  const axes = vectors && (bytes[5]&1);
-  const separate = vectors && (bytes[5]&8);
+  const axes = vectors && (bytes[4]&1);
+  const separate = vectors && (bytes[4]&8);
   // A row record is at most 16 bytes. Four or fewer guarantee that
   // scan.tolk can check every dot directly in its 64-byte lookahead.
   // For longer tails retain the full quote even if the shortcut may fit.
