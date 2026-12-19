@@ -25,6 +25,7 @@ pub(crate) enum WorldNode {
     GoalFill,
     Completion,
     Compass,
+    CanvasPointer,
     Halo,
     MissionLabel,
     MissionCoordinates,
@@ -138,6 +139,13 @@ pub fn spawn(
         Mesh2d(meshes.add(Rectangle::new(76.0, 76.0))),
         MeshMaterial2d(materials.add(Color::srgba_u8(0xA0, 0xB0, 0x94, 75))),
         Transform::default(),
+    ));
+    commands.spawn((
+        WorldNode::CanvasPointer,
+        ChildOf(layer),
+        Mesh2d(meshes.add(minimap::fullmap::pointer_mesh())),
+        MeshMaterial2d(materials.add(Color::WHITE)),
+        Transform::from_scale(Vec3::ZERO),
     ));
     commands.spawn((
         WorldNode::Compass,
@@ -467,6 +475,16 @@ pub fn movement_frame(size: Vec2) -> (Vec2, Vec2) {
     )
 }
 
+fn canvas_pointer(body: Vec2, size: Vec2, scale: f32) -> Option<(Vec2, Vec2)> {
+    let viewport = Rect::from_center_size(Vec2::ZERO, size);
+    let point = body / scale;
+    // Keep the pointer hidden while any part of Vimmy is visible.
+    if point.distance(point.clamp(viewport.min, viewport.max)) <= art::INK_RADIUS / scale {
+        return None;
+    }
+    minimap::fullmap::edge_pointer(viewport, point)
+}
+
 /// The arrow meets a safe viewport edge, outside the text and direction controls.
 fn guide(target: Vec2, size: Vec2) -> Option<(Vec2, f32)> {
     guide_reserved(target, size, None)
@@ -609,6 +627,19 @@ pub fn paint(
                     transform.scale = Vec3::ZERO;
                 }
             }
+            WorldNode::CanvasPointer => {
+                let body = pose.ground + Vec2::Y * art::INK_RADIUS;
+                if game.mode == Mode::Canvas
+                    && map.canvas_parked()
+                    && let Some((point, direction)) = canvas_pointer(body - center, size, scale)
+                {
+                    transform.translation = (center + point * scale).extend(105.0);
+                    transform.rotation = Quat::from_rotation_z(direction.to_angle());
+                    transform.scale = Vec3::splat(scale);
+                } else {
+                    transform.scale = Vec3::ZERO;
+                }
+            }
             WorldNode::Compass | WorldNode::Halo => {
                 if let Some((point, angle)) = guidance {
                     let arrow = matches!(node, WorldNode::Compass);
@@ -745,6 +776,21 @@ pub fn paint(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn canvas_pointer_tracks_offscreen_body_at_constant_screen_inset() {
+        let size = Vec2::new(960.0, 640.0);
+        for scale in [1.0, 4.0] {
+            for d in [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y] {
+                let edge = d * size * 0.5;
+                assert_eq!(canvas_pointer(edge * scale + d * 29.0, size, scale), None);
+                let (point, direction) =
+                    canvas_pointer(edge * scale + d * 31.0, size, scale).unwrap();
+                assert!(point.distance(edge - d * 9.0) < 0.001);
+                assert!(direction.distance(d) < 0.001);
+            }
+        }
+    }
 
     #[test]
     fn hold_progress_reserves_three_digit_columns() {

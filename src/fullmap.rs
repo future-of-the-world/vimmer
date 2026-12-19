@@ -449,30 +449,38 @@ fn grid_strips(g: &mut Geometry, p: Projection, style: GridStyle) {
     }
 }
 
+fn pointer_vertices(tip: Vec2, d: Vec2) -> [Vec2; 3] {
+    [
+        tip + d * 4.0,
+        tip - d * 5.0 + d.perp() * 4.0,
+        tip - d * 5.0 - d.perp() * 4.0,
+    ]
+}
+
+pub(crate) fn pointer_mesh() -> Mesh {
+    let mut g = Geometry::default();
+    g.polygon(&pointer_vertices(Vec2::ZERO, Vec2::X), INK);
+    g.mesh()
+}
+
+pub(crate) fn edge_pointer(content: Rect, q: Vec2) -> Option<(Vec2, Vec2)> {
+    let safe = content.inflate(-9.0);
+    if safe.width() <= 0.0 || safe.height() <= 0.0 || safe.contains(q) {
+        return None;
+    }
+    let d = q - safe.center();
+    let h = safe.size() * 0.5;
+    let t = (h.x / d.x.abs().max(0.001)).min(h.y / d.y.abs().max(0.001));
+    Some((safe.center() + d * t, d.try_normalize()?))
+}
+
 fn marker(g: &mut Geometry, p: Projection, point: Vec2, color: Color, kind: u8) {
     let q = p.project(point);
-    let safe = Rect {
-        min: p.content.min + Vec2::splat(9.0),
-        max: p.content.max - Vec2::splat(9.0),
-    };
-    if safe.width() <= 0.0 || safe.height() <= 0.0 {
+    if p.content.width() <= 18.0 || p.content.height() <= 18.0 {
         return;
     }
-    if !safe.contains(q) {
-        let d = q - safe.center();
-        let h = safe.size() * 0.5;
-        let t = (h.x / d.x.abs().max(0.001)).min(h.y / d.y.abs().max(0.001));
-        let tip = safe.center() + d * t;
-        if let Some(d) = d.try_normalize() {
-            g.polygon(
-                &[
-                    tip + d * 4.0,
-                    tip - d * 5.0 + d.perp() * 4.0,
-                    tip - d * 5.0 - d.perp() * 4.0,
-                ],
-                color,
-            );
-        }
+    if let Some((tip, d)) = edge_pointer(p.content, q) {
+        g.polygon(&pointer_vertices(tip, d), color);
         return;
     }
     let r = (p.pitch * 0.30).clamp(3.5, 7.0);

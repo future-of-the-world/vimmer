@@ -406,6 +406,32 @@ fn levels_show_hub_return_note_without_a_doorway_and_map_exit_does_not_arm_it() 
 }
 
 #[test]
+fn canvas_pointer_appears_only_after_panning_past_vimmy() {
+    let mut app = app(Mode::Canvas, Vec2::new(960.0, 640.0), 0);
+    let mut nodes = app.world_mut().query::<(&WorldNode, &Transform)>();
+    let mut pointer = |app: &App| {
+        *nodes
+            .iter(app.world())
+            .find(|(node, _)| matches!(node, WorldNode::CanvasPointer))
+            .unwrap()
+            .1
+    };
+    for _ in 0..6 {
+        crate::tests::tap(&mut app, &[KeyCode::ArrowRight]);
+    }
+    assert_eq!(pointer(&app).scale, Vec3::ZERO);
+    crate::tests::tap(&mut app, &[KeyCode::ArrowRight]);
+    let arrow = pointer(&app);
+    assert_eq!(arrow.scale, Vec3::ONE);
+    assert!((arrow.rotation * Vec3::X).x < -0.99);
+    crate::tests::tap(&mut app, &[KeyCode::ArrowLeft]);
+    assert_eq!(pointer(&app).scale, Vec3::ZERO);
+    crate::tests::tap(&mut app, &[KeyCode::ArrowRight]);
+    crate::tests::tap(&mut app, &[KeyCode::Backslash]);
+    assert_eq!(pointer(&app).scale, Vec3::ZERO);
+}
+
+#[test]
 fn canvas_return_does_not_duplicate_progress_in_the_header_or_add_world_guidance() {
     for size in [Vec2::new(440.0, 320.0), Vec2::new(960.0, 640.0)] {
         let mut app = app(Mode::Canvas, size, 0);
@@ -426,6 +452,7 @@ fn canvas_return_does_not_duplicate_progress_in_the_header_or_add_world_guidance
                     WorldNode::Goal
                     | WorldNode::GoalFill
                     | WorldNode::Completion
+                    | WorldNode::CanvasPointer
                     | WorldNode::Compass
                     | WorldNode::Halo
                     | WorldNode::HubTile

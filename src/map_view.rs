@@ -282,6 +282,10 @@ impl MapState {
         ZOOM[ZOOM.len() - 1 - self.canvas_zoom_out]
     }
 
+    pub(crate) fn canvas_parked(&self) -> bool {
+        !self.active && self.canvas_center.is_some()
+    }
+
     pub(crate) fn canvas_scale(&self) -> f32 {
         if self.active {
             1.0
