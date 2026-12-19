@@ -35,6 +35,8 @@ for (const sections of [gallery, site]) {
 // Keep diagnostic links working without listing duplicate screens.
 const visibleCount = pages.size;
 pages.set('/text/font', pages.get('/text/symbol'));
+pages.set('/text/mask', pages.get('/text/render'));
+pages.set('/text/empty', pages.get('/text/recording'));
 for (const state of ['long','fit']) pages.set('/text/' + state, pages.get('/text/size'));
 for (const [state, example] of Object.entries({
   getter:'rpc', stack:'rpc', uncertain:'confirming', approving:'confirming', declined:'bill',

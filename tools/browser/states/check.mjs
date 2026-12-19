@@ -24,9 +24,9 @@ try {
     assert(paths.includes('/mint/invalid-drawing') && paths.includes('/export/unfinished'));
     assert.equal(new Set(paths).size, paths.length);
     for (const state of Object.keys(webglScreens)) assert(paths.includes('/canvas/' + state));
-    assert(paths.includes('/text/size'));
-    assert(paths.includes('/text/symbol') && !paths.includes('/text/font'));
-    assert(!paths.includes('/text/long') && !paths.includes('/text/fit'));
+    assert.deepEqual(paths.filter(path=>path.startsWith('/text/')).sort(), [
+      '/text/busy','/text/multiline','/text/recording','/text/render','/text/size','/text/symbol',
+    ]);
     await page.getByRole('searchbox').fill('Drawing too complex to export');
     assert.equal(await page.locator('section a:visible').count(), 1);
     const duplicates = ['getter','stack','uncertain','approving','declined'].map(key=>'/mint/'+key);

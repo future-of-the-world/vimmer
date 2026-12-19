@@ -1,8 +1,37 @@
+const tooLong = 'Text is too long';
+
+// Keep renderer diagnostics intact. Only the recorder translates them to notices.
+class TextMaskError extends Error {
+  constructor(detail, notice) {
+    super(detail);
+    this.notice = notice;
+  }
+}
+
+function symbolNotice(symbol) {
+  const label = /[\p{Cc}\p{Noncharacter_Code_Point}]/u.test(symbol)
+    ? 'U+' + symbol.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')
+    : symbol;
+  return 'Cannot draw symbol ' + label;
+}
+
+// queue_text_drawing throws Rust strings, not JavaScript Error objects.
+function drawingNotice(error) {
+  if (error instanceof TextMaskError) return error.notice;
+  switch (error) {
+    case 'Wait for Vimmy to finish before drawing text.': return 'Wait for Vimmy to finish';
+    case 'Text drawing is too large; use fewer symbols or a smaller fit.':
+    case 'drawing exceeds Vimmerscript size limit; reduce --fit': return tooLong;
+    case 'The text has no drawable ink.': return '';
+    default: return 'Could not draw text';
+  }
+}
+
 // Canvas uses the browser's system font fallback. The same Rust stroke encoder
 // used by the CLI consumes the alpha mask at exactly two samples per cell.
 export function textMask(text, [size, maxBytes, maxEdge, maxSamples]) {
   const encoder = new TextEncoder();
-  if (encoder.encode(text).length > maxBytes) throw new Error('Text is too long.');
+  if (encoder.encode(text).length > maxBytes) throw new TextMaskError('Text is too long.', tooLong);
   const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
   const lines = text.replace(/\r\n?/g, '\n').split('\n').map(line =>
     Array.from(segmenter.segment(line.replaceAll('\t', '    ')), part => part.segment));
@@ -10,7 +39,7 @@ export function textMask(text, [size, maxBytes, maxEdge, maxSamples]) {
   const height = (lines.length - 1) * dy + box;
   const checkSize = width => {
     if (width > maxEdge || height > maxEdge || width * height > maxSamples) {
-      throw new Error('Text drawing is too large; use fewer symbols.');
+      throw new TextMaskError('Text drawing is too large; use fewer symbols.', tooLong);
     }
   };
   let width = 1;
@@ -60,13 +89,13 @@ export function textMask(text, [size, maxBytes, maxEdge, maxSamples]) {
         continue;
       }
       if (/\p{Cc}/u.test(symbol) || encoder.encode(symbol).length > 128) {
-        throw new Error(`Cannot draw text symbol ${JSON.stringify(symbol)}.`);
+        throw new TextMaskError(`Cannot draw text symbol ${JSON.stringify(symbol)}.`, symbolNotice(symbol));
       }
       const ink = tile(symbol);
       if (!ink && /^\p{Default_Ignorable_Code_Point}+$/u.test(symbol)) continue;
       if (!ink || /\p{Noncharacter_Code_Point}/u.test(symbol) ||
           (missing?.length === ink.rgba.length && ink.rgba.every((value, i) => value === missing[i]))) {
-        throw new Error(`No available font could draw ${JSON.stringify(symbol)}.`);
+        throw new TextMaskError(`No available font could draw ${JSON.stringify(symbol)}.`, symbolNotice(symbol));
       }
       const left = x + ink.offset;
       x += ink.advance;
@@ -148,13 +177,15 @@ export function installTextDrawing(canvas, hud, keyboardScope, limits, queue, fu
       clearStatus();
     } else if (document.activeElement === input && event.key === 'Enter') {
       event.preventDefault();
-      if (event.repeat || /^\p{White_Space}*$/u.test(input.value)) return;
+      if (event.repeat) return;
+      clearStatus();
+      if (/^[\p{White_Space}\p{Default_Ignorable_Code_Point}\u2800]*$/u.test(input.value)) return;
       try {
         const { width, height, alpha } = textMask(input.value, limits);
         queue(width, height, alpha);
         close();
       } catch (error) {
-        status.textContent = error?.message ?? String(error);
+        status.textContent = drawingNotice(error);
       }
     }
   });

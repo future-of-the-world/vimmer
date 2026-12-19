@@ -148,7 +148,7 @@ try {
   await page.keyboard.press('t');
   await text.waitFor();
   assert.equal(await input.inputValue(), '');
-  for (const blank of ['', ' \t\n\u00a0']) {
+  for (const blank of ['', ' \t\n\u00a0', '\u200b\u200d\ufe0f', '\u2800']) {
     await input.fill(blank);
     await page.keyboard.press('Enter');
     assert(await text.isVisible(), 'blank Enter keeps recording open');
@@ -157,9 +157,18 @@ try {
     assert.equal(await text.locator('output').textContent(), '', 'blank Enter shows no message');
     assert(await page.evaluate(() => Boolean(window.readCanvasKeyScope() & 64)), 'blank Enter starts no drawing');
   }
-  await input.fill('\u{10ffff}');
-  await page.keyboard.press('Enter');
-  assert.match(await text.getByRole('alert').innerText(), /No available font/);
+  for (const [value, notice] of [
+    ['\u{10ffff}', 'Cannot draw symbol U+10FFFF'],
+    ['\u0001', 'Cannot draw symbol U+0001'],
+    ['a'.repeat(16385), 'Text is too long'],
+    ['a\n'.repeat(146), 'Text is too long'],
+    ['W'.repeat(200), 'Text is too long'],
+  ]) {
+    await input.fill(value);
+    await page.keyboard.press('Enter');
+    assert.equal(await text.getByRole('alert').textContent(), notice);
+    assert.equal(await input.inputValue(), value);
+  }
   await input.fill('—\n—');
   await page.keyboard.press('Enter');
   await text.waitFor({ state: 'hidden' });
