@@ -321,14 +321,14 @@ test('retired implementations return at fresh addresses with their original code
     return {...group,worker:worker.beginParse().loadAddress(),funding};
   };
 
-  const a = services('11','HEAD');
+  const a = services('11','e98dbc8');
   assert.throws(()=>deploymentOptions([...a,'--send']),/unsigned/);
   await assert.rejects(plan(a,{network:'mainnet'}),/testnet-only/);
   await assert.rejects(plan(services('0','HEAD'),options),/nonzero/);
   await assert.rejects(plan(services('12','16709af'),options),/Unapproved/);
   await assert.rejects(plan(services('12','branch'),options),/Git commit hash/);
   await assert.rejects(plan(a,{getState:async()=>({state:'frozen'})}),/Incompatible Collection/);
-  const first = await deploy('11','HEAD');
+  const first = await deploy('11','e98dbc8');
   await action('authorize',collection.address,first.controller.address);
   assert.equal(await verifyGallery(source,rpc),'testnet');
   const bytes = Buffer.from('564d41e0','hex');
@@ -416,10 +416,10 @@ test('retired implementations return at fresh addresses with their original code
   }
   await replace(first,second,1);
   await assert.rejects(plan(a,options),/on-chain activity/);
-  const third = await deploy('13','HEAD');
+  const third = await deploy('13','e98dbc8');
   for (const role of roles) {
     assert.equal(first[role].codeHash,third[role].codeHash);
-    assert.equal(first[role].codeHash,second[role].codeHash);
+    assert.equal(first[role].codeHash===second[role].codeHash,role!=='validator');
     assert.equal(new Set([first,second,third].map(g=>g[role].address)).size,3);
   }
   assert(first.funding.equals(third.funding));

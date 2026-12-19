@@ -28,10 +28,12 @@ pub fn validate_mint_vma(
     let mut vectors = 0;
     let mut column = true;
     let mut indexed = 0;
+    let mut shared = 0;
     let mut previous = None;
     for s in strokes.iter().filter(|s| s.delta[1] != 0) {
         vectors += 1;
         column &= s.start[0] == 0;
+        shared += u32::from(previous == Some(s.start));
         if s.delta[0] == 0 {
             indexed += 1;
         } else if previous == Some(s.start) {
@@ -46,13 +48,31 @@ pub fn validate_mint_vma(
         vectors
     };
     let dots = strokes.iter().filter(|s| s.is_dot()).count();
-    Ok(vec![
-        (strokes.len() - vectors) as u32,
+    let rows = strokes.len() - vectors;
+    let ([a, b, c, d], tail) = crate::vma::vector_layout(bytes)?;
+    let mut work = vec![
+        rows as u32,
         vectors as u32,
         dots as u32,
         checks as u32,
         line_entries as u32,
-    ])
+        shared,
+        a,
+        b,
+        c,
+        d,
+        tail as u32,
+    ];
+    // Only the bounded suffix can change the Validator's indexing strategy.
+    // Canonical X ordering makes the first horizontal start the leftmost.
+    if vectors > 0 && dots > 0 && rows <= 16 && tail <= 64 {
+        let horizontal = strokes.iter().filter(|s| s.delta[1] == 0);
+        work.push(horizontal.clone().next().unwrap().start[0] as u32);
+        for dot in horizontal.filter(|s| s.is_dot()) {
+            work.extend(dot.start.map(|n| n as u32));
+        }
+    }
+    Ok(work)
 }
 
 const MAX_PREVIEW_STROKES: usize = 8192;

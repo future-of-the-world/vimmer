@@ -659,6 +659,7 @@ function mintFeedback(error) {
     case 'INVALID_NAME': return node('span', 'Letters, numbers and underscores only', 'long-hint');
     case 'NAME_CLAIMED': return 'Name already taken';
     case 'DRAWING_CLAIMED': return 'Drawing already claimed';
+    case 'VALIDATOR_CAPACITY':
     case 'MESSAGE_TOO_LARGE': return 'Drawing too complex';
     case 'MINT_PAUSED': return node('span', 'Minting paused — try again later', 'long-hint');
     default: return 'Mint unavailable — try again';

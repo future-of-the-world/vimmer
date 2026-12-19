@@ -1,5 +1,5 @@
 import { Cell } from '@ton/core';
-import { acceptsService, approvedService, bindsTemplate, checkPeer, collectionHash, supportsReceipts } from './core-release.mjs';
+import { acceptsService, approvedService, bindsTemplate, checkPeer, collectionHash, compactScan, supportsReceipts } from './core-release.mjs';
 import { readTargets } from './core-pricing.mjs';
 import { canvasBudget } from './core-validator.mjs';
 
@@ -68,12 +68,13 @@ export async function checkRoute(root,io,replacement) {
   const pricing = p.beginParse().loadAddress(), validator = v.beginParse().loadAddress();
   const pricer = checkedCode(await state(pricing),'pricing',config);
   checkPeer(issuer,'pricing',pricer);
-  checkPeer(issuer,'validator',checkedCode(await state(validator),'validator',config));
+  const checker = checkedCode(await state(validator),'validator',config);
+  checkPeer(issuer,'validator',checker);
   if (!bindsTemplate(issuer) && original!==BigInt('0x'+expected.item)) throw Error('Unsupported Item template');
   checkPool(await read(validator,'get_pool'),await read(validator,'get_limits'));
   const quote = await read(pricing,'get_quote');
   checkQuote(quote);
-  return {controller,pricing,validator,route,revision:quote[0],mintFee:quote[2],unit:quote[5],codeCells,
+  return {controller,pricing,validator,compact:compactScan(checker),route,revision:quote[0],mintFee:quote[2],unit:quote[5],codeCells,
     draining:draining!==0n,mintPaused:draining!==0n || quote[3]!==0n,receipts:supportsReceipts(issuer,pricer),
     template:bindsTemplate(issuer) ? BigInt('0x'+expected.item) : undefined};
 }

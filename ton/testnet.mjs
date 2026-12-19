@@ -376,7 +376,7 @@ export async function plan([cmd,...args],{only,network='testnet',read=getter,get
       const mint = submission(bytes,active.controller,{route:active.route,revision:active.revision,
         handle:args[7],template:active.template});
       contracts.drawingId = '0x'+createHash('sha256').update(bytes).digest('hex');
-      messages.push({address:str(parse(c)),amount:String(coins(e)+validationAllowance(bytes,work)+itemStorage(mint,uint(f,120),uint(g,16))),payload:boc(mint)});
+      messages.push({address:str(parse(c)),amount:String(coins(e)+validationAllowance(bytes,work,mint,active.compact)+itemStorage(mint,uint(f,120),uint(g,16))),payload:boc(mint)});
       break;
     }
     case 'reclaim-mint': send(reclaimBody(uint(b,64))); break;

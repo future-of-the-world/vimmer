@@ -131,6 +131,7 @@ struct CanvasScan {
     dotAfter: uint16
     points: uint249
     afterColumn: bool
+    columnDots: uint4
 }
 
 // Sorted by supporting line then interval start. Earlier intervals on
@@ -212,29 +213,42 @@ fun rowSuffix(leaves: map<uint16, cell>, total: int, width: int): slice {
     return beginCell().storeSlice(prefix.loadBits(missing)).storeSlice(tail).toSlice();
 }
 
-// With up to four dots there are at most four probes per vector,
-// already covered by the minimum logical budget (4 + 4 per stroke).
+// Up to four dots fit the minimum logical budget (4 + 4 per stroke).
+// When the entire work bound is proved independently we can also omit
+// points unreachable even by the largest vector allowed by the widths.
 // Pack their coordinates behind a sentinel bit. Zero selects the general
 // index. Only read short tails here; the full scan still checks every row.
 // Also prove whether every row starts strictly to the right of x=0.
 // A partial lookahead cannot establish this property.
-fun inspectRows(tail: slice): (int,bool) {
+fun inspectRows(tail: slice, maxX: int, maxY: int): (int,bool,int) {
     var right = true;
     var (x, y, fx, fl) = (0, 0, 0, 0);
     var leaf: uint16 = 0;
     var points = 1;
+    // The same 249 bits can instead hold eight small (15+16 bit) dots.
+    // This mode still charges actual direction work, unlike four probes.
+    var packed = 1;
+    var count = 0;
     var started = false;
-    repeat (8) {
+    repeat (16) {
         val len = span(mutate tail, mutate leaf, [], mutate x, mutate y, mutate fx, mutate fl, started);
         started = true;
         right = right && x>0;
-        if (len == 0 && points != 0) {
-            points = points >= (1<<248) ? 0 : (points<<62)|(x<<31)|y;
+        if (len == 0) {
+            count += 1;
+            if (count > 8 || x >= 32768 || y >= 65536) { packed = 0; }
+            if (packed != 0) { packed = (packed<<31)|(x<<16)|y; }
+            if (points != 0 && x <= maxX && y <= maxY) {
+                points = points >= (1<<248) ? 0 : (points<<62)|(x<<31)|y;
+            }
         }
         x += len;
-        if (tail.isEmpty()) { return (points,right); }
+        if (tail.isEmpty()) {
+            if (points == 0 && right && packed != 0) { return (packed,right,count); }
+            return (points,right,0);
+        }
     }
-    return (0,false);
+    return (0,false,0);
 }
 
 fun checkDots(points: int, x: int, y: int, dx: int, dy: int) {
@@ -272,6 +286,7 @@ fun startCanvasScan(payload: cell, size: int, leaves: map<uint16, cell>, total: 
     val stride = (widths>>16)+((widths>>11)&31)+((widths>>6)&31)+(widths&63);
     assert (remaining*stride <= (size-3)*8) throw BAD_VMA;
     var points = 0;
+    var columnDots = 0;
     var afterColumn = false;
     var rowBytes = 0;
     if ((flags&DOTS) != 0) {
@@ -280,12 +295,23 @@ fun startCanvasScan(payload: cell, size: int, leaves: map<uint16, cell>, total: 
         assert (suffix > 0) throw BAD_VMA;
         rowBytes = suffix/8;
         if (suffix <= 512) {
-            val (dots,right) = inspectRows(rowSuffix(leaves, total, suffix));
-            points = dots;
-            afterColumn = right && (widths>>16)==0;
+            val a = widths>>16;
+            val b = (widths>>11)&31;
+            val c = (widths>>6)&31;
+            val d = widths&63;
+            val axes = (flags&AXES) != 0;
+            // Each distinct direction requires a distinct displacement.
+            // A successful lookahead reads at most 16 one-byte-or-longer records.
+            val bounded = axes || (min(16,rowBytes)<<(c+d)) <= 4*remaining;
+            val maxX = bounded ? remaining*((1<<a)-1)+(axes ? (1<<d) : (1<<c)-1) : MAX_COORD;
+            val maxY = bounded ? ((1<<b)-1)+(1<<d) : MAX_COORD;
+            val (dots,right,count) = inspectRows(rowSuffix(leaves, total, suffix), maxX, maxY);
+            afterColumn = right && a == 0;
+            columnDots = afterColumn ? count : 0;
+            points = count == 0 || afterColumn ? dots : 0;
         }
     }
-    val scan = CanvasScan {points, afterColumn, dotBudget: 4, cursor: beginCell().storeSlice(s).endCell(), ends: [], extra: [],
+    val scan = CanvasScan {points, columnDots, afterColumn, dotBudget: 4, cursor: beginCell().storeSlice(s).endCell(), ends: [], extra: [],
         known: [], x: 0, y: 0, count: 0, workLeft: MAX_WORK, leaf: 0, touchesX: false, touchesY: false,
         flags, remain: remaining, widths, used: 0, prev: -1, separated: true, allAxes: true, seenDot: false,
         firstX: 0, firstLen: 0, started: false, dotPending: false, dotAfter: 0};
@@ -298,17 +324,35 @@ fun startCanvasScan(payload: cell, size: int, leaves: map<uint16, cell>, total: 
 fun CanvasScan.indexCells(self, rowBytes:int):int {
     val vectors = self.remain as int;
     if (vectors == 0) { return 0; }
-    val indexDots = (self.flags&DOTS) != 0 && self.points == 0;
-    if (!indexDots) {
-        if ((self.flags&SEPARATE) != 0 && (self.points == 0 || (self.widths>>16) != 0)) { return 0; }
-        // Either supporting lines, or slopes at one start and a vertical interval.
-        return 2*(vectors+1);
+    val a = self.widths>>16;
+    val b = (self.widths>>11)&31;
+    val c = (self.widths>>6)&31;
+    val d = self.widths&63;
+    val axes = (self.flags&AXES) != 0;
+    val choices = axes ? 3 : 1<<(c+d);
+    if (self.columnDots != 0) {
+        return 2*(min(vectors,choices)+1+rowBytes);
     }
-    if ((self.flags&AXES) != 0) { return 2*vectors; }
+    if ((self.flags&DOTS) == 0 || self.points != 0) {
+        if ((self.flags&SEPARATE) != 0) { return 0; }
+        if (c == 0) { return 2; }
+        if (b == 0 || a == 0) { return 2*(1+min(vectors,choices)); }
+        return 2*min(vectors,choices<<periodBits(axes,b,c,d));
+    }
+    if (axes) { return 2*vectors; }
     // One interval per vector, eight directions per page. Positions
     // include rows too; each row needs at least one byte.
     val starts = self.afterColumn ? 1 : vectors;
     return 2*(vectors + (vectors+7)/8 + min(CANVAS_STROKES,starts+rowBytes));
+}
+
+// For nonvertical parallel lines only overlapping X ranges matter.
+// While an earlier interval can still touch us, |delta X| <= max dx.
+// Thus |dx*delta Y - dy*delta X| is strictly below this power of two
+// (axis directions are normalized to unit steps). Equal low bits then
+// imply equal lines. Once expired, a slot can be reused safely.
+fun periodBits(axes: bool, b: int, c: int, d: int): int {
+    return axes ? 1+max(b,d) : 1+c+max(b,d);
 }
 
 @inline
@@ -364,7 +408,11 @@ fun CanvasScan.vectors(mutate self, mutate s: slice, leaves: map<uint16, cell>):
     val points = self.points;
     val indexDots = (self.flags&DOTS) != 0 && points == 0;
     val separate = (self.flags&SEPARATE) != 0;
+    val columnDots = self.columnDots;
+    var workLeft = self.workLeft;
     val column = !indexDots && a == 0;
+    val baseline = !indexDots && b == 0;
+    val mask = (1<<periodBits(axes,b,c,d))-1;
     val afterColumn = self.afterColumn;
     val indexed = !separate || indexDots;
     val checkLines = indexed || points != 0;
@@ -410,6 +458,7 @@ fun CanvasScan.vectors(mutate self, mutate s: slice, leaves: map<uint16, cell>):
         }
         val order = (x<<94)|(y<<63)|(dx<<32)|(dy+MAX_COORD);
         if (step == 0 && prev >= 0) {
+            assert (!separate) throw BAD_VMA;
             separated = false;
         } else if (prev >= 0) {
             val oldDx = (prev>>32)&MAX_COORD;
@@ -426,39 +475,75 @@ fun CanvasScan.vectors(mutate self, mutate s: slice, leaves: map<uint16, cell>):
         touchX = touchX || x == 0;
         touchY = touchY || y == 0 || v == 0;
         if (checkLines) {
-            if (points != 0) {
+            if (columnDots != 0) {
+                // All vector starts precede all rows in paint order. Each
+                // distinct off-axis direction is charged once for every dot.
+                var q = points;
+                while (q > 1) {
+                    val u = (q>>16)&32767;
+                    val delta = (q&65535)-y;
+                    assert (u > dx || delta < min(0,dy) || delta > max(0,dy) || u*dy != delta*dx) throw BAD_VMA;
+                    q >>= 31;
+                }
+                val dir = direction(dx,dy);
+                val prior = ends.setAndGetPrevious(dir as uint158, dx == 0 ? v : y);
+                if (prior.isFound) { assert (prior.loadValue() < y) throw BAD_VMA; }
+                else if (dir != VERTICAL && dir != RISING && dir != FALLING) {
+                    assert (workLeft >= columnDots) throw BAD_VMA;
+                    workLeft -= columnDots;
+                }
+                dotBudget += stepCost(prev < 0 ? 0 : prev>>63,y)+bytesFor(dx)+bytesFor(dy);
+                if (remaining == 1) { known.set(y,true); }
+            } else if (points > 1) {
                 checkDots(points, x, y, dx, dy);
             }
-            if (column) {
-                checkColumn(mutate known, mutate ends, prev, y, dx, dy, v);
-            } else if (indexed) {
-                val dir = direction(dx, dy);
-                val t = dir == VERTICAL ? y : x;
-                val key = lineKey(x, y, dir);
-                val stop = dir == VERTICAL ? v : end;
-                if (!indexDots) {
-                    val prior = ends.setAndGetPrevious(key as uint158, stop);
-                    assert (!prior.isFound || prior.loadValue()<t) throw BAD_VMA;
+            if (indexed && columnDots == 0) {
+                if (column) {
+                    checkColumn(mutate known, mutate ends, prev, y, dx, dy, v);
+                } else if (baseline) {
+                    // A nonhorizontal line intersects y=0 only once.
+                    if (step != 0) { known = []; }
+                    else if (prev >= 0) {
+                        if (known.isEmpty()) {
+                            known.set(direction((prev>>32)&MAX_COORD,(prev&0xffffffff)-MAX_COORD) as uint64,true);
+                        }
+                        assert (known.addIfNotExists(direction(dx,dy) as uint64,true)) throw BAD_VMA;
+                    }
+                } else if (c == 0 && !indexDots) {
+                    val prior = ends.setAndGetPrevious(0,v);
+                    assert (step > 0 || !prior.isFound || prior.loadValue() < y) throw BAD_VMA;
                 } else {
-                    val pos = (key<<31)|t;
-                    if (!separate) {
-                        val prior = ends.findKeyLessOrEqual(pos);
-                        assert (!prior.isFound || (prior.getKey()>>31) != key || prior.loadValue()<t) throw BAD_VMA;
-                    }
-                    if (dir != VERTICAL && dir != RISING && dir != FALLING) {
-                        recordDirection(ends, mutate extra, mutate page, mutate pageNo, x, y, dir);
-                    }
-                    ends.set(pos, stop);
-                    if (!axes) {
-                        // Vectors are already ordered. Only later row insertions
-                        // need to look up both neighbours of a position.
-                        val p = (x<<31)|y;
-                        val before = prev < 0 ? 0 : prev>>63;
-                        dotBudget += stepCost(before, p)+bytesFor(dx)+bytesFor(dy);
-                        // With every vector at x=0 and every row at x>0,
-                        // only the final vector can neighbour a row insertion.
-                        if (afterColumn ? remaining == 1 : (prev < 0 || before != p)) {
-                            known.set(p, true);
+                    val dir = direction(dx, dy);
+                    val t = dir == VERTICAL ? y : x;
+                    val key = lineKey(x, y, dir);
+                    val stop = dir == VERTICAL ? v : end;
+                    if (!indexDots) {
+                        // Vertical intervals can only collide within one X group.
+                        if (step != 0) { ends.delete(0); }
+                        val slot = dir == VERTICAL ? 0 : (dir<<64)|(key&mask);
+                        val prior = ends.setAndGetPrevious(slot as uint158, stop);
+                        assert (!prior.isFound || prior.loadValue()<t) throw BAD_VMA;
+                    } else {
+                        val pos = (key<<31)|t;
+                        if (!separate) {
+                            val prior = ends.findKeyLessOrEqual(pos);
+                            assert (!prior.isFound || (prior.getKey()>>31) != key || prior.loadValue()<t) throw BAD_VMA;
+                        }
+                        if (dir != VERTICAL && dir != RISING && dir != FALLING) {
+                            recordDirection(ends, mutate extra, mutate page, mutate pageNo, x, y, dir);
+                        }
+                        ends.set(pos, stop);
+                        if (!axes) {
+                            // Vectors are already ordered. Only later row insertions
+                            // need to look up both neighbours of a position.
+                            val p = (x<<31)|y;
+                            val before = prev < 0 ? 0 : prev>>63;
+                            dotBudget += stepCost(before, p)+bytesFor(dx)+bytesFor(dy);
+                            // With every vector at x=0 and every row at x>0,
+                            // only the final vector can neighbour a row insertion.
+                            if (afterColumn ? remaining == 1 : (prev < 0 || before != p)) {
+                                known.set(p, true);
+                            }
                         }
                     }
                 }
@@ -467,6 +552,7 @@ fun CanvasScan.vectors(mutate self, mutate s: slice, leaves: map<uint16, cell>):
         prev = order;
         remaining -= 1;
     }
+    self.workLeft = workLeft;
     self.count += self.remain-remaining;
     self.remain = remaining;
     self.leaf = leaf;
@@ -502,7 +588,7 @@ fun CanvasScan.vectors(mutate self, mutate s: slice, leaves: map<uint16, cell>):
     // checkpoints when dot coverage is absent or already proved.
     if (!indexDots) {
         self.ends = [];
-        self.known = [];
+        if (columnDots == 0) { self.known = []; }
     }
     self.x = 0;
     return true;
@@ -518,6 +604,7 @@ fun CanvasScan.advance(mutate self, leaves: map<uint16, cell>, total: int): bool
     var dotBudget = self.dotBudget;
     val ends = self.ends;
     val extra = self.extra;
+    val charge = !extra.isEmpty() || self.columnDots != 0;
     var (x, y, count, leaf, touchesX, touchesY, firstX, firstLen, started, dotPending, dotAfter,
         workLeft, seenDot) = (self.x as int, self.y as int, self.count, self.leaf,
         self.touchesX, self.touchesY, self.firstX as int, self.firstLen as int,
@@ -573,7 +660,7 @@ fun CanvasScan.advance(mutate self, leaves: map<uint16, cell>, total: int): bool
             dotPending = !extra.isEmpty();
             dotAfter = 0;
         }
-        if (!extra.isEmpty()) {
+        if (charge) {
             dotBudget += addCost(mutate known, x, y, len, 0);
         }
         x += len;

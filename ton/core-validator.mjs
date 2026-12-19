@@ -20,30 +20,88 @@ export function validatorData(release,admin,pool=250_000_000n) {
 }
 export const expireScan = job => beginCell().storeUint(0x45585052,32).storeUint(job,64).endCell();
 
-// Refundable work allowance, not a fee. Use the canonical Wasm check's
-// counters; these estimates are never sent to or trusted by the validator.
-// Budget for transport, scan paths and off-axis probes. The client adds
-// Item storage separately; shared infrastructure is part of the price.
-// Flags in the low nibble of the first vector count byte have already been
-// verified by re-encoding. Disjoint vectors without dots need no line index.
-export function validationAllowance(bytes,[rows,vectors,dots,checks,lineEntries=vectors]) {
+// Mirror scan.tolk's reservation, not the current occupancy of a particular
+// worker. All geometry facts come from the canonical Wasm check. No hint
+// or client-side decision is trusted by the Validator.
+function scanPlan(bytes,work,compact) {
+  const [rows,vectors,dots,,,,a,b,c,d,tail,left] = work;
+  if (!vectors) return {cells:0};
+  const axes = bytes[4]&1, separate = bytes[4]&8;
+  const choices = axes ? 3 : 2**(c+d);
+  const inspected = dots && left!==undefined && rows<=(compact ? 16 : 8) && tail<=64;
+  const afterColumn = inspected && a===0 && left>0;
+  let probes = dots;
+  if (compact && inspected) {
+    // When all possible directions fit the minimum work budget, points
+    // outside the largest possible endpoint box cost no coverage probes.
+    const bounded = axes || Math.min(16,tail)*choices<=4*vectors;
+    const maxX = vectors*(2**a-1)+(axes ? 2**d : 2**c-1);
+    const maxY = 2**b-1+2**d;
+    let small = afterColumn && dots<=8;
+    for (let i=12;i<work.length;i+=2) {
+      const x = work[i], y = work[i+1];
+      if (bounded && (x>maxX || y>maxY)) probes--;
+      if (x>=32768 || y>=65536) small = false;
+    }
+    if (small && probes>4) return {cells:2*(Math.min(vectors,choices)+1+tail),columnDots:true};
+  }
+  if (dots && (!inspected || probes>4)) {
+    const starts = afterColumn ? 1 : vectors;
+    const positions = Math.min(canvasBudget.strokes,starts+tail);
+    return {cells:axes ? 2*vectors : 2*(vectors+Math.ceil(vectors/8)+positions)};
+  }
+  if (!compact) return {cells:separate && (!dots || a) ? 0 : 2*(vectors+1)};
+  const period = 1+(axes ? 0 : c)+Math.max(b,d);
+  const cells = separate ? 0 : !c ? 2 : !a || !b ? 2*(1+Math.min(vectors,choices))
+    : 2*Math.min(vectors,choices*2**period);
+  return {cells,baseline:b===0 && a!==0 && !separate,probes};
+}
+
+// Physical cells are shared, but every logical leaf needs a dictionary
+// entry. Include exactly the same ticket overhead as Validator admission.
+function framingCells(mint) {
+  const seen = new Set();
+  let leaves = 0;
+  function walk(cell,branch) {
+    seen.add(cell.hash().toString('hex'));
+    if (branch && cell.bits.length) leaves++;
+    for (const ref of cell.refs) walk(ref,branch && !cell.bits.length);
+  }
+  walk(mint.refs[0].refs[1].refs[0],true);
+  return seen.size+2*leaves+12;
+}
+
+export function validationCells(bytes,work,mint,compact=true) {
+  return scanPlan(bytes,work,compact).cells+framingCells(mint);
+}
+
+// Refundable allowance, not a fee. Keep the prior schedule on approved
+// older Validators and for any path without a tested tighter bound.
+export function validationAllowance(bytes,work,mint,compact=true) {
+  const [rows,vectors,dots,checks,lineEntries,shared] = work;
+  const plan = scanPlan(bytes,work,compact);
+  // Even the largest allowed tree (2560 cells, 64 leaves) fits below
+  // this threshold. Avoid walking it twice for ordinary mints.
+  if (mint && plan.cells+2560+128+12>60000 && plan.cells+framingCells(mint)>60000) {
+    throw Object.assign(Error('Drawing exceeds Validator capacity'),{mintCode:'VALIDATOR_CAPACITY'});
+  }
   const axes = vectors && (bytes[4]&1);
   const separate = vectors && (bytes[4]&8);
-  // A row record is at most 16 bytes. Four or fewer guarantee that
-  // scan.tolk can check every dot directly in its 64-byte lookahead.
-  // For longer tails retain the full quote even if the shortcut may fit.
   const direct = vectors && dots && rows<=4;
   const indexDots = dots && !direct;
   const indexed = indexDots ? vectors : separate ? 0 : lineEntries;
   const mixed = vectors && indexDots && !axes;
-  // Sandbox margins in nanotons. Keep the settlement reserve, byte and
-  // logical cell traversal budgets even for highly repetitive or shared payloads.
-  return 340_000_000n + 60_000n*BigInt(bytes.length) + 1_000_000n*BigInt(Math.ceil(bytes.length/127))
-    + 245_000n*BigInt(rows) + 490_000n*BigInt(vectors)
+  const base = 340_000_000n + 60_000n*BigInt(bytes.length) + 1_000_000n*BigInt(Math.ceil(bytes.length/127))
+    + 245_000n*BigInt(rows);
+  const normal = 490_000n*BigInt(vectors)
     + (axes ? 460_000n : 900_000n)*BigInt(indexed)
     + (direct ? 125_000n*BigInt(vectors*dots) : 400_000n*BigInt(checks))
     + (vectors && indexDots ? 480_000n*BigInt(dots) : 0n)
     + (mixed ? 1_300_000n*BigInt(rows+vectors) : 0n);
+  let cost = normal;
+  if (plan.baseline) cost = 550_000n*BigInt(vectors)+1_200_000n*BigInt(shared)+125_000n*BigInt(vectors*plan.probes);
+  if (plan.columnDots) cost = (1_880_000n+125_000n*BigInt(dots))*BigInt(vectors);
+  return base+(cost<normal ? cost : normal);
 }
 
 export function snake(bytes) {

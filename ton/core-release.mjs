@@ -1,19 +1,24 @@
 // Approval is by compiled code, not source revision or deployment order.
 // The layout determines where to encode a new instance in StateInit.
 export const collectionHash = '72f0e0caf155fa8c4eaeea266b64f3be76f1b6a1cfd4105ca28f615338bae8bb';
+const services = {
+  collection:collectionHash,
+  controller:'9036da1e6f61b394ba3f7a165c466f710edb54b7aa870936d2dc9661efb9abcf',
+  pricing:'add45737676cad71f74b6e3300ae07174bac202056161eab6feff21ca28554d9',
+  instanceField:true,
+  recovery:true,
+  receipts:true,
+  bindsTemplate:true,
+  settlement:true,
+};
 const implementations = [
-  {
-    collection:collectionHash,
-    controller:'9036da1e6f61b394ba3f7a165c466f710edb54b7aa870936d2dc9661efb9abcf',
-    validator:'abe8c4b670421eeffe8c6908ead9c9392aa719103837a613375a03a7c9b57b40',
-    pricing:'add45737676cad71f74b6e3300ae07174bac202056161eab6feff21ca28554d9',
-    instanceField:true,
-    recovery:true,
-    receipts:true,
-    bindsTemplate:true,
-    settlement:true,
-  },
+  {...services,validator:'abe8c4b670421eeffe8c6908ead9c9392aa719103837a613375a03a7c9b57b40'},
+  {...services,validator:'56fba53121a27eee7b06547eec557eed9f53dd1f2276d84d7fc40fea3ae0d58b',compact:true},
 ];
+
+export function compactScan(hash) {
+  return implementations.some(entry=>entry.validator===hash && entry.compact);
+}
 
 export function bindsTemplate(controller) {
   return implementations.some(entry=>entry.bindsTemplate && entry.controller===controller);

@@ -295,15 +295,13 @@ fn write_vectors(out: &mut Vec<u8>, vectors: &[Stroke], dots: bool) {
     }
 }
 
-fn read_vectors(bytes: &mut &[u8], limit: usize, out: &mut Vec<Stroke>) -> Result<bool> {
+fn vector_header(bytes: &mut &[u8], limit: usize) -> Result<(i64, usize, [u32; 4])> {
     let header = get(bytes)?;
     let count = (header >> 4) as usize + 1;
     if count > limit {
         return Err(LIMIT);
     }
-    let axes = header & AXES != 0;
-    let compact = header & SHORT != 0;
-    let widths = if compact {
+    let widths = if header & SHORT != 0 {
         SHORT_WIDTHS
     } else {
         let packed = u32::from_be_bytes([0, byte(bytes)?, byte(bytes)?, byte(bytes)?]);
@@ -317,6 +315,26 @@ fn read_vectors(bytes: &mut &[u8], limit: usize, out: &mut Vec<Stroke>) -> Resul
             packed & 63,
         ]
     };
+    Ok((header, count, widths))
+}
+
+// Only called on validated drawings. Expose framing, not a second parser.
+#[cfg(feature = "preview-wasm")]
+pub(crate) fn vector_layout(bytes: &[u8]) -> Result<([u32; 4], usize)> {
+    let mut body = &bytes[MAGIC.len()..];
+    if body.first() != Some(&VECTORS) {
+        return Ok(([0; 4], body.len()));
+    }
+    body = &body[1..];
+    let (_, count, widths) = vector_header(&mut body, usize::MAX)?;
+    let bits = count * widths.iter().sum::<u32>() as usize;
+    Ok((widths, body.len() - bits.div_ceil(8)))
+}
+
+fn read_vectors(bytes: &mut &[u8], limit: usize, out: &mut Vec<Stroke>) -> Result<bool> {
+    let (header, count, widths) = vector_header(bytes, limit)?;
+    let axes = header & AXES != 0;
+    let compact = header & SHORT != 0;
     let stride = widths.iter().sum::<u32>() as usize;
     if stride == 0 || count > bytes.len().saturating_mul(8) / stride {
         return Err(INVALID);

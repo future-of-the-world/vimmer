@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { Blockchain, createShardAccount, internal } from '@ton/sandbox';
 import { Address, beginCell, Cell, contractAddress, toNano } from '@ton/core';
 import { code, plan as makePlan } from './testnet.mjs';
-import { canvasBudget, contentTree, expireScan, submission, validatorData, validationAllowance } from './core-validator.mjs';
+import { canvasBudget, contentTree, expireScan, submission, validatorData, validationAllowance, validationCells } from './core-validator.mjs';
 import { actionAllowance, reclaimBody, setValidatorBody } from './client.mjs';
 import { initializer,page,lookup } from './core-registry-fixture.mjs';
 import { registryData, authorize, resume } from './core-collection.mjs';
@@ -724,7 +724,7 @@ test('only proven right-hand tails release the vector positions reservation',asy
     }
     const [active,,reserved,limit,,expires] = await capacity(f);
     assert.equal(active,1);
-    assert(x===0 ? reserved>limit/2 : reserved>18000 && reserved<limit/3);
+    assert(x===0 ? reserved>limit/2 : reserved>16000 && reserved<limit/3);
     assert((await cells())-initial<1000n);
     chain.now=expires;
     const pending = [];
@@ -750,7 +750,7 @@ test('indexed overflow uses three workers, retries only once, and protects the p
   for (const address of accounts) {
     const [jobs,,reserved,limit] = await local(f,address);
     assert.equal(jobs,3);
-    assert(reserved>limit*0.9 && reserved<=limit);
+    assert(reserved>limit*0.8 && reserved<=limit);
   }
   assert.deepEqual(await pool(f),[0,3,190000000,7]);
   const budget = await capacity(f);
@@ -1229,17 +1229,56 @@ function fan(dots,covered=false) {
   const prefix = Buffer.from('564d41fee22900490b','hex');
   const vectors = Buffer.alloc(335*3);
   for (let y=0;y<335;y++) {
-    const [dx,dy] = covered && y===334 ? [2,-333] : [8+y%8,513+y];
+    // Pair directions on longer tails so the canonical dot-work limit
+    // permits reaching the compact and general index paths.
+    const i = dots>5 ? y>>1 : y;
+    const [dx,dy] = covered && y===334 ? [2,-333] : [8+i%8,513+i];
     const v = dy<0 ? -2*dy-2 : 2*dy-1;
     vectors.writeUIntBE((y<<15)|(dx<<11)|v,3*y,3);
   }
   return Buffer.concat([prefix,vectors,Buffer.of(0xf8),Buffer.alloc(dots-1,0xe0)]);
 }
 
+test('single-message capacity preflight distinguishes a complete lookahead from an indexed tail',async()=>{
+  // Exercise an experimental limit only in the oracle. The production
+  // stroke limit is lower than the per-job cell ceiling can currently bind.
+  const {controller} = await setup();
+  for (const dots of [16,17]) {
+    const n = 32768-dots;
+    const bytes = Buffer.concat([Buffer.from(dots===16?'564d41fef2fd1f0100815d':'564d41fee2fd1f0100815d','hex'),
+      Buffer.alloc(Math.floor(n/2)-1,0xdd),n%2 ? Buffer.of(0xd0) : Buffer.alloc(0),
+      Buffer.of(255,4,0),Buffer.alloc(dots-1)]);
+    assert.throws(()=>allowance(bytes),/too many strokes/);
+    const work = engine.validate_mint_vma(bytes,canvasBudget.bytes,32768);
+    const mint = submission(bytes,controller,{handle:'Probe',route:1,revision:1});
+    const quote = ()=>validationAllowance(bytes,work,mint);
+    assert.throws(()=>validationAllowance(bytes,work,mint,false),{mintCode:'VALIDATOR_CAPACITY'});
+    if (dots===16) assert(quote()>0n);
+    else assert.throws(quote,{mintCode:'VALIDATOR_CAPACITY'});
+  }
+});
+
+test('baseline fan reserves only possible slopes and quotes the active Validator',async()=>{
+  // 8187 vectors (x,0)+(2,1) followed by five dots beyond every endpoint.
+  const bytes = Buffer.concat([Buffer.from('564d41fea2ff070100815d','hex'),
+    Buffer.alloc(4092,0xdd),Buffer.from('d0dfeb7f0020202020','hex')]);
+  const f = await setup();
+  const work = engine.validate_mint_vma(bytes,canvasBudget.bytes,canvasBudget.strokes);
+  const mint = submission(bytes,f.controller,{handle:'Dot',route:1,revision:1});
+  const estimate = validationCells(bytes,work,mint);
+  assert(estimate<100 && validationCells(bytes,work,mint,false)>30000);
+  assert(validationAllowance(bytes,work,mint)*3n<validationAllowance(bytes,work,mint,false));
+  const stream = await holdScan(f,bytes);
+  assert.equal((await capacity(f))[2],estimate);
+  await finishStream(stream);
+  assert.equal(await f.status(bytes),2);
+  assert.equal(await f.escrow(),0n);
+});
+
 test('work quotes distinguish sparse fans, shared starts and indexed dots',()=>{
   const counts = bytes=>Array.from(engine.validate_mint_vma(bytes,canvasBudget.bytes,canvasBudget.strokes));
   const sparse = fan(4);
-  const indexed = fan(5);
+  const indexed = fan(9);
   assert.equal(counts(sparse)[4],0);
   assert(allowance(sparse)<allowance(indexed)/2n);
   // Two nonvertical vectors share a start, one is vertical. The other
@@ -1280,11 +1319,16 @@ test('concurrent sparse scans use bounded state across split rows; larger dot se
   assert.equal(paid,2);
   for (const bytes of drawings) assert.equal(await status(bytes),2);
 
-  // The fifth dot requires distinct direction accounting over multiple pages.
-  const indexed = fan(5);
-  success(await mint(indexed,'Indexed'));
-  assert.equal(await status(indexed),2);
-  for (const count of [2,4,5]) {
+  // Nine dots require the full direction index; five through eight use the compact column scan.
+  for (const n of [5,8,9]) {
+    const indexed = fan(n);
+    success(await mint(indexed,'Indexed'+n));
+    assert.equal(await status(indexed),2);
+  }
+  const excessive = Buffer.concat([fan(5),Buffer.of(224)]);
+  assert.throws(()=>allowance(excessive),/dot work/);
+  assert.equal(rejected(await mint(excessive,'Excessive',1,1,toNano('3'))),price);
+  for (const count of [2,4,5,8,9]) {
     const bad = fan(count,true); // last vector ends at the second dot (2,1)
     assert.throws(()=>allowance(bad));
     assert.equal(rejected(await mint(bad,'Covered',1,1,toNano('3'))),price);
