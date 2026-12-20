@@ -21,5 +21,6 @@ same-file = "1"
 sha2 = "0.10"
 slip10_ed25519 = "0.1"
 tempfile = "3"
-tonlib-core = "0.26.11"
+ton = { version = "0.4.13", default-features = false }
+ton_core = "0.3.12"
 zeroize = { version = "1", features = ["derive"] }

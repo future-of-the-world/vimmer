@@ -1,13 +1,18 @@
 use crate::{Account, Accounts, Gram, Network, Result, State, Toncenter, mnemonic::wallet};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use ed25519_dalek::Signer;
 use serde_json::{Value, json};
 use std::time::{SystemTime, UNIX_EPOCH};
-use tonlib_core::{
-    cell::{ArcCell, BagOfCells, Cell, CellBuilder},
-    tlb_types::tlb::TLB,
-    types::{TonAddress, TonHash},
-    wallet::{ton_wallet::TonWallet, version_helper::VersionHelper, versioned::v5::WalletDataV5},
+use ton::{
+    block_tlb::{CommonMsgInfoInt, Msg},
+    ton_wallet::{TonWallet, WalletV5Data, WalletVersion},
+};
+use ton_core::{
+    cell::{TonCell, TonHash},
+    traits::tlb::TLB,
+    types::{
+        TonAddress,
+        tlb_core::{EitherRefLayout, TLBCoins},
+    },
 };
 
 #[cfg(test)]
@@ -20,8 +25,8 @@ fn now() -> Result<u32> {
         .try_into()?)
 }
 
-fn boc(cell: &Cell) -> Result<String> {
-    Ok(STANDARD.encode(BagOfCells::from_root(cell.clone()).serialize(true)?))
+fn boc(cell: &TonCell) -> Result<String> {
+    Ok(STANDARD.encode(cell.to_boc_extra(true)?))
 }
 
 fn sequence(wallet: &TonWallet, state: &State) -> Result<(u32, bool)> {
@@ -33,21 +38,16 @@ fn sequence(wallet: &TonWallet, state: &State) -> Result<(u32, bool)> {
         "active" => (),
         _ => return Err("wallet is not spendable".into()),
     }
-    let cell = |field: &str| -> Result<ArcCell> {
-        Ok(
-            BagOfCells::parse_base64(state.raw[field].as_str().ok_or("missing account state")?)?
-                .single_root()?,
-        )
+    let cell = |field: &str| -> Result<TonCell> {
+        Ok(TonCell::from_boc_base64(
+            state.raw[field].as_str().ok_or("missing account state")?,
+        )?)
     };
-    if cell("code")?.as_ref().cell_hash()
-        != VersionHelper::get_code(wallet.version)?
-            .as_ref()
-            .cell_hash()
-    {
+    if cell("code")?.hash()? != WalletVersion::get_code(wallet.version)?.hash()? {
         return Err("unexpected wallet contract code".into());
     }
-    let data = WalletDataV5::from_cell(cell("data")?.as_ref())?;
-    if !data.signature_allowed
+    let data = WalletV5Data::from_cell(&cell("data")?)?;
+    if !data.sign_allowed
         || data.wallet_id != wallet.wallet_id
         || data.public_key.as_slice() != wallet.key_pair.public_key
     {
@@ -69,38 +69,45 @@ impl Recipient {
             if account.network != network {
                 return Err("cannot transfer between networks".into());
             }
-            if TonAddress::from_base64_url(to).is_ok() {
+            if to.parse::<TonAddress>().is_ok() {
                 return Err("ambiguous account name and address".into());
             }
         }
         let value = named.map_or(to, |a| a.address.as_str());
-        let (address, non_bounce, test) = TonAddress::from_base64_url_flags(value)
-            .or_else(|_| TonAddress::from_base64_std_flags(value))
+        let address = value
+            .parse::<TonAddress>()
             .map_err(|_| "expected an account name or checksummed TON address")?;
-        if test != (network == Network::Testnet) {
-            return Err("destination network flag does not match source".into());
+        // TonAddress discards both user-friendly flags. Round-trip to require
+        // a checksummed address on this network and preserve the bounce bit.
+        let matches = |bounce| {
+            [true, false]
+                .into_iter()
+                .any(|url| address.to_base64(network == Network::Mainnet, bounce, url) == value)
+        };
+        let bounce = matches(true);
+        if !bounce && !matches(false) {
+            return Err("expected a checksummed address on the source network".into());
         }
-        if !matches!(address.workchain, 0 | -1) || address == TonAddress::NULL {
+        if !matches!(address.workchain, 0 | -1) || address.is_zero() {
             return Err("unsupported or null destination".into());
         }
         Ok(Self {
             named: named.cloned(),
             address,
-            bounce: !non_bounce,
+            bounce,
         })
     }
 
-    fn message(&self, amount: Gram) -> Result<ArcCell> {
-        // int_msg_info, ihr_disabled, bounce, !bounced, addr_none; empty extra
-        // currencies, fees, lt/time, no StateInit and an empty inline body.
-        let mut builder = CellBuilder::new();
-        builder
-            .store_u8(6, if self.bounce { 0x18 } else { 0x10 })?
-            .store_address(&self.address)?
-            .store_coins(&amount.0.into())?
-            .store_u64(64, 0)?
-            .store_u64(43, 0)?;
-        Ok(builder.build()?.to_arc())
+    fn message(&self, amount: Gram) -> Result<TonCell> {
+        let mut info = CommonMsgInfoInt::new(
+            self.address.to_msg_address(),
+            TLBCoins::from_num(&amount.0)?,
+        );
+        info.bounce = self.bounce;
+        // @ton/core stores the empty payment body inline; Msg::new defaults to a reference.
+        let mut message = Msg::new(info, TonCell::empty().clone());
+        message.body.layout = EitherRefLayout::ToCell;
+        Ok(message.to_cell()?)
     }
 }
 
@@ -113,7 +120,7 @@ pub struct Transfer {
     fee: Gram,
     sequence: (u32, bool),
     expires: u32,
-    body: Cell,
+    body: TonCell,
 }
 
 impl Transfer {
@@ -157,7 +164,7 @@ impl Transfer {
         }
         let sequence = sequence(&wallet, state)?;
         let body =
-            wallet.create_external_body(expires, sequence.0, [recipient.message(amount)?])?;
+            wallet.create_ext_in_body(expires, sequence.0, vec![recipient.message(amount)?])?;
         Ok(Self {
             source: source.clone(),
             recipient,
@@ -171,9 +178,10 @@ impl Transfer {
     }
 
     pub fn destination(&self) -> String {
-        self.recipient.address.to_base64_url_flags(
-            !self.recipient.bounce,
-            self.source.network == Network::Testnet,
+        self.recipient.address.to_base64(
+            self.source.network == Network::Mainnet,
+            self.recipient.bounce,
+            true,
         )
     }
 
@@ -185,13 +193,17 @@ impl Transfer {
     }
 
     fn estimate_request(&self) -> Result<Value> {
-        let placeholder = VersionHelper::sign_msg(self.wallet.version, &self.body, &[0; 64])?;
+        // W5 appends the signature to the signing cell. Estimate with zero bytes only.
+        let mut builder = TonCell::builder();
+        builder.write_cell(&self.body)?;
+        builder.write_bits([0; 64], 512)?;
+        let placeholder = builder.build()?;
         let mut request =
             json!({"address":self.source.address, "body":boc(&placeholder)?, "ignore_chksig":true});
         if self.sequence.1 {
             let w = &self.wallet;
-            request["init_code"] = boc(VersionHelper::get_code(w.version)?)?.into();
-            request["init_data"] = boc(&VersionHelper::get_data(
+            request["init_code"] = boc(WalletVersion::get_code(w.version)?)?.into();
+            request["init_data"] = boc(&WalletVersion::get_default_data(
                 w.version,
                 &w.key_pair,
                 w.wallet_id,
@@ -213,12 +225,17 @@ impl Transfer {
             return Err("account changed; review a fresh transfer".into());
         }
         let key = accounts.recovery(&self.source.name)?.signing_key()?;
-        let signature = key.sign(self.body.cell_hash().as_slice());
-        let signed =
-            VersionHelper::sign_msg(self.wallet.version, &self.body, &signature.to_bytes())?;
-        let hash = STANDARD.encode(signed.cell_hash().as_slice());
-        let external = self.wallet.wrap_signed_body(signed, self.sequence.1)?;
-        Ok((boc(&external)?, hash))
+        let mut signer = self.wallet.clone();
+        signer.key_pair.secret_key = key.to_keypair_bytes();
+        let signed = signer.sign_ext_in_body(&self.body)?;
+        let hash = STANDARD.encode(signed.hash()?.as_slice());
+        let external = self
+            .wallet
+            .create_ext_in_msg_from_body(signed, self.sequence.1)?;
+        // Preserve the original external message hash by inlining the body when it fits.
+        let mut message = Msg::<TonCell>::from_cell(&external)?;
+        message.body.layout = EitherRefLayout::Native;
+        Ok((boc(&message.to_cell()?)?, hash))
     }
 
     fn revalidate(&self, state: &State, timestamp: u32) -> Result<()> {
@@ -264,11 +281,7 @@ pub struct Receipt {
 // TON Center represents 256-bit hashes as either hex or standard Base64.
 fn rpc_hash(value: &Value) -> Option<String> {
     let s = value.as_str()?;
-    let hash = match s.len() {
-        64 => TonHash::from_hex(s).ok()?,
-        44 => TonHash::try_from(STANDARD.decode(s).ok()?).ok()?,
-        _ => return None,
-    };
+    let hash = s.parse::<TonHash>().ok()?;
     Some(STANDARD.encode(hash.as_slice()))
 }
 

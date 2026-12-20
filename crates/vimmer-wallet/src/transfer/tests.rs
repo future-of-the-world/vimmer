@@ -20,13 +20,13 @@ fn plan(accounts: &Accounts, deployed: bool) -> Result<Transfer> {
     let source = accounts.get("test")?;
     let state = if deployed {
         let w = wallet(source.public_key, source.network)?;
-        let mut data = WalletDataV5::from_cell(&VersionHelper::get_data(
+        let mut data = WalletV5Data::from_cell(&WalletVersion::get_default_data(
             w.version,
             &w.key_pair,
             w.wallet_id,
         )?)?;
         data.seqno = 7;
-        json!({"state":"active","balance":"9000000000","code":boc(VersionHelper::get_code(w.version)?)?, "data":boc(&data.to_cell()?)?})
+        json!({"state":"active","balance":"9000000000","code":boc(WalletVersion::get_code(w.version)?)?, "data":boc(&data.to_cell()?)?})
     } else {
         json!({"state":"uninitialized","balance":"9000000000"})
     };
@@ -63,8 +63,8 @@ fn transfer_matches_ton_sdk() -> Result<()> {
         let (encoded, hash) = transfer.signed(&accounts)?;
         let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
         assert_eq!(hex(&STANDARD.decode(hash)?), body);
-        let root = BagOfCells::parse_base64(&encoded)?.single_root()?;
-        assert_eq!(hex(root.as_ref().cell_hash().as_slice()), external);
+        let root = TonCell::from_boc_base64(&encoded)?;
+        assert_eq!(hex(root.hash()?.as_slice()), external);
     }
     Ok(())
 }
@@ -122,15 +122,15 @@ fn requires_fresh_state_and_sufficient_funds() -> Result<()> {
 
     let active = plan(&accounts, true)?;
     let w = &active.wallet;
-    let code = boc(VersionHelper::get_code(w.version)?)?;
-    let mut data = WalletDataV5::from_cell(&VersionHelper::get_data(
+    let code = boc(WalletVersion::get_code(w.version)?)?;
+    let mut data = WalletV5Data::from_cell(&WalletVersion::get_default_data(
         w.version,
         &w.key_pair,
         w.wallet_id,
     )?)?;
     for (seqno, allowed) in [(8, true), (7, false), (7, true)] {
         data.seqno = seqno;
-        data.signature_allowed = allowed;
+        data.sign_allowed = allowed;
         let state = State::parse(
             json!({"state":"active","balance":"9000000000","code":code,"data":boc(&data.to_cell()?)?}),
         )?;

@@ -5,9 +5,7 @@ use hmac::{Hmac, Mac};
 use pbkdf2::pbkdf2_hmac;
 use serde::{Deserialize, Serialize};
 use sha2::Sha512;
-use tonlib_core::wallet::{
-    mnemonic::KeyPair, ton_wallet::TonWallet, wallet_version::WalletVersion,
-};
+use ton::ton_wallet::{KeyPair, TonWallet, WalletVersion};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -127,7 +125,7 @@ fn valid_native(words: &str, password: &str) -> bool {
 pub fn address(public_key: [u8; 32], network: Network) -> Result<String> {
     Ok(wallet(public_key, network)?
         .address
-        .to_base64_url_flags(true, network == Network::Testnet))
+        .to_base64(network == Network::Mainnet, false, true))
 }
 
 pub(crate) fn wallet(public_key: [u8; 32], network: Network) -> Result<TonWallet> {
@@ -136,8 +134,8 @@ pub(crate) fn wallet(public_key: [u8; 32], network: Network) -> Result<TonWallet
         Network::Testnet => 0x7fff_fffd,
     };
     let keys = KeyPair {
-        public_key: public_key.to_vec(),
-        secret_key: vec![],
+        public_key,
+        secret_key: [0; 64],
     };
     Ok(TonWallet::new_with_params(
         WalletVersion::V5R1,
