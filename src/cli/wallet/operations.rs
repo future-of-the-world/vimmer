@@ -153,17 +153,9 @@ pub(super) fn run(path: &Path, args: &[&str]) -> Result<()> {
                     .build()
             );
         }
-        ("info" | "balance", []) => {
+        ("balance", []) => {
             let state = Toncenter::default().state(source)?;
-            if *op == "info" {
-                println!(
-                    "Account:  {name}\nNetwork:  {network}\nAddress:  {address}\n Wallet:  V5R1\n  State:  {}",
-                    state.status
-                );
-                println!("Balance:  {} GRAM", state.balance);
-            } else {
-                println!("{} GRAM", state.balance);
-            }
+            println!("{} GRAM", state.balance);
         }
         ("verify", [text, signature]) => {
             source.verify_text(text, signature)?;

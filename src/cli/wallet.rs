@@ -1,3 +1,4 @@
+mod explorer;
 mod operations;
 use super::{Command, Result, is_help};
 use std::{
@@ -15,24 +16,31 @@ Usage:
   vimmer wallet [COMMAND]
 
 Commands:
-  init      Create a password-protected vault
-  password  Change the vault password
-  list      List local accounts offline
-  info      Show account details and on-chain state
-  address   Print a receiving address
-  qr        Show a receiving address as a QR code
-  balance   Show the balance in GRAM
-  send      Send GRAM to an account or address
-  sign      Sign text with a wallet
-  verify    Verify signed text offline
-  quantum   Inspect, register or verify post-quantum backup commitments
-  create    Generate a new account or add its network counterpart
-  import    Restore an account from a recovery phrase
-  export    Reveal recovery material in the terminal
-  rename    Rename an account
-  remove    Remove an account from this vault
+  init         Create a password-protected vault
+  password     Change the vault password
+  list         List local accounts offline
+  info         Show account details and on-chain state
+  history      Browse and filter account transactions
+  transaction  Inspect a transaction and its messages
+  trace        Follow related transactions
+  contract     Inspect contract code, data or method IDs
+  get          Run a read-only contract getter
+  address      Print a receiving address
+  qr           Show a receiving address as a QR code
+  balance      Show the balance in GRAM
+  send         Send GRAM to an account or address
+  sign         Sign text with a wallet
+  verify       Verify signed text offline
+  quantum      Inspect, register or verify post-quantum backup commitments
+  create       Generate a new account or add its network counterpart
+  import       Restore an account from a recovery phrase
+  export       Reveal recovery material in the terminal
+  rename       Rename an account
+  remove       Remove an account from this vault
 
 With no command, query TON Center for balances on each account's network.
+Public exploration defaults to mainnet unless an address is testnet-only
+or --testnet is supplied. Named accounts always use their saved network.
 VIMMER_WALLET_VAULT selects the vault file (default: ~/.vimmer/wallet.vault).
 Names, networks, addresses and public keys are visible without a password.
 Keep the file private. Anyone with a copy can try passwords offline.";
@@ -51,7 +59,22 @@ pub(super) fn help(args: &[OsString]) -> Result<()> {
                 "init\n\nChoose a strong unique passphrase. Existing files are never overwritten."
             }
             Some("password") => "password\n\nOlder copies still use their previous passwords.",
-            Some("info") => "info NAME",
+            Some("info") => "info NAME|ADDRESS [--testnet] [--json]",
+            Some("history") => {
+                "history NAME|ADDRESS [--limit N] [--from YYYY-MM-DD] [--failed]\n                        [--address COUNTERPARTY] [--testnet] [--json]\n\nFilter the latest N transactions (default 20, maximum 1000) from the optional UTC date.\nAmounts show net GRAM message value before fees. Names use their saved network."
+            }
+            Some("transaction") => {
+                "transaction HASH [--testnet] [--messages | --raw | --boc | --json]\n\nUse a hex or Base64 transaction hash. --raw displays message cells.\nRedirect --boc to a file for a hash-verified ordinary transaction.\nExport fails when indexed fields cannot reproduce the transaction hash."
+            }
+            Some("trace") => {
+                "trace HASH [--testnet] [--json]\n\nFollow a transaction hash through its execution tree."
+            }
+            Some("contract") => {
+                "contract NAME|ADDRESS (--code | --data | --methods) [--testnet] [--json]\n\nCode and data are Base64 BoCs. Method names are hints for known IDs."
+            }
+            Some("get") => {
+                "get NAME|ADDRESS METHOD [--testnet] [--json]\n\nRun a read-only getter with an empty argument stack."
+            }
             Some("address") => "address NAME",
             Some("qr") => "qr NAME",
             Some("balance") => "balance NAME",
@@ -218,11 +241,17 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
         .iter()
         .map(|s| s.to_str().ok_or("invalid wallet argument"))
         .collect::<std::result::Result<Vec<_>, _>>()?;
+    if matches!(
+        args.first().copied(),
+        Some("history" | "transaction" | "trace" | "contract" | "get" | "info")
+    ) {
+        return explorer::run(&args);
+    }
     let path = path()?;
     match args.as_slice() {
         [] => return operations::overview(&Vault::list(&path)?),
         [
-            "info" | "address" | "qr" | "balance" | "send" | "sign" | "verify" | "quantum",
+            "address" | "qr" | "balance" | "send" | "sign" | "verify" | "quantum",
             ..,
         ] => {
             return operations::run(&path, &args);

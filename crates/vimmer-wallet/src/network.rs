@@ -247,7 +247,7 @@ fn batch_summaries(
 
 // No caller-supplied URLs, redirects or automatic retries of signed messages.
 pub struct Toncenter {
-    agent: ureq::Agent,
+    pub(crate) agent: ureq::Agent,
     next: Instant,
 }
 
@@ -267,7 +267,7 @@ impl Default for Toncenter {
 }
 
 impl Toncenter {
-    fn endpoint(&mut self, network: Network, path: &str) -> String {
+    pub(crate) fn endpoint(&mut self, network: Network, path: &str) -> String {
         let origin = match network {
             Network::Mainnet => "https://toncenter.com",
             Network::Testnet => "https://testnet.toncenter.com",
@@ -277,7 +277,9 @@ impl Toncenter {
         format!("{origin}/api/v3/{path}")
     }
 
-    fn decode<T: DeserializeOwned>(mut response: ureq::http::Response<ureq::Body>) -> Result<T> {
+    pub(crate) fn decode<T: DeserializeOwned>(
+        mut response: ureq::http::Response<ureq::Body>,
+    ) -> Result<T> {
         if !response.status().is_success() {
             return Err("TON Center request failed".into());
         }

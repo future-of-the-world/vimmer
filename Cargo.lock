@@ -7584,6 +7584,7 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "blake3",
+ "chrono",
  "flate2",
  "image",
  "image-webp",

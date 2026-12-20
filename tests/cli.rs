@@ -24,6 +24,12 @@ fn help_aliases() {
         &["serve"],
         &["wallet"],
         &["wallet", "create"],
+        &["wallet", "info"],
+        &["wallet", "history"],
+        &["wallet", "transaction"],
+        &["wallet", "trace"],
+        &["wallet", "contract"],
+        &["wallet", "get"],
         &["wallet", "import"],
         &["wallet", "send"],
         &["wallet", "sign"],
@@ -75,6 +81,11 @@ fn wallet_uses_selected_vault_and_aligns_public_accounts() {
         .counterpart("longer-test", Network::Testnet, "main")
         .unwrap();
     let main = vault.accounts.get("main").unwrap().address.clone();
+    assert!(
+        !run_wallet(&["history", "main", "--testnet"])
+            .status
+            .success()
+    );
     let test = vault.accounts.get("longer-test").unwrap().address.clone();
     vault.save("fixture").unwrap();
     let expected = format!(
