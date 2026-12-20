@@ -27,7 +27,7 @@ impl Gram {
     }
 }
 
-// TON Center encodes balances as decimal strings and v2 fee fields as integers.
+// TON Center encodes balances as decimal strings and fee fields as integers.
 // Neither may be rounded through a floating point representation.
 impl<'de> Deserialize<'de> for Gram {
     fn deserialize<D: serde::Deserializer<'de>>(
@@ -80,7 +80,6 @@ impl FromStr for Gram {
 #[derive(Deserialize)]
 pub struct State {
     pub balance: Gram,
-    #[serde(rename = "state")]
     pub status: Status,
     #[serde(default)]
     pub(crate) suspended: bool,
@@ -103,20 +102,6 @@ impl fmt::Display for Status {
             Self::Uninitialized => "uninitialized",
             Self::Frozen => "frozen",
         })
-    }
-}
-
-#[derive(Deserialize)]
-struct V2<T> {
-    ok: bool,
-    result: Option<T>,
-}
-
-impl<T> V2<T> {
-    fn accepted(self) -> Result<T> {
-        self.result
-            .filter(|_| self.ok)
-            .ok_or_else(|| "TON Center rejected request".into())
     }
 }
 
@@ -278,7 +263,7 @@ impl Toncenter {
         };
         thread::sleep(self.next.saturating_duration_since(Instant::now()));
         self.next = Instant::now() + Duration::from_millis(1500);
-        format!("{origin}/api/{path}")
+        format!("{origin}/api/v3/{path}")
     }
 
     fn decode<T: DeserializeOwned>(mut response: ureq::http::Response<ureq::Body>) -> Result<T> {
@@ -295,27 +280,26 @@ impl Toncenter {
     // Use non-indexed state for authorization and fee estimation, not a potentially
     // stale sequence number from the indexed account overview.
     pub fn state(&mut self, account: &Account) -> Result<State> {
-        let url = self.endpoint(account.network, "v2/getAddressInformation");
+        let url = self.endpoint(account.network, "addressInformation");
         let response = self
             .agent
             .get(url)
             .query("address", &account.address)
             .call()?;
-        Self::decode::<V2<State>>(response)?.accepted()
+        Self::decode(response)
     }
 
     pub(crate) fn estimate(&mut self, network: Network, request: Estimate<'_>) -> Result<Gram> {
-        let url = self.endpoint(network, "v2/estimateFee");
+        let url = self.endpoint(network, "estimateFee");
         let response = self.agent.post(url).send_json(request)?;
-        Self::decode::<V2<EstimateResult>>(response)?
-            .accepted()?
+        Self::decode::<EstimateResult>(response)?
             .source_fees
             .total()
     }
 
     pub fn balances(&mut self, index: &[Account]) -> Vec<Option<Gram>> {
         batch_balances(index, |network, accounts| {
-            let url = self.endpoint(network, "v3/walletStates");
+            let url = self.endpoint(network, "walletStates");
             let mut req = self.agent.get(url);
             for a in accounts {
                 req = req.query("address", &a.address);
@@ -325,7 +309,7 @@ impl Toncenter {
     }
 
     pub(crate) fn broadcast(&mut self, network: Network, boc: &str) -> Result<BroadcastResult> {
-        let url = self.endpoint(network, "v3/message");
+        let url = self.endpoint(network, "message");
         Self::decode(self.agent.post(url).send_json(Broadcast { boc })?)
     }
 
@@ -334,7 +318,7 @@ impl Toncenter {
         network: Network,
         body_hash: &str,
     ) -> Result<Transactions> {
-        let url = self.endpoint(network, "v3/transactionsByMessage");
+        let url = self.endpoint(network, "transactionsByMessage");
         Self::decode(
             self.agent
                 .get(url)
@@ -417,16 +401,25 @@ mod tests {
     }
 
     #[test]
-    fn v2_rejects_errors_and_malformed_fees() -> Result<()> {
-        let result: V2<EstimateResult> = from_value(json!({
-            "ok":true, "result":{"source_fees":{"in_fwd_fee":10,"storage_fee":1,"gas_fee":"100","fwd_fee":20}}
+    fn v3_address_information_preserves_cli_status() -> Result<()> {
+        let state: State = from_value(json!({
+            "balance":"0", "status":"uninit", "code":null, "data":null
         }))?;
-        assert_eq!(result.accepted()?.source_fees.total()?, Gram(131));
-        assert!(
-            from_value::<V2<State>>(json!({"ok":false,"error":"failure"}))?
-                .accepted()
-                .is_err()
-        );
+        assert_eq!(state.status.to_string(), "uninitialized");
+        assert!(!state.suspended);
+        assert!(state.code.is_none() && state.data.is_none());
+        assert!(from_value::<State>(json!({"error":"failure"})).is_err());
+        assert!(from_value::<State>(json!({"status":"unknown","balance":"0"})).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn v3_requires_complete_source_fees() -> Result<()> {
+        let result: EstimateResult = from_value(json!({
+            "source_fees":{"in_fwd_fee":116534,"storage_fee":30396,"gas_fee":329268,"fwd_fee":66667},
+            "destination_fees":[]
+        }))?;
+        assert_eq!(result.source_fees.total()?, Gram(542865));
         assert!(from_value::<EstimateResult>(json!({"source_fees":{}})).is_err());
         for invalid in [json!(-1), json!(1.2), json!("+42"), json!(""), json!("1e5")] {
             assert!(from_value::<Gram>(invalid).is_err());
@@ -460,6 +453,6 @@ mod tests {
         ] {
             assert!(s.parse::<Gram>().is_err(), "{s}");
         }
-        assert!(serde_json::from_str::<State>(r#"{"state":"active"}"#).is_err());
+        assert!(serde_json::from_str::<State>(r#"{"status":"active"}"#).is_err());
     }
 }

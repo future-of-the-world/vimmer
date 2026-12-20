@@ -27,9 +27,9 @@ fn plan(accounts: &Accounts, deployed: bool) -> Result<Transfer> {
             w.wallet_id,
         )?)?;
         data.seqno = 7;
-        json!({"state":"active","balance":"9000000000","code":boc(WalletVersion::get_code(w.version)?)?, "data":boc(&data.to_cell()?)?})
+        json!({"status":"active","balance":"9000000000","code":boc(WalletVersion::get_code(w.version)?)?, "data":boc(&data.to_cell()?)?})
     } else {
-        json!({"state":"uninitialized","balance":"9000000000"})
+        json!({"status":"uninit","balance":"9000000000"})
     };
     Transfer::build(
         source,
@@ -117,7 +117,7 @@ fn requires_fresh_state_and_sufficient_funds() -> Result<()> {
     let accounts = accounts()?;
     let mut transfer = plan(&accounts, false)?;
     transfer.fee = Gram(1_000_000);
-    let mut state: State = from_value(json!({"state":"uninitialized","balance":"1235567891"}))?;
+    let mut state: State = from_value(json!({"status":"uninit","balance":"1235567891"}))?;
     let now = transfer.expires - 60;
     transfer.revalidate(&state, now)?;
     assert!(transfer.revalidate(&state, transfer.expires).is_err());
@@ -136,7 +136,7 @@ fn requires_fresh_state_and_sufficient_funds() -> Result<()> {
         data.seqno = seqno;
         data.sign_allowed = allowed;
         let state: State = from_value(
-            json!({"state":"active","balance":"9000000000","code":code,"data":boc(&data.to_cell()?)?}),
+            json!({"status":"active","balance":"9000000000","code":code,"data":boc(&data.to_cell()?)?}),
         )?;
         assert_eq!(
             active.revalidate(&state, now).is_ok(),
