@@ -28,6 +28,9 @@ fn help_aliases() {
         &["wallet", "send"],
         &["wallet", "sign"],
         &["wallet", "verify"],
+        &["wallet", "quantum"],
+        &["wallet", "quantum", "register"],
+        &["wallet", "quantum", "verify"],
         &["convert"],
         &["vma"],
         &["vms"],
@@ -106,6 +109,11 @@ fn wallet_uses_selected_vault_and_aligns_public_accounts() {
             .status
             .success()
     );
+    for op in ["register", "verify"] {
+        let result = run_wallet(&["quantum", op, "main"]);
+        assert!(!result.status.success());
+        assert!(String::from_utf8_lossy(&result.stderr).contains("interactive terminal"));
+    }
     assert!(!run_wallet(&["export", "main"]).status.success());
     assert!(!run_wallet(&["init"]).status.success());
     std::fs::remove_dir_all(dir).unwrap();

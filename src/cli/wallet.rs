@@ -25,6 +25,7 @@ Commands:
   send      Send GRAM to an account or address
   sign      Sign text with a wallet
   verify    Verify signed text offline
+  quantum   Inspect, register or verify post-quantum backup commitments
   create    Generate a new account or add its network counterpart
   import    Restore an account from a recovery phrase
   export    Reveal recovery material in the terminal
@@ -41,6 +42,9 @@ pub(super) fn help(args: &[OsString]) -> Result<()> {
         [] => {
             println!("{HELP}");
             return Ok(());
+        }
+        [cmd, op] if cmd == "quantum" && (op == "register" || op == "verify") => {
+            return help(&args[..1]);
         }
         [cmd] => match cmd.to_str() {
             Some("init") => {
@@ -59,6 +63,9 @@ pub(super) fn help(args: &[OsString]) -> Result<()> {
             }
             Some("verify") => {
                 "verify NAME MESSAGE SIGNATURE\n\nCheck a Base64 text signature against the named account's public key and address."
+            }
+            Some("quantum") => {
+                "quantum NAME\n  vimmer wallet quantum register NAME\n  vimmer wallet quantum verify NAME\n\nStatus is public. Register publishes TEP-911 commitments in a 0.001 GRAM\nself-transfer and costs network fees. Verify checks both keys against the\nrecovery phrase. This does not change ordinary signing or guarantee recovery."
             }
             Some("list") => "list\n\nDisplay the public index without unlocking the vault.",
             Some("create") => {
@@ -215,7 +222,7 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
     match args.as_slice() {
         [] => return operations::overview(&Vault::list(&path)?),
         [
-            "info" | "address" | "qr" | "balance" | "send" | "sign" | "verify",
+            "info" | "address" | "qr" | "balance" | "send" | "sign" | "verify" | "quantum",
             ..,
         ] => {
             return operations::run(&path, &args);
