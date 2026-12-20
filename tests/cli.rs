@@ -25,6 +25,9 @@ fn help_aliases() {
         &["wallet"],
         &["wallet", "create"],
         &["wallet", "import"],
+        &["wallet", "send"],
+        &["wallet", "sign"],
+        &["wallet", "verify"],
         &["convert"],
         &["vma"],
         &["vms"],
@@ -74,9 +77,35 @@ fn wallet_uses_selected_vault_and_aligns_public_accounts() {
     let expected = format!(
         "NAME         NETWORK  ADDRESS\nmain         mainnet  {main}\nlonger-test  testnet  {test}\n"
     );
-    for args in [&[][..], &["list"]] {
-        assert_eq!(success(run_wallet(args)), expected.as_bytes());
-    }
+    assert_eq!(success(run_wallet(&["list"])), expected.as_bytes());
+    assert_eq!(
+        success(run_wallet(&["address", "main"])),
+        format!("{main}\n").as_bytes()
+    );
+    assert!(success(run_wallet(&["qr", "main"])).len() > 100);
+    let vault = Vault::unlock(&path, "fixture").unwrap();
+    let signature = vault.accounts.sign_text("main", "hello").unwrap();
+    drop(vault);
+    assert_eq!(
+        success(run_wallet(&["verify", "main", "hello", &signature])),
+        b"Valid signature\n"
+    );
+    assert!(
+        !run_wallet(&["verify", "longer-test", "hello", &signature])
+            .status
+            .success()
+    );
+    assert!(!run_wallet(&["sign", "main", "hello"]).status.success());
+    assert!(
+        !run_wallet(&["send", "main", "1", "GRAM", "longer-test"])
+            .status
+            .success()
+    );
+    assert!(
+        !run_wallet(&["send", "main", "0", "GRAM", "main"])
+            .status
+            .success()
+    );
     assert!(!run_wallet(&["export", "main"]).status.success());
     assert!(!run_wallet(&["init"]).status.success());
     std::fs::remove_dir_all(dir).unwrap();

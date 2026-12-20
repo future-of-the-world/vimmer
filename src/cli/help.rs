@@ -65,7 +65,7 @@ Usage:
   vimmer <COMMAND> [ARGS]
 
 Commands:
-  wallet     Manage offline TON wallet accounts
+  wallet     Manage TON wallet accounts and GRAM payments
   serve      Serve the web app without opening a browser
   convert    Import images or text, compile, decompile and export drawings
   vms        Format Vimmerscript (.vms)

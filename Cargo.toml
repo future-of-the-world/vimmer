@@ -63,6 +63,7 @@ image = { version = "0.25", default-features = false, features = ["bmp", "jpeg",
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 tiny_http = "0.12"
 vimmer-wallet = { path = "crates/vimmer-wallet" }
+qrcode = { version = "0.14", default-features = false }
 rpassword = "7"
 zeroize = "1"
 flate2 = "1"

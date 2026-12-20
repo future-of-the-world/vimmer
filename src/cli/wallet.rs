@@ -1,3 +1,4 @@
+mod operations;
 use super::{Command, Result, is_help};
 use std::{
     env,
@@ -8,7 +9,7 @@ use std::{
 use vimmer_wallet::{Account, Network, Recovery, Scheme, Vault, address, validate_name};
 use zeroize::Zeroizing;
 
-pub(super) const HELP: &str = "Manage offline TON Wallet V5R1 accounts.
+pub(super) const HELP: &str = "Manage TON Wallet V5R1 accounts and GRAM payments.
 
 Usage:
   vimmer wallet [COMMAND]
@@ -16,13 +17,21 @@ Usage:
 Commands:
   init      Create a password-protected vault
   password  Change the vault password
-  list      List public accounts (default)
+  list      List local accounts offline
+  info      Show account details and on-chain state
+  address   Print a receiving address
+  qr        Show a receiving address as a QR code
+  balance   Show the balance in GRAM
+  send      Send GRAM to an account or address
+  sign      Sign text with a wallet
+  verify    Verify signed text offline
   create    Generate a new account or add its network counterpart
   import    Restore an account from a recovery phrase
   export    Reveal recovery material in the terminal
   rename    Rename an account
   remove    Remove an account from this vault
 
+With no command, query TON Center for balances on each account's network.
 VIMMER_WALLET_VAULT selects the vault file (default: ~/.vimmer/wallet.vault).
 Names, networks, addresses and public keys are visible without a password.
 Keep the file private. Anyone with a copy can try passwords offline.";
@@ -38,6 +47,19 @@ pub(super) fn help(args: &[OsString]) -> Result<()> {
                 "init\n\nChoose a strong unique passphrase. Existing files are never overwritten."
             }
             Some("password") => "password\n\nOlder copies still use their previous passwords.",
+            Some("info") => "info NAME",
+            Some("address") => "address NAME",
+            Some("qr") => "qr NAME",
+            Some("balance") => "balance NAME",
+            Some("send") => {
+                "send NAME AMOUNT GRAM DESTINATION\n\nUse up to nine decimals. DESTINATION is a local name or a checksummed address\non the same network. Review the amount, address and estimated fee before authorizing."
+            }
+            Some("sign") => {
+                "sign NAME MESSAGE\n\nSign UTF-8 text using TON safeSign over a cell containing the wallet address\nand a string reference. The signature is Base64. Text arguments may enter shell history."
+            }
+            Some("verify") => {
+                "verify NAME MESSAGE SIGNATURE\n\nCheck a Base64 text signature against the named account's public key and address."
+            }
             Some("list") => "list\n\nDisplay the public index without unlocking the vault.",
             Some("create") => {
                 "create NAME (--mainnet | --testnet) [--from ACCOUNT]\n\nGenerate 12 recovery words. With --from, reuse the same key on the other network."
@@ -56,7 +78,9 @@ pub(super) fn help(args: &[OsString]) -> Result<()> {
         },
         _ => return Err(Command::Wallet.usage_error("unexpected help arguments")),
     };
-    println!("Manage offline TON Wallet V5R1 accounts.\n\nUsage:\n  vimmer wallet {usage}");
+    println!(
+        "Manage TON Wallet V5R1 accounts and GRAM payments.\n\nUsage:\n  vimmer wallet {usage}"
+    );
     Ok(())
 }
 
@@ -189,7 +213,14 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
         .collect::<std::result::Result<Vec<_>, _>>()?;
     let path = path()?;
     match args.as_slice() {
-        [] | ["list"] => {
+        [] => return operations::overview(&Vault::list(&path)?),
+        [
+            "info" | "address" | "qr" | "balance" | "send" | "sign" | "verify",
+            ..,
+        ] => {
+            return operations::run(&path, &args);
+        }
+        ["list"] => {
             println!("{}", table(&Vault::list(&path)?));
             return Ok(());
         }
