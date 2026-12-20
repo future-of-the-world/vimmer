@@ -115,7 +115,7 @@ test('discovery retries gaps, delays and atomic failures; refusals and replays a
 
 test('catch-up chunks metadata and resumes at the last complete page after a delay',async t=>{
   const DB = database(t);
-  const transactions = Array.from({length:150},(_,i)=>transaction(i+1,i+1));
+  const transactions = Array.from({length:280},(_,i)=>transaction(i+1,i+1));
   const calls = [];
   let delayed = true;
   const {sync} = discovery(config,initializer,async url=>{
@@ -129,19 +129,19 @@ test('catch-up chunks metadata and resumes at the last complete page after a del
     const ids = p.getAll('index');
     assert.equal(ids.length,limit);
     calls.push(limit);
-    if (delayed && ids.includes('150')) ids.pop();
+    if (delayed && ids.includes('280')) ids.pop();
     return Response.json({nft_items:ids.map(i=>item(BigInt(i),'Art_'+i))});
   });
   const poll = ()=>sync({DB,TONCENTER_API_KEY:'local'});
   const position = ()=>DB.prepare('SELECT lt,ready,(SELECT count(*) FROM drawings) AS n FROM checkpoint').first();
   await assert.rejects(poll(),/not caught up/);
-  assert.deepEqual(calls,[[1n,30],30,[BigInt(lt(31)),120],50,50,20]);
+  assert.deepEqual(calls,[[1n,30],30,[BigInt(lt(31)),250],50,50,50,50,50]);
   assert.deepEqual({...position()},{lt:lt(30),ready:0,n:30});
   calls.length = 0;
   delayed = false;
   await poll();
-  assert.deepEqual(calls,[[BigInt(lt(31)),30],30,[BigInt(lt(61)),120],50,40]);
-  assert.deepEqual({...position()},{lt:lt(150),ready:1,n:150});
+  assert.deepEqual(calls,[[BigInt(lt(31)),30],30,[BigInt(lt(61)),250],50,50,50,50,20]);
+  assert.deepEqual({...position()},{lt:lt(280),ready:1,n:280});
 });
 
 test('catch-up stops at a pending tail, deadline or 50 pages, even with more history',async t=>{
@@ -172,7 +172,7 @@ test('catch-up stops at a pending tail, deadline or 50 pages, even with more his
   assert.equal(position(),lt(59));
   await poll();
   assert.equal(calls,52);
-  assert.equal(position(),lt(59+30+49*120));
+  assert.equal(position(),lt(59+30+49*250));
 });
 
 test('search validates, limits, normalizes cache keys and pages literal prefixes with exact first',async t=>{
@@ -183,7 +183,7 @@ test('search validates, limits, normalizes cache keys and pages literal prefixes
   const find = (q,ip='client',scope='test')=>search(new Request('https://vimmers.dev/api/search?q='+q,
     {headers:{'CF-Connecting-IP':ip}}),env,{waitUntil:p=>pending.push(p)},scope,edge);
   for (const q of ['', 'a'.repeat(65),'cat%25','cat&after=dog']) assert.equal((await find(q)).status,400);
-  for (const limit of ['', '0','-1','51','1.5','1e1','abc','2&limit=3']) {
+  for (const limit of ['', '0','-1','101','1.5','1e1','abc','2&limit=3']) {
     assert.equal((await find('cat&limit='+limit)).status,400);
   }
   assert.equal((await find('Cat')).status,503);
@@ -211,6 +211,10 @@ test('search validates, limits, normalizes cache keys and pages literal prefixes
   assert.equal(new Set([...rows,...next.rows].map(r=>r.name)).size,63);
   assert.deepEqual((await (await find('cat_')).json()).rows.map(r=>r.name),['cat_','cat_1']);
   assert.match((await find('unknown')).headers.get('Cache-Control'),/max-age=15/);
+  for (let i=0;i<101;i++) DB.prepare('INSERT INTO drawings VALUES(?,randomblob(32))').bind('dog'+i).run();
+  const hundred = await (await find('dog&limit=100')).json();
+  assert.equal(hundred.rows.length,100);
+  assert(hundred.more);
   DB.prepare('DELETE FROM drawings').run();
   assert.deepEqual((await (await find('cat')).json()).rows,rows);
   assert.deepEqual((await (await find('cat&limit=50')).json()).rows,rows);

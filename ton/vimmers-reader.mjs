@@ -331,13 +331,17 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
   // Derive the addresses locally from the same initializer as the Collection.
   async function search(prefix, after, cache, signal) {
     const params = new URLSearchParams({q:prefix});
-    if (after) params.set('after',after);
+    const limit = after ? 100 : 50;
+    if (after) {
+      params.set('after',after);
+      params.set('limit',String(limit));
+    }
     const response = await fetcher('/api/search?'+params, {
       credentials:'omit', redirect:'error', signal:AbortSignal.any([signal,AbortSignal.timeout(12000)]),
     });
     if (!response.ok) throw Error('Search HTTP '+response.status);
     const {rows,more} = await response.json();
-    if (!Array.isArray(rows) || rows.length>50 || typeof more!=='boolean' || (more && rows.length!==50)) {
+    if (!Array.isArray(rows) || rows.length>limit || typeof more!=='boolean' || (more && rows.length!==limit)) {
       throw Error('Invalid search page');
     }
     const code = Cell.fromBase64(config.initializer);
@@ -350,7 +354,7 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
       const data = identity(vimmersContract,BigInt('0x'+id));
       return {id,address:format(contractAddress(0,{code,data})),searchName:name};
     });
-    return { items:await drawings(items,cache,signal), after:more ? cursor : null };
+    return { items:await drawings(items,cache,signal,limit), after:more ? cursor : null };
   }
 
   // Only for the reviewed Drawing and Artwork layouts in core/types.tolk.
@@ -406,7 +410,7 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
     return states;
   }
 
-  async function drawings(items, cache, signal) {
+  async function drawings(items, cache, signal, batchSize = 50) {
     const rows = await Promise.all(items.map(async item => {
       const key = [config.network, format(vimmersContract), item.address, item.id];
       // A search hint has no authenticated name or owner, even on an art cache hit.
@@ -415,8 +419,8 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
     }));
     const missing = rows.filter(row => !row.bytes);
     // Bound URL length and response size; cache hits never consume batch slots.
-    for (let i = 0; i < missing.length; i += 50) {
-      const batch = missing.slice(i, i + 50);
+    for (let i = 0; i < missing.length; i += batchSize) {
+      const batch = missing.slice(i, i + batchSize);
       const known = batch.filter(({item}) => item.searchName || (itemCodeHash && item.codeHash === itemCodeHash));
       let states;
       if (known.length) {

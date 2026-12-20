@@ -5,7 +5,7 @@ import { identity } from './core-item.mjs';
 import { collectionAddress, tonNetwork } from './network.mjs';
 
 const initialPage = 30;
-const catchUpPage = 120;
+const catchUpPage = 250;
 const maxPages = 50;
 const itemBatch = 50;
 const syncBudget = 45_000;
@@ -149,7 +149,7 @@ export async function search(request,env,context,scope,cache) {
   const limits = url.searchParams.getAll('limit');
   const limit = Number(limits[0] ?? 50);
   if (!validName(q) || (after != null && (!validName(after) || !after.startsWith(q))) ||
-      limits.length > 1 || (limits.length && !/^\d+$/.test(limits[0])) || limit < 1 || limit > 50) {
+      limits.length > 1 || (limits.length && !/^\d+$/.test(limits[0])) || limit < 1 || limit > 100) {
     return new Response(null,{status:400});
   }
   const key = request.headers.get('CF-Connecting-IP');

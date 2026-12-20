@@ -89,6 +89,43 @@ test('batch uncached state reads by address, verify ItemData, and fall back only
   assert(saved.has(items[0].id) && !saved.has(items[1].id));
 });
 
+test('Find loads 50 drawings first and 100 per continuation, one account batch each', async () => {
+  const template = await code('core/item'), initializer = await code('core/initializer');
+  const core = {...config, controllerCodeHash:'core', initializer:initializer.toBoc().toString('base64'),
+    mintCode:{item:template.hash().toString('hex'),initializer:initializer.hash().toString('hex')}};
+  const calls = [], collection = Address.parse(config.vimmersAddress);
+  const rows = Array.from({length:151},(_,i)=>{
+    const bytes = Buffer.concat([Buffer.from('564d41e0','hex'),Buffer.alloc(i)]);
+    const id = createHash('sha256').update(bytes).digest('hex');
+    const name = 'cat'+String(i).padStart(3,'0');
+    const {descriptor,content} = artwork(bytes,name);
+    const data = beginCell().storeAddress(collection).storeBuffer(Buffer.from(id,'hex'))
+      .storeUint(i+1,64).storeAddress(Address.parse(owner)).storeRef(descriptor).storeRef(content).endCell();
+    return {name,id,data};
+  });
+  let page;
+  const reader = createReader(core,{wait:async()=>{},fetcher:async url=>{
+    const request = new URL(url,'https://vimmers.dev');
+    if (request.pathname==='/api/search') {
+      calls.push(request.search);
+      const after = request.searchParams.get('after');
+      const start = after ? rows.findIndex(r=>r.name===after)+1 : 0;
+      page = rows.slice(start,start+Number(request.searchParams.get('limit') ?? 50));
+      return Response.json({rows:page.map(({name,id})=>({name,id})),more:start+page.length<rows.length});
+    }
+    const addresses = request.searchParams.getAll('address');
+    calls.push(addresses.length);
+    return Response.json({accounts:addresses.map((address,i)=>({address,status:'active',
+      code_hash:template.hash().toString('base64'),code_boc:template.toBoc().toString('base64'),
+      data_hash:page[i].data.hash().toString('base64'),data_boc:page[i].data.toBoc().toString('base64')}))});
+  }});
+  const find = after=>reader.search('cat',after,{put:async()=>{}},new AbortController().signal);
+  const first = await find(null), next = await find(first.after), last = await find(next.after);
+  assert.equal(last.after,null);
+  assert.deepEqual([...first.items,...next.items,...last.items].map(i=>i.handle),rows.map(r=>r.name));
+  assert.deepEqual(calls,['?q=cat',50,'?q=cat&after=cat049&limit=100',100,'?q=cat&after=cat149&limit=100',1]);
+});
+
 test('core batches verify code, descriptor, tree and drawing identity before caching', async () => {
   const template = await code('core/item');
   const codeHash = template.hash().toString('base64');
