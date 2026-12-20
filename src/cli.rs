@@ -1,6 +1,7 @@
 //! Native command dispatch. Data commands never initialize Bevy.
 mod conversion;
 mod help;
+mod wallet;
 use conversion::{Input, Output};
 mod serve;
 use crate::{command, convert, motion::vma};
@@ -37,6 +38,7 @@ enum Op {
 #[derive(PartialEq, Eq, Clone, Copy)]
 enum Command {
     Root,
+    Wallet,
     Serve,
     Vms,
     Vma,
@@ -46,6 +48,7 @@ enum Command {
 impl Command {
     fn child(self, arg: &OsString) -> Option<Self> {
         match (self, arg.to_str()?) {
+            (Self::Root, "wallet") => Some(Self::Wallet),
             (Self::Root, "serve") => Some(Self::Serve),
             (Self::Root, "convert") => Some(Self::Data(Op::Convert)),
             (Self::Root, "vms") => Some(Self::Vms),
@@ -59,6 +62,7 @@ impl Command {
     fn path(self) -> &'static str {
         match self {
             Self::Root => "vimmer",
+            Self::Wallet => "vimmer wallet",
             Self::Serve => "vimmer serve",
             Self::Vms => "vimmer vms",
             Self::Vma => "vimmer vma",
@@ -89,6 +93,10 @@ pub fn dispatch() -> Result<bool> {
     let Some(mut cmd) = Command::Root.child(first) else {
         return Ok(false);
     };
+    if cmd == Command::Wallet {
+        wallet::run(rest)?;
+        return Ok(true);
+    }
     let mut args = rest;
     if matches!(cmd, Command::Vms | Command::Vma) {
         let (sub, rest) = args

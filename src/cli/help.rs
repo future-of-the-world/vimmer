@@ -18,6 +18,11 @@ pub(super) fn show_topic(args: &[OsString]) -> Result<()> {
         _ => {}
     }
 
+    if let [group, rest @ ..] = args
+        && group == "wallet"
+    {
+        return super::wallet::help(rest);
+    }
     let mut cmd = Command::Root;
     for arg in args {
         cmd = cmd.child(arg).ok_or_else(|| {
@@ -35,6 +40,7 @@ impl Command {
     pub(super) fn print_help(self) {
         let page = match self {
             Self::Root => ROOT,
+            Self::Wallet => super::wallet::HELP,
             Self::Vms => VMS,
             Self::Vma => VMA,
             Self::Serve => SERVE,
@@ -59,6 +65,7 @@ Usage:
   vimmer <COMMAND> [ARGS]
 
 Commands:
+  wallet     Manage offline TON wallet accounts
   serve      Serve the web app without opening a browser
   convert    Import images or text, compile, decompile and export drawings
   vms        Format Vimmerscript (.vms)

@@ -1,0 +1,23 @@
+[package]
+name = "vimmer-wallet"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95.0"
+publish = false
+
+[dependencies]
+aes-gcm = { version = "0.10", features = ["zeroize"] }
+argon2 = { version = "0.5", features = ["zeroize"] }
+bip39 = { version = "2.2", features = ["zeroize"] }
+ed25519-dalek = "2"
+getrandom = "0.4"
+hmac = "0.12"
+pbkdf2 = "0.12"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+same-file = "1"
+sha2 = "0.10"
+slip10_ed25519 = "0.1"
+tempfile = "3"
+tonlib-core = "0.26.11"
+zeroize = { version = "1", features = ["derive"] }

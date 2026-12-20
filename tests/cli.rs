@@ -22,6 +22,9 @@ fn help_aliases() {
     for cmd in [
         &[][..],
         &["serve"],
+        &["wallet"],
+        &["wallet", "create"],
+        &["wallet", "import"],
         &["convert"],
         &["vma"],
         &["vms"],
@@ -36,6 +39,47 @@ fn help_aliases() {
         assert_eq!(a, success(topic));
         assert!(String::from_utf8(a).unwrap().contains("\nUsage:\n"));
     }
+}
+
+#[test]
+fn wallet_uses_selected_vault_and_aligns_public_accounts() {
+    use vimmer_wallet::{Network, Recovery, Vault};
+    let dir = std::env::temp_dir().join(format!("vimmer-wallet-test-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("selected.vault");
+    let run_wallet = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_vimmer"))
+            .arg("wallet")
+            .args(args)
+            .env("VIMMER_WALLET_VAULT", &path)
+            .output()
+            .unwrap()
+    };
+    assert!(!run_wallet(&[]).status.success());
+    assert!(!run_wallet(&["init"]).status.success()); // Secrets require a terminal.
+    assert!(!path.exists());
+    Vault::init(&path, "fixture").unwrap();
+    let mut vault = Vault::unlock(&path, "fixture").unwrap();
+    vault
+        .accounts
+        .import("main", Network::Mainnet, Recovery::generate().unwrap())
+        .unwrap();
+    vault
+        .accounts
+        .counterpart("longer-test", Network::Testnet, "main")
+        .unwrap();
+    let main = vault.accounts.get("main").unwrap().address.clone();
+    let test = vault.accounts.get("longer-test").unwrap().address.clone();
+    vault.save("fixture").unwrap();
+    let expected = format!(
+        "NAME         NETWORK  ADDRESS\nmain         mainnet  {main}\nlonger-test  testnet  {test}\n"
+    );
+    for args in [&[][..], &["list"]] {
+        assert_eq!(success(run_wallet(args)), expected.as_bytes());
+    }
+    assert!(!run_wallet(&["export", "main"]).status.success());
+    assert!(!run_wallet(&["init"]).status.success());
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -81,6 +125,16 @@ fn help_explains_file_handling_and_compile_budget() {
 fn invalid_cli_usage_points_to_the_relevant_help_page() {
     for (args, problem, hint) in [
         (&["vms"][..], "requires a subcommand", "vimmer vms --help"),
+        (
+            &["wallet", "create", "a", "--bogus"],
+            "specify --mainnet or --testnet",
+            "vimmer wallet --help",
+        ),
+        (
+            &["wallet", "create", "a", "--mainnet", "--testnet"],
+            "invalid account options",
+            "vimmer wallet --help",
+        ),
         (&["--bogus"], "Unknown option: --bogus", "vimmer --help"),
         (
             &["serve", "--port", "invalid"],
