@@ -11,10 +11,10 @@ import { plan } from './testnet.mjs';
 import { activeSigner, createTestnetRpc, prompt, requireTerminal, showSigner, signedPlan,
   submit, testnetAddress, walletVersion, withLocalKeys } from './testnet-local-sign.mjs';
 
-const help = `Usage: ./bin/deploy-testnet [ADMIN TREASURY VALIDATOR_RELEASE MINT_GRAM]
-  With no arguments, enter the four public values interactively.
+const help = `Usage: ./bin/deploy-testnet [ADMIN TREASURY MINT_GRAM]
+  With no arguments, enter the three public values interactively.
   Use testnet-only friendly addresses. ADMIN must be an active W5R1 or V4R2
-  testnet wallet. Release is a uint32; mint price is in GRAM (minimum 0.05).
+  testnet wallet. Mint price is in GRAM (minimum 0.05).
   Review and confirm once, then enter 24 hidden words individually or in one line.
   Deploy missing accounts, verify, then authorize the Controller. Never deploy websites.
   Allow 1.2 testnet GRAM in the active wallet for a fresh deployment.
@@ -27,10 +27,10 @@ const authorizeBuffer = toNano('0.01');
 const sum = messages=>messages.reduce((n,m)=>n+m.amount,0n);
 const root = fileURLToPath(new URL('../local/testnet/',import.meta.url));
 
-export async function prepareDeployment([admin,treasury,release,price]) {
+export async function prepareDeployment([admin,treasury,price]) {
   const address = testnetAddress(admin);
   testnetAddress(treasury);
-  if (!/^(0|[1-9]\d*)$/.test(release) || BigInt(release)>0xffffffffn) throw Error('Expected a uint32 Validator release');
+  const release = '1';
   if (!/^\d+(\.\d{1,9})?$/.test(price)) throw Error('Expected a mint price in GRAM');
   const {contracts,transaction} = await plan(['plan-core',treasury,admin,release,price]);
   const messages = transaction.messages.map(m=>{
@@ -183,10 +183,10 @@ export async function deployTestnet(review,{rpc,directory=join(root,review.colle
 async function main(args) {
   if (args.length===1 && ['--help','-h'].includes(args[0])) return console.log(help);
   if ((process.env.VIMMER_TON_NETWORK ?? 'testnet')!=='testnet') throw Error('Deployment is testnet-only');
-  if (args.length && args.length!==4) throw Error(help);
+  if (args.length && args.length!==3) throw Error(help);
   requireTerminal();
   if (!args.length) {
-    for (const label of ['Admin wallet','Treasury wallet','Validator release','Mint price (GRAM)']) {
+    for (const label of ['Admin wallet','Treasury wallet','Mint price (GRAM)']) {
       args.push((await prompt(label+': ')).trim());
     }
   }
@@ -196,7 +196,7 @@ async function main(args) {
     rpc:createTestnetRpc(),
     async confirm({before,first,version,total}) {
       showSigner(address,version,'deploy-testnet');
-      console.error(`Treasury: ${config.treasury}\nMint price: ${config.price} GRAM\nValidator release: ${config.release}`);
+      console.error(`Treasury: ${config.treasury}\nMint price: ${config.price} GRAM\nValidator instance: ${config.release}`);
       for (const t of review.messages) {
         console.error(t.name,config.contracts[t.name].address,before.missing.includes(t)?fromNano(t.amount)+' GRAM':'already deployed');
       }

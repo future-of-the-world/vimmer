@@ -20,7 +20,10 @@ test('the deployment entry point refuses mainnet and non-interactive input',()=>
   const run = (network,...args)=>spawnSync('./bin/deploy-testnet',args,{
     cwd:new URL('..',import.meta.url),encoding:'utf8',env:{...process.env,VIMMER_TON_NETWORK:network},
   });
-  assert.match(run('testnet','--help').stdout,/24 hidden words/);
+  const help = run('testnet','--help').stdout;
+  assert.match(help,/24 hidden words/);
+  assert.match(help,/\[ADMIN TREASURY MINT_GRAM\]/);
+  assert.match(run('testnet','admin','treasury','128','0.2').stderr,/Usage:/);
   assert.match(run('mainnet').stderr,/testnet-only/);
   assert.match(run('testnet').stderr,/interactive terminal/);
 });
@@ -59,7 +62,7 @@ async function fixture(t,version) {
   await funder.send({to:admin,init:wallet.init,value:toNano('1.2')});
   // The command checks spendable balance after wallet activation fees.
   (await chain.getContract(admin)).balance = toNano('1.2');
-  const review = await prepareDeployment([display(admin),display(treasury),'128','0.2']);
+  const review = await prepareDeployment([display(admin),display(treasury),'0.2']);
   const sent = [];
   const rpc = {
     async getState(address) {
@@ -98,6 +101,8 @@ for (const version of ['w5r1','v4r2']) {
     assert.deepEqual(counts(),[1,1]);
     const publicConfig = JSON.parse(readFileSync(path,'utf8'));
     assert.equal(publicConfig.network,'testnet');
+    assert.equal(publicConfig.release,'1');
+    assert.equal((await chain.runGetMethod(review.validator.address,'get_instance')).stackReader.readNumber(),1);
     assert.equal(publicConfig.VIMMER_TON_VIMMERS_ADDRESS,review.config.contracts.collection.address);
     assert.equal(Object.keys(publicConfig.hashes).length,7);
     assert.deepEqual(sent,[...review.messages,review.authorization].map(m=>m.address.toRawString()));
