@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { Blockchain, createShardAccount, internal } from '@ton/sandbox';
-import { Address, beginCell, Cell, contractAddress, toNano } from '@ton/core';
+import { Address, beginCell, Cell, contractAddress, Dictionary, storeShardAccount, toNano } from '@ton/core';
 import { code, plan as makePlan } from './testnet.mjs';
 import { canvasBudget, contentTree, expireScan, submission, validatorData, validationAllowance, validationCells } from './core-validator.mjs';
 import { actionAllowance, reclaimBody, setValidatorBody } from './client.mjs';
@@ -12,6 +12,7 @@ import { controllerData } from './core-controller.mjs';
 import { acceptQuote, pricingData, policy, itemStorage, defaultFunding, defaultTargets } from './core-pricing.mjs';
 import { readDrawing } from './vimmers-reader.mjs';
 import { canvasEngine } from './canvas-engine.mjs';
+import { accountHealth, monitor } from './core-monitor.mjs';
 
 const [item,registry,service,checker,pricer] = await Promise.all(['core/item','core/collection','core/controller','core/validator','core/pricing'].map(code));
 const engine = canvasEngine();
@@ -64,6 +65,79 @@ function success(receipt) {
     assert(!tx.description.aborted,`op ${op(tx)?.toString(16)}: ${tx.description.computePhase.exitCode}, action ${tx.description.actionPhase?.resultCode}`);
   }
 }
+test('monitor counts only elapsed price intervals and distinguishes debt, missing and frozen accounts',()=>{
+  const admin = new Address(0,Buffer.alloc(32,1));
+  const shard = createShardAccount({code:checker,data:validatorData(1,admin),balance:toNano('0.06')});
+  const account = shard.account;
+  const cell = ()=>beginCell().store(storeShardAccount(shard)).endCell();
+  account.storageStats = {...account.storageStats,lastPaid:100,used:{cells:2n,bits:4n},duePayment:3n};
+  const prices = [{since:0,cell:65536n,bit:0n},{since:50,cell:1n,bit:1n},
+    {since:150,cell:2n,bit:1n},{since:250,cell:10000n,bit:0n}];
+  const inspect = ()=>accountHealth(cell(),account.addr,'validator',prices,200);
+  const report = inspect();
+  assert.equal(report.accruedNano,1n); // ceil((50*6+50*8)/65536), not two rounded bills
+  assert.equal(report.dueNano,3n);
+  assert.equal(report.workerPoolNano,toNano('0.02')-4n);
+  assert.equal(report.availableNano,toNano('0.04'));
+  assert.equal(report.annualRentNano,3850n);
+  assert.throws(()=>accountHealth(cell(),admin,'validator',prices,200),/Unexpected monitoring account/);
+  account.storage.balance.coins = 1n;
+  assert.equal(inspect().availableNano,0n);
+  assert.equal(inspect().shortfallNano,3n);
+  assert.equal(inspect().coverageYears,0);
+  account.storage.state = {type:'frozen',stateHash:1n};
+  assert.deepEqual(inspect(),{status:'frozen',balanceNano:1n});
+  shard.account = undefined;
+  assert.deepEqual(inspect(),{status:'missing'});
+});
+
+test('monitor pins account, price and getter reads; escrow and scan reserves are not operating funds',async()=>{
+  const f = await setup();
+  const {chain,collection,controller,validator,admin} = f;
+  await holdScan(f);
+  const id = {workchain:-1,shard:'-9223372036854775808',seqno:42,root_hash:'block'};
+  const prices = chain.config.beginParse().loadDictDirect(Dictionary.Keys.Int(32),Dictionary.Values.Cell()).get(18);
+  const boc = cell=>cell.toBoc().toString('base64');
+  const fetcher = async(url,{body})=>{
+    const params = body ? JSON.parse(body) : Object.fromEntries(url.searchParams);
+    const ok = result=>Response.json({ok:true,result});
+    assert.equal(url.origin,'https://testnet.toncenter.com');
+    if (url.pathname.endsWith('/getMasterchainInfo')) return ok({last:id});
+    assert.equal(Number(params.seqno),42);
+    if (url.pathname.endsWith('/getBlockHeader')) return ok({id,gen_utime:chain.now});
+    if (url.pathname.endsWith('/getConfigParam')) {
+      assert.equal(params.param,'18');
+      return ok({config:{bytes:boc(prices)}});
+    }
+    const a = Address.parse(params.address);
+    if (url.pathname.endsWith('/getShardAccountCell')) {
+      return ok({bytes:boc(beginCell().store(storeShardAccount((await chain.getContract(a)).account)).endCell())});
+    }
+    assert.equal(url.pathname,'/api/v2/runGetMethod');
+    const {stack} = await chain.runGetMethod(a,params.method,params.stack.map(([,n])=>arg(BigInt(n))));
+    return ok({exit_code:0,stack:stack.map(x=>x.type==='int' ? ['num',String(x.value)] : [x.type,{bytes:boc(x.cell)}])});
+  };
+  const snapshot = await monitor('testnet',{fetcher,wait:async()=>{}});
+  const report = await snapshot.core(collection);
+  assert.equal(report.mintFeeNano,price);
+  assert.equal(report.health.controller.escrowNano,price);
+  assert.equal(report.health.controller.recoveryNano,toNano('0.05'));
+  assert.equal(report.health.controller.availableNano,(await chain.getContract(controller)).balance-price-toNano('0.05'));
+  const pool = await snapshot.capacity(validator);
+  assert.equal(pool.health.cleanupNano,toNano('0.02'));
+  assert.equal(pool.health.workerPoolNano,toNano('0.25'));
+  assert.equal(pool.health.availableNano,(await chain.getContract(validator)).balance-toNano('0.27'));
+  assert.deepEqual(pool.workers.map(w=>w.health.status),['uninit','uninit','uninit']);
+  await assert.rejects(snapshot.health(validator,'pricing'),/code hash/);
+  chain.now+=31536000;
+  const later = await monitor('testnet',{fetcher,wait:async()=>{}});
+  const health = await later.health(validator,'validator');
+  const {transactions} = await admin.send({to:validator,value:toNano('1'),bounce:false});
+  const charge = transactions.find(tx=>tx.inMessage.info.dest.equals(validator)).description.storagePhase.storageFeesCollected;
+  assert.equal(health.accruedNano,charge);
+  assert.equal(health.annualRentNano,charge);
+});
+
 test('mint pays treasury once on acknowledgement, refunds duplicates and validation failures',async()=>{
   const {treasury,mint,escrow,status,send,alice,collection} = await setup();
   const paid = receipt => receipt.transactions.filter(t=>t.inMessage?.info.dest.equals(treasury.address));

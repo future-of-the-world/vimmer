@@ -8,9 +8,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Address, beginCell, Cell, contractAddress, storeStateInit, toNano } from '@ton/core';
 import { runTolkCompiler } from '@ton/tolk-js';
 import { tonNetwork } from './network.mjs';
+import { monitor, getterValues } from './core-monitor.mjs';
 import { registryData, registryLookup, authorize, resume, setPreview } from './core-collection.mjs';
 import { controllerData, setPricing } from './core-controller.mjs';
-import { pricingData, policy, itemStorage, readTargets } from './core-pricing.mjs';
+import { pricingData, policy, itemStorage } from './core-pricing.mjs';
 import { canvasEngine } from './canvas-engine.mjs';
 import { canvasBudget, submission, validationAllowance, validatorData, expireScan } from './core-validator.mjs';
 import { acceptAdminBody, acceptOfferBody, actionAllowance, cancelOfferBody, collectionData,
@@ -41,7 +42,7 @@ const help = `Usage: node ton/testnet.mjs COMMAND [OPTIONS]
   plan-retire SERVICE SUCCESSOR           Final, same-role replacement only; repeat for late surplus
       Drain and settle Controller, pause Pricing, finish scans, then retire unused services.
       Check validator-capacity until funded slots clear. Retry after busy workers finish.
-  validator-capacity VALIDATOR             Read local reservations and discover worker addresses
+  validator-capacity VALIDATOR             Read reservations, worker addresses and funding health
       Query each worker address separately; expire a job on the account that holds it.
   plan-expire-scan VALIDATOR JOB           Release an expired validation and request its refund
       Attaches 0.05 TON; any depleted cleanup reserve (up to 0.02 TON) and fees come from it.
@@ -51,7 +52,8 @@ const help = `Usage: node ton/testnet.mjs COMMAND [OPTIONS]
       Validate VMA with Cargo and wasm-bindgen; require one wallet message.
   plan-resume COLLECTION DRAWING_ID
   plan-recover CONTROLLER REQUEST_SEQ    Fund an overdue recovery on the original Controller
-  core-status COLLECTION
+  core-status COLLECTION                  Read the current mint route, terms and funding health
+      Both reports use nanoGRAM. Coverage assumes unchanged rent and account size, without new funding.
   core-claim COLLECTION DRAWING_ID
   core-resolve COLLECTION NAME
   plan-* commands are unsigned testnet plans only. Authorize after deployment.
@@ -417,9 +419,7 @@ async function getter(address,method,stack=[]) {
   });
   const reply = await res.json();
   if (!res.ok || !reply.ok || ![0,1].includes(reply.result.exit_code)) throw Error(`${network.name} getter failed: ${method}`);
-  return reply.result.stack.map(([type,v]) => type === 'num'
-    ? (v.startsWith('-') ? -BigInt(v.slice(1)) : BigInt(v))
-    : Cell.fromBase64(v.bytes));
+  return getterValues(reply.result.stack);
 }
 async function sign(tx) {
   const manifestUrl = process.env.TONCONNECT_MANIFEST_URL;
@@ -486,31 +486,12 @@ async function registryRead(destination,method,values) {
 
 async function main(args) {
   if (!args.length || args.includes('--help')) { console.log(help); return; }
-  if (args[0] === 'validator-capacity' && args.length === 2) {
-    const [active,maxJobs,reservedCells,cellBudget,oldest,expires] = await getter(args[1],'get_capacity');
-    const [slot,count,workerReserveNano,funded,retired] = await getter(args[1],'get_pool');
-    if (count<0n || count>3n) throw Error('Unexpected worker count');
-    const workers = [];
-    for (let i=1n;i<=count;i++) {
-      const [address] = await getter(args[1],'get_worker',[num(i)]);
-      workers.push({slot:i,address:asAddress(address),funded:!!(funded & (1n<<(i-1n)))});
-    }
-    console.log({slot,retired:retired!==0n,workerReserveNano,workers,active,maxJobs,reservedCells,cellBudget,oldestJob:oldest || null,
-      expiresAt:expires ? new Date(Number(expires)*1000).toISOString() : null});
-    return;
-  }
-  if (args[0] === 'core-status' && args.length === 2) {
-    const controller = asAddress((await getter(args[1],'get_mint_controller'))[0]);
-    const [route,admin,pricer,validator,collection,draining] = await getter(controller,'get_config');
-    const pricing = asAddress(pricer);
-    const [revision,treasury,mintFeeNano,paused,reserveNano,storageUnitNano,years,allocation,targets] = await getter(pricing,'get_quote');
-    const [itemCodeCells] = await getter(args[1],'get_item_cells');
-    const split = allocation.beginParse();
-    const fundingNano = Object.fromEntries(['collection','controller','validator','workers','pricing','drawings','names']
-      .map(key=>[key,split.loadCoins()]));
-    if (!Address.parse(asAddress(collection)).equals(Address.parse(args[1]))) throw Error('Controller for wrong collection');
-    console.log({controller,draining:draining!==0n,route,pricing,revision,admin:asAddress(admin),treasury:asAddress(treasury),mintFeeNano,
-      reserveNano,storageUnitNano,years,itemCodeCells,fundingNano,targets:targets ? readTargets(targets) : null,paused:paused!==0n,validator:asAddress(validator)});
+  if (['validator-capacity','core-status'].includes(args[0]) && args.length === 2) {
+    const network = cliNetwork();
+    const address = parseAddress(args[1],network);
+    const snapshot = await monitor(network.name,{apiKey:process.env.TONCENTER_API_KEY});
+    const report = args[0]==='core-status' ? await snapshot.core(address) : await snapshot.capacity(address);
+    console.dir(report,{depth:null});
     return;
   }
   if (args[0] === 'status' && args.length === 2) {
