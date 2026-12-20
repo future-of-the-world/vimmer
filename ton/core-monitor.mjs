@@ -81,7 +81,7 @@ function obligations(role,data,net,worker) {
 export function accountHealth(cell,address,role,schedule,now,worker) {
   if (address.workChain!==0 || cell.refs[0]?.isExotic) throw Error('Invalid basechain account');
   const slice = cell.beginParse();
-  const {account} = loadShardAccount(slice);
+  const {account,lastTransactionLt,lastTransactionHash} = loadShardAccount(slice);
   slice.endParse();
   if (!account) return {status:'missing'};
   if (!account.addr.equals(address)) throw Error('Unexpected monitoring account');
@@ -97,7 +97,8 @@ export function accountHealth(cell,address,role,schedule,now,worker) {
   const {free,...protectedFunds} = obligations(role,state.state.data.beginParse(),net,worker);
   const availableNano = positive(free);
   const coverageYears = cost.annualRentNano ? Number(availableNano*100n/cost.annualRentNano)/100 : null;
-  return {status:'active',hash,balanceNano,...cost,...protectedFunds,availableNano,shortfallNano:positive(-free),coverageYears};
+  const lastHash = lastTransactionHash.toString(16).padStart(64,'0');
+  return {status:'active',hash,lastTransactionLt,lastHash,balanceNano,...cost,...protectedFunds,availableNano,shortfallNano:positive(-free),coverageYears};
 }
 
 // Pin all reads, including route discovery, to one masterchain block. This
@@ -113,13 +114,14 @@ export async function monitor(network,{fetcher=fetch,apiKey,wait=ms=>new Promise
     const delay = nextWindow(Math.max(now,next))-now;
     if (delay>0) await wait(delay);
     next = Date.now()+(apiKey ? 110 : 1100);
-    const url = new URL('/api/v2/'+path,origin);
+    const url = new URL((path==='transactions' ? '/api/v3/' : '/api/v2/')+path,origin);
     if (!post) url.search = new URLSearchParams(params);
     const res = await fetcher(url,{redirect:'manual',signal:AbortSignal.timeout(15000),
       headers:{...(apiKey ? {'X-API-Key':apiKey} : {}),...(post ? {'Content-Type':'application/json'} : {})},
       ...(post ? {method:'POST',body:JSON.stringify(params)} : {})});
     if (!res.ok) throw Error(`Monitoring ${path} HTTP ${res.status}`);
     const reply = await res.json();
+    if (path==='transactions') return reply;
     if (reply.ok!==true || !reply.result) throw Error('Monitoring unavailable: '+path);
     return reply.result;
   }
@@ -191,5 +193,8 @@ export async function monitor(network,{fetcher=fetch,apiKey,wait=ms=>new Promise
     return {...report,revision,treasury:format(treasury.beginParse().loadAddress()),mintFeeNano,
       reserveNano,storageUnitNano,years,itemCodeCells,fundingNano,targets:targets ? readTargets(targets) : null,paused:paused!==0n};
   }
-  return {block,health,core,capacity};
+  const history = (account,lt,limit)=>read('transactions',{
+    account,start_lt:String(BigInt(lt)+1n),sort:'asc',limit:String(limit),
+  });
+  return {block,health,core,capacity,history,getter};
 }

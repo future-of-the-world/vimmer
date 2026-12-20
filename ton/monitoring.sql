@@ -8,3 +8,17 @@ CREATE TABLE snapshots (
     data TEXT NOT NULL CHECK (json_valid(data)),
     PRIMARY KEY (scope, scheduled)
 ) WITHOUT ROWID;
+
+-- One optimistic checkpoint across the related streams. A page and its
+-- daily totals commit together. No messages, payer addresses or tokens.
+CREATE TABLE activity (
+    scope TEXT PRIMARY KEY,
+    revision INTEGER NOT NULL,
+    state TEXT NOT NULL CHECK (json_valid(state))
+) WITHOUT ROWID;
+CREATE TABLE daily (
+    scope TEXT NOT NULL,
+    day INTEGER NOT NULL,
+    totals TEXT NOT NULL CHECK (json_valid(totals)),
+    PRIMARY KEY (scope, day)
+) WITHOUT ROWID;

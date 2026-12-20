@@ -32,4 +32,5 @@ export async function capture(config,{MONITOR,TONCENTER_API_KEY},scheduledTime,o
   await MONITOR.prepare(`INSERT INTO snapshots(scope,scheduled,observed,seqno,data)
     VALUES(?,?,?,?,?) ON CONFLICT(scope,scheduled) DO NOTHING`)
     .bind(scope,scheduled,time,seqno,json).run();
+  return {scope,snapshot,core};
 }
