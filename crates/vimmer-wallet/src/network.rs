@@ -1,11 +1,13 @@
 use super::{Account, Network, Result};
-use serde_json::Value;
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::collections::HashMap;
 use std::{
     fmt,
     str::FromStr,
     thread,
     time::{Duration, Instant},
 };
+use ton_core::{cell::TonHash, types::TonAddress};
 
 const SCALE: u128 = 1_000_000_000;
 
@@ -23,16 +25,27 @@ impl Gram {
             .map(Self)
             .ok_or_else(|| "amount overflow".into())
     }
+}
 
-    pub(crate) fn from_rpc(value: &Value) -> Result<Self> {
-        if let Some(n) = value.as_u64() {
-            return Ok(Self(n.into()));
+// TON Center encodes balances as decimal strings and v2 fee fields as integers.
+// Neither may be rounded through a floating point representation.
+impl<'de> Deserialize<'de> for Gram {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Nanos {
+            Integer(u64),
+            Digits(String),
         }
-        let digits = value
-            .as_str()
-            .filter(|s| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit()))
-            .ok_or("invalid nanogram value from TON Center")?;
-        Ok(Self(digits.parse()?))
+        match Nanos::deserialize(deserializer)? {
+            Nanos::Integer(n) => Ok(Self(n.into())),
+            Nanos::Digits(s) if s.bytes().all(|b| b.is_ascii_digit()) => {
+                s.parse().map(Self).map_err(serde::de::Error::custom)
+            }
+            _ => Err(serde::de::Error::custom("invalid nanogram value")),
+        }
     }
 }
 
@@ -64,29 +77,178 @@ impl FromStr for Gram {
     }
 }
 
+#[derive(Deserialize)]
 pub struct State {
     pub balance: Gram,
-    pub status: &'static str,
-    pub(crate) raw: Value,
+    #[serde(rename = "state")]
+    pub status: Status,
+    #[serde(default)]
+    pub(crate) suspended: bool,
+    pub(crate) code: Option<String>,
+    pub(crate) data: Option<String>,
 }
 
-impl State {
-    pub(crate) fn parse(raw: Value) -> Result<Self> {
-        let status = match raw["state"].as_str() {
-            Some("active") => "active",
-            Some("uninitialized" | "uninit") => "uninitialized",
-            Some("frozen") => "frozen",
-            _ => return Err("unknown TON account state".into()),
-        };
-        Ok(Self {
-            balance: Gram::from_rpc(&raw["balance"])?,
-            status,
-            raw,
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Status {
+    Active,
+    #[serde(alias = "uninit")]
+    Uninitialized,
+    Frozen,
+}
+impl fmt::Display for Status {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Active => "active",
+            Self::Uninitialized => "uninitialized",
+            Self::Frozen => "frozen",
         })
     }
 }
 
-// Same HTTPS origins and public-tier pacing as ton/testnet-local-sign.mjs.
+#[derive(Deserialize)]
+struct V2<T> {
+    ok: bool,
+    result: Option<T>,
+}
+
+impl<T> V2<T> {
+    fn accepted(self) -> Result<T> {
+        self.result
+            .filter(|_| self.ok)
+            .ok_or_else(|| "TON Center rejected request".into())
+    }
+}
+
+#[derive(Serialize)]
+pub(crate) struct Estimate<'a> {
+    pub address: &'a str,
+    pub body: String,
+    pub ignore_chksig: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub init_code: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub init_data: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct EstimateResult {
+    source_fees: Fees,
+}
+
+#[derive(Deserialize)]
+struct Fees {
+    in_fwd_fee: Gram,
+    storage_fee: Gram,
+    gas_fee: Gram,
+    fwd_fee: Gram,
+}
+
+impl Fees {
+    fn total(self) -> Result<Gram> {
+        self.in_fwd_fee
+            .plus(self.storage_fee)?
+            .plus(self.gas_fee)?
+            .plus(self.fwd_fee)
+    }
+}
+
+#[derive(Deserialize)]
+struct WalletStates {
+    wallets: Vec<WalletState>,
+}
+
+#[derive(Deserialize)]
+struct WalletState {
+    address: TonAddress,
+    balance: Option<Gram>,
+}
+
+#[derive(Serialize)]
+struct Broadcast<'a> {
+    boc: &'a str,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct BroadcastResult {
+    pub message_hash: TonHash,
+    pub message_hash_norm: TonHash,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Transactions {
+    pub transactions: Vec<Transaction>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Transaction {
+    pub account: TonAddress,
+    pub hash: TonHash,
+    pub emulated: bool,
+    pub finality: String,
+    pub description: Description,
+    pub in_msg: Option<Inbound>,
+    pub out_msgs: Vec<Outbound>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Description {
+    pub aborted: bool,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Inbound {
+    pub hash_norm: Option<TonHash>,
+    pub hash: TonHash,
+    pub message_content: MessageContent,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct MessageContent {
+    pub hash: TonHash,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Outbound {
+    pub destination: Option<TonAddress>,
+    pub value: Option<Gram>,
+}
+
+// Keep repeated address parameters below common 8 KiB request-line limits.
+// A failed batch must not erase another network's results or turn missing balances into zero.
+fn batch_balances(
+    index: &[Account],
+    mut fetch: impl FnMut(Network, &[&Account]) -> Result<WalletStates>,
+) -> Vec<Option<Gram>> {
+    let mut balances = vec![None; index.len()];
+    for network in [Network::Mainnet, Network::Testnet] {
+        let positions: Vec<_> = index
+            .iter()
+            .enumerate()
+            .filter_map(|(i, a)| (a.network == network).then_some(i))
+            .collect();
+        for chunk in positions.chunks(100) {
+            let accounts: Vec<_> = chunk.iter().map(|&i| &index[i]).collect();
+            let Ok(response) = fetch(network, &accounts) else {
+                continue;
+            };
+            let mut by_address = HashMap::new();
+            for row in response.wallets {
+                by_address
+                    .entry(row.address)
+                    .and_modify(|v| *v = None)
+                    .or_insert(row.balance);
+            }
+            for &i in chunk {
+                if let Ok(key) = index[i].address.parse::<TonAddress>() {
+                    balances[i] = by_address.get(&key).copied().flatten();
+                }
+            }
+        }
+    }
+    balances
+}
+
 // No caller-supplied URLs, redirects or automatic retries of signed messages.
 pub struct Toncenter {
     agent: ureq::Agent,
@@ -109,51 +271,169 @@ impl Default for Toncenter {
 }
 
 impl Toncenter {
-    pub fn state(&mut self, account: &Account) -> Result<State> {
-        State::parse(self.request(account, "getAddressInformation", None)?)
-    }
-
-    pub(crate) fn request(
-        &mut self,
-        account: &Account,
-        method: &str,
-        body: Option<Value>,
-    ) -> Result<Value> {
-        let origin = match account.network {
+    fn endpoint(&mut self, network: Network, path: &str) -> String {
+        let origin = match network {
             Network::Mainnet => "https://toncenter.com",
             Network::Testnet => "https://testnet.toncenter.com",
         };
-        let url = format!("{origin}/api/v2/{method}");
         thread::sleep(self.next.saturating_duration_since(Instant::now()));
         self.next = Instant::now() + Duration::from_millis(1500);
-        let mut response = match body {
-            Some(payload) => self.agent.post(&url).send_json(payload)?,
-            None => {
-                let mut req = self.agent.get(&url).query("address", &account.address);
-                if method == "getTransactions" {
-                    req = req.query("limit", "10");
-                }
-                req.call()?
-            }
-        };
+        format!("{origin}/api/{path}")
+    }
+
+    fn decode<T: DeserializeOwned>(mut response: ureq::http::Response<ureq::Body>) -> Result<T> {
         if !response.status().is_success() {
             return Err("TON Center request failed".into());
         }
-        let mut envelope: Value = response
+        Ok(response
             .body_mut()
             .with_config()
             .limit(2_000_000)
-            .read_json()?;
-        if envelope["ok"] != true || envelope["result"].is_null() {
-            return Err(format!("TON Center did not accept {method}").into());
-        }
-        Ok(envelope["result"].take())
+            .read_json()?)
+    }
+
+    // Use non-indexed state for authorization and fee estimation, not a potentially
+    // stale sequence number from the indexed account overview.
+    pub fn state(&mut self, account: &Account) -> Result<State> {
+        let url = self.endpoint(account.network, "v2/getAddressInformation");
+        let response = self
+            .agent
+            .get(url)
+            .query("address", &account.address)
+            .call()?;
+        Self::decode::<V2<State>>(response)?.accepted()
+    }
+
+    pub(crate) fn estimate(&mut self, network: Network, request: Estimate<'_>) -> Result<Gram> {
+        let url = self.endpoint(network, "v2/estimateFee");
+        let response = self.agent.post(url).send_json(request)?;
+        Self::decode::<V2<EstimateResult>>(response)?
+            .accepted()?
+            .source_fees
+            .total()
+    }
+
+    pub fn balances(&mut self, index: &[Account]) -> Vec<Option<Gram>> {
+        batch_balances(index, |network, accounts| {
+            let url = self.endpoint(network, "v3/walletStates");
+            let mut req = self.agent.get(url);
+            for a in accounts {
+                req = req.query("address", &a.address);
+            }
+            Self::decode(req.call()?)
+        })
+    }
+
+    pub(crate) fn broadcast(&mut self, network: Network, boc: &str) -> Result<BroadcastResult> {
+        let url = self.endpoint(network, "v3/message");
+        Self::decode(self.agent.post(url).send_json(Broadcast { boc })?)
+    }
+
+    pub(crate) fn transactions(
+        &mut self,
+        network: Network,
+        body_hash: &str,
+    ) -> Result<Transactions> {
+        let url = self.endpoint(network, "v3/transactionsByMessage");
+        Self::decode(
+            self.agent
+                .get(url)
+                .query("body_hash", body_hash)
+                .query("direction", "in")
+                .call()?,
+        )
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::{from_value, json};
+
+    fn account(n: u8, network: Network) -> Account {
+        let public_key = [n; 32];
+        Account {
+            name: n.to_string(),
+            network,
+            public_key,
+            address: crate::address(public_key, network).unwrap(),
+        }
+    }
+
+    #[test]
+    fn batches_by_network_and_restores_vault_order() {
+        let main = Network::Mainnet;
+        let test = Network::Testnet;
+        let index = [
+            account(1, test),
+            account(2, main),
+            account(3, test),
+            account(4, main),
+        ];
+        let mut requests = 0;
+        let balances = batch_balances(&index, |network, accounts| {
+            requests += 1;
+            assert_eq!(accounts.len(), 2);
+            assert!(accounts.iter().all(|a| a.network == network));
+            let raw = |i: usize| {
+                accounts[i]
+                    .address
+                    .parse::<TonAddress>()
+                    .unwrap()
+                    .to_hex()
+                    .to_uppercase()
+            };
+            Ok(from_value(json!({"wallets":[
+                {"address":raw(1),"balance":accounts[1].name},
+                {"address":raw(0),"balance":accounts[0].name}
+            ]}))?)
+        });
+        assert_eq!(requests, 2);
+        assert_eq!(
+            balances,
+            [Some(Gram(1)), Some(Gram(2)), Some(Gram(3)), Some(Gram(4))]
+        );
+    }
+
+    #[test]
+    fn failed_missing_and_duplicate_balances_are_not_zero() {
+        let index: Vec<_> = (1..=101).map(|n| account(n, Network::Testnet)).collect();
+        let mut sizes = vec![];
+        let balances = batch_balances(&index, |_, accounts| {
+            sizes.push(accounts.len());
+            if accounts.len() == 1 {
+                return Err("offline".into());
+            }
+            Ok(from_value(json!({"wallets":[
+                {"address":accounts[0].address,"balance":"0"},
+                {"address":accounts[1].address,"balance":1},
+                {"address":accounts[1].address,"balance":2},
+                {"address":accounts[2].address,"balance":null}
+            ]}))?)
+        });
+        assert_eq!(sizes, [100, 1]);
+        assert_eq!(balances[0], Some(Gram(0)));
+        assert!(balances[1..].iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn v2_rejects_errors_and_malformed_fees() -> Result<()> {
+        let result: V2<EstimateResult> = from_value(json!({
+            "ok":true, "result":{"source_fees":{"in_fwd_fee":10,"storage_fee":1,"gas_fee":"100","fwd_fee":20}}
+        }))?;
+        assert_eq!(result.accepted()?.source_fees.total()?, Gram(131));
+        assert!(
+            from_value::<V2<State>>(json!({"ok":false,"error":"failure"}))?
+                .accepted()
+                .is_err()
+        );
+        assert!(from_value::<EstimateResult>(json!({"source_fees":{}})).is_err());
+        for invalid in [json!(-1), json!(1.2), json!("+42"), json!(""), json!("1e5")] {
+            assert!(from_value::<Gram>(invalid).is_err());
+        }
+        Ok(())
+    }
+
     #[test]
     fn exact_gram_amounts() {
         for (digits, nanos) in [
@@ -180,6 +460,6 @@ mod tests {
         ] {
             assert!(s.parse::<Gram>().is_err(), "{s}");
         }
-        assert!(State::parse(serde_json::json!({"state":"active"})).is_err());
+        assert!(serde_json::from_str::<State>(r#"{"state":"active"}"#).is_err());
     }
 }

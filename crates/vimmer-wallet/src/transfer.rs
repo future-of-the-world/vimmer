@@ -1,6 +1,6 @@
+use crate::network::{BroadcastResult, Estimate, Status, Transactions};
 use crate::{Account, Accounts, Gram, Network, Result, State, Toncenter, mnemonic::wallet};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use serde_json::{Value, json};
 use std::time::{SystemTime, UNIX_EPOCH};
 use ton::{
     block_tlb::{CommonMsgInfoInt, Msg},
@@ -30,23 +30,19 @@ fn boc(cell: &TonCell) -> Result<String> {
 }
 
 fn sequence(wallet: &TonWallet, state: &State) -> Result<(u32, bool)> {
-    if state.raw["suspended"] == true {
+    if state.suspended {
         return Err("wallet is suspended".into());
     }
     match state.status {
-        "uninitialized" => return Ok((0, true)),
-        "active" => (),
-        _ => return Err("wallet is not spendable".into()),
+        Status::Uninitialized => return Ok((0, true)),
+        Status::Active => (),
+        Status::Frozen => return Err("wallet is not spendable".into()),
     }
-    let cell = |field: &str| -> Result<TonCell> {
-        Ok(TonCell::from_boc_base64(
-            state.raw[field].as_str().ok_or("missing account state")?,
-        )?)
-    };
-    if cell("code")?.hash()? != WalletVersion::get_code(wallet.version)?.hash()? {
+    let code = TonCell::from_boc_base64(state.code.as_deref().ok_or("missing account code")?)?;
+    if code.hash()? != WalletVersion::get_code(wallet.version)?.hash()? {
         return Err("unexpected wallet contract code".into());
     }
-    let data = WalletV5Data::from_cell(&cell("data")?)?;
+    let data = WalletV5Data::from_boc_base64(state.data.as_deref().ok_or("missing account data")?)?;
     if !data.sign_allowed
         || data.wallet_id != wallet.wallet_id
         || data.public_key.as_slice() != wallet.key_pair.public_key
@@ -140,8 +136,7 @@ impl Transfer {
             &state,
             now()?.checked_add(120).ok_or("invalid clock")?,
         )?;
-        let fees = rpc.request(source, "estimateFee", Some(plan.estimate_request()?))?;
-        plan.fee = source_fee(&fees)?;
+        plan.fee = rpc.estimate(source.network, plan.estimate_request()?)?;
         if plan.total()? > state.balance {
             return Err("insufficient balance including estimated network fee".into());
         }
@@ -192,28 +187,32 @@ impl Transfer {
         self.amount.plus(self.fee)
     }
 
-    fn estimate_request(&self) -> Result<Value> {
+    fn estimate_request(&self) -> Result<Estimate<'_>> {
         // W5 appends the signature to the signing cell. Estimate with zero bytes only.
         let mut builder = TonCell::builder();
         builder.write_cell(&self.body)?;
         builder.write_bits([0; 64], 512)?;
         let placeholder = builder.build()?;
-        let mut request =
-            json!({"address":self.source.address, "body":boc(&placeholder)?, "ignore_chksig":true});
+        let mut request = Estimate {
+            address: &self.source.address,
+            body: boc(&placeholder)?,
+            ignore_chksig: true,
+            init_code: None,
+            init_data: None,
+        };
         if self.sequence.1 {
             let w = &self.wallet;
-            request["init_code"] = boc(WalletVersion::get_code(w.version)?)?.into();
-            request["init_data"] = boc(&WalletVersion::get_default_data(
+            request.init_code = Some(boc(WalletVersion::get_code(w.version)?)?);
+            request.init_data = Some(boc(&WalletVersion::get_default_data(
                 w.version,
                 &w.key_pair,
                 w.wallet_id,
-            )?)?
-            .into();
+            )?)?);
         }
         Ok(request)
     }
 
-    fn signed(&self, accounts: &Accounts) -> Result<(String, String)> {
+    fn signed(&self, accounts: &Accounts) -> Result<SignedMessage> {
         // The passwordless preview may have used a different or tampered vault.
         if accounts.get(&self.source.name)? != &self.source
             || self
@@ -228,14 +227,20 @@ impl Transfer {
         let mut signer = self.wallet.clone();
         signer.key_pair.secret_key = key.to_keypair_bytes();
         let signed = signer.sign_ext_in_body(&self.body)?;
-        let hash = STANDARD.encode(signed.hash()?.as_slice());
+        let body_hash = *signed.hash()?;
         let external = self
             .wallet
             .create_ext_in_msg_from_body(signed, self.sequence.1)?;
         // Preserve the original external message hash by inlining the body when it fits.
         let mut message = Msg::<TonCell>::from_cell(&external)?;
         message.body.layout = EitherRefLayout::Native;
-        Ok((boc(&message.to_cell()?)?, hash))
+        let cell = message.to_cell()?;
+        Ok(SignedMessage {
+            encoded: boc(&cell)?,
+            hash: *cell.hash()?,
+            normalized: message.cell_hash_normalized()?,
+            body_hash,
+        })
     }
 
     fn revalidate(&self, state: &State, timestamp: u32) -> Result<()> {
@@ -250,67 +255,75 @@ impl Transfer {
 
     pub fn submit(self, rpc: &mut Toncenter, accounts: &Accounts) -> Result<Receipt> {
         self.revalidate(&rpc.state(&self.source)?, now()?)?;
-        let (encoded, hash) = self.signed(accounts)?;
-        // A lost response does not mean a lost transaction. Never retry a write.
-        rpc.request(&self.source, "sendBoc", Some(json!({"boc":encoded}))).map_err(|_|
-            format!("broadcast outcome unknown (signed body {hash}); check account history before retrying"))?;
+        let signed = self.signed(accounts)?;
+        // A timeout or mismatched response is ambiguous: never broadcast twice.
+        let response = rpc.broadcast(self.source.network, &signed.encoded);
+        if !response.is_ok_and(|r| signed.matches(&r)) {
+            return Err(format!(
+                "broadcast outcome unknown (signed body {}); check account history before retrying",
+                signed.body_hash.to_base64()
+            )
+            .into());
+        }
         Ok(Receipt {
-            source: self.source,
+            source: self.wallet.address,
+            network: self.source.network,
             destination: self.recipient.address,
             amount: self.amount,
-            body_hash: hash,
+            normalized: signed.normalized,
+            message_hash: signed.hash,
+            body_hash: signed.body_hash.to_base64(),
         })
     }
 }
 
-fn source_fee(response: &Value) -> Result<Gram> {
-    ["in_fwd_fee", "storage_fee", "gas_fee", "fwd_fee"]
-        .into_iter()
-        .try_fold(Gram(0), |total, field| {
-            total.plus(Gram::from_rpc(&response["source_fees"][field])?)
-        })
+struct SignedMessage {
+    encoded: String,
+    hash: TonHash,
+    normalized: TonHash,
+    body_hash: TonHash,
+}
+
+impl SignedMessage {
+    fn matches(&self, response: &BroadcastResult) -> bool {
+        response.message_hash == self.hash && response.message_hash_norm == self.normalized
+    }
 }
 
 pub struct Receipt {
-    source: Account,
+    source: TonAddress,
+    network: Network,
     destination: TonAddress,
     amount: Gram,
+    normalized: TonHash,
+    message_hash: TonHash,
     pub body_hash: String,
 }
 
-// TON Center represents 256-bit hashes as either hex or standard Base64.
-fn rpc_hash(value: &Value) -> Option<String> {
-    let s = value.as_str()?;
-    let hash = s.parse::<TonHash>().ok()?;
-    Some(STANDARD.encode(hash.as_slice()))
-}
-
 impl Receipt {
-    // Sequence advances alone do not identify this payment. Match the signed
-    // body and the actual outgoing message, not just an accepted external request.
-    fn find(&self, transactions: &Value) -> Result<Option<String>> {
-        let list = transactions
-            .as_array()
-            .ok_or("invalid transaction response")?;
-        for tx in list {
-            if rpc_hash(&tx["in_msg"]["body_hash"]).as_ref() != Some(&self.body_hash) {
+    fn find(&self, response: &Transactions) -> Result<Option<String>> {
+        for tx in &response.transactions {
+            let Some(inbound) = &tx.in_msg else { continue };
+            // A body hash is a search key, not proof that the right wallet ran.
+            let matches_message = match inbound.hash_norm {
+                Some(hash) => hash == self.normalized,
+                None => inbound.hash == self.message_hash,
+            };
+            if tx.account != self.source
+                || tx.emulated
+                || tx.finality != "finalized"
+                || inbound.message_content.hash.to_base64() != self.body_hash
+                || !matches_message
+            {
                 continue;
             }
-            let sent = tx["out_msgs"].as_array().is_some_and(|messages| {
-                messages.iter().any(|msg| {
-                    msg["destination"]
-                        .as_str()
-                        .and_then(|s| s.parse::<TonAddress>().ok())
-                        .as_ref()
-                        == Some(&self.destination)
-                        && Gram::from_rpc(&msg["value"]).ok() == Some(self.amount)
-                })
+            let sent = tx.out_msgs.iter().any(|msg| {
+                msg.destination == Some(self.destination) && msg.value == Some(self.amount)
             });
-            if !sent {
+            if tx.description.aborted || !sent {
                 return Err("wallet transaction found without the expected outgoing transfer; inspect before retrying".into());
             }
-            let hash = rpc_hash(&tx["transaction_id"]["hash"]).ok_or("invalid transaction hash")?;
-            return Ok(Some(hash));
+            return Ok(Some(tx.hash.to_base64()));
         }
         Ok(None)
     }
@@ -318,7 +331,7 @@ impl Receipt {
     pub fn confirm(&self, rpc: &mut Toncenter) -> Result<Option<String>> {
         for _ in 0..8 {
             let response = rpc
-                .request(&self.source, "getTransactions", None)
+                .transactions(self.network, &self.body_hash)
                 .map_err(|_| "confirmation unavailable; check account history before retrying")?;
             if let Some(tx) = self.find(&response)? {
                 return Ok(Some(tx));

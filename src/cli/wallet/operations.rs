@@ -5,10 +5,7 @@ use vimmer_wallet::{Gram, Toncenter, Transfer};
 
 pub(super) fn overview(index: &[Account]) -> Result<()> {
     let mut rpc = Toncenter::default();
-    let balances: Vec<_> = index
-        .iter()
-        .map(|a| rpc.state(a).map(|s| s.balance).ok())
-        .collect();
+    let balances = rpc.balances(index);
     println!("{}", balance_table(index, &balances));
     if balances.iter().any(Option::is_none) {
         return Err("some balances are unavailable from TON Center".into());
