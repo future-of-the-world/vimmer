@@ -4,7 +4,11 @@ import { validName } from './client.mjs';
 import { identity } from './core-item.mjs';
 import { collectionAddress, tonNetwork } from './network.mjs';
 
-const pageSize = 30;
+const initialPage = 30;
+const catchUpPage = 120;
+const maxPages = 50;
+const itemBatch = 50;
+const syncBudget = 45_000;
 const zeroHash = '0'.repeat(64);
 
 function transactionHash(hash) {
@@ -44,6 +48,31 @@ export function discovery(config, initializer, fetcher = fetch) {
   if (initializer.hash().toString('hex') !== config.mintCode.initializer) throw Error('Wrong initializer');
 
   async function sync({DB, TONCENTER_API_KEY}) {
+    const deadline = Date.now()+syncBudget;
+    let next = 0;
+    async function read(path,params) {
+      if (Math.max(next,Date.now()) >= deadline) return;
+      const delay = next-Date.now();
+      if (delay > 0) await new Promise(resolve=>setTimeout(resolve,delay));
+      const remaining = deadline-Date.now();
+      if (remaining <= 0) return;
+      next = Date.now() + (TONCENTER_API_KEY ? 110 : 1100);
+      const response = await fetcher(network.origin+'/api/v3/'+path+'?'+params,{
+        headers:TONCENTER_API_KEY ? {'X-API-Key':TONCENTER_API_KEY} : {},
+        redirect:'manual',signal:AbortSignal.timeout(Math.min(12000,remaining)),
+      });
+      if (!response.ok) throw Error('Discovery '+path+' HTTP '+response.status);
+      return response.json();
+    }
+
+    // Share RPC pacing across pages. Only a full, finalized page warrants
+    // another request; each completed batch survives a later interruption.
+    for (let page=0; page<maxPages && Date.now()<deadline; page++) {
+      if (!await syncPage(DB,read,page ? catchUpPage : initialPage)) break;
+    }
+  }
+
+  async function syncPage(DB,read,pageSize) {
     let cursor = await DB.prepare('SELECT * FROM checkpoint WHERE singleton=1').first();
     if (!cursor) {
       await DB.prepare('INSERT OR IGNORE INTO checkpoint VALUES (1,?,?,?,0)').bind(scope,'0',zeroHash).run();
@@ -51,22 +80,11 @@ export function discovery(config, initializer, fetcher = fetch) {
     }
     if (cursor.collection !== scope) throw Error('Wrong discovery database');
 
-    let next = 0;
-    async function read(path,params) {
-      const delay = next-Date.now();
-      if (delay > 0) await new Promise(resolve=>setTimeout(resolve,delay));
-      next = Date.now() + (TONCENTER_API_KEY ? 110 : 1100);
-      const response = await fetcher(network.origin+'/api/v3/'+path+'?'+params,{
-        headers:TONCENTER_API_KEY ? {'X-API-Key':TONCENTER_API_KEY} : {},
-        redirect:'manual',signal:AbortSignal.timeout(12000),
-      });
-      if (!response.ok) throw Error('Discovery '+path+' HTTP '+response.status);
-      return response.json();
-    }
-
-    const {transactions} = await read('transactions',new URLSearchParams({
+    const result = await read('transactions',new URLSearchParams({
       account:address,start_lt:String(BigInt(cursor.lt)+1n),sort:'asc',limit:String(pageSize),
     }));
+    if (result === undefined) return;
+    const {transactions} = result;
     if (!Array.isArray(transactions) || transactions.length > pageSize) throw Error('Invalid transaction page');
     let {lt,hash} = cursor;
     const ids = new Set();
@@ -85,10 +103,16 @@ export function discovery(config, initializer, fetcher = fetch) {
 
     if (lt === cursor.lt && (cursor.ready || lt === '0')) return;
     const writes = [];
-    if (ids.size) {
-      const params = new URLSearchParams({collection_address:address,limit:String(ids.size)});
-      for (const id of ids) params.append('index',id);
-      const {nft_items} = await read('nft/items',params);
+    // Decimal 256-bit indices share the URL. Bound its size independently
+    // of transaction page size and commit only after every chunk verifies.
+    const keys = [...ids];
+    for (let start=0; start<keys.length; start+=itemBatch) {
+      const chunk = keys.slice(start,start+itemBatch);
+      const params = new URLSearchParams({collection_address:address,limit:String(chunk.length)});
+      for (const id of chunk) params.append('index',id);
+      const items = await read('nft/items',params);
+      if (items === undefined) return;
+      const {nft_items} = items;
       for (const item of nft_items) {
         if (!ids.delete(item.index) || !item.init || !Address.parse(item.collection_address).equals(collection) ||
             !validName(item.content?.name)) throw Error('Invalid indexed NFT');
@@ -103,13 +127,14 @@ export function discovery(config, initializer, fetcher = fetch) {
           ON CONFLICT(name) DO UPDATE SET id=NULL WHERE id<>excluded.id`)
           .bind(item.content.name.toLowerCase(),Buffer.from(id.toString(16).padStart(64,'0'),'hex')));
       }
-      if (ids.size) throw Error('NFT index has not caught up');
     }
+    if (ids.size) throw Error('NFT index has not caught up');
     // Never rewind a newer checkpoint when scheduled invocations overlap.
     writes.push(DB.prepare(`UPDATE checkpoint SET lt=?,hash=?,ready=?
       WHERE singleton=1 AND collection=? AND lt=? AND hash=?`)
       .bind(lt,hash,Number(cursor.ready || transactions.length<pageSize),scope,cursor.lt,cursor.hash));
     await DB.batch(writes);
+    return transactions.length === pageSize && transactions.at(-1).lt === lt;
   }
 
   return {scope,sync};

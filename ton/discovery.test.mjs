@@ -113,6 +113,68 @@ test('discovery retries gaps, delays and atomic failures; refusals and replays a
   await assert.rejects(other.sync({DB}),/Wrong discovery database/);
 });
 
+test('catch-up chunks metadata and resumes at the last complete page after a delay',async t=>{
+  const DB = database(t);
+  const transactions = Array.from({length:150},(_,i)=>transaction(i+1,i+1));
+  const calls = [];
+  let delayed = true;
+  const {sync} = discovery(config,initializer,async url=>{
+    const {pathname,searchParams:p} = new URL(url);
+    const limit = Number(p.get('limit'));
+    if (pathname.endsWith('/transactions')) {
+      const start = BigInt(p.get('start_lt'));
+      calls.push([start,limit]);
+      return Response.json({transactions:transactions.filter(tx=>BigInt(tx.lt)>=start).slice(0,limit)});
+    }
+    const ids = p.getAll('index');
+    assert.equal(ids.length,limit);
+    calls.push(limit);
+    if (delayed && ids.includes('150')) ids.pop();
+    return Response.json({nft_items:ids.map(i=>item(BigInt(i),'Art_'+i))});
+  });
+  const poll = ()=>sync({DB,TONCENTER_API_KEY:'local'});
+  const position = ()=>DB.prepare('SELECT lt,ready,(SELECT count(*) FROM drawings) AS n FROM checkpoint').first();
+  await assert.rejects(poll(),/not caught up/);
+  assert.deepEqual(calls,[[1n,30],30,[BigInt(lt(31)),120],50,50,20]);
+  assert.deepEqual({...position()},{lt:lt(30),ready:0,n:30});
+  calls.length = 0;
+  delayed = false;
+  await poll();
+  assert.deepEqual(calls,[[BigInt(lt(31)),30],30,[BigInt(lt(61)),120],50,40]);
+  assert.deepEqual({...position()},{lt:lt(150),ready:1,n:150});
+});
+
+test('catch-up stops at a pending tail, deadline or 50 pages, even with more history',async t=>{
+  const DB = database(t);
+  let clock = 0, calls = 0, pending = true;
+  t.mock.method(Date,'now',()=>clock);
+  const {sync} = discovery(config,initializer,async url=>{
+    const p = new URL(url).searchParams;
+    const start = BigInt(p.get('start_lt'));
+    const first = start===1n ? 1 : Number(start-9007199254740992n);
+    const transactions = Array.from({length:Number(p.get('limit'))},(_,i)=>{
+      const n = first+i;
+      return {account:config.vimmersAddress,lt:lt(n),hash:hash(n),prev_trans_lt:lt(n-1),
+        prev_trans_hash:hash(n-1),out_msgs:[]};
+    });
+    if (pending) transactions.at(-1).finality = 1;
+    clock += ++calls===2 ? 45000 : 200;
+    return Response.json({transactions});
+  });
+  const poll = ()=>sync({DB,TONCENTER_API_KEY:'local'});
+  const position = ()=>DB.prepare('SELECT lt FROM checkpoint').first().lt;
+  await poll();
+  assert.equal(calls,1);
+  assert.equal(position(),lt(29));
+  pending = false;
+  await poll();
+  assert.equal(calls,2);
+  assert.equal(position(),lt(59));
+  await poll();
+  assert.equal(calls,52);
+  assert.equal(position(),lt(59+30+49*120));
+});
+
 test('search validates, limits, normalizes cache keys and pages literal prefixes with exact first',async t=>{
   const DB = database(t);
   const cache = new Map(), pending = [];
