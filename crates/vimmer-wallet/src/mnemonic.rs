@@ -73,6 +73,10 @@ impl Recovery {
     }
 
     pub fn public_key(&self) -> Result<[u8; 32]> {
+        Ok(self.signing_key()?.verifying_key().to_bytes())
+    }
+
+    pub(crate) fn signing_key(&self) -> Result<SigningKey> {
         let secret = match self.scheme {
             Scheme::Multichain => {
                 let phrase = Mnemonic::parse_in_normalized(Language::English, &self.words)?;
@@ -89,7 +93,7 @@ impl Recovery {
                 seed
             }
         };
-        Ok(SigningKey::from_bytes(&secret).verifying_key().to_bytes())
+        Ok(SigningKey::from_bytes(&secret))
     }
 }
 
@@ -121,6 +125,12 @@ fn valid_native(words: &str, password: &str) -> bool {
 
 // TEP-3 V5R1, basechain, subwallet zero. Never pass secret material to the address codec.
 pub fn address(public_key: [u8; 32], network: Network) -> Result<String> {
+    Ok(wallet(public_key, network)?
+        .address
+        .to_base64_url_flags(true, network == Network::Testnet))
+}
+
+pub(crate) fn wallet(public_key: [u8; 32], network: Network) -> Result<TonWallet> {
     let wallet_id = match network {
         Network::Mainnet => 0x7fff_ff11,
         Network::Testnet => 0x7fff_fffd,
@@ -129,8 +139,10 @@ pub fn address(public_key: [u8; 32], network: Network) -> Result<String> {
         public_key: public_key.to_vec(),
         secret_key: vec![],
     };
-    let wallet = TonWallet::new_with_params(WalletVersion::V5R1, keys, 0, wallet_id)?;
-    Ok(wallet
-        .address
-        .to_base64_url_flags(true, network == Network::Testnet))
+    Ok(TonWallet::new_with_params(
+        WalletVersion::V5R1,
+        keys,
+        0,
+        wallet_id,
+    )?)
 }

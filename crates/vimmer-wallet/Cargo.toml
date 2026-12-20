@@ -6,6 +6,8 @@ rust-version = "1.95.0"
 publish = false
 
 [dependencies]
+base64 = "0.22"
+ureq = { version = "3.6", default-features = false, features = ["rustls", "json"] }
 aes-gcm = { version = "0.10", features = ["zeroize"] }
 argon2 = { version = "0.5", features = ["zeroize"] }
 bip39 = { version = "2.2", features = ["zeroize"] }

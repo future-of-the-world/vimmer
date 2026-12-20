@@ -1,9 +1,14 @@
-//! Offline V5R1 accounts. Only the public index is available before authentication.
+//! V5R1 accounts, GRAM transfers and text signing. Only public records are available before authentication.
 mod mnemonic;
+mod network;
+mod signing;
+mod transfer;
 mod vault;
 
 pub use mnemonic::{Recovery, Scheme, address};
+pub use network::{Gram, State, Toncenter};
 use serde::{Deserialize, Serialize};
+pub use transfer::{Receipt, Transfer};
 pub use vault::Vault;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -24,7 +29,7 @@ impl Network {
     }
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Account {
     pub name: String,
     pub network: Network,
