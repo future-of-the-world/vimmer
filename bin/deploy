@@ -182,8 +182,9 @@ def publish(args, output):
                 )
             elif args.discovery_db:
                 raise ValueError("Discovery requires a core gallery")
-            # Publish art first; never serve the gallery's assets on its domain.
-            art = worker_config("vimmers-art-dev", "preview." + host)
+            # At the replacement testnet rollout, move the existing preview domain
+            # from vimmers-art-dev and verify it before retiring the old Worker.
+            art = worker_config("vimmers-preview-dev", "preview." + host)
             art.update(main="worker.mjs", compatibility_flags=["fetch_redirect_error"])
             publish_worker(tmp, art)
         publish_worker(tmp, site)

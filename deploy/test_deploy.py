@@ -188,7 +188,7 @@ class DeployTest(unittest.TestCase):
             art_config = self.upload.with_suffix(".art")
             if site == "vimmers":
                 art = json.loads(art_config.read_text())
-                self.assertEqual(art["name"], "vimmers-art-dev")
+                self.assertEqual(art["name"], "vimmers-preview-dev")
                 self.assertEqual(art["main"], "worker.mjs")
                 self.assertNotIn("assets", art)
                 self.assertEqual(art["routes"], [{"pattern": "preview.vimmers.dev", "custom_domain": True}])
