@@ -1,4 +1,5 @@
 use crate::network::{BroadcastResult, Estimate, Status, Transactions};
+use crate::quantum::{QuantumBackup, published};
 use crate::{Account, Accounts, Gram, Network, Result, State, Toncenter, mnemonic::wallet};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -56,6 +57,7 @@ struct Recipient {
     named: Option<Account>,
     address: TonAddress,
     bounce: bool,
+    reserve_record: Option<TonCell>,
 }
 
 impl Recipient {
@@ -91,6 +93,16 @@ impl Recipient {
             named: named.cloned(),
             address,
             bounce,
+            reserve_record: None,
+        })
+    }
+
+    fn reserve(backup: &QuantumBackup) -> Result<Self> {
+        Ok(Self {
+            named: Some(backup.account.clone()),
+            address: backup.account.address.parse()?,
+            bounce: false,
+            reserve_record: Some(backup.body()?),
         })
     }
 
@@ -100,6 +112,10 @@ impl Recipient {
             TLBCoins::from_num(&amount.0)?,
         );
         info.bounce = self.bounce;
+        // A TEP-911 body is too large to inline alongside the message header.
+        if let Some(record) = &self.reserve_record {
+            return Ok(Msg::new(info, record.clone()).to_cell()?);
+        }
         // @ton/core stores the empty payment body inline; Msg::new defaults to a reference.
         let mut message = Msg::new(info, TonCell::empty().clone());
         message.body.layout = EitherRefLayout::ToCell;
@@ -128,6 +144,24 @@ impl Transfer {
         to: &str,
     ) -> Result<Self> {
         let recipient = Recipient::resolve(index, source.network, to)?;
+        Self::estimate(rpc, source, recipient, amount)
+    }
+
+    pub fn prepare_backup(rpc: &mut Toncenter, backup: &QuantumBackup) -> Result<Self> {
+        Self::estimate(
+            rpc,
+            &backup.account,
+            Recipient::reserve(backup)?,
+            QuantumBackup::AMOUNT,
+        )
+    }
+
+    fn estimate(
+        rpc: &mut Toncenter,
+        source: &Account,
+        recipient: Recipient,
+        amount: Gram,
+    ) -> Result<Self> {
         let state = rpc.state(source)?;
         let mut plan = Self::build(
             source,
@@ -255,6 +289,13 @@ impl Transfer {
 
     pub fn submit(self, rpc: &mut Toncenter, accounts: &Accounts) -> Result<Receipt> {
         self.revalidate(&rpc.state(&self.source)?, now()?)?;
+        let reserve_hash = self
+            .recipient
+            .reserve_record
+            .as_ref()
+            .map(TonCell::hash)
+            .transpose()?
+            .copied();
         let signed = self.signed(accounts)?;
         // A timeout or mismatched response is ambiguous: never broadcast twice.
         let response = rpc.broadcast(self.source.network, &signed.encoded);
@@ -270,6 +311,7 @@ impl Transfer {
             network: self.source.network,
             destination: self.recipient.address,
             amount: self.amount,
+            reserve_hash,
             normalized: signed.normalized,
             message_hash: signed.hash,
             body_hash: signed.body_hash.to_base64(),
@@ -295,6 +337,7 @@ pub struct Receipt {
     network: Network,
     destination: TonAddress,
     amount: Gram,
+    reserve_hash: Option<TonHash>,
     normalized: TonHash,
     message_hash: TonHash,
     pub body_hash: String,
@@ -317,9 +360,12 @@ impl Receipt {
             {
                 continue;
             }
-            let sent = tx.out_msgs.iter().any(|msg| {
-                msg.destination == Some(self.destination) && msg.value == Some(self.amount)
-            });
+            let sent = match self.reserve_hash {
+                Some(expected) => published(tx, self.source, expected),
+                None => tx.out_msgs.iter().any(|msg| {
+                    msg.destination == Some(self.destination) && msg.value == Some(self.amount)
+                }),
+            };
             if tx.description.aborted || !sent {
                 return Err("wallet transaction found without the expected outgoing transfer; inspect before retrying".into());
             }
@@ -331,7 +377,7 @@ impl Receipt {
     pub fn confirm(&self, rpc: &mut Toncenter) -> Result<Option<String>> {
         for _ in 0..8 {
             let response = rpc
-                .transactions(self.network, &self.body_hash)
+                .transactions(self.network, &self.body_hash, "in")
                 .map_err(|_| "confirmation unavailable; check account history before retrying")?;
             if let Some(tx) = self.find(&response)? {
                 return Ok(Some(tx));

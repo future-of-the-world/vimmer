@@ -99,6 +99,69 @@ fn rejected(state: &ShardAccount, message: Vec<u8>, code: i32) -> Result<()> {
 }
 
 #[test]
+fn publishes_tep911_as_an_outgoing_self_message() -> Result<()> {
+    let accounts = accounts()?;
+    let backup = accounts.quantum_backup("test")?;
+    let source = accounts.get("test")?;
+    let state: State = from_value(json!({"status":"uninit","balance":FUNDS.to_string()}))?;
+    let transfer = Transfer::build(
+        source,
+        Recipient::reserve(&backup)?,
+        QuantumBackup::AMOUNT,
+        &state,
+        TIME + 120,
+    )?;
+    let wallet = transfer.wallet.address;
+    let signed = transfer.signed(&accounts)?;
+    let result = execute(
+        &funded(wallet),
+        STANDARD.decode(&signed.encoded)?,
+        1_000_000,
+    )?
+    .into_success()?;
+    let tx = result.tx_parsed()?;
+    assert_eq!(tx.out_msgs_cnt, 1);
+    let msg = &tx.msgs.out_msgs[0];
+    let ton::block_tlb::CommonMsgInfo::Int(info) = &msg.info else {
+        panic!("not an internal message")
+    };
+    assert!(!info.bounce && !info.bounced);
+    assert_eq!(info.value.coins.to_u128(), 1_000_000);
+    assert_eq!(TonAddress::from_msg_address(msg.src())?, wallet);
+    assert_eq!(TonAddress::from_msg_address(msg.dst())?, wallet);
+    let hash = *msg.body.value.hash()?;
+    assert_eq!(hash, *backup.body()?.hash()?);
+
+    let receipt = Receipt {
+        source: wallet,
+        network: source.network,
+        destination: wallet,
+        amount: QuantumBackup::AMOUNT,
+        reserve_hash: Some(hash),
+        normalized: signed.normalized,
+        message_hash: signed.hash,
+        body_hash: signed.body_hash.to_base64(),
+    };
+    let tx_hash = tx.cell_hash()?.to_base64();
+    let mut response: Transactions = from_value(json!({"transactions":[{
+        "account":wallet.to_hex(),"hash":tx_hash,"emulated":false,"finality":"finalized",
+        "description":{"aborted":false},
+        "in_msg":{"hash":signed.hash.to_hex(),"hash_norm":signed.normalized.to_hex(),
+            "message_content":{"hash":receipt.body_hash}},
+        "out_msgs":[{"source":wallet.to_hex(),"destination":wallet.to_hex(),
+            "bounced":info.bounced,"value":"1000000","message_content":{"hash":hash.to_hex()}}]
+    }]}))?;
+    assert_eq!(receipt.find(&response)?, Some(tx_hash));
+    response.transactions[0].out_msgs[0]
+        .message_content
+        .as_mut()
+        .unwrap()
+        .hash = TonHash::ZERO;
+    assert!(receipt.find(&response).is_err());
+    Ok(())
+}
+
+#[test]
 fn deploy_pay_recover_and_pay_again() -> Result<()> {
     let phrase = Recovery::generate()?;
     assert_eq!(phrase.words.split_whitespace().count(), 12);

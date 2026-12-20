@@ -146,7 +146,15 @@ struct WalletStates {
 #[derive(Deserialize)]
 struct WalletState {
     address: TonAddress,
-    balance: Option<Gram>,
+    #[serde(flatten)]
+    summary: WalletSummary,
+}
+
+#[derive(Default, Clone, Copy, Deserialize)]
+pub struct WalletSummary {
+    pub balance: Option<Gram>,
+    // An indexer can report a publication, but cannot verify local ownership.
+    pub pq_keys_published: Option<bool>,
 }
 
 #[derive(Serialize)]
@@ -195,17 +203,20 @@ pub(crate) struct MessageContent {
 
 #[derive(Deserialize)]
 pub(crate) struct Outbound {
+    pub source: Option<TonAddress>,
     pub destination: Option<TonAddress>,
+    pub bounced: Option<bool>,
+    pub message_content: Option<MessageContent>,
     pub value: Option<Gram>,
 }
 
 // Keep repeated address parameters below common 8 KiB request-line limits.
 // A failed batch must not erase another network's results or turn missing balances into zero.
-fn batch_balances(
+fn batch_summaries(
     index: &[Account],
     mut fetch: impl FnMut(Network, &[&Account]) -> Result<WalletStates>,
-) -> Vec<Option<Gram>> {
-    let mut balances = vec![None; index.len()];
+) -> Vec<WalletSummary> {
+    let mut summaries = vec![WalletSummary::default(); index.len()];
     for network in [Network::Mainnet, Network::Testnet] {
         let positions: Vec<_> = index
             .iter()
@@ -221,17 +232,17 @@ fn batch_balances(
             for row in response.wallets {
                 by_address
                     .entry(row.address)
-                    .and_modify(|v| *v = None)
-                    .or_insert(row.balance);
+                    .and_modify(|v| *v = WalletSummary::default())
+                    .or_insert(row.summary);
             }
             for &i in chunk {
                 if let Ok(key) = index[i].address.parse::<TonAddress>() {
-                    balances[i] = by_address.get(&key).copied().flatten();
+                    summaries[i] = by_address.get(&key).copied().unwrap_or_default();
                 }
             }
         }
     }
-    balances
+    summaries
 }
 
 // No caller-supplied URLs, redirects or automatic retries of signed messages.
@@ -298,7 +309,14 @@ impl Toncenter {
     }
 
     pub fn balances(&mut self, index: &[Account]) -> Vec<Option<Gram>> {
-        batch_balances(index, |network, accounts| {
+        self.summaries(index)
+            .into_iter()
+            .map(|s| s.balance)
+            .collect()
+    }
+
+    pub fn summaries(&mut self, index: &[Account]) -> Vec<WalletSummary> {
+        batch_summaries(index, |network, accounts| {
             let url = self.endpoint(network, "walletStates");
             let mut req = self.agent.get(url);
             for a in accounts {
@@ -306,6 +324,12 @@ impl Toncenter {
             }
             Self::decode(req.call()?)
         })
+    }
+
+    pub fn quantum_status(&mut self, account: &Account) -> Result<bool> {
+        self.summaries(std::slice::from_ref(account))[0]
+            .pq_keys_published
+            .ok_or_else(|| "quantum backup status unavailable from TON Center".into())
     }
 
     pub(crate) fn broadcast(&mut self, network: Network, boc: &str) -> Result<BroadcastResult> {
@@ -317,13 +341,14 @@ impl Toncenter {
         &mut self,
         network: Network,
         body_hash: &str,
+        direction: &str,
     ) -> Result<Transactions> {
         let url = self.endpoint(network, "transactionsByMessage");
         Self::decode(
             self.agent
                 .get(url)
                 .query("body_hash", body_hash)
-                .query("direction", "in")
+                .query("direction", direction)
                 .call()?,
         )
     }
@@ -355,7 +380,7 @@ mod tests {
             account(4, main),
         ];
         let mut requests = 0;
-        let balances = batch_balances(&index, |network, accounts| {
+        let summaries = batch_summaries(&index, |network, accounts| {
             requests += 1;
             assert_eq!(accounts.len(), 2);
             assert!(accounts.iter().all(|a| a.network == network));
@@ -368,13 +393,20 @@ mod tests {
                     .to_uppercase()
             };
             Ok(from_value(json!({"wallets":[
-                {"address":raw(1),"balance":accounts[1].name},
-                {"address":raw(0),"balance":accounts[0].name}
+                {"address":raw(1),"balance":accounts[1].name,"pq_keys_published":false},
+                {"address":raw(0),"balance":accounts[0].name,"pq_keys_published":true}
             ]}))?)
         });
         assert_eq!(requests, 2);
         assert_eq!(
-            balances,
+            summaries
+                .iter()
+                .map(|s| s.pq_keys_published)
+                .collect::<Vec<_>>(),
+            [Some(true), Some(true), Some(false), Some(false)]
+        );
+        assert_eq!(
+            summaries.iter().map(|s| s.balance).collect::<Vec<_>>(),
             [Some(Gram(1)), Some(Gram(2)), Some(Gram(3)), Some(Gram(4))]
         );
     }
@@ -383,7 +415,7 @@ mod tests {
     fn failed_missing_and_duplicate_balances_are_not_zero() {
         let index: Vec<_> = (1..=101).map(|n| account(n, Network::Testnet)).collect();
         let mut sizes = vec![];
-        let balances = batch_balances(&index, |_, accounts| {
+        let summaries = batch_summaries(&index, |_, accounts| {
             sizes.push(accounts.len());
             if accounts.len() == 1 {
                 return Err("offline".into());
@@ -396,8 +428,9 @@ mod tests {
             ]}))?)
         });
         assert_eq!(sizes, [100, 1]);
-        assert_eq!(balances[0], Some(Gram(0)));
-        assert!(balances[1..].iter().all(Option::is_none));
+        assert_eq!(summaries[0].balance, Some(Gram(0)));
+        assert!(summaries[1..].iter().all(|s| s.balance.is_none()));
+        assert!(summaries.iter().all(|s| s.pq_keys_published.is_none()));
     }
 
     #[test]

@@ -74,20 +74,27 @@ impl Recovery {
         Ok(self.signing_key()?.verifying_key().to_bytes())
     }
 
-    pub(crate) fn signing_key(&self) -> Result<SigningKey> {
-        let secret = match self.scheme {
+    // TEP-911 starts before either the SLIP-0010 path or TON default seed step.
+    pub(crate) fn root(&self) -> Result<Zeroizing<[u8; 64]>> {
+        match self.scheme {
             Scheme::Multichain => {
                 let phrase = Mnemonic::parse_in_normalized(Language::English, &self.words)?;
-                let seed = Zeroizing::new(phrase.to_seed(self.passphrase.as_str()));
-                Zeroizing::new(slip10_ed25519::derive_ed25519_private_key(
-                    &*seed,
-                    &[44, 607, 0],
-                ))
+                Ok(Zeroizing::new(phrase.to_seed(self.passphrase.as_str())))
             }
+            Scheme::Native => Ok(native_entropy(&self.words, &self.passphrase)),
+        }
+    }
+
+    pub(crate) fn signing_key(&self) -> Result<SigningKey> {
+        let root = self.root()?;
+        let secret = match self.scheme {
+            Scheme::Multichain => Zeroizing::new(slip10_ed25519::derive_ed25519_private_key(
+                &*root,
+                &[44, 607, 0],
+            )),
             Scheme::Native => {
-                let entropy = native_entropy(&self.words, &self.passphrase);
                 let mut seed = Zeroizing::new([0u8; 32]);
-                pbkdf2_hmac::<Sha512>(&*entropy, b"TON default seed", 100_000, seed.as_mut());
+                pbkdf2_hmac::<Sha512>(&*root, b"TON default seed", 100_000, seed.as_mut());
                 seed
             }
         };

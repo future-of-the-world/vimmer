@@ -1,12 +1,14 @@
 //! V5R1 accounts, GRAM transfers and text signing. Only public records are available before authentication.
 mod mnemonic;
 mod network;
+mod quantum;
 mod signing;
 mod transfer;
 mod vault;
 
 pub use mnemonic::{Recovery, Scheme, address};
-pub use network::{Gram, State, Toncenter};
+pub use network::{Gram, State, Toncenter, WalletSummary};
+pub use quantum::QuantumBackup;
 use serde::{Deserialize, Serialize};
 pub use transfer::{Receipt, Transfer};
 pub use vault::Vault;

@@ -158,6 +158,7 @@ fn confirmation_requires_matching_message_and_payment() -> Result<()> {
         network: Network::Testnet,
         destination: TEST.parse()?,
         amount: Gram(100),
+        reserve_hash: None,
         normalized: TonHash::from([3; 32]),
         message_hash: TonHash::from([4; 32]),
         body_hash: STANDARD.encode([2; 32]),
