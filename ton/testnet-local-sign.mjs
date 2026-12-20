@@ -125,6 +125,14 @@ const walletCode = {
   v4r2: WalletContractV4.create({workchain:0,publicKey:Buffer.alloc(32)}).init.code,
 };
 
+export function walletVersion(state) {
+  if (state.state!=='active' || !state.code) throw Error('The signer must already be an active wallet on testnet');
+  const code = Cell.fromBase64(state.code);
+  const version = walletVersions.find(v=>walletCode[v].equals(code));
+  if (!version) throw Error('Expected an active W5R1 or V4R2 wallet on testnet');
+  return version;
+}
+
 // Inspect only public account data. Never attach wallet StateInit to a signed message.
 export function activeSigner(address,state,version='w5r1') {
   if (!walletVersions.includes(version)) throw Error('Expected wallet version w5r1 or v4r2');
@@ -229,7 +237,7 @@ export async function verifyAdmin(review,signer,rpc,{now=Date.now,wait=ms=>new P
   return false;
 }
 
-function prompt(label) {
+export function prompt(label) {
   const rl = createInterface({input:process.stdin,output:process.stderr,terminal:true,historySize:0});
   return new Promise((resolve,reject)=>{
     rl.once('close',()=>reject(Error('Canceled before broadcast')));
@@ -238,12 +246,15 @@ function prompt(label) {
   });
 }
 
-export function readRecoveryWords({input=process.stdin, prompts=process.stderr}={}) {
+export function readRecoveryWords({input=process.stdin, prompts=process.stderr, choose=false}={}) {
   const count = 24, words = [];
   // Keep readline's editing keys but discard all input echo, including redraws.
   const muted = new Writable({write(_chunk,_encoding,done) { done(); }});
   const rl = createInterface({input,output:muted,terminal:true,historySize:0});
-  const next = () => prompts.write(`Word ${String(words.length+1).padStart(2)} of ${count}: `);
+  let mode = choose ? null : '1';
+  const next = () => prompts.write(mode==='1' ? `Word ${String(words.length+1).padStart(2)} of ${count}: `
+    : mode==='2' ? 'All 24 words separated by spaces: '
+      : '1. One word at a time\n2. All words separated by spaces\nChoose 1 or 2: ');
   return new Promise((resolve,reject)=>{
     rl.once('close',()=>{
       if (words.length === count) resolve(words);
@@ -258,7 +269,18 @@ export function readRecoveryWords({input=process.stdin, prompts=process.stderr}=
       if (words.length === count) return;
       prompts.write('\n');
       const word = line.trim().toLowerCase();
-      if (!/^[a-z]+$/.test(word)) prompts.write('Enter one word and press Enter.\n');
+      if (!mode) {
+        if (word==='1' || word==='2') mode = word;
+      } else if (mode==='2') {
+        const phrase = word.split(/\s+/);
+        if (phrase.length!==count) prompts.write('Enter exactly 24 words.\n');
+        else {
+          const bad = phrase.findIndex(w=>!recoveryWordList.has(w));
+          if (bad!==-1) prompts.write(`Word ${bad+1} is not on the TON recovery word list. Try again.\n`);
+          else words.push(...phrase);
+        }
+        phrase.fill('');
+      } else if (!/^[a-z]+$/.test(word)) prompts.write('Enter one word and press Enter.\n');
       else if (!recoveryWordList.has(word)) {
         prompts.write(`Word ${words.length+1} is not on the TON recovery word list. Try that position again.\n`);
       } else words.push(word);
@@ -270,12 +292,12 @@ export function readRecoveryWords({input=process.stdin, prompts=process.stderr}=
   });
 }
 
-function requireTerminal() {
+export function requireTerminal() {
   if (!process.stdin.isTTY || !process.stderr.isTTY) throw Error('Local signing requires an interactive terminal; do not pipe a recovery phrase');
 }
 
-async function withLocalKeys(first, use) {
-  const words = await readRecoveryWords();
+export async function withLocalKeys(first, use, {choose=false}={}) {
+  const words = await readRecoveryWords({choose});
   let keys;
   try {
     if (!await mnemonicValidate(words)) throw Error('Expected a valid 24-word TON recovery phrase');
@@ -289,7 +311,7 @@ async function withLocalKeys(first, use) {
   }
 }
 
-async function submit(rpc,message,action,report=console.log) {
+export async function submit(rpc,message,action,report=console.log) {
   const hash = message.hash().toString('hex');
   try {
     await rpc.sendBoc(message.toBoc().toString('base64'));
@@ -299,7 +321,7 @@ async function submit(rpc,message,action,report=console.log) {
   report(`Submitted to TON testnet (${action}). Signed message hash: ${hash}`);
 }
 
-function showSigner(address,version,action) {
+export function showSigner(address,version,action) {
   console.error(`Network: TON testnet\nSigner:  ${display(address)} (${version.toUpperCase()})\nAction:  ${action}`);
   if (version === 'v4r2') console.error('Use a dedicated testnet wallet: V4R2 signatures are not network-bound.');
 }

@@ -12,11 +12,21 @@ const services = {
   bindsTemplate:true,
   settlement:true,
 };
+const initialValidator = '666397942f154723eebfc4e34d0599e8d65989fd9bcc67e31515a6a822af6496';
 const implementations = [
   {...services,validator:'abe8c4b670421eeffe8c6908ead9c9392aa719103837a613375a03a7c9b57b40'},
   {...services,validator:'56fba53121a27eee7b06547eec557eed9f53dd1f2276d84d7fc40fea3ae0d58b',compact:true},
-  {...services,validator:'666397942f154723eebfc4e34d0599e8d65989fd9bcc67e31515a6a822af6496',compact:true,strokes:32768},
+  {...services,validator:initialValidator,compact:true,strokes:32768},
 ];
+
+// Initial testnet deployment is narrower than the compatible upgrade list.
+export const deploymentHashes = Object.freeze({
+  collection:collectionHash,controller:services.controller,pricing:services.pricing,
+  validator:initialValidator,
+  initializer:'50631487075195b45872992fcd8c2145f0536c18e8dd1d662b6232cc08634dbd',
+  page:'4b002d1126f413a31bc3fb1431d5ecd56c61d586002762577e9dace7a3374ea9',
+  item:'c8726e7877797eddd5a51843538915c17ae4bea32d6a396439fc3f2c37aa8cd3',
+});
 
 export function validatorStrokes(hash) {
   return implementations.find(entry=>entry.validator===hash)?.strokes;
