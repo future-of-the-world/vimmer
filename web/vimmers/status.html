@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#d4d6d1">
+  <title>Vimmers — status</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/vimmy.svg">
+  <link rel="stylesheet" href="/typography.css">
+  <link rel="stylesheet" href="/site.css">
+  <link rel="stylesheet" href="/vimmers/status.css">
+  <script type="module" src="/vimmers/status.mjs"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1><a href="/">Vimmers</a> / Status</h1>
+      <span class="label" id="network"></span>
+    </header>
+    <p id="notice" role="status">Loading…</p>
+    <noscript>Enable JavaScript to view status</noscript>
+    <div id="report" hidden>
+      <p id="updated"></p>
+      <section>
+        <h2>Minting</h2>
+        <p id="mint"></p>
+        <p id="sync"></p>
+        <div id="activity" hidden>
+          <dl id="counts"></dl>
+          <h3 class="label">Registrations · Last 30 days · UTC</h3>
+          <div id="chart" role="group" aria-label="Daily registrations"></div>
+          <p id="day"></p>
+          <h2>Revenue</h2>
+          <dl id="revenue"></dl>
+          <details>
+            <summary>Infrastructure funding</summary>
+            <dl id="funding"></dl>
+          </details>
+        </div>
+      </section>
+      <section>
+        <h2>Contracts</h2>
+        <p>Balances in GRAM · Coverage at current storage rates and size, without new funding</p>
+        <div id="accounts"></div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

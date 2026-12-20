@@ -1,0 +1,29 @@
+body { max-width: 68rem; padding-inline: clamp(1rem, 4vw, 2.5rem); }
+main { margin-top: clamp(1.25rem, 4vw, 2.5rem); }
+header, .heading, .metric { display: flex; align-items: baseline; justify-content: space-between; gap: .5rem; flex-wrap: wrap; }
+h1 { margin: 0; font-size: clamp(1.2rem, 5.6vw, 1.65rem); }
+h1 a { text-decoration: none; }
+h1 a:hover { text-decoration: underline; }
+section { border-top: 1px solid #abb0a6; margin-top: 1.65rem; }
+h2 { margin: 1.5rem 0 .75rem; }
+h3 { font-size: 1rem; margin: 0; }
+p, summary, .metric, .heading a { font-size: var(--text-small); }
+p { color: #50594d; margin: .55rem 0; max-width: none; }
+#notice:empty { display: none; }
+#notice, .warning { color: #753b2c; }
+dl { margin: 1rem 0; }
+.metric { border-bottom: 1px dotted #a7afa3; padding-block: .2rem; }
+dt { color: #50594d; }
+dd { margin: 0 0 0 auto; overflow-wrap: anywhere; }
+#counts, #accounts { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,18rem),1fr)); gap: .35rem 2rem; }
+#accounts { margin-top: 1.6rem; gap: 1rem 2rem; }
+article { min-width: 0; }
+article dl { margin: .5rem 0; }
+summary { cursor: pointer; }
+#chart { height: 7rem; display: flex; margin-top: .75rem; border-bottom: 1px solid #757f71;
+  background: radial-gradient(#abb0a6 .75px, transparent 1px) 0 0 / 12px 12px; }
+#chart button { background: transparent; padding: 0; border: 0; flex: 1; cursor: pointer; display: flex; align-items: end; justify-content: center; }
+#chart button::after { content: ''; width: 74%; height: var(--bar); background: #717d6e; min-height: 1px; }
+#chart button[aria-pressed=true]::after, #chart button:hover::after { background: #303b31; }
+#chart button:focus-visible, summary:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+#day { min-height: 2.5em; }

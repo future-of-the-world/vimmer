@@ -58,6 +58,7 @@ impl Site<'_> {
             ("/canvas", "canvas/index.html"),
             ("/tour", "tour/index.html"),
             ("/tour/", "tour/index.html"),
+            ("/status", "vimmers/status.html"),
             ("/vimmers", "vimmers/index.html"),
             ("/vimmers/", "vimmers/index.html"),
         ] {
@@ -184,6 +185,8 @@ pub fn prepare(root: &Path, doom: bool, ton_mode: Option<&str>) -> io::Result<Ar
             "vimmer-preview.mjs",
             &[("./vimmer-preview-core.mjs", "vimmer-preview-core.mjs")][..],
         ),
+        ("vimmers/status.css", &[][..]),
+        ("vimmers/status.mjs", &[][..]),
         ("vimmers/gallery.css", &[][..]),
         ("vimmers/draft-store.mjs", &[][..]),
         (
@@ -276,6 +279,16 @@ pub fn prepare(root: &Path, doom: bool, ton_mode: Option<&str>) -> io::Result<Ar
                 ("/drawing-dialog.css", "drawing-dialog.css"),
                 ("/vimmers/gallery.css", "vimmers/gallery.css"),
                 ("/vimmers/gallery.mjs", "vimmers/gallery.mjs"),
+            ][..],
+        ),
+        (
+            "vimmers/status.html",
+            &[
+                icon,
+                typography,
+                css,
+                ("/vimmers/status.css", "vimmers/status.css"),
+                ("/vimmers/status.mjs", "vimmers/status.mjs"),
             ][..],
         ),
         ("404.html", &[typography][..]),

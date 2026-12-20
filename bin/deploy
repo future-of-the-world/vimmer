@@ -83,6 +83,7 @@ def stage(build, output, site, origin):
     if wallet_site:
         files.update({"index.html": "vimmers/index.html", WALLET_MANIFEST: WALLET_MANIFEST})
         files["webp/vimmy.webp"] = "webp/vimmy.webp"
+        files["status.html"] = "vimmers/status.html"
     else:
         files.update((name, name) for name in ("index.html", "canvas/index.html", "tour/index.html"))
     selected = {}
@@ -172,7 +173,7 @@ def publish(args, output):
             if (Path(tmp) / "discovery.mjs").exists():
                 if not args.discovery_db or not args.monitoring_db:
                     raise ValueError("Core gallery requires --discovery-db and --monitoring-db")
-                assets.update(binding="ASSETS", run_worker_first=["/api/search"])
+                assets.update(binding="ASSETS", run_worker_first=["/api/search", "/api/status"])
                 site.update(
                     main="discovery.mjs",
                     d1_databases=[{"binding": "DB", "database_id": args.discovery_db},

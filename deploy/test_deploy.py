@@ -44,6 +44,7 @@ class DeployTest(unittest.TestCase):
         self.write("index.html", "desktop home")
         self.write("webp/vimmy.webp", "vimmy")
         self.write("vimmers/index.html", GALLERY_HTML)
+        self.write("vimmers/status.html", "network status")
         self.write("asset-manifest.json", json.dumps({
             ICON: ICON_URL, TON: TON_URL, CANVAS: CANVAS_URL, POINTER: POINTER_URL,
             HANDOFF: HANDOFF_URL, DIALOG: DIALOG_URL, DIALOG_JS: DIALOG_JS_URL,
@@ -113,6 +114,7 @@ class DeployTest(unittest.TestCase):
         self.assertTrue((self.stage / "canvas/index.html").exists())
         self.assertFalse((self.stage / "vimmers").exists())
         self.assertFalse((self.stage / WALLET).exists())
+        self.assertFalse((self.stage / "status.html").exists())
         self.assertFalse((self.stage / "webp/vimmy.webp").exists())
         self.assertFalse((self.stage / TON_URL[1:]).exists())
         self.assertEqual(json.loads((self.stage / "asset-manifest.json").read_text()), {
@@ -133,6 +135,7 @@ class DeployTest(unittest.TestCase):
         self.assertEqual(json.loads((self.build / WALLET).read_text())["url"], "https://vimmer.lol")
         self.assertEqual((self.stage / ICON_URL[1:]).read_text(), "icon")
         self.assertEqual((self.stage / "index.html").read_text(), GALLERY_HTML)
+        self.assertEqual((self.stage / "status.html").read_text(), "network status")
         self.assertEqual((self.stage / "webp/vimmy.webp").read_text(), "vimmy")
         self.assertFalse((self.stage / "vimmers").exists())
         self.assertFalse((self.stage / "canvas").exists())
@@ -147,7 +150,7 @@ class DeployTest(unittest.TestCase):
         self.assertTrue((self.stage / DIALOG_JS_URL[1:]).is_file())
         self.assertTrue((self.stage / TYPOGRAPHY_URL[1:]).is_file())
         self.assertTrue((self.stage / REGULAR_URL[1:]).is_file())
-        self.assertEqual(len([f for f in self.stage.rglob("*") if f.is_file()]), 14)
+        self.assertEqual(len([f for f in self.stage.rglob("*") if f.is_file()]), 15)
         self.assertIn("Access-Control-Allow-Origin: *", (self.stage / "_headers").read_text())
 
     def test_discovery_is_bound_only_to_the_core_gallery(self):
@@ -172,7 +175,7 @@ class DeployTest(unittest.TestCase):
                                                 {"binding": "MONITOR", "database_id": history}])
         self.assertEqual(site["triggers"]["crons"], ["* * * * *", "*/15 * * * *"])
         self.assertEqual(site["ratelimits"][0]["simple"], {"limit": 30, "period": 60})
-        self.assertEqual(site["assets"]["run_worker_first"], ["/api/search"])
+        self.assertEqual(site["assets"]["run_worker_first"], ["/api/search", "/api/status"])
         self.assertNotIn("d1_databases", json.loads(self.upload.with_suffix(".art").read_text()))
 
     def test_upload_separates_art_from_static_sites(self):
