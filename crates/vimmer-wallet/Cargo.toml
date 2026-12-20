@@ -5,6 +5,14 @@ edition = "2024"
 rust-version = "1.95.0"
 publish = false
 
+[features]
+# cargo test -p vimmer-wallet --features sandbox
+# Only this opt-in test run needs the native TON libraries (see build.rs).
+sandbox = ["ton/tonlibjson", "dep:tonlib-sys", "dep:sha2"]
+
+[build-dependencies]
+sha2 = { version = "0.10", optional = true }
+
 [dependencies]
 base64 = "0.22"
 ureq = { version = "3.6", default-features = false, features = ["rustls", "json"] }
@@ -23,4 +31,5 @@ slip10_ed25519 = "0.1"
 tempfile = "3"
 ton = { version = "0.4.13", default-features = false }
 ton_core = "0.3.12"
+tonlib-sys = { version = "=2026.11.0", features = ["shared-tonlib"], optional = true }
 zeroize = { version = "1", features = ["derive"] }
