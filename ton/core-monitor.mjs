@@ -102,13 +102,15 @@ export function accountHealth(cell,address,role,schedule,now,worker) {
 
 // Pin all reads, including route discovery, to one masterchain block. This
 // is an RPC snapshot, not an independent proof of the returned chain state.
-export async function monitor(network,{fetcher=fetch,apiKey,wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))}={}) {
+export async function monitor(network,{fetcher=fetch,apiKey,wait=ms=>new Promise(resolve=>setTimeout(resolve,ms)),
+  nextWindow=time=>time}={}) {
   const {origin,testOnly} = tonNetwork(network);
   const format = address=>address.toString({testOnly,bounceable:false});
   let next = 0;
   async function read(path,params={}) {
     const post = path==='runGetMethod';
-    const delay = next-Date.now();
+    const now = Date.now();
+    const delay = nextWindow(Math.max(now,next))-now;
     if (delay>0) await wait(delay);
     next = Date.now()+(apiKey ? 110 : 1100);
     const url = new URL('/api/v2/'+path,origin);
@@ -142,8 +144,8 @@ export async function monitor(network,{fetcher=fetch,apiKey,wait=ms=>new Promise
     if (![0,1].includes(result.exit_code)) throw Error('Monitoring getter failed: '+method);
     return getterValues(result.stack);
   }
-  async function capacity(address) {
-    const validator = await health(address,'validator');
+  async function capacity(address,known) {
+    const validator = known ?? await health(address,'validator');
     const report = {block,address:format(address),health:validator};
     if (validator.status!=='active') return report;
     const [active,maxJobs,reservedCells,cellBudget,oldest,expires] = await getter(address,'get_capacity');

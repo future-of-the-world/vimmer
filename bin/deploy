@@ -170,18 +170,19 @@ def publish(args, output):
             subprocess.run(["node", str(ROOT / "ton/build-preview.mjs"), str(output / ton[1:]), tmp],
                            check=True)
             if (Path(tmp) / "discovery.mjs").exists():
-                if not args.discovery_db:
-                    raise ValueError("Core gallery requires --discovery-db with the initialized D1 database ID")
+                if not args.discovery_db or not args.monitoring_db:
+                    raise ValueError("Core gallery requires --discovery-db and --monitoring-db")
                 assets.update(binding="ASSETS", run_worker_first=["/api/search"])
                 site.update(
                     main="discovery.mjs",
-                    d1_databases=[{"binding": "DB", "database_id": args.discovery_db}],
-                    triggers={"crons": ["* * * * *"]},
+                    d1_databases=[{"binding": "DB", "database_id": args.discovery_db},
+                                  {"binding": "MONITOR", "database_id": args.monitoring_db}],
+                    triggers={"crons": ["* * * * *", "*/15 * * * *"]},
                     ratelimits=[{"name": "SEARCH_LIMIT", "namespace_id": "67",
                                  "simple": {"limit": 30, "period": 60}}],
                 )
-            elif args.discovery_db:
-                raise ValueError("Discovery requires a core gallery")
+            elif args.discovery_db or args.monitoring_db:
+                raise ValueError("Discovery and monitoring require a core gallery")
             # At the replacement testnet rollout, move the existing preview domain
             # from vimmers-art-dev and verify it before retiring the old Worker.
             art = worker_config("vimmers-preview-dev", "preview." + host)
@@ -200,10 +201,14 @@ def main():
     parser.add_argument("--dry-run", action="store_true", help="stage and validate without running Wrangler")
     parser.add_argument("--stage-dir", type=Path, help="keep staged files in this new directory instead of a temporary directory")
     parser.add_argument("--discovery-db", help="existing D1 database ID for this core gallery; apply ton/discovery.sql first")
+    parser.add_argument("--monitoring-db", help="separate D1 database ID for history; apply ton/monitoring.sql first")
     args = parser.parse_args()
-    if args.discovery_db and (args.site != "vimmers" or not re.fullmatch(
-            r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", args.discovery_db)):
-        parser.error("--discovery-db requires a D1 UUID and --site vimmers")
+    for name, db in (("discovery", args.discovery_db), ("monitoring", args.monitoring_db)):
+        if db is not None and (args.site != "vimmers" or not re.fullmatch(
+                r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", db)):
+            parser.error(f"--{name}-db requires a D1 UUID and --site vimmers")
+    if args.discovery_db and args.monitoring_db and args.discovery_db.lower() == args.monitoring_db.lower():
+        parser.error("Discovery and monitoring require separate databases")
     if args.origin and not args.dry_run:
         parser.error("--origin is only available with --dry-run")
     args.origin = args.origin or ORIGINS[args.site]

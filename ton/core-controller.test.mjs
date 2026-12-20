@@ -1,4 +1,7 @@
 import { test } from 'node:test';
+import { readFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import { capture, monitoringWindow } from './monitoring.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { Blockchain, createShardAccount, internal } from '@ton/sandbox';
@@ -91,10 +94,7 @@ test('monitor counts only elapsed price intervals and distinguishes debt, missin
   assert.deepEqual(inspect(),{status:'missing'});
 });
 
-test('monitor pins account, price and getter reads; escrow and scan reserves are not operating funds',async()=>{
-  const f = await setup();
-  const {chain,collection,controller,validator,admin} = f;
-  await holdScan(f);
+function monitoringRpc(chain) {
   const id = {workchain:-1,shard:'-9223372036854775808',seqno:42,root_hash:'block'};
   const prices = chain.config.beginParse().loadDictDirect(Dictionary.Keys.Int(32),Dictionary.Values.Cell()).get(18);
   const boc = cell=>cell.toBoc().toString('base64');
@@ -117,6 +117,14 @@ test('monitor pins account, price and getter reads; escrow and scan reserves are
     const {stack} = await chain.runGetMethod(a,params.method,params.stack.map(([,n])=>arg(BigInt(n))));
     return ok({exit_code:0,stack:stack.map(x=>x.type==='int' ? ['num',String(x.value)] : [x.type,{bytes:boc(x.cell)}])});
   };
+  return fetcher;
+}
+
+test('monitor pins account, price and getter reads; escrow and scan reserves are not operating funds',async()=>{
+  const f = await setup();
+  const {chain,collection,controller,validator,admin} = f;
+  await holdScan(f);
+  const fetcher = monitoringRpc(chain);
   const snapshot = await monitor('testnet',{fetcher,wait:async()=>{}});
   const report = await snapshot.core(collection);
   assert.equal(report.mintFeeNano,price);
@@ -136,6 +144,56 @@ test('monitor pins account, price and getter reads; escrow and scan reserves are
   const charge = transactions.find(tx=>tx.inMessage.info.dest.equals(validator)).description.storagePhase.storageFeesCollected;
   assert.equal(health.accruedNano,charge);
   assert.equal(health.annualRentNano,charge);
+});
+
+test('snapshot history keeps distinct service generations, not wallets or partial or duplicate polls',async t=>{
+  const {chain,admin,controller,collection,next,send} = await generations();
+  const config = {network:'testnet',vimmersAddress:collection.toRawString()};
+  const db = new DatabaseSync(':memory:');
+  t.after(()=>db.close());
+  db.exec(readFileSync(new URL('./monitoring.sql',import.meta.url),'utf8'));
+  const MONITOR = {prepare:sql=>({bind:(...args)=>({run:()=>db.prepare(sql).run(...args)})})};
+  const rows = ()=>db.prepare('SELECT * FROM snapshots ORDER BY scheduled').all();
+  const rpc = monitoringRpc(chain);
+  let fail = false, calls = 0;
+  const fetcher = (url,options)=>{
+    calls++;
+    if (fail && JSON.parse(options.body ?? '{}').method==='get_worker') return new Response(null,{status:503});
+    return rpc(url,options);
+  };
+  const poll = time=>capture(config,{MONITOR},time*1000,{fetcher,wait:async()=>{}});
+  const first = chain.now;
+  await poll(first);
+  assert.equal(calls,19); // The core and capacity reports share one primary Validator read.
+  assert.equal(rows()[0].scope,'testnet:'+config.vimmersAddress);
+  assert.equal(rows()[0].observed,first);
+  assert.equal(rows()[0].scheduled,first);
+  assert.equal(rows()[0].seqno,42);
+  const original = JSON.parse(rows()[0].data);
+  assert.equal(original.health.controller.balanceNano,String((await chain.getContract(controller)).balance));
+  assert.equal(original.mintFeeNano,String(price));
+  assert.equal(original.workers.length,3);
+  assert(!('admin' in original || 'treasury' in original));
+  success(await send(admin,authorize(next.controller),collection));
+  chain.now+=900;
+  await poll(first); // A delayed duplicate must not replace the first observation.
+  fail = true;
+  await assert.rejects(poll(chain.now),/HTTP 503/);
+  assert.equal(rows().length,1);
+  fail = false;
+  await poll(chain.now);
+  const history = rows();
+  assert.equal(history.length,2);
+  assert.deepEqual(JSON.parse(history[0].data),original);
+  assert(Address.parse(original.controller).equals(controller));
+  assert(Address.parse(JSON.parse(history[1].data).controller).equals(next.controller));
+});
+
+test('monitoring yields the discovery RPC window on every minute boundary',()=>{
+  assert.equal(monitoringWindow(0,45000),46100);
+  assert.equal(monitoringWindow(50000,45000),50000);
+  assert.equal(monitoringWindow(59000,45000),106100);
+  assert.equal(monitoringWindow(62000,45000),106100);
 });
 
 test('mint pays treasury once on acknowledgement, refunds duplicates and validation failures',async()=>{

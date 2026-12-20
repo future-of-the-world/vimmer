@@ -8,7 +8,7 @@ const initialPage = 30;
 const catchUpPage = 250;
 const maxPages = 50;
 const itemBatch = 50;
-const syncBudget = 45_000;
+export const syncBudget = 45_000;
 const zeroHash = '0'.repeat(64);
 
 function transactionHash(hash) {
