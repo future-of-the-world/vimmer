@@ -18,6 +18,12 @@ pub(super) fn show_topic(args: &[OsString]) -> Result<()> {
         _ => {}
     }
 
+    if let [group, ..] = args
+        && group == "collection"
+    {
+        Command::Collection.print_help();
+        return Ok(());
+    }
     if let [group, rest @ ..] = args
         && group == "wallet"
     {
@@ -41,6 +47,7 @@ impl Command {
         let page = match self {
             Self::Root => ROOT,
             Self::Wallet => super::wallet::HELP,
+            Self::Collection => super::collection::HELP,
             Self::Vms => VMS,
             Self::Vma => VMA,
             Self::Serve => SERVE,
@@ -66,6 +73,7 @@ Usage:
 
 Commands:
   wallet     Manage TON wallet accounts and GRAM payments
+  collection Manage named Vimmer collections
   serve      Serve the web app without opening a browser
   convert    Import images or text, compile, decompile and export drawings
   vms        Format Vimmerscript (.vms)

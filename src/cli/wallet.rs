@@ -38,6 +38,7 @@ Public exploration:
 Account operations:
   NAME info | address | qr | balance | history
   NAME send AMOUNT GRAM DESTINATION
+  NAME deploy COLLECTION --treasury NAME|ADDRESS --mint-price AMOUNT GRAM
   NAME sign MESSAGE
   NAME quantum [register]
 
@@ -57,6 +58,7 @@ const ACCOUNT_HELP: &str = "NAME [OPERATION]
   qr           Show a receiving address as a QR code
   balance      Show the balance in GRAM
   history      Browse and filter account transactions
+  deploy       Deploy a testnet Vimmer collection
   send         Send GRAM to an account or address
   sign         Sign text with this wallet
   quantum      Inspect or register post-quantum backup commitments";
@@ -139,6 +141,14 @@ pub(super) fn help(args: &[OsString]) -> Result<()> {
             ["balance", ..] => "NAME balance",
             ["send", ..] => {
                 "NAME send AMOUNT GRAM DESTINATION\n\nUse up to nine decimals. DESTINATION is a local name or a checksummed address\non the same network. Review the amount, address and estimated fee before authorizing."
+            }
+            ["deploy", ..] => {
+                "NAME deploy COLLECTION --treasury NAME|ADDRESS --mint-price AMOUNT GRAM
+
+Use an active testnet wallet and a testnet treasury. Minimum mint price: 0.05 GRAM.
+Allow 1.2 GRAM for deployment and Controller authorization. Review each step
+before signing. Rerun with the same arguments to check an interrupted deployment.
+Only verified deployments are registered. Each new name gets a fresh deployment ID."
             }
             ["sign", ..] => {
                 "NAME sign MESSAGE\n\nSign UTF-8 text using TON safeSign over a cell containing the wallet address\nand a string reference. The signature is Base64. Text arguments may enter shell history."

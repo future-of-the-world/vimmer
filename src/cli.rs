@@ -1,4 +1,5 @@
 //! Native command dispatch. Data commands never initialize Bevy.
+mod collection;
 mod conversion;
 mod help;
 mod wallet;
@@ -39,6 +40,7 @@ enum Op {
 enum Command {
     Root,
     Wallet,
+    Collection,
     Serve,
     Vms,
     Vma,
@@ -48,6 +50,7 @@ enum Command {
 impl Command {
     fn child(self, arg: &OsString) -> Option<Self> {
         match (self, arg.to_str()?) {
+            (Self::Root, "collection") => Some(Self::Collection),
             (Self::Root, "wallet") => Some(Self::Wallet),
             (Self::Root, "serve") => Some(Self::Serve),
             (Self::Root, "convert") => Some(Self::Data(Op::Convert)),
@@ -63,6 +66,7 @@ impl Command {
         match self {
             Self::Root => "vimmer",
             Self::Wallet => "vimmer wallet",
+            Self::Collection => "vimmer collection",
             Self::Serve => "vimmer serve",
             Self::Vms => "vimmer vms",
             Self::Vma => "vimmer vma",
@@ -93,6 +97,10 @@ pub fn dispatch() -> Result<bool> {
     let Some(mut cmd) = Command::Root.child(first) else {
         return Ok(false);
     };
+    if cmd == Command::Collection {
+        collection::run(rest)?;
+        return Ok(true);
+    }
     if cmd == Command::Wallet {
         wallet::run(rest)?;
         return Ok(true);

@@ -125,6 +125,61 @@ fn quantum(path: &Path, source: &Account, op: &str) -> Result<()> {
     Ok(())
 }
 
+fn deploy(path: &Path, name: &str, args: &[&str]) -> Result<()> {
+    let (collection, treasury, amount) = match args {
+        [
+            collection,
+            "--treasury",
+            treasury,
+            "--mint-price",
+            amount,
+            "GRAM",
+        ]
+        | [
+            collection,
+            "--mint-price",
+            amount,
+            "GRAM",
+            "--treasury",
+            treasury,
+        ] => (*collection, *treasury, *amount),
+        _ => {
+            return Err(Command::Wallet.usage_error(
+                "expected deploy COLLECTION --treasury NAME|ADDRESS --mint-price AMOUNT GRAM",
+            ));
+        }
+    };
+    let price: vimmer_wallet::Gram = amount.parse()?;
+    let index = Vault::list(path)?;
+    let source = account(&index, name)?;
+    let mut registry = super::super::collection::registry()?;
+    let deployment = vimmer_wallet::deployment::Deployment::prepare(
+        &registry, &index, source, collection, treasury, price,
+    )?;
+    println!("{}", deployment.review());
+    let vault = unlock(path, source, "Vault password to review deployment: ")?;
+    let result = deployment.execute(
+        &mut registry,
+        &mut Toncenter::default(),
+        &vault.accounts,
+        |step, amount, fee| {
+            println!("{step}: {amount} GRAM\nEstimated wallet fee: {fee} GRAM");
+            eprint!("Type yes to authorize: ");
+            let mut answer = String::new();
+            std::io::stdin().read_line(&mut answer)?;
+            if answer.trim() != "yes" {
+                return Err("deployment cancelled".into());
+            }
+            Ok(())
+        },
+    )?;
+    println!(
+        "Verified and registered {}: {}",
+        result.name, result.address
+    );
+    Ok(())
+}
+
 pub(super) fn run(path: &Path, args: &[&str]) -> Result<()> {
     enum Operation<'a> {
         Address,
@@ -136,6 +191,7 @@ pub(super) fn run(path: &Path, args: &[&str]) -> Result<()> {
         Quantum(&'static str),
     }
     let (name, operation) = match args {
+        [name, "deploy", args @ ..] if *name != "verify" => return deploy(path, name, args),
         ["verify", "quantum", name] => (name, Operation::Quantum("verify")),
         ["verify", name, text, signature] => (name, Operation::Verify(text, signature)),
         ["verify", ..] => return Err(Command::Wallet.usage_error("invalid verification arguments")),

@@ -37,6 +37,10 @@ fn help_aliases() {
         &["wallet", "alice", "qr"],
         &["wallet", "alice", "info"],
         &["wallet", "alice", "history"],
+        &["collection"],
+        &["collection", "add"],
+        &["collection", "genesis", "info"],
+        &["wallet", "alice", "deploy"],
         &["wallet", "alice", "send"],
         &["wallet", "alice", "sign"],
         &["wallet", "verify"],
@@ -60,6 +64,44 @@ fn help_aliases() {
 }
 
 #[test]
+fn collection_registry_is_independent_of_the_wallet_vault() {
+    let dir = std::env::temp_dir().join(format!("vimmer-collections-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join(".vimmer")).unwrap();
+    let address =
+        vimmer_wallet::explorer::TonAddress::new(0, [9; 32].into()).to_base64(false, true, true);
+    let path = dir.join(".vimmer/collections.json");
+    let entries = serde_json::json!({
+        "collections": [{"name": "genesis", "network": "testnet", "address": address}]
+    });
+    std::fs::write(&path, entries.to_string()).unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_vimmer"))
+            .arg("collection")
+            .args(args)
+            .env("HOME", &dir)
+            .env("VIMMER_WALLET_VAULT", "")
+            .output()
+            .unwrap()
+    };
+    assert_eq!(success(run(&[])), success(run(&["list"])));
+    assert_eq!(
+        success(run(&["genesis", "address"])),
+        format!("{address}\n").as_bytes()
+    );
+    assert!(!run(&["add", "duplicate", &address]).status.success());
+    assert!(!run(&["add", "broken", "bad-address"]).status.success());
+    success(run(&["rename", "genesis", "originals"]));
+    assert!(!run(&["genesis", "address"]).status.success());
+    assert_eq!(
+        success(run(&["originals", "address"])),
+        format!("{address}\n").as_bytes()
+    );
+    success(run(&["remove", "originals"]));
+    assert!(!run(&["originals", "address"]).status.success());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn wallet_uses_selected_vault_and_aligns_public_accounts() {
     use vimmer_wallet::{Network, Recovery, Vault};
     let dir = std::env::temp_dir().join(format!("vimmer-wallet-test-{}", std::process::id()));
@@ -69,6 +111,7 @@ fn wallet_uses_selected_vault_and_aligns_public_accounts() {
         Command::new(env!("CARGO_BIN_EXE_vimmer"))
             .arg("wallet")
             .args(args)
+            .env("HOME", &dir)
             .env("VIMMER_WALLET_VAULT", &path)
             .output()
             .unwrap()
@@ -97,6 +140,47 @@ fn wallet_uses_selected_vault_and_aligns_public_accounts() {
             "{args:?}: {error}"
         );
     };
+    let deploy = [
+        "longer-test",
+        "deploy",
+        "genesis",
+        "--treasury",
+        "main",
+        "--mint-price",
+        "0.1",
+    ];
+    fails_with(&deploy, "expected deploy");
+    fails_with(&[&deploy[..], &["TON"]].concat(), "expected deploy");
+    fails_with(
+        &[&deploy[..], &["GRAM"]].concat(),
+        "cannot transfer between networks",
+    );
+    fails_with(
+        &[
+            "main",
+            "deploy",
+            "genesis",
+            "--mint-price",
+            "1",
+            "GRAM",
+            "--treasury",
+            "main",
+        ],
+        "testnet wallet",
+    );
+    fails_with(
+        &[
+            "longer-test",
+            "deploy",
+            "genesis",
+            "--treasury",
+            "longer-test",
+            "--mint-price",
+            "0.01",
+            "GRAM",
+        ],
+        "minimum mint price",
+    );
     for op in ["history", "info"] {
         fails_with(
             &["main", op, "--testnet"],
