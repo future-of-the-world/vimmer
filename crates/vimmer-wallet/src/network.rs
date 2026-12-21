@@ -8,6 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 use ton_core::{cell::TonHash, types::TonAddress};
+use ureq::http::HeaderValue;
 
 const SCALE: u128 = 1_000_000_000;
 
@@ -359,51 +360,162 @@ fn fill_missing(
     summaries
 }
 
+const KEY_ENV: &str = "VIMMER_TONCENTER_API_KEY";
+const ANONYMOUS_INTERVAL: Duration = Duration::from_millis(1500);
+// Match the authenticated pacing used by ton/discovery.mjs.
+const KEYED_INTERVAL: Duration = Duration::from_millis(110);
+const BROADCAST: &str = "message";
+type Response = std::result::Result<ureq::http::Response<ureq::Body>, ureq::Error>;
+
+fn with_key<B>(
+    request: ureq::RequestBuilder<B>,
+    key: Option<&HeaderValue>,
+) -> ureq::RequestBuilder<B> {
+    match key {
+        Some(value) => request.header("X-API-Key", value.clone()),
+        None => request,
+    }
+}
+
 // No caller-supplied URLs, redirects or automatic retries of signed messages.
 pub struct Toncenter {
-    pub(crate) agent: ureq::Agent,
+    agent: ureq::Agent,
     next: Instant,
+    mainnet: Option<HeaderValue>,
+    testnet: Option<HeaderValue>,
+    warning: Option<&'static str>,
 }
 
 impl Default for Toncenter {
     fn default() -> Self {
+        Self::new(std::env::var_os(KEY_ENV))
+    }
+}
+
+impl Toncenter {
+    fn new(raw: Option<std::ffi::OsString>) -> Self {
         let agent = ureq::Agent::config_builder()
             .https_only(true)
             .max_redirects(0)
             .timeout_global(Some(Duration::from_secs(12)))
             .build()
             .into();
+        let key = raw
+            .as_ref()
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_graphic()))
+            .and_then(|s| HeaderValue::from_str(s).ok())
+            .map(|mut value| {
+                value.set_sensitive(true);
+                value
+            });
+        let warning = if key.is_some() {
+            None
+        } else if raw.is_none() {
+            Some("is not set")
+        } else {
+            Some("is empty or malformed")
+        };
         Self {
             agent,
             next: Instant::now(),
+            mainnet: key.clone(),
+            testnet: key,
+            warning,
         }
     }
-}
 
-impl Toncenter {
-    pub(crate) fn endpoint(&mut self, network: Network, path: &str) -> String {
-        let origin = match network {
-            Network::Mainnet => "https://toncenter.com",
-            Network::Testnet => "https://testnet.toncenter.com",
+    fn request<T: DeserializeOwned>(
+        &mut self,
+        network: Network,
+        path: &'static str,
+        mut send: impl FnMut(&ureq::Agent, &str, Option<&HeaderValue>) -> Response,
+    ) -> Result<T> {
+        let (origin, key) = match network {
+            Network::Mainnet => ("https://toncenter.com", &mut self.mainnet),
+            Network::Testnet => ("https://testnet.toncenter.com", &mut self.testnet),
         };
-        thread::sleep(self.next.saturating_duration_since(Instant::now()));
-        self.next = Instant::now() + Duration::from_millis(1500);
-        format!("{origin}/api/v3/{path}")
+        if let Some(reason) = self.warning.take() {
+            eprintln!("Warning: {KEY_ENV} {reason}. Using anonymous TON Center requests.");
+        }
+        let url = format!("{origin}/api/v3/{path}");
+        loop {
+            thread::sleep(self.next.saturating_duration_since(Instant::now()));
+            self.next = Instant::now()
+                + if key.is_some() {
+                    KEYED_INTERVAL
+                } else {
+                    ANONYMOUS_INTERVAL
+                };
+            let result = Self::decode(send(&self.agent, &url, key.as_ref()));
+            if let Err(ProviderIssue::Http(401 | 403)) = result
+                && key.is_some()
+            {
+                *key = None;
+                if path == BROADCAST {
+                    eprintln!(
+                        "Warning: TON Center rejected {KEY_ENV} on {}. The signed message was not retried.",
+                        network.name()
+                    );
+                } else {
+                    eprintln!(
+                        "Warning: TON Center rejected {KEY_ENV} on {}. Retrying anonymously.",
+                        network.name()
+                    );
+                    continue;
+                }
+            }
+            return Ok(result?);
+        }
     }
 
-    pub(crate) fn decode<T: DeserializeOwned>(
-        response: std::result::Result<ureq::http::Response<ureq::Body>, ureq::Error>,
-    ) -> Result<T> {
+    fn decode<T: DeserializeOwned>(response: Response) -> std::result::Result<T, ProviderIssue> {
         let mut response = response.map_err(ProviderIssue::from)?;
         if !response.status().is_success() {
-            return Err(ProviderIssue::Http(response.status().as_u16()).into());
+            return Err(ProviderIssue::Http(response.status().as_u16()));
         }
-        Ok(response
+        response
             .body_mut()
             .with_config()
             .limit(2_000_000)
             .read_json()
-            .map_err(ProviderIssue::from)?)
+            .map_err(ProviderIssue::from)
+    }
+
+    pub(crate) fn get<T: DeserializeOwned, V: AsRef<str>>(
+        &mut self,
+        network: Network,
+        path: &'static str,
+        params: impl IntoIterator<Item = (&'static str, V)> + Clone,
+    ) -> Result<T> {
+        self.request(network, path, |agent, url, key| {
+            with_key(agent.get(url), key)
+                .query_pairs(params.clone())
+                .call()
+        })
+    }
+
+    pub(crate) fn post<T: DeserializeOwned>(
+        &mut self,
+        network: Network,
+        path: &'static str,
+        body: impl Serialize,
+    ) -> Result<T> {
+        self.request(network, path, |agent, url, key| {
+            with_key(agent.post(url), key).send_json(&body)
+        })
+    }
+
+    // Faster authenticated reads must not exhaust confirmation attempts before
+    // the chain or indexer has had time to observe the submitted transaction.
+    pub(crate) fn pace_poll(&mut self, network: Network) {
+        let keyed = match network {
+            Network::Mainnet => self.mainnet.is_some(),
+            Network::Testnet => self.testnet.is_some(),
+        };
+        if keyed {
+            self.next += ANONYMOUS_INTERVAL - KEYED_INTERVAL;
+        }
     }
 
     // Use non-indexed state for authorization and fee estimation, not a potentially
@@ -413,15 +525,11 @@ impl Toncenter {
     }
 
     pub(crate) fn address_state(&mut self, network: Network, address: &str) -> Result<State> {
-        let url = self.endpoint(network, "addressInformation");
-        let response = self.agent.get(url).query("address", address).call();
-        Self::decode(response)
+        self.get(network, "addressInformation", [("address", address)])
     }
 
     pub(crate) fn estimate(&mut self, network: Network, request: Estimate<'_>) -> Result<Gram> {
-        let url = self.endpoint(network, "estimateFee");
-        let response = self.agent.post(url).send_json(request);
-        Self::decode::<EstimateResult>(response)?
+        self.post::<EstimateResult>(network, "estimateFee", request)?
             .source_fees
             .total()
     }
@@ -435,12 +543,11 @@ impl Toncenter {
 
     pub fn summaries(&mut self, index: &[Account]) -> Vec<WalletSummary> {
         let batch = batch_summaries(index, |network, accounts| {
-            let url = self.endpoint(network, "walletStates");
-            let mut req = self.agent.get(url);
-            for a in accounts {
-                req = req.query("address", &a.address);
-            }
-            Self::decode(req.call())
+            self.get(
+                network,
+                "walletStates",
+                accounts.iter().map(|a| ("address", a.address.as_str())),
+            )
         });
         fill_missing(index, batch, |account| self.state(account))
     }
@@ -450,8 +557,7 @@ impl Toncenter {
     }
 
     pub(crate) fn broadcast(&mut self, network: Network, boc: &str) -> Result<BroadcastResult> {
-        let url = self.endpoint(network, "message");
-        Self::decode(self.agent.post(url).send_json(Broadcast { boc }))
+        self.post(network, BROADCAST, Broadcast { boc })
     }
 
     pub(crate) fn transactions(
@@ -460,13 +566,10 @@ impl Toncenter {
         body_hash: &str,
         direction: &str,
     ) -> Result<Transactions> {
-        let url = self.endpoint(network, "transactionsByMessage");
-        Self::decode(
-            self.agent
-                .get(url)
-                .query("body_hash", body_hash)
-                .query("direction", direction)
-                .call(),
+        self.get(
+            network,
+            "transactionsByMessage",
+            [("body_hash", body_hash), ("direction", direction)],
         )
     }
 }
@@ -550,6 +653,94 @@ mod tests {
         assert_eq!(summaries[0].balance, Some(Gram(0)));
         assert!(summaries[1..].iter().all(|s| s.balance.is_none()));
         assert!(summaries.iter().all(|s| s.pq_keys_published.is_none()));
+    }
+
+    fn success() -> Response {
+        Ok(ureq::http::Response::new(
+            ureq::Body::builder().data("true"),
+        ))
+    }
+
+    #[test]
+    fn key_is_sensitive_and_only_valid_values_are_sent() -> Result<()> {
+        for raw in [
+            None,
+            Some(""),
+            Some(" "),
+            Some("bad\r\nvalue"),
+            Some("two words"),
+        ] {
+            let mut rpc = Toncenter::new(raw.map(Into::into));
+            assert!(rpc.warning.is_some());
+            let ok: bool = rpc.request(Network::Testnet, "walletStates", |_, _, key| {
+                assert!(key.is_none());
+                success()
+            })?;
+            assert!(ok && rpc.warning.is_none());
+        }
+        let mut rpc = Toncenter::new(Some("test-key".into()));
+        let ok: bool = rpc.request(Network::Mainnet, "addressInformation", |agent, url, key| {
+            assert_eq!(url, "https://toncenter.com/api/v3/addressInformation");
+            let request = with_key(agent.get(url), key);
+            let value = &request.headers_ref().unwrap()["X-API-Key"];
+            assert!(value.is_sensitive());
+            assert_eq!(value, "test-key");
+            assert!(
+                with_key(agent.post(url), key).headers_ref().unwrap()["X-API-Key"].is_sensitive()
+            );
+            success()
+        })?;
+        assert!(ok && rpc.warning.is_none());
+        let next = rpc.next;
+        rpc.pace_poll(Network::Mainnet);
+        assert_eq!(rpc.next - next, Duration::from_millis(1390));
+        Ok(())
+    }
+
+    #[test]
+    fn rejected_key_falls_back_once_and_only_for_its_network() -> Result<()> {
+        for status in [401, 403] {
+            let mut rpc = Toncenter::new(Some("test-key".into()));
+            let mut attempts = vec![];
+            let ok: bool = rpc.request(Network::Testnet, "estimateFee", |_, url, key| {
+                assert_eq!(url, "https://testnet.toncenter.com/api/v3/estimateFee");
+                attempts.push(key.is_some());
+                if key.is_some() {
+                    Err(ureq::Error::StatusCode(status))
+                } else {
+                    success()
+                }
+            })?;
+            assert!(ok);
+            assert_eq!(attempts, [true, false]);
+            assert!(rpc.testnet.is_none() && rpc.mainnet.is_some());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn never_rebroadcast_or_retry_unrelated_errors() {
+        for (path, status) in [
+            (BROADCAST, 401),
+            (BROADCAST, 403),
+            ("walletStates", 429),
+            ("transactions", 500),
+        ] {
+            let mut rpc = Toncenter::new(Some("test-key".into()));
+            let mut attempts = 0;
+            let response: Result<bool> = rpc.request(Network::Testnet, path, |_, _, _| {
+                attempts += 1;
+                Err(ureq::Error::StatusCode(status))
+            });
+            assert_eq!(attempts, 1);
+            let error = response.unwrap_err();
+            assert_eq!(
+                ProviderIssue::cause(error.as_ref()),
+                ProviderIssue::Http(status)
+            );
+            assert!(!error.to_string().contains("test-key"));
+            assert_eq!(rpc.testnet.is_some(), path != BROADCAST);
+        }
     }
 
     #[test]

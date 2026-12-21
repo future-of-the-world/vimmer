@@ -57,6 +57,11 @@ Networks:
   Addresses    Mainnet unless the address is testnet-only
   --testnet    Select testnet for public queries
 
+TON Center:
+  VIMMER_TONCENTER_API_KEY  Optional API key for faster requests
+  Fallback                  Missing or rejected keys trigger an anonymous lookup.
+  Broadcast                 Signed messages are never retried automatically.
+
 Vault:
   Location     ~/.vimmer/wallet.vault
   Override     VIMMER_WALLET_VAULT

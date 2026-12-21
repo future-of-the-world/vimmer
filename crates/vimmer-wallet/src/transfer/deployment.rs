@@ -279,6 +279,7 @@ impl Deployment {
                 if stage == next {
                     break;
                 }
+                rpc.pace_poll(TESTNET);
             }
             if stage != next {
                 return Err(self

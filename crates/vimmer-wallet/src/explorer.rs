@@ -269,14 +269,15 @@ fn single<T: DeserializeOwned>(mut response: Value, key: &str) -> Result<Record<
 
 impl Toncenter {
     pub fn contract(&mut self, network: Network, address: TonAddress) -> Result<Record<Contract>> {
-        let url = self.endpoint(network, "accountStates");
-        let res = self
-            .agent
-            .get(url)
-            .query("address", address.to_hex())
-            .query("include_boc", "true")
-            .call();
-        let record: Record<Contract> = single(Self::decode(res)?, "accounts")?;
+        let raw = self.get(
+            network,
+            "accountStates",
+            [
+                ("address", address.to_hex()),
+                ("include_boc", "true".into()),
+            ],
+        )?;
+        let record: Record<Contract> = single(raw, "accounts")?;
         if record.data.address != address {
             return Err("wrong account returned by TON Center".into());
         }
@@ -295,13 +296,15 @@ impl Toncenter {
             method: &'a str,
             stack: [(); 0],
         }
-        let url = self.endpoint(network, "runGetMethod");
-        let response = self.agent.post(url).send_json(Request {
-            address: address.to_hex(),
-            method,
-            stack: [],
-        });
-        Record::parse(Self::decode(response)?)
+        Record::parse(self.post(
+            network,
+            "runGetMethod",
+            Request {
+                address: address.to_hex(),
+                method,
+                stack: [],
+            },
+        )?)
     }
 
     pub fn history(
@@ -315,17 +318,15 @@ impl Toncenter {
         struct Page {
             transactions: Vec<Value>,
         }
-        let url = self.endpoint(network, "transactions");
-        let mut request = self
-            .agent
-            .get(url)
-            .query("account", address.to_hex())
-            .query("limit", limit.to_string())
-            .query("sort", "desc");
+        let mut params = vec![
+            ("account", address.to_hex()),
+            ("limit", limit.to_string()),
+            ("sort", "desc".into()),
+        ];
         if let Some(start) = from {
-            request = request.query("start_utime", start.to_string());
+            params.push(("start_utime", start.to_string()));
         }
-        let page: Page = Self::decode(request.call())?;
+        let page: Page = self.get(network, "transactions", params)?;
         page.transactions
             .into_iter()
             .map(|raw| {
@@ -339,9 +340,8 @@ impl Toncenter {
     }
 
     pub fn transaction(&mut self, network: Network, hash: TonHash) -> Result<Record<TxView>> {
-        let url = self.endpoint(network, "transactions");
-        let response = self.agent.get(url).query("hash", hash.to_hex()).call();
-        let record: Record<TxView> = single(Self::decode(response)?, "transactions")?;
+        let raw = self.get(network, "transactions", [("hash", hash.to_hex())])?;
+        let record: Record<TxView> = single(raw, "transactions")?;
         if record.data.hash != hash {
             return Err("wrong transaction returned by TON Center".into());
         }
@@ -349,9 +349,8 @@ impl Toncenter {
     }
 
     pub fn trace(&mut self, network: Network, hash: TonHash) -> Result<Record<Trace>> {
-        let url = self.endpoint(network, "traces");
-        let res = self.agent.get(url).query("tx_hash", hash.to_hex()).call();
-        let record: Record<Trace> = single(Self::decode(res)?, "traces")?;
+        let raw = self.get(network, "traces", [("tx_hash", hash.to_hex())])?;
+        let record: Record<Trace> = single(raw, "traces")?;
         if !record.data.transactions.values().any(|t| t.hash == hash) {
             return Err("transaction missing from trace".into());
         }

@@ -410,6 +410,7 @@ impl Receipt {
             if let Some(tx) = self.find(&response)? {
                 return Ok(Some(tx));
             }
+            rpc.pace_poll(self.network);
         }
         Ok(None)
     }
