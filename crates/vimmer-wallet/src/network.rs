@@ -215,7 +215,8 @@ pub(crate) struct Outbound {
 fn batch_summaries(
     index: &[Account],
     mut fetch: impl FnMut(Network, &[&Account]) -> Result<WalletStates>,
-) -> Vec<WalletSummary> {
+) -> (Vec<WalletSummary>, Vec<usize>) {
+    let mut missing = Vec::new();
     let mut summaries = vec![WalletSummary::default(); index.len()];
     for network in [Network::Mainnet, Network::Testnet] {
         let positions: Vec<_> = index
@@ -237,8 +238,30 @@ fn batch_summaries(
             }
             for &i in chunk {
                 if let Ok(key) = index[i].address.parse::<TonAddress>() {
-                    summaries[i] = by_address.get(&key).copied().unwrap_or_default();
+                    match by_address.get(&key) {
+                        Some(summary) => summaries[i] = *summary,
+                        None => missing.push(i),
+                    }
                 }
+            }
+        }
+    }
+    (summaries, missing)
+}
+
+// Only a successful batch can identify omitted accounts. Do not retry failed
+// batches or resolve conflicting duplicate rows by silently picking a balance.
+fn fill_missing(
+    index: &[Account],
+    (mut summaries, missing): (Vec<WalletSummary>, Vec<usize>),
+    mut state: impl FnMut(&Account) -> Result<State>,
+) -> Vec<WalletSummary> {
+    for i in missing {
+        if let Ok(account) = state(&index[i]) {
+            summaries[i].balance = Some(account.balance);
+            // Address information doesn't report published commitments for active wallets.
+            if matches!(account.status, Status::Uninitialized) && !account.suspended {
+                summaries[i].pq_keys_published = Some(false);
             }
         }
     }
@@ -318,14 +341,15 @@ impl Toncenter {
     }
 
     pub fn summaries(&mut self, index: &[Account]) -> Vec<WalletSummary> {
-        batch_summaries(index, |network, accounts| {
+        let batch = batch_summaries(index, |network, accounts| {
             let url = self.endpoint(network, "walletStates");
             let mut req = self.agent.get(url);
             for a in accounts {
                 req = req.query("address", &a.address);
             }
             Self::decode(req.call()?)
-        })
+        });
+        fill_missing(index, batch, |account| self.state(account))
     }
 
     pub fn quantum_status(&mut self, account: &Account) -> Result<bool> {
@@ -382,7 +406,7 @@ mod tests {
             account(4, main),
         ];
         let mut requests = 0;
-        let summaries = batch_summaries(&index, |network, accounts| {
+        let (summaries, missing) = batch_summaries(&index, |network, accounts| {
             requests += 1;
             assert_eq!(accounts.len(), 2);
             assert!(accounts.iter().all(|a| a.network == network));
@@ -399,6 +423,7 @@ mod tests {
                 {"address":raw(0),"balance":accounts[0].name,"pq_keys_published":true}
             ]}))?)
         });
+        assert!(missing.is_empty());
         assert_eq!(requests, 2);
         assert_eq!(
             summaries
@@ -417,7 +442,7 @@ mod tests {
     fn failed_missing_and_duplicate_balances_are_not_zero() {
         let index: Vec<_> = (1..=101).map(|n| account(n, Network::Testnet)).collect();
         let mut sizes = vec![];
-        let summaries = batch_summaries(&index, |_, accounts| {
+        let (summaries, missing) = batch_summaries(&index, |_, accounts| {
             sizes.push(accounts.len());
             if accounts.len() == 1 {
                 return Err("offline".into());
@@ -430,9 +455,37 @@ mod tests {
             ]}))?)
         });
         assert_eq!(sizes, [100, 1]);
+        assert_eq!(missing, (3..100).collect::<Vec<_>>());
         assert_eq!(summaries[0].balance, Some(Gram(0)));
         assert!(summaries[1..].iter().all(|s| s.balance.is_none()));
         assert!(summaries.iter().all(|s| s.pq_keys_published.is_none()));
+    }
+
+    #[test]
+    fn omitted_wallets_use_actual_address_balances() {
+        let index: Vec<_> = (1..=4).map(|n| account(n, Network::Testnet)).collect();
+        let batch = batch_summaries(&index, |_, _| Ok(WalletStates { wallets: vec![] }));
+        let summaries = fill_missing(&index, batch, |account| {
+            let state = match account.name.as_str() {
+                "1" => json!({"balance":"0", "status":"uninit"}),
+                "2" => json!({"balance":"500", "status":"uninit"}),
+                "3" => json!({"balance":"42", "status":"active"}),
+                _ => return Err("offline".into()),
+            };
+            Ok(from_value(state)?)
+        });
+        assert_eq!(
+            summaries
+                .iter()
+                .map(|s| (s.balance, s.pq_keys_published))
+                .collect::<Vec<_>>(),
+            [
+                (Some(Gram(0)), Some(false)),
+                (Some(Gram(500)), Some(false)),
+                (Some(Gram(42)), None),
+                (None, None)
+            ]
+        );
     }
 
     #[test]
