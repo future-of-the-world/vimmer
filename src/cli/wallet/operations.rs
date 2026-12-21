@@ -68,13 +68,8 @@ fn unlock<'a>(path: &'a Path, source: &Account, label: &str) -> Result<Vault<'a>
     Ok(vault)
 }
 
-fn quantum(path: &Path, index: &[Account], args: &[&str]) -> Result<()> {
-    let (op, name) = match args {
-        [name] => ("status", *name),
-        [op @ ("register" | "verify"), name] => (*op, *name),
-        _ => return Err(Command::Wallet.usage_error("expected quantum [register | verify] NAME")),
-    };
-    let source = account(index, name)?;
+fn quantum(path: &Path, source: &Account, op: &str) -> Result<()> {
+    let name = &source.name;
     let mut rpc = Toncenter::default();
     println!(
         "          Account:  {name}\n          Network:  {}\n          Address:  {}",
@@ -96,7 +91,8 @@ fn quantum(path: &Path, index: &[Account], args: &[&str]) -> Result<()> {
     } else {
         if rpc.quantum_status(source)? {
             return Err(
-                "backup already published; use `vimmer wallet quantum verify` to check it".into(),
+                "backup already published; use `vimmer wallet verify quantum NAME` to check it"
+                    .into(),
             );
         }
         let backup = vault.accounts.quantum_backup(name)?;
@@ -130,20 +126,40 @@ fn quantum(path: &Path, index: &[Account], args: &[&str]) -> Result<()> {
 }
 
 pub(super) fn run(path: &Path, args: &[&str]) -> Result<()> {
-    if let ["quantum", rest @ ..] = args {
-        return quantum(path, &Vault::list(path)?, rest);
+    enum Operation<'a> {
+        Address,
+        Qr,
+        Balance,
+        Send(&'a str, &'a str),
+        Sign(&'a str),
+        Verify(&'a str, &'a str),
+        Quantum(&'static str),
     }
-    let usage = || Command::Wallet.usage_error("invalid wallet command or arguments");
-    let [op, name, rest @ ..] = args else {
-        return Err(usage());
+    let (name, operation) = match args {
+        ["verify", "quantum", name] => (name, Operation::Quantum("verify")),
+        ["verify", name, text, signature] => (name, Operation::Verify(text, signature)),
+        ["verify", ..] => return Err(Command::Wallet.usage_error("invalid verification arguments")),
+        [name, "address"] => (name, Operation::Address),
+        [name, "qr"] => (name, Operation::Qr),
+        [name, "balance"] => (name, Operation::Balance),
+        [name, "send", amount, "GRAM", to] => (name, Operation::Send(amount, to)),
+        [name, "sign", text] => (name, Operation::Sign(text)),
+        [name, "quantum"] => (name, Operation::Quantum("status")),
+        [name, "quantum", "register"] => (name, Operation::Quantum("register")),
+        _ => return Err(Command::Wallet.usage_error("invalid wallet command or arguments")),
     };
     let index = Vault::list(path)?;
     let source = account(&index, name)?;
     let address = &source.address;
     let network = source.network.name();
-    match (*op, rest) {
-        ("address", []) => println!("{address}"),
-        ("qr", []) => {
+    match operation {
+        Operation::Quantum(op) => return quantum(path, source, op),
+        Operation::Verify(text, signature) => {
+            source.verify_text(text, signature)?;
+            println!("Valid signature");
+        }
+        Operation::Address => println!("{address}"),
+        Operation::Qr => {
             let qr = QrCode::new(address.as_bytes())?;
             println!(
                 "{}",
@@ -153,22 +169,18 @@ pub(super) fn run(path: &Path, args: &[&str]) -> Result<()> {
                     .build()
             );
         }
-        ("balance", []) => {
+        Operation::Balance => {
             let state = Toncenter::default().state(source)?;
             println!("{} GRAM", state.balance);
         }
-        ("verify", [text, signature]) => {
-            source.verify_text(text, signature)?;
-            println!("Valid signature");
-        }
-        ("sign", [text]) => {
+        Operation::Sign(text) => {
             println!(
                 "Account:  {name}\nNetwork:  {network}\nAddress:  {address}\nMessage:  {text:?}"
             );
             let vault = authorize(path, source)?;
             println!("{}", vault.accounts.sign_text(name, text)?);
         }
-        ("send", [amount, "GRAM", to]) => {
+        Operation::Send(amount, to) => {
             let amount: vimmer_wallet::Gram = amount.parse()?;
             let mut rpc = Toncenter::default();
             let plan = Transfer::prepare(&mut rpc, &index, source, amount, to)?;
@@ -198,7 +210,6 @@ pub(super) fn run(path: &Path, args: &[&str]) -> Result<()> {
                 }
             }
         }
-        _ => return Err(usage()),
     }
     Ok(())
 }

@@ -123,13 +123,16 @@ impl<'a> Options<'a> {
 fn target(
     input: &str,
     testnet: bool,
+    named: bool,
+    op: &str,
 ) -> Result<(TonAddress, Network, Option<vimmer_wallet::Account>)> {
     // Public targets never require a vault, even if the user's vault is locked or missing.
-    if let Ok((address, network)) = explorer::address(input, testnet) {
-        return Ok((address, network, None));
-    }
-    if input.contains(':') {
-        return Err("invalid TON address".into());
+    if !named {
+        match explorer::address(input, testnet) {
+            Ok((address, network)) => return Ok((address, network, None)),
+            Err(err) if matches!(op, "info" | "history") || input.contains(':') => return Err(err),
+            Err(_) => {}
+        }
     }
     vimmer_wallet::validate_name(input)?;
     let account = Vault::list(&path()?)?
@@ -147,11 +150,8 @@ fn json(value: &impl serde::Serialize) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn run(args: &[&str]) -> Result<()> {
-    let [op, input, rest @ ..] = args else {
-        return Err("missing explorer target; try `vimmer wallet --help`".into());
-    };
-    let (method, flags) = if *op == "get" {
+pub(super) fn run(op: &str, input: &str, rest: &[&str], named: bool) -> Result<()> {
+    let (method, flags) = if op == "get" {
         let [method, flags @ ..] = rest else {
             return Err("missing getter name".into());
         };
@@ -168,7 +168,7 @@ pub(super) fn run(args: &[&str]) -> Result<()> {
     };
     let options = Options::parse(op, flags)?;
     let mut rpc = Toncenter::default();
-    if *op == "transaction" {
+    if op == "transaction" {
         let hash = explorer::hash(input)?;
         if options.view == View::Boc && io::stdout().is_terminal() {
             return Err("redirect --boc to a binary file".into());
@@ -184,7 +184,7 @@ pub(super) fn run(args: &[&str]) -> Result<()> {
         }
         return transaction(&result.data, options.network(), options.view);
     }
-    if *op == "trace" {
+    if op == "trace" {
         let trace = rpc.trace(options.network(), explorer::hash(input)?)?;
         if options.json {
             return json(&trace.raw);
@@ -192,8 +192,8 @@ pub(super) fn run(args: &[&str]) -> Result<()> {
         return print_trace(&trace.data, options.network());
     }
 
-    let (addr, network, named) = target(input, options.testnet)?;
-    if *op == "history" {
+    let (addr, network, named) = target(input, options.testnet, named, op)?;
+    if op == "history" {
         let peer = options
             .peer
             .map(|value| explorer::address(value, network == Network::Testnet))
@@ -233,7 +233,7 @@ pub(super) fn run(args: &[&str]) -> Result<()> {
         }
         return Ok(());
     }
-    if *op == "info"
+    if op == "info"
         && !options.json
         && let Some(account) = named
     {

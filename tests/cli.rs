@@ -31,12 +31,18 @@ fn help_aliases() {
         &["wallet", "contract"],
         &["wallet", "get"],
         &["wallet", "import"],
-        &["wallet", "send"],
-        &["wallet", "sign"],
+        &["wallet", "alice"],
+        &["wallet", "alice", "address"],
+        &["wallet", "alice", "balance"],
+        &["wallet", "alice", "qr"],
+        &["wallet", "alice", "info"],
+        &["wallet", "alice", "history"],
+        &["wallet", "alice", "send"],
+        &["wallet", "alice", "sign"],
         &["wallet", "verify"],
-        &["wallet", "quantum"],
-        &["wallet", "quantum", "register"],
-        &["wallet", "quantum", "verify"],
+        &["wallet", "alice", "quantum"],
+        &["wallet", "alice", "quantum", "register"],
+        &["wallet", "verify", "quantum"],
         &["convert"],
         &["vma"],
         &["vms"],
@@ -81,22 +87,42 @@ fn wallet_uses_selected_vault_and_aligns_public_accounts() {
         .counterpart("longer-test", Network::Testnet, "main")
         .unwrap();
     let main = vault.accounts.get("main").unwrap().address.clone();
-    assert!(
-        !run_wallet(&["history", "main", "--testnet"])
-            .status
-            .success()
-    );
     let test = vault.accounts.get("longer-test").unwrap().address.clone();
     vault.save("fixture").unwrap();
+    let fails_with = |args: &[&str], message: &str| {
+        let output = run_wallet(args);
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success() && error.contains(message),
+            "{args:?}: {error}"
+        );
+    };
+    for op in ["history", "info"] {
+        fails_with(
+            &["main", op, "--testnet"],
+            "cannot change a named account's network",
+        );
+        fails_with(&[op, "main"], "invalid TON address");
+    }
+    for args in [
+        &["address", "main"][..],
+        &["sign", "main", "hello"],
+        &["send", "main", "1", "GRAM", "longer-test"],
+        &["main", "send", "1", "GRAM", "to", "longer-test"],
+        &["quantum", "register", "main"],
+        &["quantum", "verify", "main"],
+    ] {
+        fails_with(args, "invalid wallet command");
+    }
     let expected = format!(
         "NAME         NETWORK  ADDRESS\nmain         mainnet  {main}\nlonger-test  testnet  {test}\n"
     );
     assert_eq!(success(run_wallet(&["list"])), expected.as_bytes());
     assert_eq!(
-        success(run_wallet(&["address", "main"])),
+        success(run_wallet(&["main", "address"])),
         format!("{main}\n").as_bytes()
     );
-    assert!(success(run_wallet(&["qr", "main"])).len() > 100);
+    assert!(success(run_wallet(&["main", "qr"])).len() > 100);
     let vault = Vault::unlock(&path, "fixture").unwrap();
     let signature = vault.accounts.sign_text("main", "hello").unwrap();
     drop(vault);
@@ -109,19 +135,21 @@ fn wallet_uses_selected_vault_and_aligns_public_accounts() {
             .status
             .success()
     );
-    assert!(!run_wallet(&["sign", "main", "hello"]).status.success());
+    fails_with(&["main", "sign", "hello"], "interactive terminal");
+    fails_with(
+        &["main", "send", "1", "GRAM", "longer-test"],
+        "cannot transfer between networks",
+    );
     assert!(
-        !run_wallet(&["send", "main", "1", "GRAM", "longer-test"])
+        !run_wallet(&["main", "send", "0", "GRAM", "main"])
             .status
             .success()
     );
-    assert!(
-        !run_wallet(&["send", "main", "0", "GRAM", "main"])
-            .status
-            .success()
-    );
-    for op in ["register", "verify"] {
-        let result = run_wallet(&["quantum", op, "main"]);
+    for args in [
+        ["main", "quantum", "register"],
+        ["verify", "quantum", "main"],
+    ] {
+        let result = run_wallet(&args);
         assert!(!result.status.success());
         assert!(String::from_utf8_lossy(&result.stderr).contains("interactive terminal"));
     }
