@@ -1,0 +1,174 @@
+use super::*;
+use std::collections::HashMap;
+use ton::block_tlb::{SimpleLib, StateInit};
+use ton_core::types::tlb_core::TLBEitherRef;
+
+pub(super) struct Target {
+    pub role: &'static str,
+    pub address: TonAddress,
+    pub amount: Gram,
+    pub init: StateInit,
+}
+
+impl Target {
+    fn new(
+        role: &'static str,
+        code: TonCell,
+        data: TonCell,
+        salt: &TonCell,
+        amount: u128,
+    ) -> Result<Self> {
+        // A private StateInit library binds the deployment ID into every address
+        // without changing executable code, persistent data layouts or counters.
+        let mut init = StateInit::new(code, data);
+        init.library.insert(
+            *salt.hash()?,
+            SimpleLib {
+                public: false,
+                root: salt.clone().into(),
+            },
+        );
+        Ok(Self {
+            role,
+            address: init.derive_address(0)?,
+            amount: Gram(amount),
+            init,
+        })
+    }
+
+    pub fn message(&self) -> Result<TonCell> {
+        let mut info = CommonMsgInfoInt::new(
+            self.address.to_msg_address(),
+            TLBCoins::from_num(&self.amount.0)?,
+        );
+        info.bounce = false;
+        let mut msg = Msg::new(info, TonCell::empty().clone());
+        msg.init = Some(TLBEitherRef::new_with_layout(
+            self.init.clone(),
+            EitherRefLayout::ToRef,
+        ));
+        msg.body.layout = EitherRefLayout::ToCell;
+        Ok(msg.to_cell()?)
+    }
+}
+
+pub(super) struct Core {
+    pub targets: [Target; 4],
+    pub authorized: TonHash,
+}
+
+impl Core {
+    pub fn collection(&self) -> &Target {
+        &self.targets[2]
+    }
+    pub fn controller(&self) -> &Target {
+        &self.targets[3]
+    }
+
+    pub fn authorize(&self) -> Result<TonCell> {
+        let mut body = TonCell::builder();
+        body.write_num(&0x4354524cu32, 32)?;
+        self.controller()
+            .address
+            .to_msg_address_int()
+            .write(&mut body)?;
+        let mut info = CommonMsgInfoInt::new(
+            self.collection().address.to_msg_address(),
+            TLBCoins::from_num(&ALLOWANCE.0)?,
+        );
+        info.bounce = true;
+        Ok(Msg::new(info, body.build()?).to_cell()?)
+    }
+
+    pub fn build(
+        admin: TonAddress,
+        treasury: TonAddress,
+        price: Gram,
+        id: [u8; 16],
+    ) -> Result<Self> {
+        let bundle: HashMap<String, String> =
+            serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/core.json")))?;
+        let cell = |key: &str| -> Result<TonCell> {
+            let boc = bundle
+                .get(key)
+                .ok_or("deployment unavailable: run npm ci --prefix ton and rebuild Vimmer")?;
+            Ok(TonCell::from_boc_base64(boc)?)
+        };
+        let mut salt = TonCell::builder();
+        salt.write_bits(id, 128)?;
+        let salt = salt.build()?;
+        let mut v = TonCell::builder();
+        v.write_num(&1u32, 32)?; // Validator release
+        v.write_num(&0u128, 64 + 8 + 16 + 1)?;
+        admin.to_msg_address_int().write(&mut v)?;
+        v.write_num(&0u16, 16)?;
+        TLBCoins::from_num(&250_000_000u128)?.write(&mut v)?;
+        v.write_num(&0u8, 3)?;
+        let validator = Target::new(
+            "Validator",
+            cell("validator")?,
+            v.build()?,
+            &salt,
+            350_000_000,
+        )?;
+
+        let mut p = TonCell::builder();
+        admin.to_msg_address_int().write(&mut p)?;
+        treasury.to_msg_address_int().write(&mut p)?;
+        p.write_num(&1u64, 64)?;
+        TLBCoins::from_num(&price.0)?.write(&mut p)?;
+        p.write_bit(false)?;
+        p.write_ref(cell("funding")?)?;
+        p.write_num(&0u64, 2 + 32)?;
+        p.write_ref(cell("targets")?)?;
+        let pricing = Target::new("Pricing", cell("pricing")?, p.build()?, &salt, 100_000_000)?;
+
+        let registry = |epoch: u64, issuer: TonAddress| -> Result<TonCell> {
+            let mut settings = TonCell::builder();
+            admin.to_msg_address_int().write(&mut settings)?;
+            settings.write_num(&0u8, 2)?;
+            issuer.to_msg_address_int().write(&mut settings)?;
+            for key in ["item", "prefix", "extension", "routing"] {
+                settings.write_ref(cell(key)?)?;
+            }
+            let mut root = TonCell::builder();
+            root.write_num(&epoch, 64)?;
+            root.write_bit(false)?;
+            root.write_ref(settings.build()?)?;
+            root.write_num(&0u128, 64 + 8 + 1 + 1 + 2 + 32)?;
+            Ok(root.build()?)
+        };
+        let code = cell("collection")?;
+        if code.hash()?.to_hex() != crate::collection::COLLECTION_HASH {
+            return Err("unsupported Collection code hash".into());
+        }
+        let collection = Target::new(
+            "Collection",
+            code,
+            registry(0, TonAddress::ZERO)?,
+            &salt,
+            400_000_000,
+        )?;
+        let mut terms = TonCell::builder();
+        for address in [admin, pricing.address, validator.address] {
+            address.to_msg_address_int().write(&mut terms)?;
+        }
+        terms.write_num(&1u64, 64)?;
+        let mut c = TonCell::builder();
+        collection.address.to_msg_address_int().write(&mut c)?;
+        c.write_ref(terms.build()?)?;
+        c.write_num(&0u128, 64 + 4 + 1 + 1 + 2 + 1 + 32 + 4 + 1)?;
+        let controller = Target::new(
+            "Controller",
+            cell("controller")?,
+            c.build()?,
+            &salt,
+            250_000_000,
+        )?;
+        let authorized = *registry(1, controller.address)?.hash()?;
+        Ok(Self {
+            targets: [validator, pricing, collection, controller],
+            authorized,
+        })
+    }
+}

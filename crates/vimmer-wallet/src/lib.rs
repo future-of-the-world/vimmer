@@ -1,4 +1,5 @@
 //! V5R1 accounts, GRAM transfers and text signing. Only public records are available before authentication.
+pub mod collection;
 pub mod explorer;
 mod mnemonic;
 mod network;
@@ -11,7 +12,7 @@ pub use mnemonic::{Recovery, Scheme, address};
 pub use network::{Gram, State, Toncenter, WalletSummary};
 pub use quantum::QuantumBackup;
 use serde::{Deserialize, Serialize};
-pub use transfer::{Receipt, Transfer};
+pub use transfer::{Receipt, Transfer, deployment};
 pub use vault::Vault;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;

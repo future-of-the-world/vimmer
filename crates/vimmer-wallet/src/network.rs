@@ -293,12 +293,12 @@ impl Toncenter {
     // Use non-indexed state for authorization and fee estimation, not a potentially
     // stale sequence number from the indexed account overview.
     pub fn state(&mut self, account: &Account) -> Result<State> {
-        let url = self.endpoint(account.network, "addressInformation");
-        let response = self
-            .agent
-            .get(url)
-            .query("address", &account.address)
-            .call()?;
+        self.address_state(account.network, &account.address)
+    }
+
+    pub(crate) fn address_state(&mut self, network: Network, address: &str) -> Result<State> {
+        let url = self.endpoint(network, "addressInformation");
+        let response = self.agent.get(url).query("address", address).call()?;
         Self::decode(response)
     }
 

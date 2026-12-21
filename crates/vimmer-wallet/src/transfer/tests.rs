@@ -8,7 +8,7 @@ mod sandbox;
 const TEST: &str = "0QDMSAmRLcSMWXLxRBud0nfiP0ORYlKOfNZe2sZC0HSnTL0u";
 const MAIN: &str = "UQC020bHeiUqqyw8BB4EttblmRidKkT_hnINJ-8rZCP0L1Dw";
 
-fn accounts() -> Result<Accounts> {
+pub(super) fn accounts() -> Result<Accounts> {
     let mut accounts = Accounts::default();
     let words = "abandon ".repeat(11) + "about";
     accounts.import(

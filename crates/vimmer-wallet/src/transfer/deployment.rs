@@ -1,0 +1,279 @@
+//! Two signed W5 transactions: initialize the core, then authorize its controller.
+mod core;
+#[cfg(test)]
+mod tests;
+use super::*;
+use crate::collection::{Collection, Pending, Registry, friendly};
+use core::Core;
+
+const ALLOWANCE: Gram = Gram(50_000_000);
+const TESTNET: Network = Network::Testnet;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    Deploy,
+    Authorize,
+    Complete,
+}
+
+pub struct Deployment {
+    pending: Pending,
+    admin: Account,
+    treasury: Option<Account>,
+    collection: Collection,
+    core: Core,
+}
+
+impl Deployment {
+    pub fn prepare(
+        registry: &Registry,
+        index: &[Account],
+        admin: &Account,
+        name: &str,
+        to: &str,
+        price: Gram,
+    ) -> Result<Self> {
+        if admin.network != TESTNET || friendly(&admin.address)?.1 != TESTNET {
+            return Err("deployment requires a testnet wallet".into());
+        }
+        if price.0 < 50_000_000 {
+            return Err("minimum mint price is 0.05 GRAM".into());
+        }
+        let treasury = Recipient::resolve(index, TESTNET, to)?;
+        if treasury.address.workchain != 0 {
+            return Err("treasury must be on the basechain".into());
+        }
+        let destination = treasury.address.to_base64(false, false, true);
+        let pending = if let Some(previous) = registry.pending(name) {
+            if previous.admin != admin.address
+                || previous.treasury != destination
+                || previous.price != price.to_string()
+            {
+                return Err(
+                    "pending deployment requires the original wallet, treasury and mint price"
+                        .into(),
+                );
+            }
+            previous.clone()
+        } else {
+            registry.available(name)?;
+            let mut id = [0; 16];
+            getrandom::fill(&mut id).map_err(|_| "cannot obtain deployment randomness")?;
+            Pending {
+                name: name.into(),
+                admin: admin.address.clone(),
+                treasury: destination,
+                price: price.to_string(),
+                id,
+                deploy: None,
+                authorize: None,
+            }
+        };
+        let core = Core::build(admin.address.parse()?, treasury.address, price, pending.id)?;
+        let collection = Collection::new(
+            name,
+            &core.collection().address.to_base64(false, true, true),
+        )?;
+        registry.unique(&collection)?;
+        Ok(Self {
+            pending,
+            admin: admin.clone(),
+            treasury: treasury.named,
+            collection,
+            core,
+        })
+    }
+
+    pub fn review(&self) -> String {
+        let mut lines = vec![format!(
+            "Collection: {} (testnet)\nAdministrator: {} ({})\nTreasury: {}\nMint price: {} GRAM",
+            self.pending.name,
+            self.admin.name,
+            self.admin.address,
+            self.pending.treasury,
+            self.pending.price
+        )];
+        for target in &self.core.targets {
+            lines.push(format!(
+                "{}: {}  {} GRAM",
+                target.role,
+                target.address.to_base64(false, true, true),
+                target.amount
+            ));
+        }
+        lines.push(format!("Controller authorization: {ALLOWANCE} GRAM"));
+        lines.join("\n")
+    }
+
+    // Match the complete release data including admin, treasury, policy, validator
+    // and controller binding. Only authorization changes the initial registry.
+    fn inspect(&self, rpc: &mut Toncenter) -> Result<Stage> {
+        self.check_states(|address| {
+            rpc.address_state(TESTNET, &address.to_base64(false, true, true))
+        })
+    }
+
+    fn check_states(&self, mut read: impl FnMut(TonAddress) -> Result<State>) -> Result<Stage> {
+        let mut active = 0;
+        let mut authorized = false;
+        for target in &self.core.targets {
+            let state = read(target.address)?;
+            if matches!(state.status, Status::Uninitialized)
+                && !state.suspended
+                && state.balance.0 == 0
+            {
+                continue;
+            }
+            if !matches!(state.status, Status::Active) || state.suspended || state.balance.0 == 0 {
+                return Err(format!("unexpected {} account state", target.role).into());
+            }
+            let code =
+                TonCell::from_boc_base64(state.code.as_deref().ok_or("missing contract code")?)?;
+            let data =
+                TonCell::from_boc_base64(state.data.as_deref().ok_or("missing contract data")?)?;
+            if code.hash()? != target.init.code.as_ref().unwrap().hash()? {
+                return Err(format!("unexpected {} code", target.role).into());
+            }
+            if target.address == self.core.collection().address
+                && data.hash()? == &self.core.authorized
+            {
+                authorized = true;
+            } else if data.hash()? != target.init.data.as_ref().unwrap().hash()? {
+                return Err(format!("unexpected {} configuration", target.role).into());
+            }
+            active += 1;
+        }
+        match (active, authorized) {
+            (0, false) => Ok(Stage::Deploy),
+            (4, false) => Ok(Stage::Authorize),
+            (4, true) => Ok(Stage::Complete),
+            _ => Err("incomplete core deployment; inspect before retrying".into()),
+        }
+    }
+
+    fn build(&self, state: &State, stage: Stage) -> Result<(Transfer, Gram)> {
+        if !matches!(state.status, Status::Active) {
+            return Err("deployment requires an active wallet".into());
+        }
+        let (messages, amount, reserve) = if stage == Stage::Deploy {
+            let messages = self
+                .core
+                .targets
+                .iter()
+                .map(|t| t.message())
+                .collect::<Result<Vec<_>>>()?;
+            let amount = self
+                .core
+                .targets
+                .iter()
+                .try_fold(Gram(0), |sum, t| sum.plus(t.amount))?;
+            (messages, amount, ALLOWANCE.plus(Gram(10_000_000))?)
+        } else {
+            (vec![self.core.authorize()?], ALLOWANCE, Gram(0))
+        };
+        let recipient = Recipient {
+            named: None,
+            address: self.core.collection().address,
+            bounce: true,
+            reserve_record: None,
+        };
+        let plan = Transfer::build_messages(
+            &self.admin,
+            recipient,
+            amount,
+            state,
+            now()?.checked_add(120).ok_or("invalid clock")?,
+            messages,
+        )?;
+        Ok((plan, reserve))
+    }
+
+    fn plan(&self, rpc: &mut Toncenter, stage: Stage) -> Result<Transfer> {
+        let state = rpc.state(&self.admin)?;
+        let (mut plan, reserve) = self.build(&state, stage)?;
+        plan.fee = rpc.estimate(TESTNET, plan.estimate_request()?)?;
+        if plan.total()?.plus(reserve)? > state.balance {
+            return Err(
+                "insufficient testnet balance for deployment, authorization and fees".into(),
+            );
+        }
+        Ok(plan)
+    }
+
+    pub fn execute(
+        mut self,
+        registry: &mut Registry,
+        rpc: &mut Toncenter,
+        accounts: &Accounts,
+        mut confirm: impl FnMut(&str, Gram, Gram) -> Result<()>,
+    ) -> Result<Collection> {
+        if accounts.get(&self.admin.name)? != &self.admin
+            || self
+                .treasury
+                .as_ref()
+                .is_some_and(|t| accounts.get(&t.name).ok() != Some(t))
+        {
+            return Err("account changed; review deployment again".into());
+        }
+        let mut stage = self.inspect(rpc)?;
+        for (step, label, next) in [
+            (Stage::Deploy, "Deploy", Stage::Authorize),
+            (Stage::Authorize, "Authorize Controller", Stage::Complete),
+        ] {
+            if stage != step {
+                continue;
+            }
+            let guard = if step == Stage::Deploy {
+                &self.pending.deploy
+            } else {
+                &self.pending.authorize
+            };
+            if let Some(hash) = guard {
+                return Err(
+                    format!("outcome unknown for {hash}; refusing to repeat submission").into(),
+                );
+            }
+            let plan = self.plan(rpc, step)?;
+            confirm(label, plan.amount, plan.fee)?;
+            if self.inspect(rpc)? != step {
+                return Err("deployment changed; review again".into());
+            }
+            plan.revalidate(&rpc.state(&self.admin)?, now()?)?;
+            let signed = plan.signed(accounts)?;
+            let hash = signed.body_hash.to_base64();
+            if step == Stage::Deploy {
+                self.pending.deploy = Some(hash.clone());
+            } else {
+                self.pending.authorize = Some(hash.clone());
+            }
+            // Persist identity and the public submission guard before a single broadcast.
+            registry.checkpoint(self.pending.clone())?;
+            if !rpc
+                .broadcast(TESTNET, &signed.encoded)
+                .is_ok_and(|r| signed.matches(&r))
+            {
+                return Err(format!(
+                    "broadcast outcome unknown ({hash}); rerun the same deployment to verify"
+                )
+                .into());
+            }
+            for _ in 0..6 {
+                stage = self.inspect(rpc)?;
+                if stage == next {
+                    break;
+                }
+            }
+            if stage != next {
+                return Err(format!(
+                    "submission not confirmed ({hash}); rerun the same deployment to verify"
+                )
+                .into());
+            }
+        }
+        if stage != Stage::Complete {
+            return Err("deployment verification failed".into());
+        }
+        registry.finish(self.collection.clone())?;
+        Ok(self.collection)
+    }
+}

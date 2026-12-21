@@ -16,6 +16,7 @@ use ton_core::{
     },
 };
 
+pub mod deployment;
 #[cfg(test)]
 mod tests;
 
@@ -184,6 +185,18 @@ impl Transfer {
         state: &State,
         expires: u32,
     ) -> Result<Self> {
+        let messages = vec![recipient.message(amount)?];
+        Self::build_messages(source, recipient, amount, state, expires, messages)
+    }
+
+    fn build_messages(
+        source: &Account,
+        recipient: Recipient,
+        amount: Gram,
+        state: &State,
+        expires: u32,
+        messages: Vec<TonCell>,
+    ) -> Result<Self> {
         let wallet = wallet(source.public_key, source.network)?;
         if wallet.address != source.address.parse()? {
             return Err("incorrect source address".into());
@@ -192,8 +205,7 @@ impl Transfer {
             return Err("invalid amount or insufficient balance for transfer and fees".into());
         }
         let sequence = sequence(&wallet, state)?;
-        let body =
-            wallet.create_ext_in_body(expires, sequence.0, vec![recipient.message(amount)?])?;
+        let body = wallet.create_ext_in_body(expires, sequence.0, messages)?;
         Ok(Self {
             source: source.clone(),
             recipient,

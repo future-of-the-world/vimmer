@@ -1,7 +1,48 @@
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");
+    compile_core();
     #[cfg(feature = "sandbox")]
     sandbox::link();
+}
+
+// Keep ordinary wallet builds usable without Node. Deployment needs the TON
+// build dependencies once, not a JS runtime or a checkout on the user's machine.
+fn compile_core() {
+    use std::{env, fs, path::Path, process::Command};
+    let out = Path::new(&env::var_os("OUT_DIR").unwrap()).join("core.json");
+    let ton = Path::new("../../ton");
+    let compiler = ton.join("node_modules/@ton/tolk-js/package.json");
+    println!("cargo::rerun-if-changed={}", compiler.display());
+    println!("cargo::rustc-check-cfg=cfg(wallet_core)");
+    if !compiler.exists() {
+        println!(
+            "cargo::warning=Testnet deployment disabled; run npm ci --prefix ton and rebuild to enable it"
+        );
+        fs::write(out, "{}").unwrap();
+        return;
+    }
+    println!("cargo::rustc-cfg=wallet_core");
+    for input in [
+        "build-wallet-core.mjs",
+        "contracts/nft",
+        "core-release.mjs",
+        "core-collection.mjs",
+        "core-pricing.mjs",
+        "testnet.mjs",
+        "package-lock.json",
+    ] {
+        println!("cargo::rerun-if-changed={}", ton.join(input).display());
+    }
+    assert!(
+        Command::new("node")
+            .current_dir(ton)
+            .arg("build-wallet-core.mjs")
+            .arg(out)
+            .status()
+            .expect("cannot run TON compiler")
+            .success(),
+        "failed to compile TON release"
+    );
 }
 
 // tonlib-sys's shared-tonlib mode avoids cloning and compiling the C++ node.
