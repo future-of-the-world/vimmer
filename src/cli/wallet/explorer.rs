@@ -1,4 +1,8 @@
-use super::{Network, Result, Vault, path};
+use super::{
+    Network, Result, Vault,
+    display::{fields, table},
+    path,
+};
 use chrono::{DateTime, NaiveDate, Utc};
 use std::{
     collections::HashSet,
@@ -38,11 +42,16 @@ impl<'a> Options<'a> {
         let mut seen = HashSet::new();
         while let Some((&flag, rest)) = args.split_first() {
             if !seen.insert(flag) {
-                return Err("duplicate explorer option".into());
+                return Err(format!(
+                    "Option {flag:?} was given more than once. Specify it only once."
+                )
+                .into());
             }
             args = rest;
             let mut next = || -> Result<&'a str> {
-                let (&value, tail) = args.split_first().ok_or("missing option value")?;
+                let (&value, tail) = args
+                    .split_first()
+                    .ok_or_else(|| format!("{flag} requires a value."))?;
                 args = tail;
                 Ok(value)
             };
@@ -56,18 +65,14 @@ impl<'a> Options<'a> {
                     continue;
                 }
                 ("history", "--limit") => {
-                    result.limit = Some(
-                        next()?
-                            .parse::<u16>()
-                            .ok()
-                            .filter(|n| (1..=1000).contains(n))
-                            .ok_or("limit must be 1 to 1000")?,
-                    );
+                    let value = next()?;
+                    result.limit = Some(value.parse::<u16>().ok().filter(|n| (1..=1000).contains(n))
+                        .ok_or_else(||format!("Invalid value for --limit.\n\nReceived:  {value:?}\nExpected:  An integer from 1 to 1000"))?);
                     continue;
                 }
                 ("history", "--from") => {
                     let date = NaiveDate::parse_from_str(next()?, "%Y-%m-%d")
-                        .map_err(|_| "expected a valid YYYY-MM-DD date")?;
+                        .map_err(|_| "--from requires a valid UTC date in YYYY-MM-DD format.")?;
                     result.since = Some(
                         date.and_time(chrono::NaiveTime::MIN)
                             .and_utc()
@@ -92,9 +97,7 @@ impl<'a> Options<'a> {
                 ("contract", "--code") => View::Code,
                 ("contract", "--methods") => View::Methods,
                 _ => {
-                    return Err(
-                        format!("unexpected argument; try `vimmer wallet {op} --help`").into(),
-                    );
+                    return Err(format!("Unexpected argument {flag:?}.").into());
                 }
             };
             if result.view != View::Summary {
@@ -130,7 +133,13 @@ fn target(
     if !named {
         match explorer::address(input, testnet) {
             Ok((address, network)) => return Ok((address, network, None)),
-            Err(err) if matches!(op, "info" | "history") || input.contains(':') => return Err(err),
+            Err(err) if matches!(op, "info" | "history") => {
+                return Err(format!(
+                    "{err}\n\nFor a local account, use `vimmer wallet NAME {op}`."
+                )
+                .into());
+            }
+            Err(err) if input.contains(':') => return Err(err),
             Err(_) => {}
         }
     }
@@ -138,9 +147,9 @@ fn target(
     let account = Vault::list(&path()?)?
         .into_iter()
         .find(|a| a.name == input)
-        .ok_or("account not found")?;
+        .ok_or_else(||format!("Wallet account {input:?} does not exist.\n\nRun `vimmer wallet list` to see available accounts."))?;
     if testnet && account.network != Network::Testnet {
-        return Err("cannot change a named account's network".into());
+        return Err("You cannot change a named account's network. Remove --testnet to use the saved network.".into());
     }
     Ok((account.address.parse()?, account.network, Some(account)))
 }
@@ -153,20 +162,27 @@ fn json(value: &impl serde::Serialize) -> Result<()> {
 pub(super) fn run(op: &str, input: &str, rest: &[&str], named: bool) -> Result<()> {
     let (method, flags) = if op == "get" {
         let [method, flags @ ..] = rest else {
-            return Err("missing getter name".into());
+            return Err("Missing getter name. Try `vimmer wallet get --help` for usage.".into());
         };
         if method.is_empty()
             || !method
                 .bytes()
                 .all(|c| c.is_ascii_alphanumeric() || c == b'_')
         {
-            return Err("invalid getter name".into());
+            return Err("Invalid getter name. Use only letters, digits and underscores.".into());
         }
         (Some(*method), flags)
     } else {
         (None, rest)
     };
-    let options = Options::parse(op, flags)?;
+    let options = Options::parse(op, flags).map_err(|error| {
+        let topic = if named {
+            format!("{input} {op}")
+        } else {
+            op.to_string()
+        };
+        format!("{error}\n\nTry `vimmer wallet {topic} --help` for usage.")
+    })?;
     let mut rpc = Toncenter::default();
     if op == "transaction" {
         let hash = explorer::hash(input)?;
@@ -178,7 +194,7 @@ pub(super) fn run(op: &str, input: &str, rest: &[&str], named: bool) -> Result<(
             return json(&result.raw);
         }
         if options.view == View::Boc {
-            let bytes = result.boc()?;
+            let bytes = result.boc().map_err(|error|format!("Cannot export this transaction as a verified BoC.\n\nReason:  {error}\n\nUse --json to inspect the indexed fields instead."))?;
             io::stdout().lock().write_all(&bytes)?;
             return Ok(());
         }
@@ -221,15 +237,19 @@ pub(super) fn run(op: &str, input: &str, rest: &[&str], named: bool) -> Result<(
             json(&result.raw)?;
         } else {
             println!(
-                "   Method:  {method}\nExit code:  {}\n Gas used:  {}",
-                result.data.exit_code, result.data.gas_used
+                "{}",
+                fields(&[
+                    ("Method", method.into()),
+                    ("Exit code", result.data.exit_code.to_string()),
+                    ("Gas used", result.data.gas_used.to_string())
+                ])
             );
             for (i, entry) in result.data.stack.iter().enumerate() {
-                println!("{:>9}:  {entry}", format!("Stack {i}"));
+                println!("{:<11}{entry}", format!("Stack {i}:"));
             }
         }
         if !matches!(result.data.exit_code, 0 | 1) {
-            return Err("contract getter failed".into());
+            return Err(format!("Getter '{method}' failed with exit code {}. Check the method name and that it takes no arguments.",result.data.exit_code).into());
         }
         return Ok(());
     }
@@ -239,12 +259,19 @@ pub(super) fn run(op: &str, input: &str, rest: &[&str], named: bool) -> Result<(
     {
         let state = rpc.state(&account)?;
         println!(
-            "Account:  {input}\nNetwork:  {}\nAddress:  {}\n Wallet:  V5R1\n  State:  {}\nBalance:  {} GRAM",
-            network.name(),
-            account.address,
-            state.status,
-            state.balance
+            "{}",
+            fields(&[
+                ("Account", input.into()),
+                ("Network", network.name().into()),
+                ("Address", account.address),
+                ("Wallet", "V5R1".into()),
+                ("State", super::state_label(state.status).into()),
+                ("Balance", format!("{} GRAM", state.balance))
+            ])
         );
+        if matches!(state.status, vimmer_wallet::Status::Uninitialized) {
+            println!("\nThe wallet contract has not been deployed.");
+        }
         return Ok(());
     }
     let result = rpc.contract(network, addr)?;
@@ -253,33 +280,44 @@ pub(super) fn run(op: &str, input: &str, rest: &[&str], named: bool) -> Result<(
         View::Summary if options.json => json(&result.raw)?,
         View::Summary => {
             println!(
-                "      Network:  {}\n      Address:  {}\n        State:  {}\n      Balance:  {}\n   Interfaces:  {}\n    Code hash:  {}\n    Data hash:  {}\n      Last tx:  {}",
-                network.name(),
-                friendly(addr, network),
-                clean(&contract.status),
-                amount(contract.balance),
-                contract
-                    .interfaces
-                    .as_ref()
-                    .map(|names| clean(&names.join(", ")))
-                    .unwrap_or_else(|| "-".into()),
-                optional_hash(contract.code_hash),
-                optional_hash(contract.data_hash),
-                optional_hash(contract.last_transaction_hash)
+                "{}",
+                fields(&[
+                    ("Network", network.name().into()),
+                    ("Address", friendly(addr, network)),
+                    ("State", clean(&contract.status)),
+                    ("Balance", amount(contract.balance)),
+                    (
+                        "Interfaces",
+                        contract
+                            .interfaces
+                            .as_ref()
+                            .map(|names| clean(&names.join(", ")))
+                            .unwrap_or_else(|| "-".into())
+                    ),
+                    ("Code hash", optional_hash(contract.code_hash)),
+                    ("Data hash", optional_hash(contract.data_hash)),
+                    ("Last tx", optional_hash(contract.last_transaction_hash))
+                ])
             );
         }
         View::Methods => {
-            let ids = contract
-                .contract_methods
-                .as_ref()
-                .ok_or("method metadata unavailable")?;
+            let ids = contract.contract_methods.as_ref().ok_or(
+                "TON Center did not return method IDs. Use --code to inspect the contract code.",
+            )?;
             if options.json {
                 return json(ids);
             }
-            println!("{:>10}  STANDARD NAME HINT", "METHOD ID");
-            for &id in ids {
-                println!("{id:>10}  {}", Contract::method_hint(id).unwrap_or("-"));
-            }
+            println!(
+                "{}",
+                table(
+                    ["METHOD ID", "STANDARD NAME HINT"],
+                    ids.iter().map(|&id| [
+                        id.to_string(),
+                        Contract::method_hint(id).unwrap_or("-").into()
+                    ]),
+                    &[0]
+                )
+            );
         }
         View::Data | View::Code => {
             let boc = if options.view == View::Code {
@@ -355,8 +393,7 @@ fn operation(tx: &TxView) -> &'static str {
 }
 
 fn history_table<'a>(rows: impl Iterator<Item = &'a TxView>, network: Network) -> Result<String> {
-    let mut width = 6;
-    let mut table = vec![];
+    let mut entries = vec![];
     for tx in rows {
         let inbound = tx.in_msg.as_ref();
         let peer = if tx.out_msgs.len() > 1 {
@@ -398,23 +435,32 @@ fn history_table<'a>(rows: impl Iterator<Item = &'a TxView>, network: Network) -
             delta / 1_000_000_000,
             delta % 1_000_000_000
         );
-        width = width.max(value.len());
-        table.push((tx, peer, value));
-    }
-    let mut lines = vec![format!(
-        "{:<19}  {:<15}  {:<16}  {:>width$}  UNIT  {:<8}  TRANSACTION",
-        "DATE (UTC)", "TYPE", "COUNTERPARTY", "AMOUNT", "STATUS"
-    )];
-    for (tx, peer, value) in table {
-        lines.push(format!(
-            "{}  {:<15}  {peer:<16}  {value:>width$}  GRAM  {:<8}  {}",
+        entries.push([
             time(tx.now),
-            operation(tx),
-            status(tx),
-            tx.hash.to_base64()
-        ));
+            operation(tx).into(),
+            peer,
+            value,
+            "GRAM".into(),
+            status(tx).into(),
+            tx.hash.to_base64(),
+        ]);
     }
-    Ok(lines.join("\n"))
+    if entries.is_empty() {
+        return Ok("No matching transactions.".into());
+    }
+    Ok(table(
+        [
+            "DATE (UTC)",
+            "TYPE",
+            "COUNTERPARTY",
+            "AMOUNT",
+            "UNIT",
+            "STATUS",
+            "TRANSACTION",
+        ],
+        entries,
+        &[3],
+    ))
 }
 
 fn transaction(tx: &TxView, network: Network, view: View) -> Result<()> {
@@ -442,18 +488,22 @@ fn transaction(tx: &TxView, network: Network, view: View) -> Result<()> {
         .as_ref()
         .map_or_else(|| "-".into(), |p| p.result_code.to_string());
     println!(
-        "         Hash:  {}\n      Network:  {}\n      Account:  {}\n     Time UTC:  {}\n        Block:  {}\n Logical time:  {}\n       Status:  {}\n    Exit code:  {exit}\nAction result:  {result}\n      Aborted:  {}\n    Destroyed:  {}",
-        tx.hash.to_base64(),
-        network.name(),
-        friendly(tx.account, network),
-        time(tx.now),
-        tx.block_ref.seqno,
-        clean(&tx.lt),
-        status(tx),
-        desc.aborted,
-        desc.destroyed
+        "{}",
+        fields(&[
+            ("Hash", tx.hash.to_base64()),
+            ("Network", network.name().into()),
+            ("Account", friendly(tx.account, network)),
+            ("Time UTC", time(tx.now)),
+            ("Block", tx.block_ref.seqno.to_string()),
+            ("Logical time", clean(&tx.lt)),
+            ("Status", status(tx).into()),
+            ("Exit code", exit),
+            ("Action result", result),
+            ("Aborted", desc.aborted.to_string()),
+            ("Destroyed", desc.destroyed.to_string())
+        ])
     );
-    for (label, fee) in [
+    let amounts = [
         "Before",
         "After",
         "Storage",
@@ -461,15 +511,17 @@ fn transaction(tx: &TxView, network: Network, view: View) -> Result<()> {
         "Action",
         "Total fee",
     ]
-    .iter()
+    .into_iter()
     .zip(fees)
-    {
-        println!("{label:>13}:  {fee:>width$}");
-    }
+    .map(|(key, value)| (key, format!("{value:>width$}")))
+    .collect::<Vec<_>>();
+    println!("\n{}", fields(&amounts));
     println!(
-        "     Incoming:  {}\n     Outgoing:  {}",
-        usize::from(tx.in_msg.is_some()),
-        tx.out_msgs.len()
+        "\n{}",
+        fields(&[
+            ("Incoming", usize::from(tx.in_msg.is_some()).to_string()),
+            ("Outgoing", tx.out_msgs.len().to_string())
+        ])
     );
     if matches!(view, View::Messages | View::Raw) {
         if let Some(msg) = &tx.in_msg {
@@ -486,25 +538,34 @@ fn message(label: &str, m: &Message, network: Network, view: View) -> Result<()>
     let addr =
         |a: Option<TonAddress>| a.map_or_else(|| "external".into(), |a| friendly(a, network));
     let flag = |f: Option<bool>| f.map_or_else(|| "-".into(), |v| v.to_string());
-    println!(
-        "\n{label}\n         Hash:  {}\n         From:  {}\n           To:  {}\n        Value:  {}\n       Opcode:  {}\n    Operation:  {}\n       Bounce:  {}\n      Bounced:  {}",
-        m.hash.to_base64(),
-        addr(m.source),
-        addr(m.destination),
-        amount(m.value),
-        clean(m.opcode.as_deref().unwrap_or("-")),
-        clean(m.decoded_opcode.as_deref().unwrap_or("-")),
-        flag(m.bounce),
-        flag(m.bounced)
-    );
+    let mut details = vec![
+        ("Hash", m.hash.to_base64()),
+        ("From", addr(m.source)),
+        ("To", addr(m.destination)),
+        ("Value", amount(m.value)),
+        ("Opcode", clean(m.opcode.as_deref().unwrap_or("-"))),
+        (
+            "Operation",
+            clean(m.decoded_opcode.as_deref().unwrap_or("-")),
+        ),
+        ("Bounce", flag(m.bounce)),
+        ("Bounced", flag(m.bounced)),
+    ];
     if let Some(c) = &m.message_content {
-        println!("    Body hash:  {}", c.hash.to_base64());
+        details.push(("Body hash", c.hash.to_base64()));
+        if view != View::Raw
+            && c.decoded.is_none()
+            && let Some(body) = &c.body
+        {
+            details.push(("Body (BoC)", clean(body)));
+        }
+    }
+    println!("\n{label}\n{}", fields(&details));
+    if let Some(c) = &m.message_content {
         if view == View::Raw {
             println!("{}", c.cells()?);
         } else if let Some(decoded) = &c.decoded {
             json(decoded)?;
-        } else if let Some(body) = &c.body {
-            println!("   Body (BoC):  {}", clean(body));
         }
     }
     Ok(())
@@ -512,10 +573,12 @@ fn message(label: &str, m: &Message, network: Network, view: View) -> Result<()>
 
 fn print_trace(trace: &Trace, network: Network) -> Result<()> {
     println!(
-        "     Trace:  {}\n   Network:  {}\nIncomplete:  {}",
-        trace.trace_id.to_base64(),
-        network.name(),
-        trace.is_incomplete
+        "{}",
+        fields(&[
+            ("Trace", trace.trace_id.to_base64()),
+            ("Network", network.name().into()),
+            ("Incomplete", trace.is_incomplete.to_string())
+        ])
     );
     fn visit(
         node: &TraceNode,

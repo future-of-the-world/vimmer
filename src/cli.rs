@@ -17,6 +17,38 @@ use std::{
 };
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
+
+// Compiler diagnostics already include severity, source location, excerpt and hint.
+#[derive(Debug)]
+struct SourceDiagnostic(String);
+impl std::fmt::Display for SourceDiagnostic {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl Error for SourceDiagnostic {}
+
+pub fn report(error: &(dyn Error + 'static)) {
+    if error.is::<SourceDiagnostic>() {
+        eprintln!("{error}");
+    } else if error.is::<vimmer_wallet::Warning>() {
+        eprintln!("Warning: {error}");
+    } else {
+        eprintln!("Error: {error}");
+    }
+}
+
+fn file_problem(operation: &str, path: &Path, error: io::Error) -> String {
+    let action = match error.kind() {
+        io::ErrorKind::NotFound => "Check the filename and parent directory.",
+        io::ErrorKind::PermissionDenied => "Check file and directory permissions.",
+        io::ErrorKind::IsADirectory => "Specify a file, not a directory.",
+        io::ErrorKind::StorageFull => "Free space on the destination volume.",
+        _ => "Check the path and filesystem.",
+    };
+    format!("Cannot {operation}.\n\nFile:    {path:?}\nReason:  {error}\n\n{action}")
+}
+
 pub fn print_index() {
     Command::Root.print_help();
 }
@@ -78,7 +110,7 @@ impl Command {
     }
 
     fn usage_error(self, message: impl std::fmt::Display) -> Box<dyn Error> {
-        format!("{message}\nTry `{} --help` for usage.", self.path()).into()
+        format!("{message}\n\nTry `{} --help` for usage.", self.path()).into()
     }
 }
 
@@ -143,8 +175,10 @@ fn decode_source<'a>(input: &'a [u8], name: &str) -> Result<&'a str> {
     let source = std::str::from_utf8(input).map_err(|err| {
         let offset = err.valid_up_to();
         let prefix = std::str::from_utf8(&input[..offset]).expect("valid UTF-8 prefix");
-        vimmer_script::Diagnostic::new("source is not valid UTF-8", offset..offset, None)
-            .render(name, prefix)
+        SourceDiagnostic(
+            vimmer_script::Diagnostic::new("source is not valid UTF-8", offset..offset, None)
+                .render(name, prefix),
+        )
     })?;
     Ok(source)
 }
@@ -199,10 +233,16 @@ fn data(op: Op, args: &[OsString]) -> Result<()> {
     let src = paths.first().copied().filter(|p| *p != Path::new("-"));
     let dst = paths.get(1).copied().filter(|p| *p != Path::new("-"));
     if let (Some(src), Some(dst)) = (src, dst)
-        && dst.try_exists()?
-        && same_file::is_same_file(src, dst)?
+        && dst
+            .try_exists()
+            .map_err(|e| file_problem("inspect output", dst, e))?
+        && same_file::is_same_file(src, dst)
+            .map_err(|e| file_problem("compare input and output", src, e))?
     {
-        return Err("input and output are the same file".into());
+        return Err(format!(
+            "Input and output are the same file: {src:?}. Choose a different output path."
+        )
+        .into());
     }
     if op == Op::Format
         && [src, dst]
@@ -210,7 +250,9 @@ fn data(op: Op, args: &[OsString]) -> Result<()> {
             .flatten()
             .any(|p| p.extension().is_none_or(|e| e != "vms"))
     {
-        return Err("expected INPUT.vms OUTPUT.vms".into());
+        return Err(cmd.usage_error(
+            "Formatting requires .vms filenames. Use - for standard input or output.",
+        ));
     }
     let kind = match op {
         Op::Format => Input::Vms,
@@ -244,13 +286,19 @@ fn data(op: Op, args: &[OsString]) -> Result<()> {
         Input::Image => 64 << 20,
     };
     let reader: Box<dyn Read> = match src {
-        Some(p) => Box::new(fs::File::open(p)?),
+        Some(p) => Box::new(fs::File::open(p).map_err(|e| file_problem("open input file", p, e))?),
         None => Box::new(io::stdin().lock()),
     };
     let mut input = Vec::new();
-    reader.take(limit as u64 + 1).read_to_end(&mut input)?;
+    reader
+        .take(limit as u64 + 1)
+        .read_to_end(&mut input)
+        .map_err(|e| match src {
+            Some(p) => file_problem("read input file", p, e),
+            None => format!("Cannot read standard input: {e}"),
+        })?;
     if input.len() > limit {
-        return Err("input too large".into());
+        return Err(format!("Input too large. Reduce the input to at most {limit} bytes.").into());
     }
     if kind == Input::Image
         && fit.is_none()
@@ -262,19 +310,25 @@ fn data(op: Op, args: &[OsString]) -> Result<()> {
     }
     let name = src.map_or_else(|| "<stdin>".into(), Path::to_string_lossy);
     let output = match op {
-        Op::Dump => vma::dump_text(&input)?,
+        Op::Dump => vma::dump_text(&input).map_err(|e| {
+            format!(
+                "Cannot decode {name:?} as VMA.\n\nReason:  {e}\n\nUse a compiled .vma drawing."
+            )
+        })?,
         Op::Format => {
             let source = decode_source(&input, &name)?;
             vimmer_script::format(source)
-                .map_err(|e| e.render(&name, source))?
+                .map_err(|e| SourceDiagnostic(e.render(&name, source)))?
                 .into_bytes()
         }
-        Op::Convert if kind == Input::Vma => target.export(&input)?,
+        Op::Convert if kind == Input::Vma => target
+            .export(&input)
+            .map_err(|e| format!("Cannot convert VMA input {name:?}.\n\nReason:  {e}"))?,
         Op::Convert => {
             let source = match kind {
                 Input::Image => {
                     opts.fit = fit.unwrap_or(opts.fit);
-                    Cow::Owned(convert::render(&input, opts)?)
+                    Cow::Owned(convert::render(&input, opts).map_err(|e|format!("Cannot import image {name:?}.\n\nReason:  {e}\n\nSee `vimmer convert --help` for image formats and limits."))?)
                 }
                 Input::Text => {
                     let default = convert::text::DEFAULT_FIT;
@@ -293,7 +347,7 @@ fn data(op: Op, args: &[OsString]) -> Result<()> {
                     &source,
                     budget.unwrap_or(vimmer_script::DEFAULT_COMPILE_MOVES),
                 )
-                .map_err(|e| e.render(&name, &source))?;
+                .map_err(|e| SourceDiagnostic(e.render(&name, &source)))?;
                 if target == Output::Vma {
                     bytes
                 } else {
@@ -311,11 +365,12 @@ fn data(op: Op, args: &[OsString]) -> Result<()> {
 
 fn write_output(dst: Option<&Path>, output: &[u8]) -> Result<()> {
     match dst {
-        Some(p) => fs::write(p, output)?,
+        Some(p) => fs::write(p, output).map_err(|e| file_problem("write output file", p, e))?,
         None => {
             let mut out = io::stdout().lock();
-            out.write_all(output)?;
-            out.flush()?;
+            out.write_all(output)
+                .and_then(|_| out.flush())
+                .map_err(|e| format!("Cannot write standard output: {e}"))?;
         }
     }
     Ok(())

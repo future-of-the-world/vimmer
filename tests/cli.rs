@@ -186,7 +186,7 @@ fn wallet_uses_selected_vault_and_aligns_public_accounts() {
             &["main", op, "--testnet"],
             "cannot change a named account's network",
         );
-        fails_with(&[op, "main"], "invalid TON address");
+        fails_with(&[op, "main"], &format!("vimmer wallet NAME {op}"));
     }
     for args in [
         &["address", "main"][..],
@@ -196,7 +196,7 @@ fn wallet_uses_selected_vault_and_aligns_public_accounts() {
         &["quantum", "register", "main"],
         &["quantum", "verify", "main"],
     ] {
-        fails_with(args, "invalid wallet command");
+        fails_with(args, "Invalid wallet command");
     }
     let expected = format!(
         "NAME         NETWORK  ADDRESS\nmain         mainnet  {main}\nlonger-test  testnet  {test}\n"
@@ -240,6 +240,46 @@ fn wallet_uses_selected_vault_and_aligns_public_accounts() {
     assert!(!run_wallet(&["export", "main"]).status.success());
     assert!(!run_wallet(&["init"]).status.success());
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn structured_help_and_diagnostics_are_actionable() {
+    let help = String::from_utf8(success(run(&["wallet", "--help"], &[]))).unwrap();
+    for section in [
+        "Account operations:",
+        "Defaults:",
+        "Networks:",
+        "Vault:",
+        "Security:",
+    ] {
+        assert!(help.contains(section), "{section}");
+    }
+    assert!(help.contains("VIMMER_WALLET_VAULT") && help.contains("try passwords offline"));
+    for (args, reason, action) in [
+        (
+            &["wallet", "alice", "send", "10", "GRAM"][..],
+            "Missing destination",
+            "send AMOUNT GRAM DESTINATION",
+        ),
+        (
+            &["wallet", "alice", "history", "--limit", "0"],
+            "Invalid value for --limit",
+            "vimmer wallet alice history --help",
+        ),
+        (
+            &["convert", "/nonexistent-vimmer-missing/invalid.png"],
+            "Cannot open input file",
+            "Check the filename",
+        ),
+    ] {
+        let out = run(args, &[]);
+        assert!(!out.status.success() && out.stdout.is_empty());
+        let message = String::from_utf8(out.stderr).unwrap();
+        assert!(
+            message.starts_with("Error: ") && message.contains(reason) && message.contains(action),
+            "{message}"
+        );
+    }
 }
 
 #[test]
@@ -805,6 +845,7 @@ fn compile_explains_bad_syntax_with_a_source_excerpt() {
         assert!(!output.status.success());
         assert!(output.stdout.is_empty());
         let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(stderr.starts_with("error: "), "{stderr}");
         for expected in [message, location, snippet, "^", help] {
             assert!(
                 stderr.contains(expected),

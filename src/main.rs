@@ -251,7 +251,7 @@ fn main() -> std::process::ExitCode {
     match cli::dispatch().and_then(|handled| if handled { Ok(()) } else { run() }) {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("{error}");
+            cli::report(error.as_ref());
             std::process::ExitCode::FAILURE
         }
     }
@@ -364,7 +364,8 @@ fn run(
                 seed = args
                     .next()
                     .ok_or("--seed needs an unsigned integer")?
-                    .parse()?
+                    .parse()
+                    .map_err(|_| "--seed needs an unsigned integer. Example: vimmer --seed 42")?
             }
             "--screenshot" => {
                 capture.path = Some(args.next().ok_or("--screenshot needs a PNG path")?.into())
@@ -376,7 +377,7 @@ fn run(
             }
             _ => {
                 return Err(
-                    format!("Unknown option: {arg}\nTry `vimmer --help` for usage.").into(),
+                    format!("Unknown option: {arg}\n\nTry `vimmer --help` for usage.").into(),
                 );
             }
         }

@@ -9,7 +9,9 @@ pub use ton_core::{cell::TonHash, types::TonAddress};
 
 /// Resolve an explicitly supplied address. TonAddress discards the test-only tag.
 pub fn address(input: &str, testnet: bool) -> Result<(TonAddress, Network)> {
-    let addr: TonAddress = input.parse().map_err(|_| "invalid TON address")?;
+    let addr: TonAddress = input
+        .parse()
+        .map_err(|_| "Invalid TON address. Check the address and its checksum.")?;
     let mut test = testnet;
     if input.len() == 48 {
         let matches = |mainnet| {
@@ -46,7 +48,9 @@ pub fn hash(input: &str) -> Result<TonHash> {
     let bytes = URL_SAFE
         .decode(input)
         .or_else(|_| URL_SAFE_NO_PAD.decode(input))
-        .map_err(|_| "invalid transaction hash")?;
+        .map_err(
+            |_| "Invalid transaction hash. Use a 32-byte hash encoded in hexadecimal or Base64.",
+        )?;
     Ok(TonHash::from_vec(bytes)?)
 }
 
@@ -255,7 +259,10 @@ fn single<T: DeserializeOwned>(mut response: Value, key: &str) -> Result<Record<
         .as_array_mut()
         .ok_or("invalid TON Center response")?;
     if rows.len() != 1 {
-        return Err(format!("expected one result in {key}, found {}", rows.len()).into());
+        if rows.is_empty() {
+            return Err(format!("TON Center returned no matching {key}. Check the network and identifier; recent data may not be indexed yet.").into());
+        }
+        return Err(format!("TON Center returned {} records for {key}; expected one. Cannot verify which record to use.", rows.len()).into());
     }
     Record::parse(rows.pop().unwrap())
 }
@@ -268,7 +275,7 @@ impl Toncenter {
             .get(url)
             .query("address", address.to_hex())
             .query("include_boc", "true")
-            .call()?;
+            .call();
         let record: Record<Contract> = single(Self::decode(res)?, "accounts")?;
         if record.data.address != address {
             return Err("wrong account returned by TON Center".into());
@@ -293,7 +300,7 @@ impl Toncenter {
             address: address.to_hex(),
             method,
             stack: [],
-        })?;
+        });
         Record::parse(Self::decode(response)?)
     }
 
@@ -318,7 +325,7 @@ impl Toncenter {
         if let Some(start) = from {
             request = request.query("start_utime", start.to_string());
         }
-        let page: Page = Self::decode(request.call()?)?;
+        let page: Page = Self::decode(request.call())?;
         page.transactions
             .into_iter()
             .map(|raw| {
@@ -333,7 +340,7 @@ impl Toncenter {
 
     pub fn transaction(&mut self, network: Network, hash: TonHash) -> Result<Record<TxView>> {
         let url = self.endpoint(network, "transactions");
-        let response = self.agent.get(url).query("hash", hash.to_hex()).call()?;
+        let response = self.agent.get(url).query("hash", hash.to_hex()).call();
         let record: Record<TxView> = single(Self::decode(response)?, "transactions")?;
         if record.data.hash != hash {
             return Err("wrong transaction returned by TON Center".into());
@@ -343,7 +350,7 @@ impl Toncenter {
 
     pub fn trace(&mut self, network: Network, hash: TonHash) -> Result<Record<Trace>> {
         let url = self.endpoint(network, "traces");
-        let res = self.agent.get(url).query("tx_hash", hash.to_hex()).call()?;
+        let res = self.agent.get(url).query("tx_hash", hash.to_hex()).call();
         let record: Record<Trace> = single(Self::decode(res)?, "traces")?;
         if !record.data.transactions.values().any(|t| t.hash == hash) {
             return Err("transaction missing from trace".into());

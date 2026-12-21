@@ -68,7 +68,7 @@ fn independent_cores_resume_and_execute_on_w5() -> Result<()> {
         .is_err()
     );
     let resumed = prepare(&registry, "genesis")?;
-    assert_eq!(resumed.review(), one.review());
+    assert_eq!(resumed.review_fields(), one.review_fields());
     assert_eq!(resumed.pending.deploy.as_deref(), Some("sent"));
     let wallet = wallet(admin.public_key, TESTNET)?;
     let mut data = WalletV5Data::from_cell(&WalletVersion::get_default_data(

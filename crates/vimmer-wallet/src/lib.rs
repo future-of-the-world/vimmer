@@ -9,7 +9,18 @@ mod transfer;
 mod vault;
 
 pub use mnemonic::{Recovery, Scheme, address};
-pub use network::{Gram, State, Toncenter, WalletSummary};
+pub use network::{Gram, ProviderIssue, State, Status, Toncenter, WalletSummary};
+
+/// A partial result or uncertain submission. Remains a non-success exit for scripts.
+#[derive(Debug)]
+pub struct Warning(pub String);
+
+impl std::fmt::Display for Warning {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for Warning {}
 pub use quantum::QuantumBackup;
 use serde::{Deserialize, Serialize};
 pub use transfer::{Receipt, Transfer, deployment};
@@ -69,7 +80,7 @@ impl Accounts {
         self.index
             .iter()
             .find(|a| a.name == name)
-            .ok_or_else(|| "account not found".into())
+            .ok_or_else(|| format!("Wallet account {name:?} does not exist. Run `vimmer wallet list` to see available accounts.").into())
     }
 
     pub fn recovery(&self, name: &str) -> Result<&Recovery> {
@@ -88,7 +99,10 @@ impl Accounts {
     fn available(&self, name: &str) -> Result<()> {
         validate_name(name)?;
         if self.index.iter().any(|a| a.name == name) {
-            return Err("account name already exists".into());
+            return Err(format!(
+                "Account '{name}' already exists. Choose another name or run `vimmer wallet list`."
+            )
+            .into());
         }
         Ok(())
     }
@@ -130,7 +144,7 @@ impl Accounts {
         self.index
             .iter_mut()
             .find(|a| a.name == name)
-            .ok_or("account not found")?
+            .ok_or_else(|| format!("Wallet account {name:?} does not exist. Run `vimmer wallet list` to see available accounts."))?
             .name = new.into();
         Ok(())
     }

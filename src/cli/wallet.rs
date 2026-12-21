@@ -1,6 +1,6 @@
 mod explorer;
 mod operations;
-use super::{Command, Result, is_help};
+use super::{Command, Result, display, is_help};
 use std::{
     env,
     ffi::OsString,
@@ -36,77 +36,186 @@ Public exploration:
   get          Run a read-only contract getter
 
 Account operations:
-  NAME info | address | qr | balance | history
-  NAME send AMOUNT GRAM DESTINATION
-  NAME deploy COLLECTION --treasury NAME|ADDRESS --mint-price AMOUNT GRAM
-  NAME sign MESSAGE
-  NAME quantum [register]
+  NAME info     Show account details and on-chain state
+  NAME address  Print a receiving address
+  NAME qr       Show a receiving QR code
+  NAME balance  Show the GRAM balance
+  NAME history  Browse and filter account transactions
+  NAME send     Send GRAM to an account or address
+  NAME sign     Sign text with this wallet
+  NAME quantum  Inspect or register quantum backup commitments
+  NAME deploy   Deploy a testnet collection
 
-With no command, query TON Center for balances on each account's network.
-NAME alone shows account info. Use NAME --help for account operations.
-Wallet commands take precedence over identical account names.
-Public exploration defaults to mainnet unless an address is testnet-only
-or --testnet is supplied. Named accounts always use their saved network.
-VIMMER_WALLET_VAULT selects the vault file (default: ~/.vimmer/wallet.vault).
-Names, networks, addresses and public keys are visible without a password.
-Keep the file private. Anyone with a copy can try passwords offline.";
+Defaults:
+  No command   Query TON Center for all account balances
+  NAME         Show account information
+  NAME --help  Show account operations
+  Precedence   Commands take priority over identical account names
+
+Networks:
+  Accounts     Always use the saved network
+  Addresses    Mainnet unless the address is testnet-only
+  --testnet    Select testnet for public queries
+
+Vault:
+  Location     ~/.vimmer/wallet.vault
+  Override     VIMMER_WALLET_VAULT
+
+Security:
+  Public       Names, networks, addresses and public keys need no password.
+  Encrypted    Recovery phrases and mnemonic passphrases
+  Warning      Keep the vault private. Anyone with a copy can try passwords offline.";
 
 const ACCOUNT_HELP: &str = "NAME [OPERATION]
 
-  info         Show account details and on-chain state (default)
-  address      Print a receiving address
-  qr           Show a receiving address as a QR code
-  balance      Show the balance in GRAM
-  history      Browse and filter account transactions
-  deploy       Deploy a testnet Vimmer collection
-  send         Send GRAM to an account or address
-  sign         Sign text with this wallet
-  quantum      Inspect or register post-quantum backup commitments";
+Operations:
+  info     Show account details and on-chain state (default)
+  address  Print a receiving address
+  qr       Show a receiving QR code
+  balance  Show the GRAM balance
+  history  Browse and filter account transactions
+  send     Send GRAM to an account or address
+  sign     Sign text with this wallet
+  quantum  Inspect or register quantum backup commitments
+  deploy   Deploy a testnet Vimmer collection
+
+Syntax:
+  vimmer wallet NAME send AMOUNT GRAM DESTINATION
+  vimmer wallet NAME sign MESSAGE
+  vimmer wallet NAME quantum [register]
+  vimmer wallet NAME deploy COLLECTION --treasury NAME|ADDRESS --mint-price AMOUNT GRAM";
 
 const QUANTUM_HELP: &str = "NAME quantum
   vimmer wallet NAME quantum register
   vimmer wallet verify quantum NAME
 
-Status is public. Register publishes TEP-911 commitments in a 0.001 GRAM
-self-transfer and costs network fees. Verify checks both keys against the
-recovery phrase. This does not change ordinary signing or guarantee recovery.";
+Operations:
+  Status    Check public registration without unlocking the vault
+  Register  Publish TEP-911 commitments in a self-transfer
+  Verify    Check both published keys against the recovery phrase
+
+Registration:
+  Amount    0.001 GRAM plus network fees
+  Privacy   Reusing commitments can link accounts across networks.
+  Limits    Ordinary signing is unchanged. Recovery is not guaranteed.";
+
+fn state_label(state: vimmer_wallet::Status) -> &'static str {
+    match state {
+        vimmer_wallet::Status::Active => "Active",
+        vimmer_wallet::Status::Uninitialized => "Uninitialized",
+        vimmer_wallet::Status::Frozen => "Frozen",
+    }
+}
+
+const HISTORY_OPTIONS: &str = "[--limit N] [--from YYYY-MM-DD] [--failed]
+    [--address COUNTERPARTY] [--testnet] [--json]
+
+Filters:
+  --limit N       Latest transactions to inspect (1–1000; default: 20)
+  --from DATE     Start at midnight UTC on YYYY-MM-DD
+  --failed        Show failed transactions only
+  --address       Filter by counterparty address
+
+Output:
+  Amount          Net GRAM message value before fees
+  --json          Print matching records as JSON";
 
 fn utility_usage(cmd: &str) -> Option<&'static str> {
     Some(match cmd {
         "init" => {
-            "init\n\nChoose a strong unique passphrase. Existing files are never overwritten."
+            "init
+
+Security:
+  Password  Choose a strong, unique passphrase.
+  Files     Existing files are never overwritten."
         }
-        "password" => "password\n\nOlder copies still use their previous passwords.",
-        "list" => "list\n\nDisplay the public index without unlocking the vault.",
+        "password" => {
+            "password
+
+Security:
+  Backups   Older vault copies still use their previous passwords."
+        }
+        "list" => {
+            "list
+
+Access:
+  Offline   Display the public index without unlocking the vault."
+        }
         "create" => {
-            "create NAME (--mainnet | --testnet) [--from ACCOUNT]\n\nGenerate 12 recovery words. With --from, reuse the same key on the other network."
+            "create NAME (--mainnet | --testnet) [--from ACCOUNT]
+
+Keys:
+  Default         Generate 12 recovery words
+  --from ACCOUNT  Reuse the same key on the other network"
         }
         "import" => {
-            "import NAME (--mainnet | --testnet)\n\nEnter 12 or 24 words at the hidden prompt. Only V5R1 is supported.\nMultichain path: m/44'/607'/0'. Check the restored address before use."
+            "import NAME (--mainnet | --testnet)
+
+Recovery:
+  Wallet       V5R1 only
+  Words        Enter 12 or 24 English words at the hidden prompt.
+  Multichain   m/44'/607'/0'
+  Check        Verify the restored address before use."
         }
         "export" => {
-            "export NAME\n\nReveal the recovery words and any original mnemonic passphrase. Do not share them."
+            "export NAME
+
+Security:
+  Reveals   Recovery words and any original mnemonic passphrase
+  Warning   Do not share them or expose the terminal to others."
         }
         "rename" => "rename NAME NEW_NAME",
-        "remove" => "remove NAME\n\nRemoves the local record only. Keep a recovery backup first.",
-        "info" => "info ADDRESS [--testnet] [--json]",
-        "history" => {
-            "history ADDRESS [--limit N] [--from YYYY-MM-DD] [--failed]\n                        [--address COUNTERPARTY] [--testnet] [--json]\n\nFilter the latest N transactions (default 20, maximum 1000) from the optional UTC date.\nAmounts show net GRAM message value before fees."
+        "remove" => {
+            "remove NAME
+
+Removal:
+  Scope     Local record only
+  Backup    Keep a recovery backup before removing the account."
         }
+        "info" => "info ADDRESS [--testnet] [--json]",
+        "history" => "history ADDRESS",
         "transaction" => {
-            "transaction HASH [--testnet] [--messages | --raw | --boc | --json]\n\nUse a hex or Base64 transaction hash. --raw displays message cells.\nRedirect --boc to a file for a hash-verified ordinary transaction.\nExport fails when indexed fields cannot reproduce the transaction hash."
+            "transaction HASH [--testnet] [--messages | --raw | --boc | --json]
+
+Input:
+  HASH        Hex or Base64 transaction hash
+
+Output modes:
+  --messages  Include incoming and outgoing messages
+  --raw       Display message cells
+  --json      Print the transaction as JSON
+  --boc       Redirect a hash-verified ordinary transaction to a binary file
+
+Verification:
+  Export fails if indexed fields cannot reproduce the transaction hash."
         }
         "trace" => {
-            "trace HASH [--testnet] [--json]\n\nFollow a transaction hash through its execution tree."
+            "trace HASH [--testnet] [--json]
+
+Input:
+  HASH  Transaction hash to follow through its execution tree"
         }
         "contract" => {
-            "contract NAME|ADDRESS (--code | --data | --methods) [--testnet] [--json]\n\nCode and data are Base64 BoCs. Method names are hints for known IDs."
+            "contract NAME|ADDRESS (--code | --data | --methods) [--testnet] [--json]
+
+Views:
+  --code     Contract code as a Base64 BoC
+  --data     Contract data as a Base64 BoC
+  --methods  Method IDs with name hints for known IDs"
         }
         "get" => {
-            "get NAME|ADDRESS METHOD [--testnet] [--json]\n\nRun a read-only getter with an empty argument stack."
+            "get NAME|ADDRESS METHOD [--testnet] [--json]
+
+Execution:
+  METHOD  Read-only getter with an empty argument stack"
         }
         "verify" => {
-            "verify NAME MESSAGE SIGNATURE\n  vimmer wallet verify quantum NAME\n\nCheck a Base64 text signature against the named account's public key and address."
+            "verify NAME MESSAGE SIGNATURE
+  vimmer wallet verify quantum NAME
+
+Verification:
+  Text     Check a Base64 signature against the account public key and address offline.
+  Quantum  Check the published commitments against the local reserve keys."
         }
         _ => return None,
     })
@@ -121,7 +230,7 @@ fn arguments(args: &[OsString]) -> Result<Vec<&str>> {
 pub(super) fn help(args: &[OsString]) -> Result<()> {
     let args = arguments(args)?;
     let Some((&first, rest)) = args.split_first() else {
-        println!("{HELP}");
+        display::page(HELP);
         return Ok(());
     };
     let usage = if first == "verify" && matches!(rest, ["quantum"] | ["quantum", _]) {
@@ -133,33 +242,67 @@ pub(super) fn help(args: &[OsString]) -> Result<()> {
         match rest {
             [] => ACCOUNT_HELP,
             ["info", ..] => "NAME info [--testnet] [--json]",
-            ["history", ..] => {
-                "NAME history [--limit N] [--from YYYY-MM-DD] [--failed]\n                        [--address COUNTERPARTY] [--testnet] [--json]\n\nFilter the latest N transactions (default 20, maximum 1000) from the optional UTC date.\nAmounts show net GRAM message value before fees. Names use their saved network."
-            }
+            ["history", ..] => "NAME history",
             ["address", ..] => "NAME address",
             ["qr", ..] => "NAME qr",
             ["balance", ..] => "NAME balance",
             ["send", ..] => {
-                "NAME send AMOUNT GRAM DESTINATION\n\nUse up to nine decimals. DESTINATION is a local name or a checksummed address\non the same network. Review the amount, address and estimated fee before authorizing."
+                "NAME send AMOUNT GRAM DESTINATION
+
+Arguments:
+  AMOUNT       Positive GRAM amount with up to nine decimals
+  DESTINATION  Local name or checksummed address on the same network
+
+Authorization:
+  Review the amount, address and estimated fee before signing."
             }
             ["deploy", ..] => {
                 "NAME deploy COLLECTION --treasury NAME|ADDRESS --mint-price AMOUNT GRAM
 
-Use an active testnet wallet and a testnet treasury. Minimum mint price: 0.05 GRAM.
-Allow 1.2 GRAM for deployment and Controller authorization. Review each step
-before signing. Rerun with the same arguments to check an interrupted deployment.
-Only verified deployments are registered. Each new name gets a fresh deployment ID."
+Arguments:
+  NAME                 Active testnet administrator wallet
+  COLLECTION           Local collection name
+
+Required options:
+  --treasury           Testnet wallet name or address
+  --mint-price N GRAM  Price per drawing (minimum: 0.05 GRAM)
+
+Deployment:
+  Balance        Allow 1.2 GRAM for deployment and Controller authorization.
+  Identity       A fresh deployment ID is generated for each new collection.
+  Authorization  Review each transaction before signing.
+  Registration   Automatic after verification
+  Recovery       Repeat the same command to check an interrupted deployment.
+
+Example:
+  vimmer wallet alice deploy genesis --treasury bob --mint-price 1 GRAM"
             }
             ["sign", ..] => {
-                "NAME sign MESSAGE\n\nSign UTF-8 text using TON safeSign over a cell containing the wallet address\nand a string reference. The signature is Base64. Text arguments may enter shell history."
+                "NAME sign MESSAGE
+
+Signing:
+  Message    UTF-8 text (1–16384 bytes)
+  Format     TON safeSign over a cell with the wallet address and a string reference
+  Signature  Base64
+  Privacy    Text arguments may enter shell history."
             }
             ["quantum"] | ["quantum", "register"] => QUANTUM_HELP,
             _ => return Err(Command::Wallet.usage_error("unknown account operation")),
         }
     };
-    println!(
-        "Manage TON Wallet V5R1 accounts and GRAM payments.\n\nUsage:\n  vimmer wallet {usage}"
-    );
+    let options = if matches!(usage, "history ADDRESS" | "NAME history") {
+        format!(" {HISTORY_OPTIONS}")
+    } else {
+        String::new()
+    };
+    let network = if usage == "NAME history" {
+        "\n\nNetwork:\n  Account  Always use its saved network."
+    } else {
+        ""
+    };
+    display::page(&format!(
+        "Manage TON Wallet V5R1 accounts and GRAM payments.\n\nUsage:\n  vimmer wallet {usage}{options}{network}"
+    ));
     Ok(())
 }
 
@@ -175,7 +318,7 @@ fn path() -> Result<PathBuf> {
 
 fn prompt(label: &str) -> Result<Zeroizing<String>> {
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() || !io::stderr().is_terminal() {
-        return Err("wallet secrets require an interactive terminal without redirection".into());
+        return Err("Wallet secrets require an interactive terminal without redirection.\n\nRun the command directly in a terminal, without pipes or redirects.".into());
     }
     Ok(Zeroizing::new(rpassword::prompt_password(label)?))
 }
@@ -192,22 +335,13 @@ fn new_password() -> Result<Zeroizing<String>> {
 }
 
 fn table(accounts: &[Account]) -> String {
-    let width = accounts
-        .iter()
-        .map(|a| a.name.len())
-        .max()
-        .unwrap_or(0)
-        .max(4);
-    let mut lines = vec![format!("{:<width$}  NETWORK  ADDRESS", "NAME")];
-    for account in accounts {
-        lines.push(format!(
-            "{:<width$}  {}  {}",
-            account.name,
-            account.network.name(),
-            account.address
-        ));
-    }
-    lines.join("\n")
+    display::table(
+        ["NAME", "NETWORK", "ADDRESS"],
+        accounts
+            .iter()
+            .map(|a| [a.name.clone(), a.network.name().into(), a.address.clone()]),
+        &[],
+    )
 }
 
 fn recover(network: Network) -> Result<Recovery> {
@@ -222,12 +356,20 @@ fn recover(network: Network) -> Result<Recovery> {
             Scheme::Native => "native",
             Scheme::Multichain => "multichain",
         };
-        println!("{label:>10}:  {}", address(choice.public_key()?, network)?);
+        println!(
+            "{:<13}{}",
+            format!("{label}:"),
+            address(choice.public_key()?, network)?
+        );
     }
     let selected = match prompt("Ambiguous phrase. Type native or multichain: ")?.as_str() {
         "native" => Scheme::Native,
         "multichain" => Scheme::Multichain,
-        _ => return Err("import cancelled".into()),
+        _ => {
+            return Err(
+                vimmer_wallet::Warning("Import cancelled. No account was added.".into()).into(),
+            );
+        }
     };
     choices
         .into_iter()
@@ -238,7 +380,7 @@ fn recover(network: Network) -> Result<Recovery> {
 fn show(recovery: &Recovery) {
     println!("Recovery words:  {}", recovery.words);
     if !recovery.passphrase.is_empty() {
-        println!("    Passphrase:  {}", recovery.passphrase);
+        println!("Passphrase:      {}", recovery.passphrase);
     }
 }
 
@@ -264,7 +406,7 @@ fn parse<'a>(args: &[&'a str]) -> Result<Action<'a>> {
             let network = match *flag {
                 "--mainnet" => Network::Mainnet,
                 "--testnet" => Network::Testnet,
-                _ => return Err(Command::Wallet.usage_error("specify --mainnet or --testnet")),
+                _ => return Err(Command::Wallet.usage_error(format!("For {op}, specify --mainnet or --testnet. Example: vimmer wallet {op} alice --testnet"))),
             };
             match (*op, rest) {
                 ("import", []) => Action::Import(name, network),
@@ -273,10 +415,17 @@ fn parse<'a>(args: &[&'a str]) -> Result<Action<'a>> {
                     validate_name(source)?;
                     Action::Create(name, network, Some(source))
                 }
-                _ => return Err(Command::Wallet.usage_error("invalid account options")),
+                _ => return Err(Command::Wallet.usage_error(format!("Found invalid account options. See `vimmer wallet {op} --help` for supported options."))),
             }
         }
-        _ => return Err(Command::Wallet.usage_error("invalid wallet command or arguments")),
+        _ => {
+            if let Some(op) = args.first()
+                && let Some(syntax) = utility_usage(op).and_then(|u| u.lines().next())
+            {
+                return Err(format!("Invalid arguments for {op}.\n\nUsage:\n  vimmer wallet {syntax}\n\nTry `vimmer wallet {op} --help` for details.").into());
+            }
+            return Err(Command::Wallet.usage_error("invalid wallet command or arguments"));
+        }
     };
     validate_name(args[1])?;
     Ok(action)
@@ -315,7 +464,11 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
         }
         ["init"] => {
             if path.try_exists()? {
-                return Err("vault already exists".into());
+                return Err(format!(
+                    "Vault already exists at {}. Run `vimmer wallet list` to see its accounts.",
+                    path.display()
+                )
+                .into());
             }
             Vault::init(&path, &new_password()?)?;
             println!("Created {}", path.display());
@@ -325,7 +478,7 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
     }
     let action = parse(&args)?;
     if !path.try_exists()? {
-        return Err("vault not found; run `vimmer wallet init`".into());
+        return Err(format!("Vault not found at {path:?}.\n\nCheck VIMMER_WALLET_VAULT or run `vimmer wallet init` to create a new vault.").into());
     }
     let password = prompt("Vault password: ")?;
     let mut vault = Vault::unlock(&path, &password)?;

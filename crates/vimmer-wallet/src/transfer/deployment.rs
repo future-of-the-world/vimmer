@@ -84,25 +84,36 @@ impl Deployment {
         })
     }
 
-    pub fn review(&self) -> String {
-        let mut lines = vec![format!(
-            "Collection: {} (testnet)\nAdministrator: {} ({})\nTreasury: {}\nMint price: {} GRAM",
-            self.pending.name,
-            self.admin.name,
-            self.admin.address,
-            self.pending.treasury,
-            self.pending.price
-        )];
+    pub fn review_fields(&self) -> Vec<(&'static str, String)> {
+        let mut rows = vec![
+            ("Collection", self.pending.name.clone()),
+            ("Network", "testnet".into()),
+            (
+                "Administrator",
+                format!("{} ({})", self.admin.name, self.admin.address),
+            ),
+            ("Treasury", self.pending.treasury.clone()),
+            ("Mint price", format!("{} GRAM", self.pending.price)),
+        ];
         for target in &self.core.targets {
-            lines.push(format!(
-                "{}: {}  {} GRAM",
+            rows.push((
                 target.role,
-                target.address.to_base64(false, true, true),
-                target.amount
+                format!(
+                    "{}  {} GRAM",
+                    target.address.to_base64(false, true, true),
+                    target.amount
+                ),
             ));
         }
-        lines.push(format!("Controller authorization: {ALLOWANCE} GRAM"));
-        lines.join("\n")
+        rows.push(("Controller authorization", format!("{ALLOWANCE} GRAM")));
+        rows
+    }
+
+    fn uncertain(&self, step: &str, hash: &str, reason: impl std::fmt::Display) -> Warning {
+        Warning(format!(
+            "Deployment status is uncertain.\n\nCollection:   {}\nStep:         {step}\nSigned body:  {hash}\nReason:       {reason}\n\nRepeat the same command to verify progress. An uncertain submission will not be sent again.",
+            self.pending.name
+        ))
     }
 
     // Match the complete release data including admin, treasury, policy, validator
@@ -153,7 +164,13 @@ impl Deployment {
 
     fn build(&self, state: &State, stage: Stage) -> Result<(Transfer, Gram)> {
         if !matches!(state.status, Status::Active) {
-            return Err("deployment requires an active wallet".into());
+            let action = match state.status {
+                Status::Uninitialized => {
+                    "Fund the wallet if needed and complete its first outgoing transaction to activate it."
+                }
+                _ => "This wallet cannot deploy contracts while frozen. Check its on-chain state.",
+            };
+            return Err(format!("Deployment requires an active wallet.\n\nAccount:  {}\nNetwork:  testnet\nState:    {}\nBalance:  {} GRAM\n\n{action}",self.admin.name,state.status,state.balance).into());
         }
         let (messages, amount, reserve) = if stage == Stage::Deploy {
             let messages = self
@@ -194,7 +211,7 @@ impl Deployment {
         plan.fee = rpc.estimate(TESTNET, plan.estimate_request()?)?;
         if plan.total()?.plus(reserve)? > state.balance {
             return Err(
-                "insufficient testnet balance for deployment, authorization and fees".into(),
+                format!("Insufficient testnet balance for deployment, authorization and fees.\n\nAvailable:  {} GRAM\nRequired:   {} GRAM\n\nFund the administrator wallet before continuing.",state.balance,plan.total()?.plus(reserve)?).into(),
             );
         }
         Ok(plan)
@@ -229,9 +246,13 @@ impl Deployment {
                 &self.pending.authorize
             };
             if let Some(hash) = guard {
-                return Err(
-                    format!("outcome unknown for {hash}; refusing to repeat submission").into(),
-                );
+                return Err(self
+                    .uncertain(
+                        label,
+                        hash,
+                        "The previous submission has not been confirmed.",
+                    )
+                    .into());
             }
             let plan = self.plan(rpc, step)?;
             confirm(label, plan.amount, plan.fee)?;
@@ -248,32 +269,31 @@ impl Deployment {
             }
             // Persist identity and the public submission guard before a single broadcast.
             registry.checkpoint(self.pending.clone())?;
-            if !rpc
-                .broadcast(TESTNET, &signed.encoded)
-                .is_ok_and(|r| signed.matches(&r))
-            {
-                return Err(format!(
-                    "broadcast outcome unknown ({hash}); rerun the same deployment to verify"
-                )
-                .into());
-            }
+            signed
+                .broadcast(rpc, TESTNET)
+                .map_err(|reason| self.uncertain(label, &hash, reason))?;
             for _ in 0..6 {
-                stage = self.inspect(rpc)?;
+                stage = self
+                    .inspect(rpc)
+                    .map_err(|reason| self.uncertain(label, &hash, reason))?;
                 if stage == next {
                     break;
                 }
             }
             if stage != next {
-                return Err(format!(
-                    "submission not confirmed ({hash}); rerun the same deployment to verify"
-                )
-                .into());
+                return Err(self
+                    .uncertain(
+                        label,
+                        &hash,
+                        "The expected contract state is not yet visible.",
+                    )
+                    .into());
             }
         }
         if stage != Stage::Complete {
             return Err("deployment verification failed".into());
         }
-        registry.finish(self.collection.clone())?;
+        registry.finish(self.collection.clone()).map_err(|reason|Warning(format!("Deployment verified, but local registration failed.\n\nCollection:  {}\nAddress:     {}\nReason:      {reason}\n\nCheck the registry before deploying again.",self.collection.name,self.collection.address)))?;
         Ok(self.collection)
     }
 }

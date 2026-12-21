@@ -69,9 +69,11 @@ impl FromStr for Gram {
         {
             return Err("expected a decimal GRAM amount with at most 9 fractional digits".into());
         }
-        let nanos: u128 = format!("{whole}{fraction:0<9}").parse()?;
+        let nanos: u128 = format!("{whole}{fraction:0<9}")
+            .parse()
+            .map_err(|_| "Amount exceeds the TON coin limit.")?;
         if nanos == 0 || nanos >= 1 << 120 {
-            return Err("transfer amount out of range".into());
+            return Err("Amount must be positive and below the TON coin limit.".into());
         }
         Ok(Self(nanos))
     }
@@ -87,7 +89,7 @@ pub struct State {
     pub(crate) data: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Status {
     Active,
@@ -155,6 +157,79 @@ pub struct WalletSummary {
     pub balance: Option<Gram>,
     // An indexer can report a publication, but cannot verify local ownership.
     pub pq_keys_published: Option<bool>,
+    #[serde(skip)]
+    pub state: Option<Status>,
+    #[serde(skip)]
+    pub issue: Option<ProviderIssue>,
+}
+
+impl WalletSummary {
+    pub fn quantum_status(&self, account: &Account) -> Result<bool> {
+        self.pq_keys_published.ok_or_else(|| {
+            format!(
+                "Cannot check quantum backup for {} ({}).\n\nReason:  {}",
+                account.name,
+                account.network.name(),
+                self.issue.unwrap_or(ProviderIssue::Missing)
+            )
+            .into()
+        })
+    }
+}
+
+// Preserve the reason for partial failures without exposing response bodies or URLs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProviderIssue {
+    Http(u16),
+    Timeout,
+    Connection,
+    InvalidResponse,
+    Duplicate,
+    Missing,
+    Request,
+}
+
+impl From<ureq::Error> for ProviderIssue {
+    fn from(error: ureq::Error) -> Self {
+        match error {
+            ureq::Error::StatusCode(code) => Self::Http(code),
+            ureq::Error::Timeout(_) => Self::Timeout,
+            ureq::Error::HostNotFound | ureq::Error::ConnectionFailed | ureq::Error::Io(_) => {
+                Self::Connection
+            }
+            ureq::Error::Json(_) | ureq::Error::BodyExceedsLimit(_) => Self::InvalidResponse,
+            _ => Self::Request,
+        }
+    }
+}
+
+impl ProviderIssue {
+    fn cause(error: &(dyn std::error::Error + 'static)) -> Self {
+        error
+            .downcast_ref::<Self>()
+            .copied()
+            .unwrap_or(Self::Request)
+    }
+}
+
+impl std::error::Error for ProviderIssue {}
+impl fmt::Display for ProviderIssue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Http(429) => {
+                "TON Center rate limit reached (HTTP 429). Wait before the next lookup."
+            }
+            Self::Http(code) => return write!(f, "TON Center returned HTTP {code}."),
+            Self::Timeout => "TON Center timed out. Check connectivity before the next lookup.",
+            Self::Connection => "Cannot reach TON Center. Check your internet connection.",
+            Self::InvalidResponse => "TON Center returned an unreadable or oversized response.",
+            Self::Duplicate => "TON Center returned duplicate records for this address.",
+            Self::Missing => "TON Center did not report this field.",
+            Self::Request => {
+                "TON Center request failed. Check connectivity and service availability."
+            }
+        })
+    }
 }
 
 #[derive(Serialize)]
@@ -226,14 +301,26 @@ fn batch_summaries(
             .collect();
         for chunk in positions.chunks(100) {
             let accounts: Vec<_> = chunk.iter().map(|&i| &index[i]).collect();
-            let Ok(response) = fetch(network, &accounts) else {
-                continue;
+            let response = match fetch(network, &accounts) {
+                Ok(response) => response,
+                Err(error) => {
+                    let cause = ProviderIssue::cause(error.as_ref());
+                    for &i in chunk {
+                        summaries[i].issue = Some(cause);
+                    }
+                    continue;
+                }
             };
             let mut by_address = HashMap::new();
             for row in response.wallets {
                 by_address
                     .entry(row.address)
-                    .and_modify(|v| *v = WalletSummary::default())
+                    .and_modify(|v| {
+                        *v = WalletSummary {
+                            issue: Some(ProviderIssue::Duplicate),
+                            ..Default::default()
+                        }
+                    })
                     .or_insert(row.summary);
             }
             for &i in chunk {
@@ -257,11 +344,15 @@ fn fill_missing(
     mut state: impl FnMut(&Account) -> Result<State>,
 ) -> Vec<WalletSummary> {
     for i in missing {
-        if let Ok(account) = state(&index[i]) {
-            summaries[i].balance = Some(account.balance);
-            // Address information doesn't report published commitments for active wallets.
-            if matches!(account.status, Status::Uninitialized) && !account.suspended {
-                summaries[i].pq_keys_published = Some(false);
+        match state(&index[i]) {
+            Err(error) => summaries[i].issue = Some(ProviderIssue::cause(error.as_ref())),
+            Ok(account) => {
+                summaries[i].state = Some(account.status);
+                summaries[i].balance = Some(account.balance);
+                // Address information doesn't report published commitments for active wallets.
+                if matches!(account.status, Status::Uninitialized) && !account.suspended {
+                    summaries[i].pq_keys_published = Some(false);
+                }
             }
         }
     }
@@ -301,16 +392,18 @@ impl Toncenter {
     }
 
     pub(crate) fn decode<T: DeserializeOwned>(
-        mut response: ureq::http::Response<ureq::Body>,
+        response: std::result::Result<ureq::http::Response<ureq::Body>, ureq::Error>,
     ) -> Result<T> {
+        let mut response = response.map_err(ProviderIssue::from)?;
         if !response.status().is_success() {
-            return Err("TON Center request failed".into());
+            return Err(ProviderIssue::Http(response.status().as_u16()).into());
         }
         Ok(response
             .body_mut()
             .with_config()
             .limit(2_000_000)
-            .read_json()?)
+            .read_json()
+            .map_err(ProviderIssue::from)?)
     }
 
     // Use non-indexed state for authorization and fee estimation, not a potentially
@@ -321,13 +414,13 @@ impl Toncenter {
 
     pub(crate) fn address_state(&mut self, network: Network, address: &str) -> Result<State> {
         let url = self.endpoint(network, "addressInformation");
-        let response = self.agent.get(url).query("address", address).call()?;
+        let response = self.agent.get(url).query("address", address).call();
         Self::decode(response)
     }
 
     pub(crate) fn estimate(&mut self, network: Network, request: Estimate<'_>) -> Result<Gram> {
         let url = self.endpoint(network, "estimateFee");
-        let response = self.agent.post(url).send_json(request)?;
+        let response = self.agent.post(url).send_json(request);
         Self::decode::<EstimateResult>(response)?
             .source_fees
             .total()
@@ -347,20 +440,18 @@ impl Toncenter {
             for a in accounts {
                 req = req.query("address", &a.address);
             }
-            Self::decode(req.call()?)
+            Self::decode(req.call())
         });
         fill_missing(index, batch, |account| self.state(account))
     }
 
     pub fn quantum_status(&mut self, account: &Account) -> Result<bool> {
-        self.summaries(std::slice::from_ref(account))[0]
-            .pq_keys_published
-            .ok_or_else(|| "quantum backup status unavailable from TON Center".into())
+        self.summaries(std::slice::from_ref(account))[0].quantum_status(account)
     }
 
     pub(crate) fn broadcast(&mut self, network: Network, boc: &str) -> Result<BroadcastResult> {
         let url = self.endpoint(network, "message");
-        Self::decode(self.agent.post(url).send_json(Broadcast { boc })?)
+        Self::decode(self.agent.post(url).send_json(Broadcast { boc }))
     }
 
     pub(crate) fn transactions(
@@ -375,7 +466,7 @@ impl Toncenter {
                 .get(url)
                 .query("body_hash", body_hash)
                 .query("direction", direction)
-                .call()?,
+                .call(),
         )
     }
 }
@@ -459,6 +550,20 @@ mod tests {
         assert_eq!(summaries[0].balance, Some(Gram(0)));
         assert!(summaries[1..].iter().all(|s| s.balance.is_none()));
         assert!(summaries.iter().all(|s| s.pq_keys_published.is_none()));
+    }
+
+    #[test]
+    fn rate_limit_survives_batch_and_fallback() {
+        let index = [account(1, Network::Testnet)];
+        let failure = || ProviderIssue::from(ureq::Error::StatusCode(429));
+        let (summaries, missing) = batch_summaries(&index, |_, _| Err(failure().into()));
+        assert!(missing.is_empty());
+        assert_eq!(summaries[0].issue, Some(ProviderIssue::Http(429)));
+        let batch = batch_summaries(&index, |_, _| Ok(WalletStates { wallets: vec![] }));
+        let summary = fill_missing(&index, batch, |_| Err(failure().into()))[0];
+        assert_eq!(summary.issue, Some(ProviderIssue::Http(429)));
+        assert!(summary.balance.is_none());
+        assert!(failure().to_string().contains("rate limit"));
     }
 
     #[test]

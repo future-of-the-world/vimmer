@@ -46,7 +46,7 @@ fn open(path: &Path) -> Result<File> {
         Ok(meta) if meta.is_file() => Ok(File::open(path)?),
         Ok(_) => Err("vault must be a regular file, not a link".into()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            Err("vault not found; run `vimmer wallet init`".into())
+            Err(format!("Vault not found at {path:?}.\n\nCheck VIMMER_WALLET_VAULT or run `vimmer wallet init` to create a new vault.").into())
         }
         Err(e) => Err(e.into()),
     }
@@ -56,7 +56,10 @@ fn read(file: &File) -> Result<(Vec<u8>, Vec<u8>)> {
     let mut data = Vec::new();
     file.take(MAX_SIZE as u64 + 1).read_to_end(&mut data)?;
     if data.len() > MAX_SIZE || data.len() < HEADER + 16 || !data.starts_with(MAGIC) {
-        return Err("invalid or unsupported wallet vault".into());
+        return Err(
+            "Invalid or unsupported wallet vault. Check the selected file and keep a backup."
+                .into(),
+        );
     }
     let len = u32::from_le_bytes(data[36..HEADER].try_into()?) as usize;
     if len > data.len() - HEADER - 16 {
@@ -71,7 +74,7 @@ fn index(header: &[u8]) -> Result<Vec<Account>> {
     for account in &accounts {
         validate_name(&account.name)?;
         if address(account.public_key, account.network)? != account.address {
-            return Err("inconsistent wallet address".into());
+            return Err("Inconsistent wallet address. Do not send funds until you have verified the vault or restored a trusted backup.".into());
         }
     }
     Ok(accounts)
@@ -94,13 +97,13 @@ impl<'a> Vault<'a> {
     pub fn unlock(path: &'a Path, password: &str) -> Result<Self> {
         let file = open(path)?;
         file.try_lock()
-            .map_err(|_| "vault is busy or cannot be locked")?;
+            .map_err(|_| "Vault is busy or cannot be locked. Wait for other wallet commands to finish and check file permissions.")?;
         check_current(&file, path)?;
         let (header, encrypted) = read(&file)?;
         let mut plaintext = Zeroizing::new(encrypted);
         cipher(password, &header[8..24])?
             .decrypt_in_place(Nonce::from_slice(&header[24..36]), &header, &mut *plaintext)
-            .map_err(|_| "wrong vault password or corrupted vault")?;
+            .map_err(|_| "Wrong vault password or corrupted vault.\n\nCheck the password and selected vault. Keep the original file if restoring a backup.")?;
         let mut accounts: Accounts =
             serde_json::from_slice(&plaintext).map_err(|_| "invalid encrypted records")?;
         accounts.index = index(&header)?;

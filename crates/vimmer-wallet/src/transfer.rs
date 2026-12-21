@@ -1,3 +1,4 @@
+use crate::Warning;
 use crate::network::{BroadcastResult, Estimate, Status, Transactions};
 use crate::quantum::{QuantumBackup, published};
 use crate::{Account, Accounts, Gram, Network, Result, State, Toncenter, mnemonic::wallet};
@@ -33,12 +34,14 @@ fn boc(cell: &TonCell) -> Result<String> {
 
 fn sequence(wallet: &TonWallet, state: &State) -> Result<(u32, bool)> {
     if state.suspended {
-        return Err("wallet is suspended".into());
+        return Err(
+            "This wallet is suspended. Check its on-chain status before continuing.".into(),
+        );
     }
     match state.status {
         Status::Uninitialized => return Ok((0, true)),
         Status::Active => (),
-        Status::Frozen => return Err("wallet is not spendable".into()),
+        Status::Frozen => return Err("This wallet is frozen and cannot send payments. Check its on-chain state before continuing.".into()),
     }
     let code = TonCell::from_boc_base64(state.code.as_deref().ok_or("missing account code")?)?;
     if code.hash()? != WalletVersion::get_code(wallet.version)?.hash()? {
@@ -66,7 +69,7 @@ impl Recipient {
         let named = index.iter().find(|a| a.name == to);
         if let Some(account) = named {
             if account.network != network {
-                return Err("cannot transfer between networks".into());
+                return Err(format!("You cannot transfer between networks.\n\nSource network:  {}\nDestination:     {} ({})\n\nChoose a destination on {}.",network.name(),account.name,account.network.name(),network.name()).into());
             }
             if to.parse::<TonAddress>().is_ok() {
                 return Err("ambiguous account name and address".into());
@@ -85,7 +88,11 @@ impl Recipient {
         };
         let bounce = matches(true);
         if !bounce && !matches(false) {
-            return Err("expected a checksummed address on the source network".into());
+            return Err(format!(
+                "Expected a checksummed address on {}. Check the destination and network.",
+                network.name()
+            )
+            .into());
         }
         if !matches!(address.workchain, 0 | -1) || address.is_zero() {
             return Err("unsupported or null destination".into());
@@ -173,7 +180,7 @@ impl Transfer {
         )?;
         plan.fee = rpc.estimate(source.network, plan.estimate_request()?)?;
         if plan.total()? > state.balance {
-            return Err("insufficient balance including estimated network fee".into());
+            return Err(format!("Insufficient balance for payment and fees.\n\nAccount:    {}\nAvailable:  {} GRAM\nRequested:  {amount} GRAM\nFee:        {} GRAM\nShortfall:  {} GRAM\n\nFund the account or reduce the amount.",source.name,state.balance,plan.fee,Gram(plan.total()?.0-state.balance.0)).into());
         }
         Ok(plan)
     }
@@ -201,8 +208,13 @@ impl Transfer {
         if wallet.address != source.address.parse()? {
             return Err("incorrect source address".into());
         }
-        if amount.0 == 0 || amount.0 >= 1 << 120 || amount >= state.balance {
-            return Err("invalid amount or insufficient balance for transfer and fees".into());
+        if amount.0 == 0 || amount.0 >= 1 << 120 {
+            return Err(
+                "Invalid GRAM amount. Specify a positive amount within the TON coin limit.".into(),
+            );
+        }
+        if amount >= state.balance {
+            return Err(format!("Insufficient balance.\n\nAccount:    {}\nNetwork:    {}\nAvailable:  {} GRAM\nRequested:  {amount} GRAM\n\nFund the account or reduce the amount. Leave enough for network fees.",source.name,source.network.name(),state.balance).into());
         }
         let sequence = sequence(&wallet, state)?;
         let body = wallet.create_ext_in_body(expires, sequence.0, messages)?;
@@ -310,14 +322,10 @@ impl Transfer {
             .copied();
         let signed = self.signed(accounts)?;
         // A timeout or mismatched response is ambiguous: never broadcast twice.
-        let response = rpc.broadcast(self.source.network, &signed.encoded);
-        if !response.is_ok_and(|r| signed.matches(&r)) {
-            return Err(format!(
-                "broadcast outcome unknown (signed body {}); check account history before retrying",
-                signed.body_hash.to_base64()
-            )
-            .into());
-        }
+        signed.broadcast(rpc,self.source.network).map_err(|reason|Warning(format!(
+            "Payment outcome unknown.\n\nAccount:      {}\nSigned body:  {}\nReason:       {reason}\n\nThe payment may already have been processed. Check `vimmer wallet {} history` before sending again.",
+            self.source.name,signed.body_hash.to_base64(),self.source.name
+        )))?;
         Ok(Receipt {
             source: self.wallet.address,
             network: self.source.network,
@@ -339,6 +347,14 @@ struct SignedMessage {
 }
 
 impl SignedMessage {
+    fn broadcast(&self, rpc: &mut Toncenter, network: Network) -> Result<()> {
+        let response = rpc.broadcast(network, &self.encoded)?;
+        if !self.matches(&response) {
+            return Err("TON Center returned a different message hash.".into());
+        }
+        Ok(())
+    }
+
     fn matches(&self, response: &BroadcastResult) -> bool {
         response.message_hash == self.hash && response.message_hash_norm == self.normalized
     }
@@ -390,7 +406,7 @@ impl Receipt {
         for _ in 0..8 {
             let response = rpc
                 .transactions(self.network, &self.body_hash, "in")
-                .map_err(|_| "confirmation unavailable; check account history before retrying")?;
+                .map_err(|reason| Warning(format!("Transaction confirmation is unavailable.\n\nSigned body:  {}\nReason:       {reason}\n\nThe transaction may already have been processed. Check account history before retrying.",self.body_hash)))?;
             if let Some(tx) = self.find(&response)? {
                 return Ok(Some(tx));
             }

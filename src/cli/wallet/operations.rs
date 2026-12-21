@@ -1,6 +1,11 @@
-use super::{Account, Command, Result, Vault, prompt, table};
+use super::{
+    Account, Command, Result, Vault,
+    display::{fields, table},
+    prompt,
+};
 use qrcode::{QrCode, render::unicode::Dense1x2};
 use std::path::Path;
+use vimmer_wallet::{ProviderIssue, Status, Warning};
 use vimmer_wallet::{QuantumBackup, Toncenter, Transfer, WalletSummary};
 
 fn status(published: Option<bool>) -> &'static str {
@@ -15,45 +20,60 @@ pub(super) fn overview(index: &[Account]) -> Result<()> {
     let mut rpc = Toncenter::default();
     let summaries = rpc.summaries(index);
     println!("{}", balance_table(index, &summaries));
-    if summaries.iter().any(|s| s.balance.is_none()) {
-        return Err("some balances are unavailable from TON Center".into());
+    let issues: Vec<_> = index
+        .iter()
+        .zip(&summaries)
+        .filter(|(_, s)| s.balance.is_none())
+        .map(|(a, s)| {
+            format!(
+                "{} ({}):  {}",
+                a.name,
+                a.network.name(),
+                s.issue.unwrap_or(ProviderIssue::Missing)
+            )
+        })
+        .collect();
+    if !issues.is_empty() {
+        return Err(Warning(format!(
+            "Some balances are unavailable.\n\n{}",
+            issues.join("\n")
+        ))
+        .into());
     }
     Ok(())
 }
 
 fn balance_table(accounts: &[Account], summaries: &[WalletSummary]) -> String {
-    let amounts: Vec<_> = summaries
-        .iter()
-        .map(|s| {
-            s.balance
-                .map_or_else(|| "unavailable".into(), |v| v.to_string())
-        })
-        .collect();
-    let width = amounts.iter().map(String::len).max().unwrap_or(0).max(7);
-    let rows = table(accounts);
-    let mut lines = rows.lines();
-    // The address is 48 ASCII columns regardless of network.
-    let header = lines.next().unwrap_or_default();
-    let gap = 48 - "ADDRESS".len();
-    let mut out = format!(
-        "{header}{}  {:>width$}  UNIT  QUANTUM BACKUP",
-        " ".repeat(gap),
-        "BALANCE"
-    );
-    for ((line, amount), summary) in lines.zip(amounts).zip(summaries) {
-        out.push_str(&format!(
-            "\n{line}  {amount:>width$}  GRAM  {}",
-            status(summary.pq_keys_published)
-        ));
-    }
-    out
+    table(
+        [
+            "NAME",
+            "NETWORK",
+            "ADDRESS",
+            "BALANCE",
+            "UNIT",
+            "QUANTUM BACKUP",
+        ],
+        accounts.iter().zip(summaries).map(|(account, summary)| {
+            [
+                account.name.clone(),
+                account.network.name().into(),
+                account.address.clone(),
+                summary
+                    .balance
+                    .map_or_else(|| "unavailable".into(), |v| v.to_string()),
+                "GRAM".into(),
+                status(summary.pq_keys_published).into(),
+            ]
+        }),
+        &[3],
+    )
 }
 
 fn account<'a>(index: &'a [Account], name: &str) -> Result<&'a Account> {
     index
         .iter()
         .find(|a| a.name == name)
-        .ok_or_else(|| "account not found".into())
+        .ok_or_else(|| format!("Wallet account {name:?} does not exist.\n\nRun `vimmer wallet list` to see available accounts.").into())
 }
 
 fn authorize<'a>(path: &'a Path, source: &Account) -> Result<Vault<'a>> {
@@ -68,59 +88,87 @@ fn unlock<'a>(path: &'a Path, source: &Account, label: &str) -> Result<Vault<'a>
     Ok(vault)
 }
 
+fn identity(source: &Account) -> Vec<(&'static str, String)> {
+    vec![
+        ("Account", source.name.clone()),
+        ("Network", source.network.name().into()),
+        ("Address", source.address.clone()),
+    ]
+}
+
+fn quantum_details(source: &Account, summary: WalletSummary) -> String {
+    let mut details = identity(source);
+    if let Some(state) = summary.state {
+        details.push(("State", super::state_label(state).into()));
+    }
+    details.push(("Quantum backup", status(summary.pq_keys_published).into()));
+    if summary.pq_keys_published == Some(true) {
+        details.push(("Verification", "Not checked".into()));
+    }
+    let mut output = fields(&details);
+    if matches!(summary.state, Some(Status::Uninitialized)) {
+        output.push_str("\n\nThe wallet contract has not been deployed.");
+    }
+    output
+}
+
 fn quantum(path: &Path, source: &Account, op: &str) -> Result<()> {
     let name = &source.name;
     let mut rpc = Toncenter::default();
-    println!(
-        "          Account:  {name}\n          Network:  {}\n          Address:  {}",
-        source.network.name(),
-        source.address
-    );
     if op == "status" {
-        let published = rpc.quantum_status(source)?;
-        println!("   Quantum backup:  {}", status(Some(published)));
-        if published {
-            println!("     Verification:  Not checked");
-        }
-        return Ok(());
+        let summary = rpc.summaries(std::slice::from_ref(source))[0];
+        println!("{}", quantum_details(source, summary));
+        return summary.quantum_status(source).map(|_| ());
     }
+    println!("{}", fields(&identity(source)));
 
     let vault = unlock(path, source, "Vault password to derive reserve keys: ")?;
     let (backup, tx) = if op == "verify" {
         vault.accounts.verify_quantum(name, &mut rpc)?
     } else {
         if rpc.quantum_status(source)? {
-            return Err(
-                "backup already published; use `vimmer wallet verify quantum NAME` to check it"
-                    .into(),
-            );
+            return Err(format!(
+                "Backup already published. Run `vimmer wallet verify quantum {name}` to check it."
+            )
+            .into());
         }
         let backup = vault.accounts.quantum_backup(name)?;
         let plan = Transfer::prepare_backup(&mut rpc, &backup)?;
         let width = plan.total()?.to_string().len();
         println!(
-            "    Self-transfer:  {:>width$} GRAM\n    Estimated fee:  {:>width$} GRAM",
-            QuantumBackup::AMOUNT,
-            plan.fee()
+            "\n{}",
+            fields(&[
+                (
+                    "Self-transfer",
+                    format!("{:>width$} GRAM", QuantumBackup::AMOUNT)
+                ),
+                ("Estimated fee", format!("{:>width$} GRAM", plan.fee()))
+            ])
         );
         println!("Publishing the same commitments can link your accounts across networks.");
         eprint!("Publish post-quantum backup commitments? Type yes to authorize: ");
         let mut answer = String::new();
         std::io::stdin().read_line(&mut answer)?;
         if answer.trim() != "yes" {
-            return Err("registration cancelled".into());
+            return Err(Warning("Registration cancelled. No backup was submitted.".into()).into());
         }
         let receipt = plan.submit(&mut rpc, &vault.accounts)?;
         drop(vault);
-        println!("      Signed body:  {}", receipt.body_hash);
+        println!("Signed body:  {}", receipt.body_hash);
         let tx = receipt
             .confirm(&mut rpc)?
-            .ok_or("submitted but not confirmed; verify the backup before retrying")?;
+            .ok_or_else(||Warning(format!("Backup submission is not confirmed.\n\nRun `vimmer wallet verify quantum {name}` before retrying.")))?;
         (backup, tx)
     };
     let [ml, slh] = backup.fingerprints();
     println!(
-        "   Quantum backup:  Verified\n        ML-DSA-44:  {ml}\nSLH-DSA-SHA2-192s:  {slh}\n      Transaction:  {tx}"
+        "{}",
+        fields(&[
+            ("Quantum backup", "Verified".into()),
+            ("ML-DSA-44", ml),
+            ("SLH-DSA-SHA2-192s", slh),
+            ("Transaction", tx)
+        ])
     );
     Ok(())
 }
@@ -144,31 +192,37 @@ fn deploy(path: &Path, name: &str, args: &[&str]) -> Result<()> {
             treasury,
         ] => (*collection, *treasury, *amount),
         _ => {
-            return Err(Command::Wallet.usage_error(
-                "expected deploy COLLECTION --treasury NAME|ADDRESS --mint-price AMOUNT GRAM",
-            ));
+            return Err(format!("Invalid deployment arguments: expected deploy COLLECTION --treasury NAME|ADDRESS --mint-price AMOUNT GRAM.\n\nTry `vimmer wallet {name} deploy --help` for usage.").into());
         }
     };
-    let price: vimmer_wallet::Gram = amount.parse()?;
+    let price: vimmer_wallet::Gram = amount.parse().map_err(|e|format!("Invalid --mint-price.\n\nExpected:  A GRAM amount of at least 0.05 with up to nine decimals.\nReason:    {e}"))?;
     let index = Vault::list(path)?;
     let source = account(&index, name)?;
     let mut registry = super::super::collection::registry()?;
     let deployment = vimmer_wallet::deployment::Deployment::prepare(
         &registry, &index, source, collection, treasury, price,
     )?;
-    println!("{}", deployment.review());
+    println!("{}", fields(&deployment.review_fields()));
     let vault = unlock(path, source, "Vault password to review deployment: ")?;
     let result = deployment.execute(
         &mut registry,
         &mut Toncenter::default(),
         &vault.accounts,
         |step, amount, fee| {
-            println!("{step}: {amount} GRAM\nEstimated wallet fee: {fee} GRAM");
+            println!(
+                "\n{}",
+                fields(&[
+                    (step, format!("{amount} GRAM")),
+                    ("Estimated wallet fee", format!("{fee} GRAM"))
+                ])
+            );
             eprint!("Type yes to authorize: ");
             let mut answer = String::new();
             std::io::stdin().read_line(&mut answer)?;
             if answer.trim() != "yes" {
-                return Err("deployment cancelled".into());
+                return Err(
+                    Warning(format!("{step} cancelled. This step was not submitted.")).into(),
+                );
             }
             Ok(())
         },
@@ -194,7 +248,7 @@ pub(super) fn run(path: &Path, args: &[&str]) -> Result<()> {
         [name, "deploy", args @ ..] if *name != "verify" => return deploy(path, name, args),
         ["verify", "quantum", name] => (name, Operation::Quantum("verify")),
         ["verify", name, text, signature] => (name, Operation::Verify(text, signature)),
-        ["verify", ..] => return Err(Command::Wallet.usage_error("invalid verification arguments")),
+        ["verify", ..] => return Err("Invalid verification arguments.\n\nUsage:\n  vimmer wallet verify NAME MESSAGE SIGNATURE\n  vimmer wallet verify quantum NAME".into()),
         [name, "address"] => (name, Operation::Address),
         [name, "qr"] => (name, Operation::Qr),
         [name, "balance"] => (name, Operation::Balance),
@@ -202,6 +256,13 @@ pub(super) fn run(path: &Path, args: &[&str]) -> Result<()> {
         [name, "sign", text] => (name, Operation::Sign(text)),
         [name, "quantum"] => (name, Operation::Quantum("status")),
         [name, "quantum", "register"] => (name, Operation::Quantum("register")),
+        [_, "send", _, "GRAM"] => {
+            return Err("Missing destination.\n\nUsage:\n  vimmer wallet NAME send AMOUNT GRAM DESTINATION\n\nExample:\n  vimmer wallet alice send 10 GRAM bob".into());
+        }
+        [name, op @ ("address" | "balance" | "sign" | "qr" | "send" | "quantum"), ..] => {
+            return Err(format!("Invalid wallet command or arguments for {op}.\n\nTry `vimmer wallet {name} {op} --help` for usage.").into());
+        }
+        [name, ..] => return Err(format!("Invalid wallet command.\n\nTry `vimmer wallet {name} --help` for available operations.").into()),
         _ => return Err(Command::Wallet.usage_error("invalid wallet command or arguments")),
     };
     let index = Vault::list(path)?;
@@ -226,43 +287,62 @@ pub(super) fn run(path: &Path, args: &[&str]) -> Result<()> {
             );
         }
         Operation::Balance => {
-            let state = Toncenter::default().state(source)?;
+            let state = Toncenter::default().state(source).map_err(|e| {
+                format!("Cannot read the balance for {name} ({network}).\n\nReason:  {e}")
+            })?;
             println!("{} GRAM", state.balance);
         }
         Operation::Sign(text) => {
             println!(
-                "Account:  {name}\nNetwork:  {network}\nAddress:  {address}\nMessage:  {text:?}"
+                "{}",
+                fields(&[
+                    ("Account", name.to_string()),
+                    ("Network", network.into()),
+                    ("Address", address.clone()),
+                    ("Message", format!("{text:?}"))
+                ])
             );
             let vault = authorize(path, source)?;
             println!("{}", vault.accounts.sign_text(name, text)?);
         }
         Operation::Send(amount, to) => {
-            let amount: vimmer_wallet::Gram = amount.parse()?;
+            let amount: vimmer_wallet::Gram = amount.parse().map_err(|e|format!("Invalid payment amount.\n\nReason:  {e}\n\nExample:\n  vimmer wallet {name} send 1 GRAM bob"))?;
             let mut rpc = Toncenter::default();
             let plan = Transfer::prepare(&mut rpc, &index, source, amount, to)?;
             let total = plan.total()?;
             let width = total.to_string().len();
             println!(
-                "         From:  {name} ({address})\n           To:  {}\n      Network:  {network}",
-                plan.destination()
+                "{}",
+                fields(&[
+                    ("From", format!("{name} ({address})")),
+                    ("To", plan.destination()),
+                    ("Network", network.into())
+                ])
             );
             println!(
-                "       Amount:  {amount:>width$} GRAM\nEstimated fee:  {:>width$} GRAM\n        Total:  {total:>width$} GRAM",
-                plan.fee()
+                "\n{}",
+                fields(&[
+                    ("Amount", format!("{amount:>width$} GRAM")),
+                    ("Estimated fee", format!("{:>width$} GRAM", plan.fee())),
+                    ("Total", format!("{total:>width$} GRAM"))
+                ])
             );
             let vault = authorize(path, source)?;
             let receipt = plan.submit(&mut rpc, &vault.accounts)?;
             drop(vault);
-            println!("  Signed body:  {}", receipt.body_hash);
+            println!("Signed body:  {}", receipt.body_hash);
             match receipt.confirm(&mut rpc)? {
                 Some(hash) => {
-                    println!("  Transaction:  {hash}\n       Status:  Outgoing transfer confirmed")
+                    println!(
+                        "{}",
+                        fields(&[
+                            ("Transaction", hash),
+                            ("Status", "Outgoing transfer confirmed".into())
+                        ])
+                    )
                 }
                 None => {
-                    return Err(
-                        "submitted but not yet confirmed; check account history before retrying"
-                            .into(),
-                    );
+                    return Err(Warning(format!("Transaction confirmation is pending.\n\nThe payment may already have been processed. Check `vimmer wallet {name} history` before sending again.")).into());
                 }
             }
         }
@@ -274,6 +354,33 @@ pub(super) fn run(path: &Path, args: &[&str]) -> Result<()> {
 mod tests {
     use super::*;
     use vimmer_wallet::Network;
+
+    #[test]
+    fn uninitialized_is_not_a_provider_error() {
+        let source = Account {
+            name: "alice".into(),
+            address: "address".into(),
+            network: Network::Testnet,
+            public_key: [0; 32],
+        };
+        let summary = WalletSummary {
+            state: Some(Status::Uninitialized),
+            pq_keys_published: Some(false),
+            ..Default::default()
+        };
+        assert!(!summary.quantum_status(&source).unwrap());
+        assert_eq!(
+            quantum_details(&source, summary),
+            "Account:         alice\nNetwork:         testnet\nAddress:         address\nState:           Uninitialized\nQuantum backup:  Not registered\n\nThe wallet contract has not been deployed."
+        );
+        let issue = WalletSummary {
+            issue: Some(ProviderIssue::Http(429)),
+            ..Default::default()
+        };
+        let error = issue.quantum_status(&source).unwrap_err().to_string();
+        assert!(error.contains("alice") && error.contains("429"));
+        assert!(!quantum_details(&source, issue).contains("Uninitialized"));
+    }
 
     #[test]
     fn aligned_balances_distinguish_unavailable_from_zero() {
@@ -291,10 +398,12 @@ mod tests {
                 WalletSummary {
                     balance: Some(zero),
                     pq_keys_published: Some(false),
+                    ..Default::default()
                 },
                 WalletSummary {
                     balance: Some("1342.123456789".parse().unwrap()),
                     pq_keys_published: Some(true),
+                    ..Default::default()
                 },
                 WalletSummary::default(),
             ],

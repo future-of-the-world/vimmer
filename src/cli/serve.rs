@@ -178,11 +178,21 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
         }
         i += 1
     }
-    let server = Server::http((bind, port)).map_err(|e| e.to_string())?;
+    let server = Server::http((bind, port)).map_err(|e| {
+        let action = if e
+            .downcast_ref::<io::Error>()
+            .is_some_and(|e| e.kind() == io::ErrorKind::AddrInUse)
+        {
+            "Choose a different port or use `vimmer serve --port 0` for a free port."
+        } else {
+            "Check the local address and port with `vimmer serve --help`."
+        };
+        format!("Cannot start the web server at {bind}:{port}.\n\nReason:  {e}\n\n{action}")
+    })?;
     println!("Vimmer: http://{}/", server.server_addr());
     for req in server.incoming_requests() {
         if let Err(e) = respond(req) {
-            eprintln!("web response: {e}")
+            eprintln!("Warning: Could not send web response: {e}")
         }
     }
     Ok(())
