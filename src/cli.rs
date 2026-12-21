@@ -1,6 +1,7 @@
 //! Native command dispatch. Data commands never initialize Bevy.
 mod collection;
 mod conversion;
+mod display;
 mod help;
 mod wallet;
 use conversion::{Input, Output};

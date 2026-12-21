@@ -72,7 +72,11 @@ same-file = "1"
 parley = "0.9"
 swash = "0.2"
 unicode-segmentation = "1"
+unicode-width = "0.2"
 bevy = { version = "=0.19.1", default-features = false, features = ["multi_threaded", "x11", "clipboard_image"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["termios"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 bevy = { version = "=0.19.1", default-features = false, features = ["webgl2"] }

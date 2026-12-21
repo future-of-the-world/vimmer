@@ -61,11 +61,11 @@ impl Collection {
 
 fn verify_contract(contract: &explorer::Contract) -> Result<()> {
     if contract.status != "active" {
-        return Err("collection contract is not active".into());
+        return Err("Collection contract is not active. Check the address and network, or wait for deployment to complete.".into());
     }
     let hash = contract.code_hash.ok_or("missing collection code hash")?;
     if hash.to_hex() != COLLECTION_HASH {
-        return Err("unsupported Collection code hash".into());
+        return Err("Unsupported Collection code hash. Check that the address belongs to a supported Vimmer Collection.".into());
     }
     if let Some(code) = &contract.code_boc
         && TonCell::from_boc_base64(code)?.hash()? != &hash
@@ -105,7 +105,9 @@ impl Registry {
         let directory = path.parent().ok_or("missing collection directory")?;
         fs::create_dir_all(directory)?;
         let lock = File::create(path.with_extension("lock"))?;
-        lock.try_lock().map_err(|_| "collection registry is busy")?;
+        lock.try_lock().map_err(
+            |_| "Collection registry is busy. Wait for the other collection operation to finish.",
+        )?;
         let records: Records = match File::open(path) {
             Ok(file) => serde_json::from_reader(file)?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Records::default(),
@@ -155,7 +157,7 @@ impl Registry {
         self.list()
             .iter()
             .position(|c| c.name == name)
-            .ok_or_else(|| "collection not found".into())
+            .ok_or_else(|| format!("Collection {name:?} is not registered.\n\nRun `vimmer collection list` to see registered collections.").into())
     }
 
     pub fn get(&self, name: &str) -> Result<&Collection> {
@@ -165,14 +167,17 @@ impl Registry {
     pub(crate) fn available(&self, name: &str) -> Result<()> {
         check_name(name)?;
         if self.index(name).is_ok() || self.pending(name).is_some() {
-            return Err("collection name already in use".into());
+            return Err(format!(
+                "Collection name '{name}' is already in use. Choose another name."
+            )
+            .into());
         }
         Ok(())
     }
 
     pub(crate) fn unique(&self, entry: &Collection) -> Result<()> {
         if self.list().iter().any(|c| c.address == entry.address) {
-            return Err("collection address already registered".into());
+            return Err("Collection address already registered. Run `vimmer collection list` to find its local name.".into());
         }
         Ok(())
     }

@@ -1,4 +1,4 @@
-use super::{Command, Result, is_help};
+use super::{Command, Result, display, is_help};
 use std::ffi::OsString;
 use vimmer_wallet::{
     Toncenter,
@@ -15,10 +15,15 @@ Usage:
   vimmer collection remove NAME
   vimmer collection NAME [info | address]
 
-List and address read ~/.vimmer/collections.json offline. Add and info check
-the active Collection code hash on the network encoded by the checksummed
-address. This does not establish ownership or official provenance.
-Rename and remove affect only this local registry.";
+Local storage:
+  Registry  ~/.vimmer/collections.json
+  Offline   List collections or print an address without a network request.
+  Changes   Rename and remove affect only this local registry.
+
+Verification:
+  Network   Determined by the checksummed address
+  Check     Add and info verify the active Collection code hash.
+  Limits    A match does not establish ownership or official provenance.";
 
 pub(super) fn registry() -> Result<Registry> {
     let home = std::env::home_dir().ok_or("cannot find home directory")?;
@@ -27,16 +32,19 @@ pub(super) fn registry() -> Result<Registry> {
 
 fn show(entry: &Collection) {
     println!(
-        "Collection: {}\n   Network: {}\n   Address: {}\n    Status: Verified",
-        entry.name,
-        entry.network.name(),
-        entry.address
+        "{}",
+        display::fields(&[
+            ("Collection", entry.name.clone()),
+            ("Network", entry.network.name().into()),
+            ("Address", entry.address.clone()),
+            ("Status", "Verified".into())
+        ])
     );
 }
 
 pub(super) fn run(args: &[OsString]) -> Result<()> {
     if args.iter().any(is_help) {
-        println!("{HELP}");
+        display::page(HELP);
         return Ok(());
     }
     let args = args
@@ -46,26 +54,24 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
     let mut registry = registry()?;
     match args.as_slice() {
         [] | ["list"] => {
-            let width = registry
-                .list()
-                .iter()
-                .map(|c| c.name.len())
-                .max()
-                .unwrap_or(0)
-                .max(4);
-            println!("{:<width$}  NETWORK  ADDRESS", "NAME");
-            for entry in registry.list() {
-                println!(
-                    "{:<width$}  {}  {}",
-                    entry.name,
-                    entry.network.name(),
-                    entry.address
-                );
-            }
+            println!(
+                "{}",
+                display::table(
+                    ["NAME", "NETWORK", "ADDRESS"],
+                    registry.list().iter().map(|entry| [
+                        entry.name.clone(),
+                        entry.network.name().into(),
+                        entry.address.clone()
+                    ]),
+                    &[]
+                )
+            );
         }
         ["add", name, address] => {
             let entry = Collection::new(name, address)?;
-            registry.add(&mut Toncenter::default(), entry)?;
+            registry
+                .add(&mut Toncenter::default(), entry)
+                .map_err(|e| format!("Cannot add collection {name:?}.\n\nReason:  {e}"))?;
             show(registry.get(name)?);
         }
         ["rename", name, new] => registry.rename(name, new)?,
@@ -76,7 +82,12 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
         [name, "address"] => println!("{}", registry.get(name)?.address),
         [name] | [name, "info"] => {
             let entry = registry.get(name)?;
-            entry.verify(&mut Toncenter::default())?;
+            entry.verify(&mut Toncenter::default()).map_err(|e| {
+                format!(
+                    "Cannot verify collection '{name}' ({}).\n\nReason:  {e}",
+                    entry.network.name()
+                )
+            })?;
             show(entry);
         }
         _ => return Err(Command::Collection.usage_error("invalid collection arguments")),

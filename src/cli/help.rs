@@ -1,4 +1,4 @@
-use super::{Command, Op, Result, is_help};
+use super::{Command, Op, Result, display::page as print_page, is_help};
 use std::ffi::OsString;
 
 pub(super) fn show_topic(args: &[OsString]) -> Result<()> {
@@ -8,7 +8,7 @@ pub(super) fn show_topic(args: &[OsString]) -> Result<()> {
     }
     match args {
         [arg] if arg == "controls" => {
-            println!("{CONTROLS}");
+            print_page(CONTROLS);
             return Ok(());
         }
         [arg] if arg == "smoke" => {
@@ -52,16 +52,16 @@ impl Command {
             Self::Vma => VMA,
             Self::Serve => SERVE,
             Self::Data(Op::Convert) => {
-                println!(
+                print_page(&format!(
                     "{CONVERT}{} moves.\n\n{EXAMPLES}",
                     vimmer_script::DEFAULT_COMPILE_MOVES
-                );
+                ));
                 return;
             }
             Self::Data(Op::Format) => FMT,
             Self::Data(Op::Dump) => DUMP,
         };
-        println!("{page}");
+        print_page(page);
     }
 }
 
@@ -72,12 +72,12 @@ Usage:
   vimmer <COMMAND> [ARGS]
 
 Commands:
-  wallet     Manage TON wallet accounts and GRAM payments
-  collection Manage named Vimmer collections
-  serve      Serve the web app without opening a browser
-  convert    Import images or text, compile, decompile and export drawings
-  vms        Format Vimmerscript (.vms)
-  vma        Inspect compiled drawings (.vma)
+  wallet      Manage TON wallet accounts and GRAM payments
+  collection  Manage named Vimmer collections
+  serve       Serve the web app without opening a browser
+  convert     Import images or text, compile, decompile and export drawings
+  vms         Format Vimmerscript (.vms)
+  vma         Inspect compiled drawings (.vma)
 
 Desktop options:
   --seed <N>               Use a reproducible world seed
@@ -117,10 +117,12 @@ Commands:
 Run `vimmer vma <COMMAND> --help` for command details.";
 
 const SERVE: &str = "Serve the embedded web app until Ctrl-C, without opening a browser.
-No asset directory is needed.
 
 Usage:
   vimmer serve [OPTIONS]
+
+Assets:
+  Embedded  No asset directory is needed.
 
 Options:
   --bind <ADDRESS>  IPv4 address to listen on [default: 127.0.0.1]
@@ -137,24 +139,29 @@ Usage:
   vimmer convert [OPTIONS] [INPUT [OUTPUT]]
 
 Formats:
-  .vms → .vma (compile)                .vma → .vms (reconstruct geometry)
-  .vms or .vma → .svg, .png or .webp   Transparent, centered 512×512 raster
-                                        or tightly cropped vector; 100000 strokes max.
-  Image or --text → .vms or .vma       Centered drawing in Vimmer cells.
+  .vms → .vma               Compile a script
+  .vma → .vms               Reconstruct editable geometry
+  Image or --text           Create a centered .vms or .vma drawing in cells
+  .vms or .vma → .svg       Export a tightly cropped vector
+  .vms or .vma → PNG/WebP   Export a transparent, centered 512×512 raster
+  Image export limit        100000 strokes
 
-Omit a path or use - for stdin/stdout. Named outputs are replaced.
-Binary output must go to a file or pipe, not a terminal.
-Input defaults to image detection unless named .vms or .vma.
-Output follows its extension. Stdout defaults to VMA for VMS, otherwise VMS.
+Files and pipes:
+  Paths       Omit a path or use - for stdin/stdout. Named outputs are replaced.
+  Binary      Binary output must go to a file or pipe, not a terminal.
+  Input       Detect images unless the filename ends in .vms or .vma.
+  Output      Use the file extension. Stdout defaults to VMA for VMS, otherwise VMS.
 
-WebP exports embed the compiled VMA. Import restores those exact bytes or
-reconstructs editable VMS after checking the preview. Ordinary images and
-imports with --fit, --threshold or --max-moves use pixels instead.
+Image import:
+  Supported   SVG, JPEG, still PNG, still WebP, BMP and Netpbm (PBM, PGM, PPM, PAM)
+  Rendering   Apply JPEG orientation and flatten transparency onto white.
+  SVG         Use paths and outlined text. Image references are ignored.
+  Excluded    SVG patterns, filters, masks and <use>
 
-Images: SVG, JPEG, still PNG, still WebP, BMP or Netpbm (PBM, PGM, PPM, PAM).
-JPEG orientation is applied; transparency is flattened onto white on import.
-Use outlined SVG text and paths. Image references are ignored; patterns,
-filters, masks and <use> are unsupported.
+WebP:
+  Export      Embed the compiled VMA in the image.
+  Import      Check the preview and restore exact VMA bytes or reconstruct editable VMS.
+  Pixels      Use pixels for ordinary images or with --fit, --threshold or --max-moves.
 
 Options:
   -h, --help            Show this help
@@ -218,15 +225,14 @@ Drawing:
   f            Subtract half from the counter (minimum 0.5)
   '            Reverse ink for the next move or cycle
   g            Open a cycle; a counter or ' before g opens a nested cycle
-               Unprefixed g closes; closing the outer cycle plays it
+  g (close)    Unprefixed g closes; closing the outer cycle plays it
   c            Interrupt movement, playback, or recording
   Shift        Increase Canvas playback speed (up to 10×)
   Enter        Finish Canvas playback without the animation
   Cmd/Ctrl+C   Copy the last movement as command text
   Cmd/Ctrl+V   Execute clipboard command text or draw a copied still image
-  Backspace/Delete (hold for one second)
-               Stop drawing and clear Canvas ink (Backspace is Mac Delete)
-               The next move skips its departure dot, not its destination dot
+  Hold Delete  Hold Backspace (Mac Delete) for one second to stop drawing and clear Canvas ink.
+  Next move    Skip the departure dot, not the destination dot, after clearing.
 
 Display and audio:
   Tab          Hide or restore control overlays (keep the minimap)
@@ -237,17 +243,19 @@ Display and audio:
   Esc          Return from full map to minimap
   Full map:    - / + zoom, arrow keys pan, \ toggles follow / free pan
 
-Direction tiles and sound/Tab labels are clickable.
-Hold shortcuts are keyboard-only.";
+Input:
+  Click        Direction tiles and sound/Tab labels
+  Hold         Keyboard only";
 
 fn print_smoke() {
-    println!(
+    print_page(
         "Developer smoke tests
 
 Usage:
   vimmer <SMOKE OPTION>
 
-These checks can open a native window, including the offscreen ink check.
+Window behavior:
+  All checks  May open a native window, including the offscreen ink check.
 
 Options:
   --smoke-test                  Run scripted Journey input and capture it
@@ -256,14 +264,14 @@ Options:
   --smoke-ink <DIR>             Check rendered K/J ink retracing
   --smoke-ink-offscreen <DIR>   Check the same poses in an offscreen target
   --smoke-fullmap <DIR>         Check full-map shortcuts
-  --smoke-canvas <DIR>         Check Canvas drawing and map navigation
+  --smoke-canvas <DIR>          Check Canvas drawing and map navigation
   --smoke-minimap <DIR>         Check minimap hide and restore
-  --smoke-level-return <DIR>    Check Levels and Canvas return via Esc"
+  --smoke-level-return <DIR>    Check Levels and Canvas return via Esc",
     );
     #[cfg(any(feature = "canvas-grid-trial", feature = "settled-payload-trial"))]
     println!("\nExperimental desktop options:");
     #[cfg(feature = "canvas-grid-trial")]
-    println!("  --perf-compact-canvas-grid      Enable the compact Canvas grid trial");
+    print_page("  --perf-compact-canvas-grid      Enable the compact Canvas grid trial");
     #[cfg(feature = "settled-payload-trial")]
-    println!("  --perf-compact-settled-payload   Enable the compact settled payload trial");
+    print_page("  --perf-compact-settled-payload  Enable the compact settled payload trial");
 }
