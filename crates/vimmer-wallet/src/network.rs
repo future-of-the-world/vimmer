@@ -28,6 +28,15 @@ impl Gram {
     }
 }
 
+impl Serialize for Gram {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        serializer.collect_str(&self.0)
+    }
+}
+
 // TON Center encodes balances as decimal strings and fee fields as integers.
 // Neither may be rounded through a floating point representation.
 impl<'de> Deserialize<'de> for Gram {
@@ -90,7 +99,7 @@ pub struct State {
     pub(crate) data: Option<String>,
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Status {
     Active,
@@ -158,7 +167,7 @@ pub struct WalletSummary {
     pub balance: Option<Gram>,
     // An indexer can report a publication, but cannot verify local ownership.
     pub pq_keys_published: Option<bool>,
-    #[serde(skip)]
+    #[serde(rename = "status")]
     pub state: Option<Status>,
     #[serde(skip)]
     pub issue: Option<ProviderIssue>,
@@ -179,7 +188,7 @@ impl WalletSummary {
 }
 
 // Preserve the reason for partial failures without exposing response bodies or URLs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ProviderIssue {
     Http(u16),
     Timeout,
@@ -378,10 +387,35 @@ fn with_key<B>(
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum KeyWarning {
+    Missing,
+    Malformed,
+    Rejected,
+}
+
+impl KeyWarning {
+    pub fn message(self, network: Network) -> String {
+        let variable = match network {
+            Network::Mainnet => MAINNET_KEY,
+            Network::Testnet => TESTNET_KEY,
+        };
+        let reason = match self {
+            Self::Missing => "is not set",
+            Self::Malformed => "is empty or malformed",
+            Self::Rejected => "was rejected",
+        };
+        format!(
+            "{variable} {reason}. Using anonymous TON Center requests on {}.",
+            network.name()
+        )
+    }
+}
+
 struct Access {
     variable: &'static str,
     key: Option<HeaderValue>,
-    warning: Option<&'static str>,
+    warning: Option<KeyWarning>,
 }
 
 impl Access {
@@ -402,9 +436,9 @@ impl Access {
         let warning = if key.is_some() {
             None
         } else if raw.is_none() {
-            Some("is not set")
+            Some(KeyWarning::Missing)
         } else {
-            Some("is empty or malformed")
+            Some(KeyWarning::Malformed)
         };
         Self {
             variable,
@@ -420,6 +454,7 @@ pub struct Toncenter {
     next: Instant,
     mainnet: Access,
     testnet: Access,
+    capture_warnings: bool,
 }
 
 impl Default for Toncenter {
@@ -441,6 +476,7 @@ impl Toncenter {
             next: Instant::now(),
             mainnet: Access::load(MAINNET_KEY, &read),
             testnet: Access::load(TESTNET_KEY, &read),
+            capture_warnings: false,
         }
     }
 
@@ -456,11 +492,10 @@ impl Toncenter {
         };
         let variable = access.variable;
         let key = &mut access.key;
-        if let Some(reason) = access.warning.take() {
-            eprintln!(
-                "Warning: {variable} {reason}. Using anonymous TON Center requests on {}.",
-                network.name()
-            );
+        if !self.capture_warnings
+            && let Some(warning) = access.warning.take()
+        {
+            eprintln!("Warning: {}", warning.message(network));
         }
         let url = format!("{origin}/api/v3/{path}");
         loop {
@@ -476,6 +511,10 @@ impl Toncenter {
                 && key.is_some()
             {
                 *key = None;
+                if self.capture_warnings && path != BROADCAST {
+                    access.warning = Some(KeyWarning::Rejected);
+                    continue;
+                }
                 if path == BROADCAST {
                     eprintln!(
                         "Warning: TON Center rejected {variable} on {}. The signed message was not retried.",
@@ -556,6 +595,24 @@ impl Toncenter {
         self.post::<EstimateResult>(network, "estimateFee", request)?
             .source_fees
             .total()
+    }
+
+    // A synchronization client serves one network and records warnings instead
+    // of printing them. Live wallet operations retain their normal diagnostics.
+    pub(crate) fn refresh(
+        network: Network,
+        accounts: &[Account],
+    ) -> (Vec<WalletSummary>, Option<KeyWarning>) {
+        let mut rpc = Self {
+            capture_warnings: true,
+            ..Self::default()
+        };
+        let summaries = rpc.summaries(accounts);
+        let access = match network {
+            Network::Mainnet => rpc.mainnet,
+            Network::Testnet => rpc.testnet,
+        };
+        (summaries, access.warning)
     }
 
     pub fn balances(&mut self, index: &[Account]) -> Vec<Option<Gram>> {

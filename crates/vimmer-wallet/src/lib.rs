@@ -1,4 +1,5 @@
 //! V5R1 accounts, GRAM transfers and text signing. Only public records are available before authentication.
+pub mod cache;
 pub mod collection;
 pub mod explorer;
 mod mnemonic;
