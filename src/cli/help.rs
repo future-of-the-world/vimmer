@@ -27,7 +27,7 @@ pub(super) fn show_topic(args: &[OsString]) -> Result<()> {
     if let [group, rest @ ..] = args
         && group == "wallet"
     {
-        return super::wallet::help(rest);
+        return super::wallet::help(rest).map_err(super::wallet::diagnostic);
     }
     let mut cmd = Command::Root;
     for arg in args {

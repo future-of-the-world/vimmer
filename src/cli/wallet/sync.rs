@@ -1,6 +1,8 @@
 //! Cached wallet inspection only. Payment and registration paths use live RPC.
 use super::{
-    Account, Command, Network, Result, Vault, display::fields, operations, path, state_label,
+    Account, Command, Network, Result, Vault,
+    display::inset::{self, fields},
+    operations, path, state_label,
 };
 use chrono::{DateTime, Utc};
 use std::{
@@ -85,7 +87,7 @@ fn diagnostics(view: View, accounts: &[Account], entries: &[Entry]) -> String {
     };
     let format_times = |entry| {
         let (updated, attempted) = times(entry);
-        fields(&[("Last updated", updated), ("Last attempt", attempted)])
+        inset::diagnostic_fields(&[("Last updated", updated), ("Last attempt", attempted)])
     };
     if entries.iter().all(|&e| times(e) == times(entries[0])) {
         lines.push(format_times(entries[0]));
@@ -215,7 +217,12 @@ fn background(revision: u64, selected: &[&str]) -> Result<()> {
 pub(super) fn after_transaction(addresses: &[&str]) {
     // An in-flight lookup may predate the transaction. Always refresh after it.
     if let Err(error) = background(u64::MAX, addresses) {
-        eprintln!("Warning: Cannot start wallet cache update: {error}");
+        eprintln!(
+            "{}",
+            inset::diagnostic(&format!(
+                "Warning: Cannot start wallet cache update: {error}"
+            ))
+        );
     }
 }
 
@@ -260,7 +267,7 @@ pub(super) fn run(view: View, name: Option<&str>, flags: &[&str]) -> Result<()> 
         &index
     };
     if accounts.is_empty() {
-        println!("{}", operations::balance_table(accounts, &[]));
+        inset::block(&operations::balance_table(accounts, &[]));
         return Ok(());
     }
     inspect(&vault, accounts, view, sync, verbose)
@@ -278,10 +285,18 @@ fn inspect(
         cache = Cache::synchronize(vault, accounts, cache.revision)?;
     }
     let entries: Vec<_> = accounts.iter().map(|a| cache.entry(a)).collect();
-    println!("{}", present(view, accounts, &entries));
+    let output = present(view, accounts, &entries);
+    if view == View::Balance {
+        println!("{output}");
+    } else {
+        inset::block(&output);
+    }
     io::stdout().flush()?;
     if verbose {
-        eprintln!("{}", diagnostics(view, accounts, &entries));
+        eprintln!(
+            "{}",
+            inset::diagnostic(&diagnostics(view, accounts, &entries))
+        );
     }
     if !sync {
         if view == View::Overview {

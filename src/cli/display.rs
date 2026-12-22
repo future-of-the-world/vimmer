@@ -63,18 +63,21 @@ fn wrap(text: &str, width: usize) -> String {
 }
 
 pub(super) fn fields(rows: &[(&str, String)]) -> String {
-    fields_at(rows, columns())
+    fields_at(rows, columns(), ":")
 }
 
-fn fields_at(rows: &[(&str, String)], columns: usize) -> String {
+fn fields_at(rows: &[(&str, String)], columns: usize, suffix: &str) -> String {
     let width = rows.iter().map(|(key, _)| key.width()).max().unwrap_or(0);
     rows.iter()
         .map(|(key, value)| {
-            if width + 3 + value.width() > columns {
+            if width + suffix.len() + 2 + value.width() > columns {
                 // Keep values verbatim, in particular the text about to be signed.
-                format!("{key}:\n{value}")
+                format!("{key}{suffix}\n{value}")
             } else {
-                format!("{key}:{}{value}", " ".repeat(width - key.width() + 2))
+                format!(
+                    "{key}{suffix}{}{value}",
+                    " ".repeat(width - key.width() + 2)
+                )
             }
         })
         .collect::<Vec<_>>()
@@ -86,6 +89,16 @@ pub(super) fn table<const N: usize>(
     rows: impl IntoIterator<Item = [String; N]>,
     numeric: &[usize],
 ) -> String {
+    table_at(headers, rows, numeric, columns(), ":")
+}
+
+fn table_at<const N: usize>(
+    headers: [&str; N],
+    rows: impl IntoIterator<Item = [String; N]>,
+    numeric: &[usize],
+    available: usize,
+    suffix: &str,
+) -> String {
     let rows: Vec<_> = rows.into_iter().collect();
     let mut widths = headers.map(UnicodeWidthStr::width);
     for row in &rows {
@@ -93,11 +106,16 @@ pub(super) fn table<const N: usize>(
             *width = (*width).max(cell.width());
         }
     }
-    let available = columns();
     if !rows.is_empty() && widths.iter().sum::<usize>() + 2 * (N - 1) > available {
         return rows
             .into_iter()
-            .map(|row| fields_at(&headers.into_iter().zip(row).collect::<Vec<_>>(), available))
+            .map(|row| {
+                fields_at(
+                    &headers.into_iter().zip(row).collect::<Vec<_>>(),
+                    available,
+                    suffix,
+                )
+            })
             .collect::<Vec<_>>()
             .join("\n\n");
     }
@@ -124,6 +142,113 @@ pub(super) fn table<const N: usize>(
         .join("\n")
 }
 
+/// Opt-in layout for interactive output. Keep redirected output byte-for-byte plain.
+pub(super) mod inset {
+    use super::*;
+
+    const MARGIN: &str = "  ";
+
+    fn layout(terminal: bool) -> (usize, &'static str) {
+        if terminal {
+            (columns().saturating_sub(MARGIN.len()), "")
+        } else {
+            (usize::MAX, ":")
+        }
+    }
+
+    pub(in crate::cli) fn fields(rows: &[(&str, String)]) -> String {
+        let (width, suffix) = layout(io::stdout().is_terminal());
+        fields_at(rows, width, suffix)
+    }
+
+    pub(in crate::cli) fn diagnostic_fields(rows: &[(&str, String)]) -> String {
+        let (width, suffix) = layout(io::stderr().is_terminal());
+        fields_at(rows, width, suffix)
+    }
+
+    pub(in crate::cli) fn table<const N: usize>(
+        headers: [&str; N],
+        rows: impl IntoIterator<Item = [String; N]>,
+        numeric: &[usize],
+    ) -> String {
+        let (width, suffix) = layout(io::stdout().is_terminal());
+        table_at(headers, rows, numeric, width, suffix)
+    }
+
+    fn frame(text: &str) -> String {
+        let mut out = String::new();
+        for line in text.lines() {
+            if !line.is_empty() {
+                out.push_str(MARGIN);
+                out.push_str(line);
+            }
+            out.push('\n');
+        }
+        out
+    }
+
+    pub(in crate::cli) fn gap() {
+        if io::stdout().is_terminal() {
+            println!();
+        }
+    }
+
+    pub(in crate::cli) fn margin() -> &'static str {
+        if io::stdout().is_terminal() {
+            MARGIN
+        } else {
+            ""
+        }
+    }
+
+    pub(in crate::cli) fn block(text: &str) {
+        gap();
+        next(text);
+    }
+
+    /// Separate sections even when the output is redirected.
+    pub(in crate::cli) fn section(text: &str) {
+        if !io::stdout().is_terminal() {
+            println!();
+        }
+        next(text);
+    }
+
+    /// Follow a block that already printed its trailing blank line.
+    pub(in crate::cli) fn next(text: &str) {
+        if io::stdout().is_terminal() {
+            println!("{}", frame(text));
+        } else {
+            println!("{text}");
+        }
+    }
+
+    pub(in crate::cli) fn diagnostic(text: &str) -> String {
+        if io::stderr().is_terminal() {
+            format!("\n{}", frame(text))
+        } else {
+            text.to_owned()
+        }
+    }
+
+    pub(in crate::cli) fn prompt(label: &str) -> String {
+        format!("{MARGIN}{label}")
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn groups_have_one_margin_and_preserve_long_values() {
+        let rows = [("Key", "one".into()), ("Value", "0123456789".into())];
+        assert_eq!(
+            frame(&fields_at(&rows, 10, "")),
+            "  Key    one\n  Value\n  0123456789\n"
+        );
+        let table = table_at(["A", "B"], [["one".into(), "two".into()]], &[], 7, "");
+        assert_eq!(frame(&table), "  A  one\n  B  two\n");
+        assert_eq!(frame("one\n\ntwo"), "  one\n\n  two\n");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -140,7 +265,7 @@ mod tests {
     fn narrow_fields_preserve_values_verbatim() {
         let address = "A".repeat(48);
         assert_eq!(
-            fields_at(&[("Address", address.clone())], 55),
+            fields_at(&[("Address", address.clone())], 55, ":"),
             format!("Address:\n{address}")
         );
     }

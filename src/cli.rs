@@ -29,21 +29,21 @@ impl std::fmt::Display for SyncFailed {
 }
 impl Error for SyncFailed {}
 
-// Compiler diagnostics already include severity, source location, excerpt and hint.
+// Already includes severity and any command-specific layout.
 #[derive(Debug)]
-struct SourceDiagnostic(String);
-impl std::fmt::Display for SourceDiagnostic {
+struct RenderedDiagnostic(String);
+impl std::fmt::Display for RenderedDiagnostic {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.0)
     }
 }
-impl Error for SourceDiagnostic {}
+impl Error for RenderedDiagnostic {}
 
 pub fn report(error: &(dyn Error + 'static)) {
     if error.is::<SyncFailed>() {
         return;
     }
-    if error.is::<SourceDiagnostic>() {
+    if error.is::<RenderedDiagnostic>() {
         eprintln!("{error}");
     } else if error.is::<vimmer_wallet::Warning>() {
         eprintln!("Warning: {error}");
@@ -149,7 +149,7 @@ pub fn dispatch() -> Result<bool> {
         return Ok(true);
     }
     if cmd == Command::Wallet {
-        wallet::run(rest)?;
+        wallet::run(rest).map_err(wallet::diagnostic)?;
         return Ok(true);
     }
     let mut args = rest;
@@ -189,7 +189,7 @@ fn decode_source<'a>(input: &'a [u8], name: &str) -> Result<&'a str> {
     let source = std::str::from_utf8(input).map_err(|err| {
         let offset = err.valid_up_to();
         let prefix = std::str::from_utf8(&input[..offset]).expect("valid UTF-8 prefix");
-        SourceDiagnostic(
+        RenderedDiagnostic(
             vimmer_script::Diagnostic::new("source is not valid UTF-8", offset..offset, None)
                 .render(name, prefix),
         )
@@ -332,7 +332,7 @@ fn data(op: Op, args: &[OsString]) -> Result<()> {
         Op::Format => {
             let source = decode_source(&input, &name)?;
             vimmer_script::format(source)
-                .map_err(|e| SourceDiagnostic(e.render(&name, source)))?
+                .map_err(|e| RenderedDiagnostic(e.render(&name, source)))?
                 .into_bytes()
         }
         Op::Convert if kind == Input::Vma => target
@@ -361,7 +361,7 @@ fn data(op: Op, args: &[OsString]) -> Result<()> {
                     &source,
                     budget.unwrap_or(vimmer_script::DEFAULT_COMPILE_MOVES),
                 )
-                .map_err(|e| SourceDiagnostic(e.render(&name, &source)))?;
+                .map_err(|e| RenderedDiagnostic(e.render(&name, &source)))?;
                 if target == Output::Vma {
                     bytes
                 } else {

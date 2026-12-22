@@ -1,7 +1,11 @@
 mod explorer;
 mod operations;
 mod sync;
-use super::{Command, Result, display, is_help};
+use super::{
+    Command, Result,
+    display::{self, inset},
+    is_help,
+};
 use std::{
     env,
     ffi::OsString,
@@ -349,7 +353,9 @@ fn prompt(label: &str) -> Result<Zeroizing<String>> {
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() || !io::stderr().is_terminal() {
         return Err("Wallet secrets require an interactive terminal without redirection.\n\nRun the command directly in a terminal, without pipes or redirects.".into());
     }
-    Ok(Zeroizing::new(rpassword::prompt_password(label)?))
+    Ok(Zeroizing::new(rpassword::prompt_password(inset::prompt(
+        label,
+    ))?))
 }
 
 fn new_password() -> Result<Zeroizing<String>> {
@@ -364,7 +370,7 @@ fn new_password() -> Result<Zeroizing<String>> {
 }
 
 fn table(accounts: &[Account]) -> String {
-    display::table(
+    inset::table(
         ["NAME", "NETWORK", "ADDRESS"],
         accounts
             .iter()
@@ -380,17 +386,15 @@ fn recover(network: Network) -> Result<Recovery> {
     if choices.len() == 1 {
         return Ok(choices.remove(0));
     }
+    let mut candidates = Vec::new();
     for choice in &choices {
         let label = match choice.scheme {
             Scheme::Native => "native",
             Scheme::Multichain => "multichain",
         };
-        println!(
-            "{:<13}{}",
-            format!("{label}:"),
-            address(choice.public_key()?, network)?
-        );
+        candidates.push((label, address(choice.public_key()?, network)?));
     }
+    inset::block(&inset::fields(&candidates));
     let selected = match prompt("Ambiguous phrase. Type native or multichain: ")?.as_str() {
         "native" => Scheme::Native,
         "multichain" => Scheme::Multichain,
@@ -407,10 +411,11 @@ fn recover(network: Network) -> Result<Recovery> {
 }
 
 fn show(recovery: &Recovery) {
-    println!("Recovery words:  {}", recovery.words);
+    println!("\n  Recovery words  {}", recovery.words);
     if !recovery.passphrase.is_empty() {
-        println!("Passphrase:      {}", recovery.passphrase);
+        println!("  Passphrase      {}", recovery.passphrase);
     }
+    println!();
 }
 
 enum Action<'a> {
@@ -460,6 +465,20 @@ fn parse<'a>(args: &[&'a str]) -> Result<Action<'a>> {
     Ok(action)
 }
 
+pub(super) fn diagnostic(error: Box<dyn std::error::Error>) -> Box<dyn std::error::Error> {
+    if error.is::<super::SyncFailed>() || !io::stderr().is_terminal() {
+        return error;
+    }
+    let severity = if error.is::<vimmer_wallet::Warning>() {
+        "Warning"
+    } else {
+        "Error"
+    };
+    Box::new(super::RenderedDiagnostic(inset::diagnostic(&format!(
+        "{severity}: {error}"
+    ))))
+}
+
 pub(super) fn run(args: &[OsString]) -> Result<()> {
     if let Some(i) = args.iter().position(is_help) {
         return help(&args[..i]);
@@ -497,7 +516,7 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
     match args.as_slice() {
         ["verify", ..] => return operations::run(&path, &args),
         ["list"] => {
-            println!("{}", table(&Vault::list(&path)?));
+            inset::block(&table(&Vault::list(&path)?));
             return Ok(());
         }
         ["init"] => {
@@ -508,8 +527,9 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
                 )
                 .into());
             }
+            inset::gap();
             Vault::init(&path, &new_password()?)?;
-            println!("Created {}", path.display());
+            inset::block(&format!("Created {}", path.display()));
             return Ok(());
         }
         _ => {}
@@ -518,6 +538,7 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
     if !path.try_exists()? {
         return Err(format!("Vault not found at {path:?}.\n\nCheck VIMMER_WALLET_VAULT or run `vimmer wallet init` to create a new vault.").into());
     }
+    inset::gap();
     let password = prompt("Vault password: ")?;
     let mut vault = Vault::unlock(&path, &password)?;
     let accounts = &mut vault.accounts;
@@ -548,11 +569,11 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
     }
     vault.save(&password)?;
     if let Some(account) = output {
-        println!("{}", table(&[account]));
+        inset::block(&table(&[account]));
     }
     if let Some(words) = generated {
         println!(
-            "Recovery words:  {}\nKeep these words private and back them up offline.",
+            "  Recovery words  {}\n\n  Keep these words private and back them up offline.\n",
             words.as_str()
         );
     }

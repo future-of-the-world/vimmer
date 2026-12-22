@@ -1,6 +1,6 @@
 use super::{
     Account, Command, Result, Vault,
-    display::{fields, table},
+    display::inset::{self, fields, table},
     prompt,
 };
 use qrcode::{QrCode, render::unicode::Dense1x2};
@@ -88,7 +88,7 @@ pub(super) fn quantum_details(source: &Account, summary: WalletSummary) -> Strin
 fn quantum(path: &Path, source: &Account, op: &str) -> Result<()> {
     let name = &source.name;
     let mut rpc = Toncenter::default();
-    println!("{}", fields(&identity(source)));
+    inset::block(&fields(&identity(source)));
 
     let vault = unlock(path, source, "Vault password to derive reserve keys: ")?;
     let (backup, tx) = if op == "verify" {
@@ -103,18 +103,18 @@ fn quantum(path: &Path, source: &Account, op: &str) -> Result<()> {
         let backup = vault.accounts.quantum_backup(name)?;
         let plan = Transfer::prepare_backup(&mut rpc, &backup)?;
         let width = plan.total()?.to_string().len();
-        println!(
-            "\n{}",
-            fields(&[
-                (
-                    "Self-transfer",
-                    format!("{:>width$} GRAM", QuantumBackup::AMOUNT)
-                ),
-                ("Estimated fee", format!("{:>width$} GRAM", plan.fee()))
-            ])
+        inset::block(&fields(&[
+            (
+                "Self-transfer",
+                format!("{:>width$} GRAM", QuantumBackup::AMOUNT),
+            ),
+            ("Estimated fee", format!("{:>width$} GRAM", plan.fee())),
+        ]));
+        inset::next("Publishing the same commitments can link your accounts across networks.");
+        eprint!(
+            "{}",
+            inset::prompt("Publish post-quantum backup commitments? Type yes to authorize: ")
         );
-        println!("Publishing the same commitments can link your accounts across networks.");
-        eprint!("Publish post-quantum backup commitments? Type yes to authorize: ");
         let mut answer = String::new();
         std::io::stdin().read_line(&mut answer)?;
         if answer.trim() != "yes" {
@@ -122,7 +122,7 @@ fn quantum(path: &Path, source: &Account, op: &str) -> Result<()> {
         }
         let receipt = plan.submit(&mut rpc, &vault.accounts)?;
         drop(vault);
-        println!("Signed body:  {}", receipt.body_hash);
+        inset::block(&fields(&[("Signed body", receipt.body_hash.to_string())]));
         let tx = receipt
             .confirm(&mut rpc)?
             .ok_or_else(||Warning(format!("Backup submission is not confirmed.\n\nRun `vimmer wallet verify quantum {name}` before retrying.")))?;
@@ -130,15 +130,17 @@ fn quantum(path: &Path, source: &Account, op: &str) -> Result<()> {
         (backup, tx)
     };
     let [ml, slh] = backup.fingerprints();
-    println!(
-        "{}",
-        fields(&[
-            ("Quantum backup", "Verified".into()),
-            ("ML-DSA-44", ml),
-            ("SLH-DSA-SHA2-192s", slh),
-            ("Transaction", tx)
-        ])
-    );
+    let details = fields(&[
+        ("Quantum backup", "Verified".into()),
+        ("ML-DSA-44", ml),
+        ("SLH-DSA-SHA2-192s", slh),
+        ("Transaction", tx),
+    ]);
+    if op == "verify" {
+        inset::block(&details);
+    } else {
+        inset::next(&details);
+    }
     Ok(())
 }
 
@@ -171,21 +173,18 @@ fn deploy(path: &Path, name: &str, args: &[&str]) -> Result<()> {
     let deployment = vimmer_wallet::deployment::Deployment::prepare(
         &registry, &index, source, collection, treasury, price,
     )?;
-    println!("{}", fields(&deployment.review_fields()));
+    inset::block(&fields(&deployment.review_fields()));
     let vault = unlock(path, source, "Vault password to review deployment: ")?;
     let result = deployment.execute(
         &mut registry,
         &mut Toncenter::default(),
         &vault.accounts,
         |step, amount, fee| {
-            println!(
-                "\n{}",
-                fields(&[
-                    (step, format!("{amount} GRAM")),
-                    ("Estimated wallet fee", format!("{fee} GRAM"))
-                ])
-            );
-            eprint!("Type yes to authorize: ");
+            inset::block(&fields(&[
+                (step, format!("{amount} GRAM")),
+                ("Estimated wallet fee", format!("{fee} GRAM")),
+            ]));
+            eprint!("{}", inset::prompt("Type yes to authorize: "));
             let mut answer = String::new();
             std::io::stdin().read_line(&mut answer)?;
             if answer.trim() != "yes" {
@@ -197,10 +196,10 @@ fn deploy(path: &Path, name: &str, args: &[&str]) -> Result<()> {
         },
     )?;
     super::sync::after_transaction(&[&source.address]);
-    println!(
+    inset::block(&format!(
         "Verified and registered {}: {}",
         result.name, result.address
-    );
+    ));
     Ok(())
 }
 
@@ -240,7 +239,7 @@ pub(super) fn run(path: &Path, args: &[&str]) -> Result<()> {
         Operation::Quantum(op) => return quantum(path, source, op),
         Operation::Verify(text, signature) => {
             source.verify_text(text, signature)?;
-            println!("Valid signature");
+            inset::block("Valid signature");
         }
         Operation::Address => println!("{address}"),
         Operation::Qr => {
@@ -254,15 +253,12 @@ pub(super) fn run(path: &Path, args: &[&str]) -> Result<()> {
             );
         }
         Operation::Sign(text) => {
-            println!(
-                "{}",
-                fields(&[
-                    ("Account", name.to_string()),
-                    ("Network", network.into()),
-                    ("Address", address.clone()),
-                    ("Message", format!("{text:?}"))
-                ])
-            );
+            inset::block(&fields(&[
+                ("Account", name.to_string()),
+                ("Network", network.into()),
+                ("Address", address.clone()),
+                ("Message", format!("{text:?}")),
+            ]));
             let vault = authorize(path, source)?;
             println!("{}", vault.accounts.sign_text(name, text)?);
         }
@@ -275,26 +271,20 @@ pub(super) fn run(path: &Path, args: &[&str]) -> Result<()> {
                 .destination()
                 .parse::<vimmer_wallet::explorer::TonAddress>()?;
             let width = total.to_string().len();
-            println!(
-                "{}",
-                fields(&[
-                    ("From", format!("{name} ({address})")),
-                    ("To", plan.destination()),
-                    ("Network", network.into())
-                ])
-            );
-            println!(
-                "\n{}",
-                fields(&[
-                    ("Amount", format!("{amount:>width$} GRAM")),
-                    ("Estimated fee", format!("{:>width$} GRAM", plan.fee())),
-                    ("Total", format!("{total:>width$} GRAM"))
-                ])
-            );
+            inset::block(&fields(&[
+                ("From", format!("{name} ({address})")),
+                ("To", plan.destination()),
+                ("Network", network.into()),
+            ]));
+            inset::section(&fields(&[
+                ("Amount", format!("{amount:>width$} GRAM")),
+                ("Estimated fee", format!("{:>width$} GRAM", plan.fee())),
+                ("Total", format!("{total:>width$} GRAM")),
+            ]));
             let vault = authorize(path, source)?;
             let receipt = plan.submit(&mut rpc, &vault.accounts)?;
             drop(vault);
-            println!("Signed body:  {}", receipt.body_hash);
+            inset::block(&fields(&[("Signed body", receipt.body_hash.to_string())]));
             match receipt.confirm(&mut rpc)? {
                 Some(hash) => {
                     let mut affected = vec![address.as_str()];
@@ -308,13 +298,10 @@ pub(super) fn run(path: &Path, args: &[&str]) -> Result<()> {
                         affected.push(&recipient.address);
                     }
                     super::sync::after_transaction(&affected);
-                    println!(
-                        "{}",
-                        fields(&[
-                            ("Transaction", hash),
-                            ("Status", "Outgoing transfer confirmed".into())
-                        ])
-                    )
+                    inset::next(&fields(&[
+                        ("Transaction", hash),
+                        ("Status", "Outgoing transfer confirmed".into()),
+                    ]))
                 }
                 None => {
                     return Err(Warning(format!("Transaction confirmation is pending.\n\nThe payment may already have been processed. Check `vimmer wallet {name} history` before sending again.")).into());
@@ -346,7 +333,11 @@ mod tests {
         assert!(!summary.quantum_status(&source).unwrap());
         assert_eq!(
             quantum_details(&source, summary),
-            "Account:         alice\nNetwork:         testnet\nAddress:         address\nState:           Uninitialized\nQuantum backup:  Not registered\n\nThe wallet contract has not been deployed."
+            if std::io::IsTerminal::is_terminal(&std::io::stdout()) {
+                "Account         alice\nNetwork         testnet\nAddress         address\nState           Uninitialized\nQuantum backup  Not registered\n\nThe wallet contract has not been deployed."
+            } else {
+                "Account:         alice\nNetwork:         testnet\nAddress:         address\nState:           Uninitialized\nQuantum backup:  Not registered\n\nThe wallet contract has not been deployed."
+            }
         );
         let issue = WalletSummary {
             issue: Some(ProviderIssue::Http(429)),
