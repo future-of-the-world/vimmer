@@ -12,10 +12,10 @@
 - Preserve existing UI and behavior outside the requested change. Approval of a goal is not permission to invent new controls, copy, or workflows. If a new product decision is necessary, ask about that specific decision before implementing it.
 - A standalone request to rebuild and restart or relaunch Vimmer is explicit approval to build and relaunch the app, including taking desktop focus.
 - A standalone “Launch the web” request is explicit approval to start the local web build and open it in a browser, including taking desktop focus.
-- A standalone request to deploy to a named site (such as vimmer.dev or vimmers.dev) is explicit approval to build, deploy, and verify the release for that site only.
+- A standalone request to deploy to a named site (such as vimmer.dev, vimmers.dev, vimmer.fun or vimmers.fun) is explicit approval to build, deploy, and verify the release for that site only. The mainnet sites (`vimmer.fun`, `vimmers.fun`) are published only on such an explicit request, never as part of other work.
 - Proceed without asking again for these standalone requests. If the request includes any other work, follow the normal approval rule.
 - Approval for a CLI change includes local reinstallation unless the user says otherwise. Once the change passes the relevant checks and is merged into `master`, rebuild, reinstall and verify the local `vimmer` CLI without asking again.
-- Approval for a web change includes deployment unless the user says otherwise. Once the change passes the relevant checks and is merged into `master`, build, deploy and verify it without asking again. Deploy only to affected sites: `vimmer.dev` for the main site, Tour and Canvas; `vimmers.dev` for the gallery and collections. For shared changes, check which sites are affected. If the target is unclear or checks fail, stop and report the issue.
+- Approval for a web change includes deployment unless the user says otherwise. Once the change passes the relevant checks and is merged into `master`, build, deploy and verify it without asking again. Deploy only to affected testnet sites with `bin/deploy --environment testnet`: `vimmer.dev` for the main site, Tour and Canvas; `vimmers.dev` for the gallery and collections. For shared changes, check which sites are affected. If the target is unclear or checks fail, stop and report the issue.
 
 ## Vimmerscript drawings
 
