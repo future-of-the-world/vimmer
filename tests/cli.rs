@@ -140,6 +140,12 @@ fn wallet_uses_selected_vault_and_aligns_public_accounts() {
             "{args:?}: {error}"
         );
     };
+    fails_with(&["--sync", "--sync"], "Duplicate option --sync");
+    fails_with(
+        &["main", "balance", "--verbose", "--verbose"],
+        "Duplicate option --verbose",
+    );
+    fails_with(&["main", "info", "--sync", "--json"], "Unexpected argument");
     let deploy = [
         "longer-test",
         "deploy",
@@ -255,6 +261,7 @@ fn structured_help_and_diagnostics_are_actionable() {
         assert!(help.contains(section), "{section}");
     }
     assert!(help.contains("VIMMER_WALLET_VAULT") && help.contains("try passwords offline"));
+    assert!(help.contains("--sync") && help.contains("--verbose") && help.contains("background"));
     for (args, reason, action) in [
         (
             &["wallet", "alice", "send", "10", "GRAM"][..],

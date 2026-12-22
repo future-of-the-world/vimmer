@@ -123,16 +123,11 @@ impl<'a> Options<'a> {
     }
 }
 
-fn target(
-    input: &str,
-    testnet: bool,
-    named: bool,
-    op: &str,
-) -> Result<(TonAddress, Network, Option<vimmer_wallet::Account>)> {
+fn target(input: &str, testnet: bool, named: bool, op: &str) -> Result<(TonAddress, Network)> {
     // Public targets never require a vault, even if the user's vault is locked or missing.
     if !named {
         match explorer::address(input, testnet) {
-            Ok((address, network)) => return Ok((address, network, None)),
+            Ok((address, network)) => return Ok((address, network)),
             Err(err) if matches!(op, "info" | "history") => {
                 return Err(format!(
                     "{err}\n\nFor a local account, use `vimmer wallet NAME {op}`."
@@ -151,7 +146,7 @@ fn target(
     if testnet && account.network != Network::Testnet {
         return Err("You cannot change a named account's network. Remove --testnet to use the saved network.".into());
     }
-    Ok((account.address.parse()?, account.network, Some(account)))
+    Ok((account.address.parse()?, account.network))
 }
 
 fn json(value: &impl serde::Serialize) -> Result<()> {
@@ -208,7 +203,7 @@ pub(super) fn run(op: &str, input: &str, rest: &[&str], named: bool) -> Result<(
         return print_trace(&trace.data, options.network());
     }
 
-    let (addr, network, named) = target(input, options.testnet, named, op)?;
+    let (addr, network) = target(input, options.testnet, named, op)?;
     if op == "history" {
         let peer = options
             .peer
@@ -250,27 +245,6 @@ pub(super) fn run(op: &str, input: &str, rest: &[&str], named: bool) -> Result<(
         }
         if !matches!(result.data.exit_code, 0 | 1) {
             return Err(format!("Getter '{method}' failed with exit code {}. Check the method name and that it takes no arguments.",result.data.exit_code).into());
-        }
-        return Ok(());
-    }
-    if op == "info"
-        && !options.json
-        && let Some(account) = named
-    {
-        let state = rpc.state(&account)?;
-        println!(
-            "{}",
-            fields(&[
-                ("Account", input.into()),
-                ("Network", network.name().into()),
-                ("Address", account.address),
-                ("Wallet", "V5R1".into()),
-                ("State", super::state_label(state.status).into()),
-                ("Balance", format!("{} GRAM", state.balance))
-            ])
-        );
-        if matches!(state.status, vimmer_wallet::Status::Uninitialized) {
-            println!("\nThe wallet contract has not been deployed.");
         }
         return Ok(());
     }

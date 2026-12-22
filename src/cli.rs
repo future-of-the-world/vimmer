@@ -18,6 +18,17 @@ use std::{
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
+// Explicit refresh fails with a nonzero status even in quiet mode. Only
+// --verbose requests diagnostics, which the view renders alongside timestamps.
+#[derive(Debug)]
+struct SyncFailed;
+impl std::fmt::Display for SyncFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Wallet synchronization failed")
+    }
+}
+impl Error for SyncFailed {}
+
 // Compiler diagnostics already include severity, source location, excerpt and hint.
 #[derive(Debug)]
 struct SourceDiagnostic(String);
@@ -29,6 +40,9 @@ impl std::fmt::Display for SourceDiagnostic {
 impl Error for SourceDiagnostic {}
 
 pub fn report(error: &(dyn Error + 'static)) {
+    if error.is::<SyncFailed>() {
+        return;
+    }
     if error.is::<SourceDiagnostic>() {
         eprintln!("{error}");
     } else if error.is::<vimmer_wallet::Warning>() {

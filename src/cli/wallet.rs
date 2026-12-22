@@ -1,5 +1,6 @@
 mod explorer;
 mod operations;
+mod sync;
 use super::{Command, Result, display, is_help};
 use std::{
     env,
@@ -7,13 +8,15 @@ use std::{
     io::{self, IsTerminal},
     path::PathBuf,
 };
+use sync::View;
 use vimmer_wallet::{Account, Network, Recovery, Scheme, Vault, address, validate_name};
 use zeroize::Zeroizing;
 
 pub(super) const HELP: &str = "Manage TON Wallet V5R1 accounts and GRAM payments.
 
 Usage:
-  vimmer wallet [COMMAND]
+  vimmer wallet [--sync] [--verbose]
+  vimmer wallet COMMAND
   vimmer wallet NAME [OPERATION]
 
 Wallet commands:
@@ -47,10 +50,18 @@ Account operations:
   NAME deploy   Deploy a testnet collection
 
 Defaults:
-  No command   Query TON Center for all account balances
+  No command   Show cached balances for all accounts (wallet.cache beside the default vault)
   NAME         Show account information
   NAME --help  Show account operations
   Precedence   Commands take priority over identical account names
+
+Synchronization:
+  Default      Show cached data immediately, then refresh silently in the background.
+  --sync       Refresh before display. Exit with status 1 if the refresh fails.
+  --verbose    Show update times, last errors and API key warnings on stderr.
+  Applies to   Overview, NAME, NAME info, NAME balance and NAME quantum
+  Offline      Failed lookups keep previous values. — means no cached value.
+  Exceptions   List stays offline. JSON, exploration and financial operations stay live.
 
 Networks:
   Accounts     Always use the saved network
@@ -73,7 +84,7 @@ Security:
   Encrypted    Recovery phrases and mnemonic passphrases
   Warning      Keep the vault private. Anyone with a copy can try passwords offline.";
 
-const ACCOUNT_HELP: &str = "NAME [OPERATION]
+const ACCOUNT_HELP: &str = "NAME [OPERATION] [--sync] [--verbose]
 
 Operations:
   info     Show account details and on-chain state (default)
@@ -92,7 +103,7 @@ Syntax:
   vimmer wallet NAME quantum [register]
   vimmer wallet NAME deploy COLLECTION --treasury NAME|ADDRESS --mint-price AMOUNT GRAM";
 
-const QUANTUM_HELP: &str = "NAME quantum
+const QUANTUM_HELP: &str = "NAME quantum [--sync] [--verbose]
   vimmer wallet NAME quantum register
   vimmer wallet verify quantum NAME
 
@@ -236,7 +247,11 @@ fn arguments(args: &[OsString]) -> Result<Vec<&str>> {
 
 pub(super) fn help(args: &[OsString]) -> Result<()> {
     let args = arguments(args)?;
-    let Some((&first, rest)) = args.split_first() else {
+    let mut topic = args.as_slice();
+    while let [rest @ .., "--sync" | "--verbose"] = topic {
+        topic = rest;
+    }
+    let Some((&first, rest)) = topic.split_first() else {
         display::page(HELP);
         return Ok(());
     };
@@ -248,11 +263,13 @@ pub(super) fn help(args: &[OsString]) -> Result<()> {
         validate_name(first)?;
         match rest {
             [] => ACCOUNT_HELP,
-            ["info", ..] => "NAME info [--testnet] [--json]",
+            ["info", ..] => {
+                "NAME info [--testnet] [--sync] [--verbose]\n  vimmer wallet NAME info [--testnet] --json"
+            }
             ["history", ..] => "NAME history",
             ["address", ..] => "NAME address",
             ["qr", ..] => "NAME qr",
-            ["balance", ..] => "NAME balance",
+            ["balance", ..] => "NAME balance [--sync] [--verbose]",
             ["send", ..] => {
                 "NAME send AMOUNT GRAM DESTINATION
 
@@ -307,8 +324,13 @@ Signing:
     } else {
         ""
     };
+    let sync = if usage.contains("[--sync]") {
+        "\n\nCached views (overview, info, balance, quantum status):\n  Default    Show cached data, then refresh silently. — means no cached value.\n  --sync     Wait for a refresh. Failed lookups retain old values and exit 1.\n  --verbose  Show the last completed attempt, update times and warnings on stderr.\n  --json     For info only: always live, without cache options."
+    } else {
+        ""
+    };
     display::page(&format!(
-        "Manage TON Wallet V5R1 accounts and GRAM payments.\n\nUsage:\n  vimmer wallet {usage}{options}{network}"
+        "Manage TON Wallet V5R1 accounts and GRAM payments.\n\nUsage:\n  vimmer wallet {usage}{options}{network}{sync}"
     ));
     Ok(())
 }
@@ -443,12 +465,22 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
         return help(&args[..i]);
     }
     let args = arguments(args)?;
+    if matches!(args.as_slice(), [] | ["--sync" | "--verbose", ..]) {
+        return sync::run(View::Overview, None, &args);
+    }
     if let Some((&first, rest)) = args.split_first()
         && utility_usage(first).is_none()
     {
         validate_name(first)?;
         return match rest {
-            [] => explorer::run("info", first, &[], true),
+            [] | ["--sync" | "--verbose", ..] => sync::run(View::Info, Some(first), rest),
+            ["info", flags @ ..] if !flags.contains(&"--json") => {
+                sync::run(View::Info, Some(first), flags)
+            }
+            ["balance", flags @ ..] => sync::run(View::Balance, Some(first), flags),
+            ["quantum", flags @ ..] if flags.first() != Some(&"register") => {
+                sync::run(View::Quantum, Some(first), flags)
+            }
             [op @ ("info" | "history"), flags @ ..] => explorer::run(op, first, flags, true),
             _ => operations::run(&path()?, &args),
         };
@@ -463,7 +495,6 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
     }
     let path = path()?;
     match args.as_slice() {
-        [] => return operations::overview(&Vault::list(&path)?),
         ["verify", ..] => return operations::run(&path, &args),
         ["list"] => {
             println!("{}", table(&Vault::list(&path)?));

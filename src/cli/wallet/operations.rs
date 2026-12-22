@@ -5,45 +5,18 @@ use super::{
 };
 use qrcode::{QrCode, render::unicode::Dense1x2};
 use std::path::Path;
-use vimmer_wallet::{ProviderIssue, Status, Warning};
 use vimmer_wallet::{QuantumBackup, Toncenter, Transfer, WalletSummary};
+use vimmer_wallet::{Status, Warning};
 
 fn status(published: Option<bool>) -> &'static str {
     match published {
         Some(true) => "Registered",
         Some(false) => "Not registered",
-        None => "Unavailable",
+        None => "—",
     }
 }
 
-pub(super) fn overview(index: &[Account]) -> Result<()> {
-    let mut rpc = Toncenter::default();
-    let summaries = rpc.summaries(index);
-    println!("{}", balance_table(index, &summaries));
-    let issues: Vec<_> = index
-        .iter()
-        .zip(&summaries)
-        .filter(|(_, s)| s.balance.is_none())
-        .map(|(a, s)| {
-            format!(
-                "{} ({}):  {}",
-                a.name,
-                a.network.name(),
-                s.issue.unwrap_or(ProviderIssue::Missing)
-            )
-        })
-        .collect();
-    if !issues.is_empty() {
-        return Err(Warning(format!(
-            "Some balances are unavailable.\n\n{}",
-            issues.join("\n")
-        ))
-        .into());
-    }
-    Ok(())
-}
-
-fn balance_table(accounts: &[Account], summaries: &[WalletSummary]) -> String {
+pub(super) fn balance_table(accounts: &[Account], summaries: &[WalletSummary]) -> String {
     table(
         [
             "NAME",
@@ -60,7 +33,7 @@ fn balance_table(accounts: &[Account], summaries: &[WalletSummary]) -> String {
                 account.address.clone(),
                 summary
                     .balance
-                    .map_or_else(|| "unavailable".into(), |v| v.to_string()),
+                    .map_or_else(|| "—".into(), |v| v.to_string()),
                 "GRAM".into(),
                 status(summary.pq_keys_published).into(),
             ]
@@ -69,7 +42,7 @@ fn balance_table(accounts: &[Account], summaries: &[WalletSummary]) -> String {
     )
 }
 
-fn account<'a>(index: &'a [Account], name: &str) -> Result<&'a Account> {
+pub(super) fn account<'a>(index: &'a [Account], name: &str) -> Result<&'a Account> {
     index
         .iter()
         .find(|a| a.name == name)
@@ -88,7 +61,7 @@ fn unlock<'a>(path: &'a Path, source: &Account, label: &str) -> Result<Vault<'a>
     Ok(vault)
 }
 
-fn identity(source: &Account) -> Vec<(&'static str, String)> {
+pub(super) fn identity(source: &Account) -> Vec<(&'static str, String)> {
     vec![
         ("Account", source.name.clone()),
         ("Network", source.network.name().into()),
@@ -96,7 +69,7 @@ fn identity(source: &Account) -> Vec<(&'static str, String)> {
     ]
 }
 
-fn quantum_details(source: &Account, summary: WalletSummary) -> String {
+pub(super) fn quantum_details(source: &Account, summary: WalletSummary) -> String {
     let mut details = identity(source);
     if let Some(state) = summary.state {
         details.push(("State", super::state_label(state).into()));
@@ -115,11 +88,6 @@ fn quantum_details(source: &Account, summary: WalletSummary) -> String {
 fn quantum(path: &Path, source: &Account, op: &str) -> Result<()> {
     let name = &source.name;
     let mut rpc = Toncenter::default();
-    if op == "status" {
-        let summary = rpc.summaries(std::slice::from_ref(source))[0];
-        println!("{}", quantum_details(source, summary));
-        return summary.quantum_status(source).map(|_| ());
-    }
     println!("{}", fields(&identity(source)));
 
     let vault = unlock(path, source, "Vault password to derive reserve keys: ")?;
@@ -158,6 +126,7 @@ fn quantum(path: &Path, source: &Account, op: &str) -> Result<()> {
         let tx = receipt
             .confirm(&mut rpc)?
             .ok_or_else(||Warning(format!("Backup submission is not confirmed.\n\nRun `vimmer wallet verify quantum {name}` before retrying.")))?;
+        super::sync::after_transaction(&[&source.address]);
         (backup, tx)
     };
     let [ml, slh] = backup.fingerprints();
@@ -227,6 +196,7 @@ fn deploy(path: &Path, name: &str, args: &[&str]) -> Result<()> {
             Ok(())
         },
     )?;
+    super::sync::after_transaction(&[&source.address]);
     println!(
         "Verified and registered {}: {}",
         result.name, result.address
@@ -238,7 +208,6 @@ pub(super) fn run(path: &Path, args: &[&str]) -> Result<()> {
     enum Operation<'a> {
         Address,
         Qr,
-        Balance,
         Send(&'a str, &'a str),
         Sign(&'a str),
         Verify(&'a str, &'a str),
@@ -251,10 +220,8 @@ pub(super) fn run(path: &Path, args: &[&str]) -> Result<()> {
         ["verify", ..] => return Err("Invalid verification arguments.\n\nUsage:\n  vimmer wallet verify NAME MESSAGE SIGNATURE\n  vimmer wallet verify quantum NAME".into()),
         [name, "address"] => (name, Operation::Address),
         [name, "qr"] => (name, Operation::Qr),
-        [name, "balance"] => (name, Operation::Balance),
         [name, "send", amount, "GRAM", to] => (name, Operation::Send(amount, to)),
         [name, "sign", text] => (name, Operation::Sign(text)),
-        [name, "quantum"] => (name, Operation::Quantum("status")),
         [name, "quantum", "register"] => (name, Operation::Quantum("register")),
         [_, "send", _, "GRAM"] => {
             return Err("Missing destination.\n\nUsage:\n  vimmer wallet NAME send AMOUNT GRAM DESTINATION\n\nExample:\n  vimmer wallet alice send 10 GRAM bob".into());
@@ -286,12 +253,6 @@ pub(super) fn run(path: &Path, args: &[&str]) -> Result<()> {
                     .build()
             );
         }
-        Operation::Balance => {
-            let state = Toncenter::default().state(source).map_err(|e| {
-                format!("Cannot read the balance for {name} ({network}).\n\nReason:  {e}")
-            })?;
-            println!("{} GRAM", state.balance);
-        }
         Operation::Sign(text) => {
             println!(
                 "{}",
@@ -310,6 +271,9 @@ pub(super) fn run(path: &Path, args: &[&str]) -> Result<()> {
             let mut rpc = Toncenter::default();
             let plan = Transfer::prepare(&mut rpc, &index, source, amount, to)?;
             let total = plan.total()?;
+            let destination = plan
+                .destination()
+                .parse::<vimmer_wallet::explorer::TonAddress>()?;
             let width = total.to_string().len();
             println!(
                 "{}",
@@ -333,6 +297,17 @@ pub(super) fn run(path: &Path, args: &[&str]) -> Result<()> {
             println!("Signed body:  {}", receipt.body_hash);
             match receipt.confirm(&mut rpc)? {
                 Some(hash) => {
+                    let mut affected = vec![address.as_str()];
+                    if let Some(recipient) = index.iter().find(|a| {
+                        a.network == source.network
+                            && a.address
+                                .parse::<vimmer_wallet::explorer::TonAddress>()
+                                .ok()
+                                == Some(destination)
+                    }) {
+                        affected.push(&recipient.address);
+                    }
+                    super::sync::after_transaction(&affected);
                     println!(
                         "{}",
                         fields(&[
@@ -353,7 +328,7 @@ pub(super) fn run(path: &Path, args: &[&str]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vimmer_wallet::Network;
+    use vimmer_wallet::{Network, ProviderIssue};
 
     #[test]
     fn uninitialized_is_not_a_provider_error() {
@@ -412,10 +387,13 @@ mod tests {
         assert_eq!(lines[1].find('.'), lines[2].find('.'));
         assert!(lines[1].ends_with("0.000000000  GRAM  Not registered"));
         assert!(lines[2].ends_with("GRAM  Registered"));
-        assert!(lines[3].ends_with("unavailable  GRAM  Unavailable"));
+        assert!(lines[3].ends_with("—  GRAM  —"));
         assert_eq!(lines[0].find("QUANTUM BACKUP"), lines[2].find("Registered"));
         for line in &lines[1..] {
-            assert_eq!(lines[0].find("UNIT"), line.find("GRAM"));
+            assert_eq!(
+                lines[0].find("UNIT").unwrap(),
+                line[..line.find("GRAM").unwrap()].chars().count()
+            );
             assert_eq!(lines[0].find("ADDRESS"), line.find('X'));
         }
     }
