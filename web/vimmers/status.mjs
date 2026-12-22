@@ -1,5 +1,6 @@
 const byId = id => document.getElementById(id);
 const text = (id,value) => { byId(id).textContent = value; };
+const notice = (message,warning) => { byId('notice').classList.toggle('warning',warning); text('notice',message); };
 const stamp = seconds => new Date(seconds*1000).toISOString().slice(0,16).replace('T',' ')+' UTC';
 const count = n => Number(n).toLocaleString('en-US');
 function grams(n) {
@@ -141,11 +142,14 @@ async function refresh() {
       observed = data.observed;
       etag = response.headers.get('etag');
     }
-    if (!request.signal.aborted) text('notice',Date.now()/1000-observed>1800?'Showing an older snapshot':'');
+    if (!request.signal.aborted) {
+      const stale = Date.now()/1000-observed>1800;
+      notice(stale?'Showing an older snapshot':'',stale);
+    }
   } catch (error) {
     if (request.signal.aborted) return;
     console.warn('[status]',error);
-    text('notice',observed?'Could not refresh — showing last update':'Status unavailable — retrying…');
+    notice(observed?'Could not refresh — showing last update':'Status unavailable — retrying…',true);
   } finally {
     if (!request.signal.aborted && !document.hidden) timer = setTimeout(refresh,60000);
   }

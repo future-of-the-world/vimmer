@@ -10,7 +10,7 @@ h3 { font-size: 1rem; margin: 0; }
 p, summary, .metric, .heading a { font-size: var(--text-small); }
 p { color: #50594d; margin: .55rem 0; max-width: none; }
 #notice:empty { display: none; }
-#notice, .warning { color: #753b2c; }
+.warning { color: #753b2c; }
 dl { margin: 1rem 0; }
 .metric { border-bottom: 1px dotted #a7afa3; padding-block: .2rem; }
 dt { color: #50594d; }
