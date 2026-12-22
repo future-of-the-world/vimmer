@@ -14,6 +14,7 @@
 - A standalone “Launch the web” request is explicit approval to start the local web build and open it in a browser, including taking desktop focus.
 - A standalone request to deploy to a named site (such as vimmer.dev or vimmers.dev) is explicit approval to build, deploy, and verify the release for that site only.
 - Proceed without asking again for these standalone requests. If the request includes any other work, follow the normal approval rule.
+- Approval for a CLI change includes local reinstallation unless the user says otherwise. Once the change passes the relevant checks and is merged into `master`, rebuild, reinstall and verify the local `vimmer` CLI without asking again.
 - Approval for a web change includes deployment unless the user says otherwise. Once the change passes the relevant checks and is merged into `master`, build, deploy and verify it without asking again. Deploy only to affected sites: `vimmer.dev` for the main site, Tour and Canvas; `vimmers.dev` for the gallery and collections. For shared changes, check which sites are affected. If the target is unclear or checks fail, stop and report the issue.
 
 ## Vimmerscript drawings
