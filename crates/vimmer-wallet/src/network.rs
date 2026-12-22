@@ -360,7 +360,8 @@ fn fill_missing(
     summaries
 }
 
-const KEY_ENV: &str = "VIMMER_TONCENTER_API_KEY";
+const MAINNET_KEY: &str = "VIMMER_TONCENTER_MAINNET_API_KEY";
+const TESTNET_KEY: &str = "VIMMER_TONCENTER_TESTNET_API_KEY";
 const ANONYMOUS_INTERVAL: Duration = Duration::from_millis(1500);
 // Match the authenticated pacing used by ton/discovery.mjs.
 const KEYED_INTERVAL: Duration = Duration::from_millis(110);
@@ -377,29 +378,18 @@ fn with_key<B>(
     }
 }
 
-// No caller-supplied URLs, redirects or automatic retries of signed messages.
-pub struct Toncenter {
-    agent: ureq::Agent,
-    next: Instant,
-    mainnet: Option<HeaderValue>,
-    testnet: Option<HeaderValue>,
+struct Access {
+    variable: &'static str,
+    key: Option<HeaderValue>,
     warning: Option<&'static str>,
 }
 
-impl Default for Toncenter {
-    fn default() -> Self {
-        Self::new(std::env::var_os(KEY_ENV))
-    }
-}
-
-impl Toncenter {
-    fn new(raw: Option<std::ffi::OsString>) -> Self {
-        let agent = ureq::Agent::config_builder()
-            .https_only(true)
-            .max_redirects(0)
-            .timeout_global(Some(Duration::from_secs(12)))
-            .build()
-            .into();
+impl Access {
+    fn load(
+        variable: &'static str,
+        read: &impl Fn(&'static str) -> Option<std::ffi::OsString>,
+    ) -> Self {
+        let raw = read(variable);
         let key = raw
             .as_ref()
             .and_then(|s| s.to_str())
@@ -417,11 +407,40 @@ impl Toncenter {
             Some("is empty or malformed")
         };
         Self {
+            variable,
+            key,
+            warning,
+        }
+    }
+}
+
+// No caller-supplied URLs, redirects or automatic retries of signed messages.
+pub struct Toncenter {
+    agent: ureq::Agent,
+    next: Instant,
+    mainnet: Access,
+    testnet: Access,
+}
+
+impl Default for Toncenter {
+    fn default() -> Self {
+        Self::new(std::env::var_os)
+    }
+}
+
+impl Toncenter {
+    fn new(read: impl Fn(&'static str) -> Option<std::ffi::OsString>) -> Self {
+        let agent = ureq::Agent::config_builder()
+            .https_only(true)
+            .max_redirects(0)
+            .timeout_global(Some(Duration::from_secs(12)))
+            .build()
+            .into();
+        Self {
             agent,
             next: Instant::now(),
-            mainnet: key.clone(),
-            testnet: key,
-            warning,
+            mainnet: Access::load(MAINNET_KEY, &read),
+            testnet: Access::load(TESTNET_KEY, &read),
         }
     }
 
@@ -431,12 +450,17 @@ impl Toncenter {
         path: &'static str,
         mut send: impl FnMut(&ureq::Agent, &str, Option<&HeaderValue>) -> Response,
     ) -> Result<T> {
-        let (origin, key) = match network {
+        let (origin, access) = match network {
             Network::Mainnet => ("https://toncenter.com", &mut self.mainnet),
             Network::Testnet => ("https://testnet.toncenter.com", &mut self.testnet),
         };
-        if let Some(reason) = self.warning.take() {
-            eprintln!("Warning: {KEY_ENV} {reason}. Using anonymous TON Center requests.");
+        let variable = access.variable;
+        let key = &mut access.key;
+        if let Some(reason) = access.warning.take() {
+            eprintln!(
+                "Warning: {variable} {reason}. Using anonymous TON Center requests on {}.",
+                network.name()
+            );
         }
         let url = format!("{origin}/api/v3/{path}");
         loop {
@@ -454,12 +478,12 @@ impl Toncenter {
                 *key = None;
                 if path == BROADCAST {
                     eprintln!(
-                        "Warning: TON Center rejected {KEY_ENV} on {}. The signed message was not retried.",
+                        "Warning: TON Center rejected {variable} on {}. The signed message was not retried.",
                         network.name()
                     );
                 } else {
                     eprintln!(
-                        "Warning: TON Center rejected {KEY_ENV} on {}. Retrying anonymously.",
+                        "Warning: TON Center rejected {variable} on {}. Retrying anonymously.",
                         network.name()
                     );
                     continue;
@@ -510,8 +534,8 @@ impl Toncenter {
     // the chain or indexer has had time to observe the submitted transaction.
     pub(crate) fn pace_poll(&mut self, network: Network) {
         let keyed = match network {
-            Network::Mainnet => self.mainnet.is_some(),
-            Network::Testnet => self.testnet.is_some(),
+            Network::Mainnet => self.mainnet.key.is_some(),
+            Network::Testnet => self.testnet.key.is_some(),
         };
         if keyed {
             self.next += ANONYMOUS_INTERVAL - KEYED_INTERVAL;
@@ -661,6 +685,30 @@ mod tests {
         ))
     }
 
+    fn keyed_client() -> Toncenter {
+        Toncenter::new(|name| match name {
+            "VIMMER_TONCENTER_MAINNET_API_KEY" => Some("main-key".into()),
+            "VIMMER_TONCENTER_TESTNET_API_KEY" => Some("test-key".into()),
+            _ => panic!("unexpected environment variable: {name}"),
+        })
+    }
+
+    #[test]
+    fn missing_key_does_not_borrow_the_other_networks_key() -> Result<()> {
+        for (network, other) in [
+            (Network::Mainnet, TESTNET_KEY),
+            (Network::Testnet, MAINNET_KEY),
+        ] {
+            let mut rpc = Toncenter::new(|name| (name == other).then(|| "other-key".into()));
+            let ok: bool = rpc.request(network, "walletStates", |_, _, key| {
+                assert!(key.is_none());
+                success()
+            })?;
+            assert!(ok);
+        }
+        Ok(())
+    }
+
     #[test]
     fn key_is_sensitive_and_only_valid_values_are_sent() -> Result<()> {
         for raw in [
@@ -670,27 +718,28 @@ mod tests {
             Some("bad\r\nvalue"),
             Some("two words"),
         ] {
-            let mut rpc = Toncenter::new(raw.map(Into::into));
-            assert!(rpc.warning.is_some());
+            let mut rpc = Toncenter::new(|_| raw.map(Into::into));
+            assert!(rpc.testnet.warning.is_some());
             let ok: bool = rpc.request(Network::Testnet, "walletStates", |_, _, key| {
                 assert!(key.is_none());
                 success()
             })?;
-            assert!(ok && rpc.warning.is_none());
+            assert!(ok && rpc.testnet.warning.is_none());
+            assert!(rpc.mainnet.warning.is_some());
         }
-        let mut rpc = Toncenter::new(Some("test-key".into()));
+        let mut rpc = keyed_client();
         let ok: bool = rpc.request(Network::Mainnet, "addressInformation", |agent, url, key| {
             assert_eq!(url, "https://toncenter.com/api/v3/addressInformation");
             let request = with_key(agent.get(url), key);
             let value = &request.headers_ref().unwrap()["X-API-Key"];
             assert!(value.is_sensitive());
-            assert_eq!(value, "test-key");
+            assert_eq!(value, "main-key");
             assert!(
                 with_key(agent.post(url), key).headers_ref().unwrap()["X-API-Key"].is_sensitive()
             );
             success()
         })?;
-        assert!(ok && rpc.warning.is_none());
+        assert!(ok && rpc.mainnet.warning.is_none());
         let next = rpc.next;
         rpc.pace_poll(Network::Mainnet);
         assert_eq!(rpc.next - next, Duration::from_millis(1390));
@@ -700,11 +749,11 @@ mod tests {
     #[test]
     fn rejected_key_falls_back_once_and_only_for_its_network() -> Result<()> {
         for status in [401, 403] {
-            let mut rpc = Toncenter::new(Some("test-key".into()));
+            let mut rpc = keyed_client();
             let mut attempts = vec![];
             let ok: bool = rpc.request(Network::Testnet, "estimateFee", |_, url, key| {
                 assert_eq!(url, "https://testnet.toncenter.com/api/v3/estimateFee");
-                attempts.push(key.is_some());
+                attempts.push(key.cloned());
                 if key.is_some() {
                     Err(ureq::Error::StatusCode(status))
                 } else {
@@ -712,8 +761,9 @@ mod tests {
                 }
             })?;
             assert!(ok);
-            assert_eq!(attempts, [true, false]);
-            assert!(rpc.testnet.is_none() && rpc.mainnet.is_some());
+            assert_eq!(attempts, [Some(HeaderValue::from_static("test-key")), None]);
+            assert!(rpc.testnet.key.is_none());
+            assert_eq!(rpc.mainnet.key.unwrap(), "main-key");
         }
         Ok(())
     }
@@ -726,7 +776,7 @@ mod tests {
             ("walletStates", 429),
             ("transactions", 500),
         ] {
-            let mut rpc = Toncenter::new(Some("test-key".into()));
+            let mut rpc = keyed_client();
             let mut attempts = 0;
             let response: Result<bool> = rpc.request(Network::Testnet, path, |_, _, _| {
                 attempts += 1;
@@ -739,7 +789,7 @@ mod tests {
                 ProviderIssue::Http(status)
             );
             assert!(!error.to_string().contains("test-key"));
-            assert_eq!(rpc.testnet.is_some(), path != BROADCAST);
+            assert_eq!(rpc.testnet.key.is_some(), path != BROADCAST);
         }
     }
 

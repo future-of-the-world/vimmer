@@ -58,9 +58,11 @@ Networks:
   --testnet    Select testnet for public queries
 
 TON Center:
-  VIMMER_TONCENTER_API_KEY  Optional API key for faster requests
-  Fallback                  Missing or rejected keys trigger an anonymous lookup.
-  Broadcast                 Signed messages are never retried automatically.
+  Mainnet    VIMMER_TONCENTER_MAINNET_API_KEY
+  Testnet    VIMMER_TONCENTER_TESTNET_API_KEY
+  Keys       Optional. Faster requests on the corresponding network only.
+  Fallback   Missing or rejected keys trigger an anonymous lookup.
+  Broadcast  Signed messages are never retried automatically.
 
 Vault:
   Location     ~/.vimmer/wallet.vault
