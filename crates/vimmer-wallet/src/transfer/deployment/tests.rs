@@ -87,7 +87,26 @@ fn independent_cores_resume_and_execute_on_w5() -> Result<()> {
         )
         .is_err()
     );
-    let resumed = prepare(&registry, "genesis")?;
+    let mut resumed = prepare(&registry, "genesis")?;
+    assert_eq!(resumed.pending.id, one.pending.id);
+    let mut reads = 0;
+    let stage = resumed.poll_progress(CONFIRMATION_TIMEOUT, |retry| {
+        assert_eq!(retry, reads > 0);
+        reads += 1;
+        Ok(match reads {
+            1..=6 => Stage::Deploy,
+            7 => Stage::Partial,
+            _ => Stage::Authorize,
+        })
+    })?;
+    assert!(stage == Stage::Authorize);
+    resumed.pending.authorize = Some("authorization".into());
+    assert!(
+        resumed
+            .poll_progress(Duration::ZERO, |_| Ok(Stage::Authorize))
+            .is_err()
+    );
+    assert!(resumed.poll_progress(Duration::ZERO, |_| Ok(Stage::Complete))? == Stage::Complete);
     assert_eq!(resumed.review_fields(), one.review_fields());
     assert_eq!(resumed.pending.deploy.as_deref(), Some("sent"));
     let wallet = wallet(admin.public_key, TESTNET)?;
@@ -131,6 +150,9 @@ fn independent_cores_resume_and_execute_on_w5() -> Result<()> {
         };
         assert!(check(&steps[0])? == Stage::Authorize);
         assert!(check(&steps[1])? == Stage::Complete);
+        let mut partial = steps[0].clone();
+        partial[core.core.controller().address.to_hex()] = json!({"balance":"0","status":"uninit"});
+        assert!(check(&partial)? == Stage::Partial);
         let mut invalid = steps[1].clone();
         invalid[core.core.controller().address.to_hex()]["data"] =
             steps[1][core.core.collection().address.to_hex()]["data"].clone();

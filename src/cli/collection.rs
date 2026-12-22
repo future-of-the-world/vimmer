@@ -30,7 +30,7 @@ pub(super) fn registry() -> Result<Registry> {
     Registry::open(&home.join(".vimmer/collections.json"))
 }
 
-fn show(entry: &Collection) {
+pub(super) fn show(entry: &Collection) {
     println!(
         "{}",
         display::fields(&[

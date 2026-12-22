@@ -5,6 +5,9 @@ mod tests;
 use super::*;
 use crate::collection::{Collection, Pending, Registry, friendly};
 use core::Core;
+use std::time::{Duration, Instant};
+
+const CONFIRMATION_TIMEOUT: Duration = Duration::from_secs(120);
 
 const ALLOWANCE: Gram = Gram(50_000_000);
 const TESTNET: Network = Network::Testnet;
@@ -12,6 +15,7 @@ const TESTNET: Network = Network::Testnet;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Stage {
     Deploy,
+    Partial,
     Authorize,
     Complete,
 }
@@ -164,7 +168,54 @@ impl Deployment {
             (0, false) => Ok(Stage::Deploy),
             (4, false) => Ok(Stage::Authorize),
             (4, true) => Ok(Stage::Complete),
-            _ => Err("incomplete core deployment; inspect before retrying".into()),
+            _ => Ok(Stage::Partial),
+        }
+    }
+
+    // A submitted transaction may be visible on only some accounts while
+    // TON Center catches up. Never plan another transfer from a partial view.
+    fn progress(&self, rpc: &mut Toncenter) -> Result<Stage> {
+        self.poll_progress(CONFIRMATION_TIMEOUT, |retry| {
+            if retry {
+                rpc.pace_poll(TESTNET);
+            }
+            self.inspect(rpc)
+        })
+    }
+
+    fn poll_progress(
+        &self,
+        timeout: Duration,
+        mut inspect: impl FnMut(bool) -> Result<Stage>,
+    ) -> Result<Stage> {
+        let (label, hash, expected) = if let Some(hash) = &self.pending.authorize {
+            ("Authorize Controller", hash, Stage::Complete)
+        } else if let Some(hash) = &self.pending.deploy {
+            ("Deploy", hash, Stage::Authorize)
+        } else {
+            return match inspect(false)? {
+                Stage::Partial => Err("incomplete core deployment; inspect before retrying".into()),
+                stage => Ok(stage),
+            };
+        };
+
+        let start = Instant::now();
+        let mut retry = false;
+        loop {
+            let stage = inspect(retry).map_err(|reason| self.uncertain(label, hash, reason))?;
+            if stage == expected || stage == Stage::Complete {
+                return Ok(stage);
+            }
+            if start.elapsed() >= timeout {
+                return Err(self
+                    .uncertain(
+                        label,
+                        hash,
+                        "The expected contract state is not yet visible.",
+                    )
+                    .into());
+            }
+            retry = true;
         }
     }
 
@@ -238,27 +289,13 @@ impl Deployment {
         {
             return Err("account changed; review deployment again".into());
         }
-        let mut stage = self.inspect(rpc)?;
-        for (step, label, next) in [
-            (Stage::Deploy, "Deploy", Stage::Authorize),
-            (Stage::Authorize, "Authorize Controller", Stage::Complete),
+        let mut stage = self.progress(rpc)?;
+        for (step, label) in [
+            (Stage::Deploy, "Deploy"),
+            (Stage::Authorize, "Authorize Controller"),
         ] {
             if stage != step {
                 continue;
-            }
-            let guard = if step == Stage::Deploy {
-                &self.pending.deploy
-            } else {
-                &self.pending.authorize
-            };
-            if let Some(hash) = guard {
-                return Err(self
-                    .uncertain(
-                        label,
-                        hash,
-                        "The previous submission has not been confirmed.",
-                    )
-                    .into());
             }
             let plan = self.plan(rpc, step)?;
             confirm(label, plan.amount, plan.fee)?;
@@ -278,24 +315,7 @@ impl Deployment {
             signed
                 .broadcast(rpc, TESTNET)
                 .map_err(|reason| self.uncertain(label, &hash, reason))?;
-            for _ in 0..6 {
-                stage = self
-                    .inspect(rpc)
-                    .map_err(|reason| self.uncertain(label, &hash, reason))?;
-                if stage == next {
-                    break;
-                }
-                rpc.pace_poll(TESTNET);
-            }
-            if stage != next {
-                return Err(self
-                    .uncertain(
-                        label,
-                        &hash,
-                        "The expected contract state is not yet visible.",
-                    )
-                    .into());
-            }
+            stage = self.progress(rpc)?;
         }
         if stage != Stage::Complete {
             return Err("deployment verification failed".into());

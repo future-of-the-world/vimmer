@@ -196,10 +196,7 @@ fn deploy(path: &Path, name: &str, args: &[&str]) -> Result<()> {
         },
     )?;
     super::sync::after_transaction(&[&source.address]);
-    inset::block(&format!(
-        "Verified and registered {}: {}",
-        result.name, result.address
-    ));
+    super::super::collection::show(&result);
     Ok(())
 }
 
