@@ -82,6 +82,8 @@ pub(crate) struct Pending {
     pub treasury: String,
     pub price: String,
     pub id: [u8; 16],
+    #[serde(default)]
+    pub data_nonce: bool,
     pub deploy: Option<String>,
     pub authorize: Option<String>,
 }

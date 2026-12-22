@@ -3,7 +3,7 @@ use crate::Recovery;
 use serde_json::{from_value, json};
 
 #[cfg(feature = "sandbox")]
-mod sandbox;
+pub(super) mod sandbox;
 
 const TEST: &str = "0QDMSAmRLcSMWXLxRBud0nfiP0ORYlKOfNZe2sZC0HSnTL0u";
 const MAIN: &str = "UQC020bHeiUqqyw8BB4EttblmRidKkT_hnINJ-8rZCP0L1Dw";

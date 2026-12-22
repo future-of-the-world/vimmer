@@ -272,6 +272,14 @@ pub(crate) struct Transaction {
 #[derive(Deserialize)]
 pub(crate) struct Description {
     pub aborted: bool,
+    pub action: Option<ActionPhase>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ActionPhase {
+    pub tot_actions: u32,
+    pub skipped_actions: u32,
+    pub msgs_created: u32,
 }
 
 #[derive(Deserialize)]

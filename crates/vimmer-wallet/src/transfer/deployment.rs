@@ -20,6 +20,38 @@ enum Stage {
     Complete,
 }
 
+fn nonce() -> Result<[u8; 16]> {
+    let mut id = [0; 16];
+    getrandom::fill(&mut id).map_err(|_| "cannot obtain deployment randomness")?;
+    Ok(id)
+}
+
+fn all_sends_skipped(
+    records: &crate::network::Transactions,
+    admin: &TonAddress,
+    hash: &TonHash,
+    count: u32,
+) -> bool {
+    let mut matching = records.transactions.iter().filter(|tx| {
+        &tx.account == admin
+            && !tx.emulated
+            && tx.finality == "finalized"
+            && tx
+                .in_msg
+                .as_ref()
+                .is_some_and(|msg| &msg.message_content.hash == hash)
+    });
+    let Some(tx) = matching.next() else {
+        return false;
+    };
+    matching.next().is_none()
+        && !tx.description.aborted
+        && tx.out_msgs.is_empty()
+        && tx.description.action.as_ref().is_some_and(|a| {
+            a.tot_actions == count && a.skipped_actions == count && a.msgs_created == 0
+        })
+}
+
 pub struct Deployment {
     pending: Pending,
     admin: Account,
@@ -61,31 +93,84 @@ impl Deployment {
             previous.clone()
         } else {
             registry.available(name)?;
-            let mut id = [0; 16];
-            getrandom::fill(&mut id).map_err(|_| "cannot obtain deployment randomness")?;
+            let id = nonce()?;
             Pending {
                 name: name.into(),
                 admin: admin.address.clone(),
                 treasury: destination,
                 price: price.to_string(),
                 id,
+                data_nonce: true,
                 deploy: None,
                 authorize: None,
             }
         };
-        let core = Core::build(admin.address.parse()?, treasury.address, price, pending.id)?;
+        Self::from_pending(registry, pending, admin, treasury.named)
+    }
+
+    fn from_pending(
+        registry: &Registry,
+        pending: Pending,
+        admin: &Account,
+        treasury: Option<Account>,
+    ) -> Result<Self> {
+        let core = Core::build(
+            admin.address.parse()?,
+            pending.treasury.parse()?,
+            pending.price.parse()?,
+            pending.id,
+            !pending.data_nonce,
+        )?;
         let collection = Collection::new(
-            name,
+            &pending.name,
             &core.collection().address.to_base64(false, true, true),
         )?;
         registry.unique(&collection)?;
         Ok(Self {
             pending,
             admin: admin.clone(),
-            treasury: treasury.named,
+            treasury,
             collection,
             core,
         })
+    }
+
+    // Replace a checkpoint only after a new review and signature. Cancellation
+    // or any RPC failure leaves the original evidence in the registry.
+    pub fn reviewable(self, registry: &Registry, rpc: &mut Toncenter) -> Result<Self> {
+        self.reviewable_with(registry, |deployment, hash| {
+            Ok(deployment.failed_deploy(rpc, hash)? && deployment.inspect(rpc)? == Stage::Deploy)
+        })
+    }
+
+    fn reviewable_with(
+        self,
+        registry: &Registry,
+        may_replace: impl FnOnce(&Self, &str) -> Result<bool>,
+    ) -> Result<Self> {
+        if self.pending.authorize.is_none()
+            && let Some(hash) = &self.pending.deploy
+            && may_replace(&self, hash).map_err(|e| self.uncertain("Deploy", hash, e))?
+        {
+            let pending = Pending {
+                id: nonce()?,
+                data_nonce: true,
+                deploy: None,
+                ..self.pending
+            };
+            return Self::from_pending(registry, pending, &self.admin, self.treasury);
+        }
+        Ok(self)
+    }
+
+    fn failed_deploy(&self, rpc: &mut Toncenter, hash: &str) -> Result<bool> {
+        let records = rpc.transactions(TESTNET, hash, "in")?;
+        Ok(all_sends_skipped(
+            &records,
+            &self.admin.address.parse()?,
+            &hash.parse::<TonHash>()?,
+            self.core.targets.len() as u32,
+        ))
     }
 
     pub fn review_fields(&self) -> Vec<(&'static str, String)> {
@@ -175,12 +260,21 @@ impl Deployment {
     // A submitted transaction may be visible on only some accounts while
     // TON Center catches up. Never plan another transfer from a partial view.
     fn progress(&self, rpc: &mut Toncenter) -> Result<Stage> {
-        self.poll_progress(CONFIRMATION_TIMEOUT, |retry| {
+        let result = self.poll_progress(CONFIRMATION_TIMEOUT, |retry| {
             if retry {
                 rpc.pace_poll(TESTNET);
             }
             self.inspect(rpc)
-        })
+        });
+        if result.is_err()
+            && self.pending.authorize.is_none()
+            && let Some(hash) = &self.pending.deploy
+            && self.failed_deploy(rpc, hash).unwrap_or(false)
+            && matches!(self.inspect(rpc), Ok(Stage::Deploy))
+        {
+            return Err(Warning(format!("Deployment failed: TON skipped all four contract sends.\n\nCollection:   {}\nSigned body:  {hash}\n\nRepeat the same command to review a replacement deployment.", self.pending.name)).into());
+        }
+        result
     }
 
     fn poll_progress(
@@ -296,6 +390,9 @@ impl Deployment {
         ] {
             if stage != step {
                 continue;
+            }
+            if step == Stage::Deploy && !self.pending.data_nonce {
+                return Err("cannot submit a legacy deployment".into());
             }
             let plan = self.plan(rpc, step)?;
             confirm(label, plan.amount, plan.fee)?;

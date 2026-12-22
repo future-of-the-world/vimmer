@@ -33,5 +33,5 @@ slip10_ed25519 = "0.1"
 tempfile = "3"
 ton = { version = "0.4.13", default-features = false }
 ton_core = "0.3.12"
-tonlib-sys = { version = "=2026.11.0", features = ["shared-tonlib"], optional = true }
+tonlib-sys = { version = "=2026.12.0", features = ["shared-tonlib"], optional = true }
 zeroize = { version = "1", features = ["derive"] }

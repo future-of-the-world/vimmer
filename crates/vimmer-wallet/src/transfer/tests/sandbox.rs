@@ -17,7 +17,7 @@ use ton_core::{
 const TIME: u32 = 1_790_000_000;
 const FUNDS: u128 = 9_000_000_000;
 
-fn funded(addr: TonAddress) -> ShardAccount {
+pub(in crate::transfer) fn funded(addr: TonAddress) -> ShardAccount {
     let account = ChainAccount {
         addr: addr.to_msg_address_int(),
         storage_stat: StorageInfo {

@@ -170,14 +170,16 @@ fn deploy(path: &Path, name: &str, args: &[&str]) -> Result<()> {
     let index = Vault::list(path)?;
     let source = account(&index, name)?;
     let mut registry = super::super::collection::registry()?;
+    let mut rpc = Toncenter::default();
     let deployment = vimmer_wallet::deployment::Deployment::prepare(
         &registry, &index, source, collection, treasury, price,
-    )?;
+    )?
+    .reviewable(&registry, &mut rpc)?;
     inset::block(&fields(&deployment.review_fields()));
     let vault = unlock(path, source, "Vault password to review deployment: ")?;
     let result = deployment.execute(
         &mut registry,
-        &mut Toncenter::default(),
+        &mut rpc,
         &vault.accounts,
         |step, amount, fee| {
             inset::block(&fields(&[

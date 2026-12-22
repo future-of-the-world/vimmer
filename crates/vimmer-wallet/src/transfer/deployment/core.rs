@@ -15,19 +15,20 @@ impl Target {
         role: &'static str,
         code: TonCell,
         data: TonCell,
-        salt: &TonCell,
+        legacy_salt: Option<&TonCell>,
         amount: u128,
     ) -> Result<Self> {
-        // A private StateInit library binds the deployment ID into every address
-        // without changing executable code, persistent data layouts or counters.
         let mut init = StateInit::new(code, data);
-        init.library.insert(
-            *salt.hash()?,
-            SimpleLib {
-                public: false,
-                root: salt.clone().into(),
-            },
-        );
+        // Only reconstruct old addresses to verify a saved submission.
+        if let Some(salt) = legacy_salt {
+            init.library.insert(
+                *salt.hash()?,
+                SimpleLib {
+                    public: false,
+                    root: salt.clone().into(),
+                },
+            );
+        }
         Ok(Self {
             role,
             address: init.derive_address(0)?,
@@ -85,6 +86,7 @@ impl Core {
         treasury: TonAddress,
         price: Gram,
         id: [u8; 16],
+        legacy: bool,
     ) -> Result<Self> {
         let bundle: HashMap<String, String> =
             serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/core.json")))?;
@@ -97,9 +99,22 @@ impl Core {
         let mut salt = TonCell::builder();
         salt.write_bits(id, 128)?;
         let salt = salt.build()?;
+        let legacy_salt = legacy.then_some(&salt);
+        // Seed existing monotonic identifiers, leaving at least 2^63 increments
+        // before overflow. No code hashes or serialized data layouts change.
+        let seed = |bytes: [u8; 8]| {
+            if legacy {
+                0
+            } else {
+                u64::from_be_bytes(bytes) >> 1
+            }
+        };
+        let sequence = seed(id[..8].try_into()?);
+        let policy = seed(id[8..].try_into()?) + 1;
         let mut v = TonCell::builder();
         v.write_num(&1u32, 32)?; // Validator release
-        v.write_num(&0u128, 64 + 8 + 16 + 1)?;
+        v.write_num(&sequence, 64)?;
+        v.write_num(&0u32, 8 + 16 + 1)?;
         admin.to_msg_address_int().write(&mut v)?;
         v.write_num(&0u16, 16)?;
         TLBCoins::from_num(&250_000_000u128)?.write(&mut v)?;
@@ -108,20 +123,26 @@ impl Core {
             "Validator",
             cell("validator")?,
             v.build()?,
-            &salt,
+            legacy_salt,
             350_000_000,
         )?;
 
         let mut p = TonCell::builder();
         admin.to_msg_address_int().write(&mut p)?;
         treasury.to_msg_address_int().write(&mut p)?;
-        p.write_num(&1u64, 64)?;
+        p.write_num(&policy, 64)?;
         TLBCoins::from_num(&price.0)?.write(&mut p)?;
         p.write_bit(false)?;
         p.write_ref(cell("funding")?)?;
         p.write_num(&0u64, 2 + 32)?;
         p.write_ref(cell("targets")?)?;
-        let pricing = Target::new("Pricing", cell("pricing")?, p.build()?, &salt, 100_000_000)?;
+        let pricing = Target::new(
+            "Pricing",
+            cell("pricing")?,
+            p.build()?,
+            legacy_salt,
+            100_000_000,
+        )?;
 
         let registry = |epoch: u64, issuer: TonAddress| -> Result<TonCell> {
             let mut settings = TonCell::builder();
@@ -135,7 +156,8 @@ impl Core {
             root.write_num(&epoch, 64)?;
             root.write_bit(false)?;
             root.write_ref(settings.build()?)?;
-            root.write_num(&0u128, 64 + 8 + 1 + 1 + 2 + 32)?;
+            root.write_num(&sequence, 64)?;
+            root.write_num(&0u64, 8 + 1 + 1 + 2 + 32)?;
             Ok(root.build()?)
         };
         let code = cell("collection")?;
@@ -146,7 +168,7 @@ impl Core {
             "Collection",
             code,
             registry(0, TonAddress::ZERO)?,
-            &salt,
+            legacy_salt,
             400_000_000,
         )?;
         let mut terms = TonCell::builder();
@@ -162,7 +184,7 @@ impl Core {
             "Controller",
             cell("controller")?,
             c.build()?,
-            &salt,
+            legacy_salt,
             250_000_000,
         )?;
         let authorized = *registry(1, controller.address)?.hash()?;

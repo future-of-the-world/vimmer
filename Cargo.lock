@@ -7218,9 +7218,9 @@ dependencies = [
 
 [[package]]
 name = "tonlib-sys"
-version = "2026.11.0"
+version = "2026.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b5c9c4c0f9a7e44f531435b62aa01eec0cf495e6b26f638bdced02bcc6ac8ef2"
+checksum = "fcc109085b691b36a6543737f07907e3dc50bd42ad0d7957f9fbe50c9da13582"
 dependencies = [
  "anyhow",
  "cmake",

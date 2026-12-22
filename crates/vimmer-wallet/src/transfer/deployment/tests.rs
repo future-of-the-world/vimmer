@@ -1,3 +1,6 @@
+#[cfg(feature = "sandbox")]
+mod live;
+
 use super::*;
 use serde_json::json;
 use std::{
@@ -161,5 +164,92 @@ fn independent_cores_resume_and_execute_on_w5() -> Result<()> {
     registry.finish(one.collection)?;
     assert!(registry.pending("genesis").is_none());
     assert_eq!(registry.get("genesis")?.address, resumed.collection.address);
+    Ok(())
+}
+
+#[test]
+fn only_a_finalized_matching_transaction_with_all_four_sends_skipped_is_failure_evidence()
+-> Result<()> {
+    let admin = TonAddress::ZERO;
+    let hash = TonHash::from([1; 32]);
+    let matches = |v: serde_json::Value| -> Result<bool> {
+        Ok(all_sends_skipped(
+            &serde_json::from_value(v)?,
+            &admin,
+            &hash,
+            4,
+        ))
+    };
+    let response = json!({ "transactions": [{
+        "account": admin.to_hex(), "hash": TonHash::ZERO.to_base64(),
+        "emulated": false, "finality": "finalized",
+        "description": {"aborted": false, "action": {"tot_actions": 4, "skipped_actions": 4, "msgs_created": 0}},
+        "in_msg": {"hash": TonHash::ZERO.to_base64(), "message_content": {"hash": hash.to_base64()}},
+        "out_msgs": []
+    }] });
+    assert!(matches(response.clone())?);
+    for (pointer, value) in [
+        ("/emulated", json!(true)),
+        ("/finality", json!("pending")),
+        (
+            "/account",
+            json!(TonAddress::new(0, [2; 32].into()).to_hex()),
+        ),
+        (
+            "/in_msg/message_content/hash",
+            json!(TonHash::ZERO.to_base64()),
+        ),
+        ("/description/action", json!(null)),
+        ("/description/action/skipped_actions", json!(3)),
+        ("/description/action/msgs_created", json!(1)),
+        ("/out_msgs", json!([{}])),
+    ] {
+        let mut changed = response.clone();
+        *changed["transactions"][0].pointer_mut(pointer).unwrap() = value;
+        assert!(!matches(changed)?, "unexpected match for {pointer}");
+    }
+    assert!(!matches(json!({"transactions":[]}))?);
+    Ok(())
+}
+
+#[test]
+#[cfg_attr(not(wallet_core), ignore = "requires TON build dependencies")]
+fn legacy_checkpoint_stays_until_replacement_is_signed() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("collections.json");
+    let mut registry = Registry::open(&path)?;
+    let accounts = super::super::tests::accounts()?;
+    let admin = accounts.get("test")?;
+    let prepare = |r: &Registry| {
+        Deployment::prepare(r, &accounts.index, admin, "fixture", "test", "0.1".parse()?)
+    };
+    let pending = prepare(&registry)?.pending;
+    // Old checkpoints do not include a layout marker.
+    let mut old = serde_json::to_value(pending)?;
+    old.as_object_mut().unwrap().remove("data_nonce");
+    old["deploy"] = json!(TonHash::ZERO.to_base64());
+    registry.checkpoint(serde_json::from_value(old)?)?;
+    let legacy = prepare(&registry)?;
+    assert!(!legacy.pending.data_nonce);
+    assert!(
+        legacy
+            .core
+            .targets
+            .iter()
+            .all(|t| !t.init.library.is_empty())
+    );
+    let previous = legacy.collection.clone();
+    let unchanged = legacy.reviewable_with(&registry, |_, _| Ok(false))?;
+    assert_eq!(unchanged.collection.address, previous.address);
+    let replacement = unchanged.reviewable_with(&registry, |deployment, hash| {
+        assert_eq!(hash, TonHash::ZERO.to_base64());
+        assert_eq!(deployment.collection.address, previous.address);
+        Ok(true)
+    })?;
+    assert_eq!(replacement.collection.name, previous.name);
+    assert_ne!(replacement.collection.address, previous.address);
+    assert!(replacement.pending.data_nonce && replacement.pending.deploy.is_none());
+    assert!(!registry.pending("fixture").unwrap().data_nonce);
+    assert!(registry.pending("fixture").unwrap().deploy.is_some());
     Ok(())
 }
