@@ -5,5 +5,6 @@
   if (!phone) return;
   document.documentElement.setAttribute('data-phone', '');
   if (location.pathname.replace(/\/$/, '') === '/canvas' && new URLSearchParams(location.search).get('from') === 'vimmers') return;
-  if (document.currentScript.hasAttribute('data-phone-redirect')) location.replace('https://vimmers.dev/');
+  // The build replaces the gallery token with the sibling site of its environment.
+  if (document.currentScript.hasAttribute('data-phone-redirect')) location.replace('__VIMMER_GALLERY_ORIGIN__/');
 })();

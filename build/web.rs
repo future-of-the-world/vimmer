@@ -121,6 +121,7 @@ pub fn build(out: &Path) -> io::Result<()> {
         "crates",
         "assets",
         "web",
+        "deploy/origins.json",
     ] {
         println!("cargo:rerun-if-changed={input}");
         timestamp = timestamp.max(newest(Path::new(input))?);
@@ -230,7 +231,14 @@ pub fn build(out: &Path) -> io::Result<()> {
             "install the wallet build dependencies with npm ci --prefix ton",
         )?;
     }
-    let assets = assets::prepare(&bundle, features.iter().any(|f| f == "doom"), ton_mode)?;
+    // The site environment follows the TON network: testnet publishes the .dev sites, mainnet .fun.
+    let network = env::var("VIMMER_TON_NETWORK").unwrap_or_else(|_| "testnet".into());
+    let assets = assets::prepare(
+        &bundle,
+        features.iter().any(|f| f == "doom"),
+        ton_mode,
+        &network,
+    )?;
     let public = target_dir.join("web");
     fs::create_dir_all(&public)?;
     let brotli = Command::new("brotli")

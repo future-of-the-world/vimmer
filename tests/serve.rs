@@ -95,7 +95,9 @@ fn embedded_server_negotiates_only_shipped_assets() {
         assert!(head.contains("content-type: font/ttf"));
         assert_eq!(bytes, font.1);
     }
-    let phone = include_str!("../web/phone-entry.js").trim_end();
+    let phone = include_str!("../web/phone-entry.js")
+        .trim_end()
+        .replace("__VIMMER_GALLERY_ORIGIN__", "https://vimmers.dev");
     let redirect = format!("<script data-phone-redirect>{phone}</script>");
     assert!(home.contains(&redirect));
     let (_, canvas) = request(addr, "GET", "/canvas", "");
@@ -154,6 +156,7 @@ fn embedded_server_negotiates_only_shipped_assets() {
         assert!(head.contains("content-type: text/html"));
         let body = String::from_utf8(body).unwrap();
         assert!(body.contains(&manifest["vimmers/gallery.mjs"]));
+        assert!(body.contains("href=\"https://vimmer.dev/\""));
         assert!(body.contains(&manifest["drawing-dialog.css"]));
         assert!(body.contains(&format!("<script>{phone}</script>")));
         assert!(!body.contains("<script data-phone-redirect>"));
@@ -209,6 +212,10 @@ fn embedded_server_negotiates_only_shipped_assets() {
     let canvas = String::from_utf8(body).unwrap();
     assert!(canvas.contains(&manifest["vimmer.js"]));
     assert!(canvas.contains(&manifest["drawing-handoff.mjs"]));
+    let (head, handoff) = request(addr, "GET", &manifest["drawing-handoff.mjs"], "");
+    assert!(head.starts_with("http/1.1 200"));
+    let handoff = String::from_utf8(handoff).unwrap();
+    assert!(handoff.contains("'https://vimmer.dev'") && handoff.contains("'https://vimmers.dev'"));
     assert!(canvas.contains(&manifest["drawing-dialog.css"]));
     assert!(String::from_utf8_lossy(&html).contains(&manifest["site.css"]));
     let (glue_head, glue) = request(addr, "GET", &manifest["vimmer.js"], "");

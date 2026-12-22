@@ -20,10 +20,38 @@ fn mime(name: &str) -> &'static str {
     }
 }
 
+struct Sites {
+    site: String,
+    gallery: String,
+}
+
+// Each TON network has its own pair of sites. Builds bake their origins into the
+// pages, so a release cannot link its visitors into another environment.
+fn sites(network: &str) -> io::Result<Sites> {
+    let origins: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string("deploy/origins.json")?)?;
+    let origin = |site: &str| -> io::Result<String> {
+        origins[network][site]
+            .as_str()
+            .filter(|value| value.starts_with("https://"))
+            .map(str::to_owned)
+            .ok_or_else(|| {
+                io::Error::other(format!(
+                    "deploy/origins.json: {network} must define https origins for vimmer and vimmers"
+                ))
+            })
+    };
+    Ok(Sites {
+        site: origin("vimmer")?,
+        gallery: origin("vimmers")?,
+    })
+}
+
 struct Site<'a> {
     root: &'a Path,
     urls: BTreeMap<&'static str, String>,
     files: Vec<String>,
+    sites: Sites,
 }
 
 impl Site<'_> {
@@ -48,7 +76,13 @@ impl Site<'_> {
         for &(token, name) in links {
             replace(&mut text, token, &self.urls[name])?;
         }
+        self.origins(&mut text);
         Ok(text)
+    }
+
+    fn origins(&self, text: &mut String) {
+        *text = text.replace("__VIMMER_SITE_ORIGIN__", &self.sites.site);
+        *text = text.replace("__VIMMER_GALLERY_ORIGIN__", &self.sites.gallery);
     }
 
     fn routes(&self) -> io::Result<()> {
@@ -110,11 +144,17 @@ pub struct Artifacts {
     pub legacy_paths: Vec<&'static str>,
 }
 
-pub fn prepare(root: &Path, doom: bool, ton_mode: Option<&str>) -> io::Result<Artifacts> {
+pub fn prepare(
+    root: &Path,
+    doom: bool,
+    ton_mode: Option<&str>,
+    network: &str,
+) -> io::Result<Artifacts> {
     let mut site = Site {
         root,
         urls: BTreeMap::new(),
         files: Vec::new(),
+        sites: sites(network)?,
     };
     for name in [
         "assets/vimmy.svg",
@@ -220,9 +260,9 @@ pub fn prepare(root: &Path, doom: bool, ton_mode: Option<&str>) -> io::Result<Ar
     site.write(
         "tonconnect-manifest.json",
         &serde_json::to_vec_pretty(&serde_json::json!({
-            "url": "https://vimmers.dev",
+            "url": site.sites.gallery,
             "name": "Vimmers",
-            "iconUrl": format!("https://vimmers.dev{}", site.urls["assets/vimmy-wallet.png"]),
+            "iconUrl": format!("{}{}", site.sites.gallery, site.urls["assets/vimmy-wallet.png"]),
         }))?,
     )?;
     site.write(
@@ -297,6 +337,7 @@ pub fn prepare(root: &Path, doom: bool, ton_mode: Option<&str>) -> io::Result<Ar
         if text.contains("/* PHONE_ENTRY */") {
             replace(&mut text, "/* PHONE_ENTRY */", phone_entry.trim_end())?;
         }
+        site.origins(&mut text);
         if name == "vimmers/index.html" {
             replace(
                 &mut text,
@@ -328,7 +369,11 @@ pub fn prepare(root: &Path, doom: bool, ton_mode: Option<&str>) -> io::Result<Ar
                 "Vimmy couldn’t find this page",
                 "Vimmy needs WebGL2 to draw",
             )?;
-            replace(&mut text, "<!-- SITE_DOMAIN -->Home", "vimmer.dev")?;
+            replace(
+                &mut text,
+                "<!-- SITE_DOMAIN -->Home",
+                site.sites.site.trim_start_matches("https://"),
+            )?;
             let doom_url = site.urls.get(DOOM).map(serde_json::to_string).transpose()?;
             replace(
                 &mut text,
