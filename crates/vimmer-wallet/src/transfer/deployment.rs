@@ -92,7 +92,13 @@ impl Deployment {
                 "Administrator",
                 format!("{} ({})", self.admin.name, self.admin.address),
             ),
-            ("Treasury", self.pending.treasury.clone()),
+            (
+                "Treasury",
+                match &self.treasury {
+                    Some(account) => format!("{} ({})", account.name, self.pending.treasury),
+                    None => self.pending.treasury.clone(),
+                },
+            ),
             ("Mint price", format!("{} GRAM", self.pending.price)),
         ];
         for target in &self.core.targets {

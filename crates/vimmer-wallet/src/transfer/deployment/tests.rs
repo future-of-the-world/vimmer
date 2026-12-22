@@ -46,6 +46,26 @@ fn independent_cores_resume_and_execute_on_w5() -> Result<()> {
         Deployment::prepare(r, &accounts.index, admin, name, &treasury, "0.1".parse()?)
     };
     let one = prepare(&registry, "genesis")?;
+    assert!(
+        one.review_fields()
+            .contains(&("Treasury", treasury.clone()))
+    );
+    let mut named = admin.clone();
+    named.name = "fund".into();
+    named.address = treasury.clone();
+    let review = Deployment::prepare(
+        &registry,
+        &[named],
+        admin,
+        "genesis",
+        "fund",
+        "0.1".parse()?,
+    )?;
+    assert!(
+        review
+            .review_fields()
+            .contains(&("Treasury", format!("fund ({treasury})")))
+    );
     let two = prepare(&registry, "landscapes")?;
     for (a, b) in one.core.targets.iter().zip(&two.core.targets) {
         assert_ne!(a.address, b.address);
