@@ -4,12 +4,13 @@ use super::{
     display::inset::{self, fields},
     operations, path, state_label,
 };
-use chrono::{DateTime, Utc};
+
 use std::{
     env,
     io::{self, Write},
     path::Path,
     process::{Command as Process, Stdio},
+    time::{SystemTime, UNIX_EPOCH},
 };
 use vimmer_wallet::{
     ProviderIssue, Status,
@@ -53,11 +54,81 @@ impl View {
     }
 }
 
-fn timestamp(time: Option<u64>) -> String {
-    time.and_then(|t| i64::try_from(t).ok())
-        .and_then(DateTime::<Utc>::from_timestamp_millis)
-        .map(|t| t.format("%Y-%m-%d %H:%M:%S UTC").to_string())
-        .unwrap_or_else(|| "Never".into())
+fn relative(time: Option<u64>, now: u64) -> String {
+    let Some(time) = time else {
+        return "Never".into();
+    };
+    let seconds = now.saturating_sub(time) / 1000;
+    let (count, unit) = match seconds {
+        0..5 => return "Just now".into(),
+        5..60 => (seconds, "second"),
+        60..3600 => (seconds / 60, "minute"),
+        3600..86400 => (seconds / 3600, "hour"),
+        _ => (seconds / 86400, "day"),
+    };
+    let plural = if count == 1 { "" } else { "s" };
+    format!("{count} {unit}{plural} ago")
+}
+
+fn timing(view: View, accounts: &[Account], entries: &[Entry], now: u64) -> String {
+    let times: Vec<_> = entries
+        .iter()
+        .map(|&entry| {
+            let updated = relative(view.updated(entry), now);
+            let attempt = view
+                .issue(entry)
+                .map(|_| relative(Some(entry.attempted), now));
+            (updated, attempt)
+        })
+        .collect();
+
+    if times.iter().all(|t| t == &times[0]) {
+        let mut rows = vec![("Last updated", times[0].0.clone())];
+        if let Some(attempt) = &times[0].1 {
+            rows.push(("Last attempt", attempt.clone()));
+        }
+        return inset::diagnostic_fields(&rows);
+    }
+
+    let mut updated = Vec::new();
+    let mut attempts = Vec::new();
+    for (network, label) in [(Network::Mainnet, "Mainnet"), (Network::Testnet, "Testnet")] {
+        let group: Vec<_> = accounts
+            .iter()
+            .zip(&times)
+            .filter(|(a, _)| a.network == network)
+            .collect();
+        let Some(&(_, first)) = group.first() else {
+            continue;
+        };
+        let mut add = |name: &str, (age, attempt): &(String, Option<String>)| {
+            updated.push((name.to_owned(), age.clone()));
+            if let Some(value) = attempt {
+                attempts.push((name.to_owned(), value.clone()));
+            }
+        };
+        if group.iter().all(|(_, t)| *t == first) {
+            add(label, first);
+        } else {
+            for (account, t) in group {
+                add(&format!("{} ({})", account.name, network.name()), t);
+            }
+        }
+    }
+    let section = |heading: &str, rows: &[(String, String)]| {
+        let rows: Vec<_> = rows
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.clone()))
+            .collect();
+        let fields = inset::diagnostic_fields(&rows);
+        format!("{heading}\n  {}", fields.replace('\n', "\n  "))
+    };
+    let mut output = section("Last updated", &updated);
+    if !attempts.is_empty() {
+        output.push_str("\n\n");
+        output.push_str(&section("Last attempt", &attempts));
+    }
+    output
 }
 
 fn diagnostics(view: View, accounts: &[Account], entries: &[Entry]) -> String {
@@ -79,42 +150,11 @@ fn diagnostics(view: View, accounts: &[Account], entries: &[Entry]) -> String {
             }
         }
     }
-    let times = |entry: Entry| {
-        (
-            timestamp(view.updated(entry)),
-            timestamp((entry.attempted != 0).then_some(entry.attempted)),
-        )
-    };
-    let format_times = |entry| {
-        let (updated, attempted) = times(entry);
-        inset::diagnostic_fields(&[("Last updated", updated), ("Last attempt", attempted)])
-    };
-    if entries.iter().all(|&e| times(e) == times(entries[0])) {
-        lines.push(format_times(entries[0]));
-    } else {
-        for network in [Network::Mainnet, Network::Testnet] {
-            let group: Vec<_> = accounts
-                .iter()
-                .zip(entries)
-                .filter(|(a, _)| a.network == network)
-                .collect();
-            let Some(&(_, first)) = group.first() else {
-                continue;
-            };
-            if group.iter().all(|(_, e)| times(**e) == times(*first)) {
-                lines.push(format!("{}:\n{}", network.name(), format_times(*first)));
-            } else {
-                for (a, e) in group {
-                    lines.push(format!(
-                        "{} ({}):\n{}",
-                        a.name,
-                        network.name(),
-                        format_times(*e)
-                    ));
-                }
-            }
-        }
-    }
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
+    lines.push(timing(view, accounts, entries, now));
     let failed = !failures.is_empty();
     for (issue, affected) in failures {
         let mut labels = vec![];
