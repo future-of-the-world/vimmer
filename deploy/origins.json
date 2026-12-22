@@ -1,4 +1,10 @@
 {
-  "vimmer": "https://vimmer.dev",
-  "vimmers": "https://vimmers.dev"
+  "testnet": {
+    "vimmer": "https://vimmer.dev",
+    "vimmers": "https://vimmers.dev"
+  },
+  "mainnet": {
+    "vimmer": "https://vimmer.fun",
+    "vimmers": "https://vimmers.fun"
+  }
 }

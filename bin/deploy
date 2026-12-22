@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Publish a web build to a development-only Cloudflare Worker."""
+"""Publish a web build to the Cloudflare Workers of one environment (testnet or mainnet)."""
 
 import argparse
 import json
@@ -31,6 +31,8 @@ WALLET_HEADERS = f"""/{WALLET_MANIFEST}
 """
 MAX_ASSET_BYTES = 25 * 1024 * 1024
 WRANGLER = "wrangler@4.173.1"
+SITES = ("vimmer", "vimmers")
+RAW_ADDRESS = r"0:[0-9a-f]{64}"
 
 
 def https_origin(value):
@@ -45,7 +47,23 @@ def https_origin(value):
     raise argparse.ArgumentTypeError("expected an HTTPS site origin, e.g. https://vimmer.dev")
 
 
-ORIGINS = {key: https_origin(value) for key, value in json.loads((ROOT / "deploy/origins.json").read_text()).items()}
+def environments():
+    # Each environment is one TON network with its own Workers and domains. The
+    # optional "collection" pins the only collection a gallery may target there.
+    path = Path(os.environ.get("VIMMER_ORIGINS") or ROOT / "deploy/origins.json")
+    result = {}
+    for name, entries in json.loads(path.read_text()).items():
+        if not isinstance(entries, dict) or not all(site in entries for site in SITES):
+            raise ValueError(f"{path} must define sites {' and '.join(SITES)} for {name}")
+        pinned = entries.get("collection")
+        if pinned is not None and not (isinstance(pinned, str) and re.fullmatch(RAW_ADDRESS, pinned)):
+            raise ValueError(f"{path}: the {name} collection must be a raw {RAW_ADDRESS} address")
+        try:
+            result[name] = {"sites": {site: https_origin(entries[site]) for site in SITES},
+                            "collection": pinned}
+        except argparse.ArgumentTypeError as error:
+            raise ValueError(f"{path}: {error}") from None
+    return result
 
 
 def validate_canvas_viewer(output, assets):
@@ -74,7 +92,16 @@ def validate_canvas_viewer(output, assets):
         raise ValueError("Canvas gesture release has mismatched vimmer.js and WebAssembly")
 
 
-def stage(build, output, site, origin):
+def ton_config(bundle):
+    # Read the same header the deploy verifier checks. The staged bundle is parsed, never executed.
+    match = re.match(r"const VIMMER_TON_CONFIG = (\{[^\n]*\});\n", bundle.read_text())
+    config = json.loads(match[1]) if match else None
+    if not isinstance(config, dict):
+        raise ValueError("Staged Vimmers bundle has no configuration header")
+    return config
+
+
+def stage(build, output, site, origin, worker, sites):
     assets = json.loads((build / "asset-manifest.json").read_text())
     if not isinstance(assets, dict) or WALLET_ICON not in assets:
         raise ValueError(f"asset-manifest.json must list {WALLET_ICON}")
@@ -124,9 +151,13 @@ def stage(build, output, site, origin):
     if wallet_site:
         (output / WALLET_MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n")
     (output / "asset-manifest.json").write_text(json.dumps(selected, indent=2) + "\n")
-    headers = f"/*\n  X-Vimmer-Site: {site}-dev\n" + HEADERS
+    headers = f"/*\n  X-Vimmer-Site: {worker}\n" + HEADERS
     (output / "_headers").write_text(headers + (WALLET_HEADERS if wallet_site else ""))
-    print(f"Staged {len(files) + 2} files for {origin} in {output}", flush=True)
+    # One build bakes the sibling links of a single environment. Never publish it in another.
+    sibling = sites["vimmers" if site == "vimmer" else "vimmer"]
+    if f'href="{sibling}/"' not in (output / "index.html").read_text():
+        raise ValueError(f"Staged page does not link to {sibling}; rebuild it for this environment")
+    print(f"Staged {len(files) + 2} files for {origin} as {worker} in {output}", flush=True)
 
 
 def worker_config(name, host):
@@ -146,22 +177,33 @@ def publish_worker(directory, settings):
                    cwd=directory, check=True)
 
 
-def publish(args, output):
-    stage(args.build_dir.resolve(), output, args.site, args.origin)
-    if args.dry_run:
-        print("Dry run: no upload.")
-        return
+def publish(args, environment, output):
+    sites, name = environment["sites"], args.environment
+    stage(args.build_dir.resolve(), output, args.site, args.origin, f"{args.site}-{name}", sites)
+    ton = None
     if args.site == "vimmers":
         ton = json.loads((output / "asset-manifest.json").read_text()).get("vimmers/ton-live.mjs")
         gallery = (output / "index.html").read_text()
         if not (ton and 'data-mode="live"' in gallery and f'data-ton-module="{ton}"' in gallery):
             raise ValueError("Vimmers uploads require a configured TON build")
+        config = ton_config(output / ton[1:])
+        if config.get("network") != name:
+            raise ValueError(f"Staged gallery targets the {config.get('network')} network; rebuild it for {name}")
+        pinned = environment["collection"]
+        if not pinned and name == "mainnet":
+            raise ValueError(f"Pin the mainnet collection in deploy/origins.json before publishing")
+        if pinned and config.get("vimmersAddress") != pinned:
+            raise ValueError(f"Staged gallery collection {config.get('vimmersAddress')} is not the pinned collection {pinned}")
+    if args.dry_run:
+        print("Dry run: no upload.")
+        return
+    if ton:
         subprocess.run(["node", str(ROOT / "ton/testnet-deploy-verify.mjs"), str(output / ton[1:])],
                        check=True)
     # Keep Wrangler configuration and local state outside the public directory.
     with TemporaryDirectory(prefix="vimmer-worker-") as tmp:
-        host = urlsplit(ORIGINS[args.site]).hostname
-        site = worker_config(f"{args.site}-dev", host)
+        host = urlsplit(sites[args.site]).hostname
+        site = worker_config(f"{args.site}-{name}", host)
         assets = site["assets"] = {
             "directory": str(output.resolve()),
             "html_handling": "auto-trailing-slash",
@@ -186,7 +228,7 @@ def publish(args, output):
                 raise ValueError("Discovery and monitoring require a core gallery")
             # At the replacement testnet rollout, move the existing preview domain
             # from vimmers-art-dev and verify it before retiring the old Worker.
-            art = worker_config("vimmers-preview-dev", "preview." + host)
+            art = worker_config(f"vimmers-preview-{name}", "preview." + host)
             art.update(main="worker.mjs", compatibility_flags=["fetch_redirect_error"])
             publish_worker(tmp, art)
         publish_worker(tmp, site)
@@ -194,9 +236,16 @@ def publish(args, output):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    try:
+        available = environments()
+    except (OSError, ValueError) as error:
+        print(f"deploy: {error}", file=sys.stderr)
+        return 1
     parser.add_argument("--build-dir", type=Path, default=os.environ.get("WEB_BUILD", str(ROOT / "target/web")),
                         help="existing web output directory (default: $WEB_BUILD or target/web)")
-    parser.add_argument("--site", choices=ORIGINS, required=True, help="select the site to publish")
+    parser.add_argument("--environment", choices=available, required=True,
+                        help="environment to publish: a TON network with its own Workers and domains")
+    parser.add_argument("--site", choices=SITES, required=True, help="select the site to publish")
     parser.add_argument("--origin", type=https_origin,
                         help="override the site origin for a dry run only")
     parser.add_argument("--dry-run", action="store_true", help="stage and validate without running Wrangler")
@@ -212,13 +261,14 @@ def main():
         parser.error("Discovery and monitoring require separate databases")
     if args.origin and not args.dry_run:
         parser.error("--origin is only available with --dry-run")
-    args.origin = args.origin or ORIGINS[args.site]
+    environment = available[args.environment]
+    args.origin = args.origin or environment["sites"][args.site]
     try:
         if args.stage_dir:
-            publish(args, args.stage_dir.resolve())
+            publish(args, environment, args.stage_dir.resolve())
         else:
             with TemporaryDirectory(prefix="vimmer-assets-") as tmp:
-                publish(args, Path(tmp) / "site")
+                publish(args, environment, Path(tmp) / "site")
     except subprocess.CalledProcessError as error:
         step = "collection verification" if error.cmd[0] == "node" else "Wrangler"
         print(f"deploy: {step} exited with status {error.returncode}", file=sys.stderr)
