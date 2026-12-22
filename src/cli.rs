@@ -123,6 +123,17 @@ impl Command {
         }
     }
 
+    fn named<'a>(self, args: &'a [&'a str]) -> Result<Option<(&'a str, &'a [&'a str])>> {
+        match args {
+            ["--name", name, rest @ ..] => {
+                vimmer_wallet::validate_name(name)?;
+                Ok(Some((name, rest)))
+            }
+            ["--name"] => Err(self.usage_error("--name requires a name")),
+            _ => Ok(None),
+        }
+    }
+
     fn usage_error(self, message: impl std::fmt::Display) -> Box<dyn Error> {
         format!("{message}\n\nTry `{} --help` for usage.", self.path()).into()
     }
@@ -149,7 +160,7 @@ pub fn dispatch() -> Result<bool> {
         return Ok(true);
     }
     if cmd == Command::Wallet {
-        wallet::run(rest).map_err(wallet::diagnostic)?;
+        wallet::run(rest)?;
         return Ok(true);
     }
     let mut args = rest;

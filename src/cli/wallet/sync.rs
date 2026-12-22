@@ -1,7 +1,7 @@
 //! Cached wallet inspection only. Payment and registration paths use live RPC.
 use super::{
     Account, Command, Network, Result, Vault,
-    display::inset::{self, fields},
+    display::wallet_output::{self, fields},
     operations, path, state_label,
 };
 
@@ -87,7 +87,7 @@ fn timing(view: View, accounts: &[Account], entries: &[Entry], now: u64) -> Stri
         if let Some(attempt) = &times[0].1 {
             rows.push(("Last attempt", attempt.clone()));
         }
-        return inset::diagnostic_fields(&rows);
+        return wallet_output::diagnostic_fields(&rows);
     }
 
     let mut updated = Vec::new();
@@ -120,7 +120,7 @@ fn timing(view: View, accounts: &[Account], entries: &[Entry], now: u64) -> Stri
             .iter()
             .map(|(name, value)| (name.as_str(), value.clone()))
             .collect();
-        let fields = inset::diagnostic_fields(&rows);
+        let fields = wallet_output::diagnostic_fields(&rows);
         format!("{heading}\n  {}", fields.replace('\n', "\n  "))
     };
     let mut output = section("Last updated", &updated);
@@ -257,12 +257,7 @@ fn background(revision: u64, selected: &[&str]) -> Result<()> {
 pub(super) fn after_transaction(addresses: &[&str]) {
     // An in-flight lookup may predate the transaction. Always refresh after it.
     if let Err(error) = background(u64::MAX, addresses) {
-        eprintln!(
-            "{}",
-            inset::diagnostic(&format!(
-                "Warning: Cannot start wallet cache update: {error}"
-            ))
-        );
+        eprintln!("Warning: Cannot start wallet cache update: {error}");
     }
 }
 
@@ -307,7 +302,7 @@ pub(super) fn run(view: View, name: Option<&str>, flags: &[&str]) -> Result<()> 
         &index
     };
     if accounts.is_empty() {
-        inset::block(&operations::balance_table(accounts, &[]));
+        println!("{}", operations::balance_table(accounts, &[]));
         return Ok(());
     }
     inspect(&vault, accounts, view, sync, verbose)
@@ -326,17 +321,10 @@ fn inspect(
     }
     let entries: Vec<_> = accounts.iter().map(|a| cache.entry(a)).collect();
     let output = present(view, accounts, &entries);
-    if view == View::Balance {
-        println!("{output}");
-    } else {
-        inset::block(&output);
-    }
+    println!("{output}");
     io::stdout().flush()?;
     if verbose {
-        eprintln!(
-            "{}",
-            inset::diagnostic(&diagnostics(view, accounts, &entries))
-        );
+        eprintln!("{}", diagnostics(view, accounts, &entries));
     }
     if !sync {
         if view == View::Overview {

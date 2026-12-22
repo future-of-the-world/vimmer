@@ -96,8 +96,20 @@ fn collection_registry_is_independent_of_the_wallet_vault() {
         success(run(&["originals", "address"])),
         format!("{address}\n").as_bytes()
     );
-    success(run(&["remove", "originals"]));
-    assert!(!run(&["originals", "address"]).status.success());
+    let mut name = "originals";
+    for reserved in ["list", "add", "rename", "remove"] {
+        success(run(&["rename", name, reserved]));
+        name = reserved;
+        assert_eq!(
+            success(run(&["--name", name, "address"])),
+            format!("{address}\n").as_bytes()
+        );
+        assert!(!run(&[name, "address"]).status.success());
+    }
+    assert_eq!(success(run(&[])), success(run(&["list"])));
+    assert!(!run(&["--name"]).status.success());
+    success(run(&["remove", "remove"]));
+    assert!(!run(&["--name", "remove", "address"]).status.success());
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -244,7 +256,35 @@ fn wallet_uses_selected_vault_and_aligns_public_accounts() {
         assert!(String::from_utf8_lossy(&result.stderr).contains("interactive terminal"));
     }
     assert!(!run_wallet(&["export", "main"]).status.success());
-    assert!(!run_wallet(&["init"]).status.success());
+    fails_with(&["init"], "Vault already exists");
+    fails_with(&["password"], "interactive terminal");
+    fails_with(&["--name"], "--name requires a name");
+    assert_eq!(
+        success(run_wallet(&["--name", "main", "address"])),
+        format!("{main}\n").as_bytes()
+    );
+
+    let mut name = "main";
+    for next in ["init", "password", "info", "list", "verify"] {
+        let mut vault = Vault::unlock(&path, "fixture").unwrap();
+        vault.accounts.rename(name, next).unwrap();
+        vault.save("fixture").unwrap();
+        name = next;
+        assert_eq!(
+            success(run_wallet(&["--name", name, "address"])),
+            format!("{main}\n").as_bytes()
+        );
+    }
+    fails_with(&["verify", "address"], "Invalid verification arguments");
+    fails_with(
+        &["--name", "verify", "deploy"],
+        "vimmer wallet --name verify deploy --help",
+    );
+    let help = String::from_utf8(success(run_wallet(&[
+        "--name", "verify", "address", "--help",
+    ])))
+    .unwrap();
+    assert!(help.contains("vimmer wallet --name NAME address"));
     std::fs::remove_dir_all(dir).unwrap();
 }
 

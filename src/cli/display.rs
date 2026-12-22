@@ -168,10 +168,8 @@ fn table_at<const N: usize>(
 }
 
 /// Opt-in layout for interactive output. Keep redirected output byte-for-byte plain.
-pub(super) mod inset {
+pub(super) mod wallet_output {
     use super::*;
-
-    const MARGIN: &str = "  ";
 
     // None means redirected, not an interactive terminal of unknown width.
     struct Layout(Option<usize>);
@@ -182,40 +180,15 @@ pub(super) mod inset {
         }
 
         fn width(&self) -> usize {
-            self.0
-                .map_or(usize::MAX, |width| width.saturating_sub(MARGIN.len()))
+            self.0.unwrap_or(usize::MAX)
         }
 
         fn suffix(&self) -> &'static str {
             if self.terminal() { "" } else { ":" }
         }
 
-        fn margin(&self) -> &'static str {
-            if self.terminal() { MARGIN } else { "" }
-        }
-
         fn fields(&self, rows: &[(&str, String)]) -> String {
             fields_at(rows, self.width(), self.suffix())
-        }
-
-        fn frame(&self, text: &str) -> String {
-            if !self.terminal() {
-                return text.to_owned();
-            }
-            let mut out = String::new();
-            for line in text.lines() {
-                if !line.is_empty() {
-                    out.push_str(self.margin());
-                    out.push_str(line);
-                }
-                out.push('\n');
-            }
-            out
-        }
-
-        fn print(&self, text: &str, blank_before: bool) {
-            let prefix = if blank_before { "\n" } else { "" };
-            println!("{prefix}{}", self.frame(text));
         }
     }
 
@@ -240,79 +213,35 @@ pub(super) mod inset {
         table_at(headers, rows, numeric, layout.width(), layout.suffix())
     }
 
-    pub(in crate::cli) fn gap() {
-        if stdout().terminal() {
-            println!();
-        }
-    }
-
-    pub(in crate::cli) fn margin() -> &'static str {
-        stdout().margin()
-    }
-
     pub(in crate::cli) fn field_suffix() -> &'static str {
         stdout().suffix()
     }
 
-    pub(in crate::cli) fn block(text: &str) {
-        let layout = stdout();
-        layout.print(text, layout.terminal());
-    }
-
-    /// Separate sections even when the output is redirected.
     pub(in crate::cli) fn section(text: &str) {
-        let layout = stdout();
-        // The preceding interactive block already left a blank line.
-        layout.print(text, !layout.terminal());
+        println!("\n{text}");
     }
 
-    /// Follow a block that already printed its trailing blank line.
-    pub(in crate::cli) fn next(text: &str) {
-        stdout().print(text, false);
-    }
-
-    pub(in crate::cli) fn diagnostic(text: &str) -> String {
-        let layout = Layout(Stream::Stderr.columns());
-        let frame = layout.frame(text);
-        if layout.terminal() {
-            format!("\n{frame}")
+    /// Separate sections in a terminal without changing redirected output.
+    pub(in crate::cli) fn interactive_section(text: &str) {
+        if stdout().terminal() {
+            section(text);
         } else {
-            frame
+            println!("{text}");
         }
     }
 
-    pub(in crate::cli) fn prompt(label: &str) -> String {
-        format!("{MARGIN}{label}")
-    }
-
     #[cfg(test)]
     #[test]
-    fn groups_have_one_margin_and_preserve_long_values() {
+    fn wallet_fields_use_full_terminal_width_and_keep_redirected_punctuation() {
         let rows = [("Key", "one".into()), ("Value", "0123456789".into())];
-        let layout = Layout(Some(12));
         assert_eq!(
-            layout.frame(&layout.fields(&rows)),
-            "  Key    one\n  Value\n  0123456789\n"
+            Layout(Some(10)).fields(&rows),
+            "Key    one\nValue\n0123456789"
         );
-        let layout = Layout(Some(9));
-        let table = table_at(
-            ["A", "B"],
-            [["one".into(), "two".into()]],
-            &[],
-            layout.width(),
-            layout.suffix(),
+        assert_eq!(
+            Layout(None).fields(&rows),
+            "Key:    one\nValue:  0123456789"
         );
-        assert_eq!(layout.frame(&table), "  A  one\n  B  two\n");
-        assert_eq!(layout.frame("one\n\ntwo"), "  one\n\n  two\n");
-    }
-
-    #[cfg(test)]
-    #[test]
-    fn redirected_groups_keep_punctuation_and_whitespace() {
-        let layout = Layout(None);
-        let rows = [("Value", "0123456789".into())];
-        assert_eq!(layout.frame(&layout.fields(&rows)), "Value:  0123456789");
-        assert_eq!(layout.frame("one\n\ntwo\n"), "one\n\ntwo\n");
     }
 }
 

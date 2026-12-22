@@ -3,7 +3,7 @@ mod operations;
 mod sync;
 use super::{
     Command, Result,
-    display::{self, inset},
+    display::{self, wallet_output},
     is_help,
 };
 use std::{
@@ -21,6 +21,7 @@ pub(super) const HELP: &str = "Manage TON Wallet V5R1 accounts and GRAM payments
 Usage:
   vimmer wallet [--sync] [--verbose]
   vimmer wallet COMMAND
+  vimmer wallet --name NAME [OPERATION]
   vimmer wallet NAME [OPERATION]
 
 Wallet commands:
@@ -57,7 +58,7 @@ Defaults:
   No command   Show cached balances for all accounts (wallet.cache beside the default vault)
   NAME         Show account information
   NAME --help  Show account operations
-  Precedence   Commands take priority over identical account names
+  --name NAME  Select an account even when its name matches a command
 
 Synchronization:
   Default      Show cached data immediately, then refresh silently in the background.
@@ -259,13 +260,9 @@ pub(super) fn help(args: &[OsString]) -> Result<()> {
         display::page(HELP);
         return Ok(());
     };
-    let usage = if first == "verify" && matches!(rest, ["quantum"] | ["quantum", _]) {
-        QUANTUM_HELP
-    } else if let Some(usage) = utility_usage(first) {
-        usage
-    } else {
-        validate_name(first)?;
-        match rest {
+    let selected = Command::Wallet.named(topic)?;
+    let account_usage = |rest: &[&str]| -> Result<&'static str> {
+        Ok(match rest {
             [] => ACCOUNT_HELP,
             ["info", ..] => {
                 "NAME info [--testnet] [--sync] [--verbose]\n  vimmer wallet NAME info [--testnet] --json"
@@ -316,7 +313,17 @@ Signing:
             }
             ["quantum"] | ["quantum", "register"] => QUANTUM_HELP,
             _ => return Err(Command::Wallet.usage_error("unknown account operation")),
-        }
+        })
+    };
+    let usage = if let Some((_, operations)) = selected {
+        account_usage(operations)?
+    } else if first == "verify" && matches!(rest, ["quantum"] | ["quantum", _]) {
+        QUANTUM_HELP
+    } else if let Some(usage) = utility_usage(first) {
+        usage
+    } else {
+        validate_name(first)?;
+        account_usage(rest)?
     };
     let options = if matches!(usage, "history ADDRESS" | "NAME history") {
         format!(" {HISTORY_OPTIONS}")
@@ -332,6 +339,14 @@ Signing:
         "\n\nCached views (overview, info, balance, quantum status):\n  Default    Show cached data, then refresh silently. — means no cached value.\n  --sync     Wait for a refresh. Failed lookups retain old values and exit 1.\n  --verbose  Show the last completed attempt, update times and warnings on stderr.\n  --json     For info only: always live, without cache options."
     } else {
         ""
+    };
+    let usage = if selected.is_some() {
+        format!(
+            "--name {}",
+            usage.replace("vimmer wallet NAME", "vimmer wallet --name NAME")
+        )
+    } else {
+        usage.to_owned()
     };
     display::page(&format!(
         "Manage TON Wallet V5R1 accounts and GRAM payments.\n\nUsage:\n  vimmer wallet {usage}{options}{network}{sync}"
@@ -353,9 +368,7 @@ fn prompt(label: &str) -> Result<Zeroizing<String>> {
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() || !io::stderr().is_terminal() {
         return Err("Wallet secrets require an interactive terminal without redirection.\n\nRun the command directly in a terminal, without pipes or redirects.".into());
     }
-    Ok(Zeroizing::new(rpassword::prompt_password(inset::prompt(
-        label,
-    ))?))
+    Ok(Zeroizing::new(rpassword::prompt_password(label)?))
 }
 
 fn new_password() -> Result<Zeroizing<String>> {
@@ -370,7 +383,7 @@ fn new_password() -> Result<Zeroizing<String>> {
 }
 
 fn table(accounts: &[Account]) -> String {
-    inset::table(
+    wallet_output::table(
         ["NAME", "NETWORK", "ADDRESS"],
         accounts
             .iter()
@@ -394,7 +407,7 @@ fn recover(network: Network) -> Result<Recovery> {
         };
         candidates.push((label, address(choice.public_key()?, network)?));
     }
-    inset::block(&inset::fields(&candidates));
+    println!("{}", wallet_output::fields(&candidates));
     let selected = match prompt("Ambiguous phrase. Type native or multichain: ")?.as_str() {
         "native" => Scheme::Native,
         "multichain" => Scheme::Multichain,
@@ -411,11 +424,10 @@ fn recover(network: Network) -> Result<Recovery> {
 }
 
 fn show(recovery: &Recovery) {
-    println!("\n  Recovery words  {}", recovery.words);
+    println!("Recovery words  {}", recovery.words);
     if !recovery.passphrase.is_empty() {
-        println!("  Passphrase      {}", recovery.passphrase);
+        println!("Passphrase      {}", recovery.passphrase);
     }
-    println!();
 }
 
 enum Action<'a> {
@@ -465,18 +477,27 @@ fn parse<'a>(args: &[&'a str]) -> Result<Action<'a>> {
     Ok(action)
 }
 
-pub(super) fn diagnostic(error: Box<dyn std::error::Error>) -> Box<dyn std::error::Error> {
-    if error.is::<super::SyncFailed>() || !io::stderr().is_terminal() {
-        return error;
-    }
-    let severity = if error.is::<vimmer_wallet::Warning>() {
-        "Warning"
+fn account_operand(name: &str) -> std::borrow::Cow<'_, str> {
+    if utility_usage(name).is_some() {
+        format!("--name {name}").into()
     } else {
-        "Error"
-    };
-    Box::new(super::RenderedDiagnostic(inset::diagnostic(&format!(
-        "{severity}: {error}"
-    ))))
+        name.into()
+    }
+}
+
+fn account_operation(name: &str, args: &[&str]) -> Result<()> {
+    match args {
+        [] | ["--sync" | "--verbose", ..] => sync::run(View::Info, Some(name), args),
+        ["info", flags @ ..] if !flags.contains(&"--json") => {
+            sync::run(View::Info, Some(name), flags)
+        }
+        ["balance", flags @ ..] => sync::run(View::Balance, Some(name), flags),
+        ["quantum", flags @ ..] if flags.first() != Some(&"register") => {
+            sync::run(View::Quantum, Some(name), flags)
+        }
+        [op @ ("info" | "history"), flags @ ..] => explorer::run(op, name, flags, true),
+        _ => operations::run(&path()?, name, args),
+    }
 }
 
 pub(super) fn run(args: &[OsString]) -> Result<()> {
@@ -487,22 +508,14 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
     if matches!(args.as_slice(), [] | ["--sync" | "--verbose", ..]) {
         return sync::run(View::Overview, None, &args);
     }
+    if let Some((name, operations)) = Command::Wallet.named(&args)? {
+        return account_operation(name, operations);
+    }
     if let Some((&first, rest)) = args.split_first()
         && utility_usage(first).is_none()
     {
         validate_name(first)?;
-        return match rest {
-            [] | ["--sync" | "--verbose", ..] => sync::run(View::Info, Some(first), rest),
-            ["info", flags @ ..] if !flags.contains(&"--json") => {
-                sync::run(View::Info, Some(first), flags)
-            }
-            ["balance", flags @ ..] => sync::run(View::Balance, Some(first), flags),
-            ["quantum", flags @ ..] if flags.first() != Some(&"register") => {
-                sync::run(View::Quantum, Some(first), flags)
-            }
-            [op @ ("info" | "history"), flags @ ..] => explorer::run(op, first, flags, true),
-            _ => operations::run(&path()?, &args),
-        };
+        return account_operation(first, rest);
     }
     if let [
         op @ ("history" | "transaction" | "trace" | "contract" | "get" | "info"),
@@ -514,9 +527,9 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
     }
     let path = path()?;
     match args.as_slice() {
-        ["verify", ..] => return operations::run(&path, &args),
+        ["verify", rest @ ..] => return operations::verify(&path, rest),
         ["list"] => {
-            inset::block(&table(&Vault::list(&path)?));
+            println!("{}", table(&Vault::list(&path)?));
             return Ok(());
         }
         ["init"] => {
@@ -527,9 +540,8 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
                 )
                 .into());
             }
-            inset::gap();
             Vault::init(&path, &new_password()?)?;
-            inset::block(&format!("Created {}", path.display()));
+            println!("Created {}", path.display());
             return Ok(());
         }
         _ => {}
@@ -538,7 +550,6 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
     if !path.try_exists()? {
         return Err(format!("Vault not found at {path:?}.\n\nCheck VIMMER_WALLET_VAULT or run `vimmer wallet init` to create a new vault.").into());
     }
-    inset::gap();
     let password = prompt("Vault password: ")?;
     let mut vault = Vault::unlock(&path, &password)?;
     let accounts = &mut vault.accounts;
@@ -569,11 +580,11 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
     }
     vault.save(&password)?;
     if let Some(account) = output {
-        inset::block(&table(&[account]));
+        println!("{}", table(&[account]));
     }
     if let Some(words) = generated {
         println!(
-            "  Recovery words  {}\n\n  Keep these words private and back them up offline.\n",
+            "\nRecovery words  {}\n\nKeep these words private and back them up offline.",
             words.as_str()
         );
     }

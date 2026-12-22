@@ -13,7 +13,11 @@ Usage:
   vimmer collection add NAME ADDRESS
   vimmer collection rename NAME NEW_NAME
   vimmer collection remove NAME
+  vimmer collection --name NAME [info | address]
   vimmer collection NAME [info | address]
+
+Options:
+  --name NAME  Select a collection even when its name matches a command
 
 Local storage:
   Registry  ~/.vimmer/collections.json
@@ -42,16 +46,44 @@ pub(super) fn show(entry: &Collection) {
     );
 }
 
+fn selected(registry: &Registry, name: &str, args: &[&str]) -> Result<()> {
+    match args {
+        ["address"] => println!("{}", registry.get(name)?.address),
+        [] | ["info"] => {
+            let entry = registry.get(name)?;
+            entry.verify(&mut Toncenter::default()).map_err(|e| {
+                format!(
+                    "Cannot verify collection '{name}' ({}).\n\nReason:  {e}",
+                    entry.network.name()
+                )
+            })?;
+            show(entry);
+        }
+        _ => return Err(Command::Collection.usage_error("invalid collection arguments")),
+    }
+    Ok(())
+}
+
 pub(super) fn run(args: &[OsString]) -> Result<()> {
-    if args.iter().any(is_help) {
+    let help = args.iter().position(is_help);
+    let topic = if let Some(i) = help { &args[..i] } else { args };
+    if help.is_some() && !topic.first().is_some_and(|arg| arg == "--name") {
         display::page(HELP);
         return Ok(());
     }
-    let args = args
+    let args = topic
         .iter()
         .map(|s| s.to_str().ok_or("invalid collection argument"))
         .collect::<std::result::Result<Vec<_>, _>>()?;
+    let selection = Command::Collection.named(&args)?;
+    if help.is_some() {
+        display::page(HELP);
+        return Ok(());
+    }
     let mut registry = registry()?;
+    if let Some((name, operations)) = selection {
+        return selected(&registry, name, operations);
+    }
     match args.as_slice() {
         [] | ["list"] => {
             println!(
@@ -79,18 +111,7 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
         ["add" | "rename" | "remove" | "list", ..] => {
             return Err(Command::Collection.usage_error("invalid collection arguments"));
         }
-        [name, "address"] => println!("{}", registry.get(name)?.address),
-        [name] | [name, "info"] => {
-            let entry = registry.get(name)?;
-            entry.verify(&mut Toncenter::default()).map_err(|e| {
-                format!(
-                    "Cannot verify collection '{name}' ({}).\n\nReason:  {e}",
-                    entry.network.name()
-                )
-            })?;
-            show(entry);
-        }
-        _ => return Err(Command::Collection.usage_error("invalid collection arguments")),
+        [name, operations @ ..] => return selected(&registry, name, operations),
     }
     Ok(())
 }

@@ -23,14 +23,6 @@ pub struct Collection {
     pub address: String,
 }
 
-fn check_name(name: &str) -> Result<()> {
-    validate_name(name)?;
-    if matches!(name, "list" | "add" | "remove" | "rename") {
-        return Err("reserved collection name".into());
-    }
-    Ok(())
-}
-
 pub(crate) fn friendly(input: &str) -> Result<(TonAddress, Network)> {
     if input.len() != 48 {
         return Err("expected a checksummed network-specific TON address".into());
@@ -44,7 +36,7 @@ pub(crate) fn friendly(input: &str) -> Result<(TonAddress, Network)> {
 
 impl Collection {
     pub fn new(name: &str, address: &str) -> Result<Self> {
-        check_name(name)?;
+        validate_name(name)?;
         let (addr, network) = friendly(address)?;
         Ok(Self {
             name: name.into(),
@@ -128,7 +120,7 @@ impl Registry {
             }
         }
         for pending in &records.pending {
-            check_name(&pending.name)?;
+            validate_name(&pending.name)?;
             if !names.insert(&pending.name) {
                 return Err("duplicate pending deployment".into());
             }
@@ -167,7 +159,7 @@ impl Registry {
     }
 
     pub(crate) fn available(&self, name: &str) -> Result<()> {
-        check_name(name)?;
+        validate_name(name)?;
         if self.index(name).is_ok() || self.pending(name).is_some() {
             return Err(format!(
                 "Collection name '{name}' is already in use. Choose another name."
@@ -255,7 +247,7 @@ mod tests {
         assert!(Collection::new("one", &address.to_hex()).is_err());
         let main = Collection::new("one", &address.to_base64(true, false, false))?;
         let test = Collection::new("two", &address.to_base64(false, false, true))?;
-        assert!(Collection::new("list", &main.address).is_err());
+        assert!(Collection::new("list", &main.address).is_ok());
         registry.finish(main)?;
         assert!(registry.available("one").is_err());
         assert!(

@@ -1,6 +1,6 @@
 use super::{
     Network, Result, Vault,
-    display::inset::{self, fields, table},
+    display::wallet_output::{self, fields, table},
     path,
 };
 use chrono::{DateTime, NaiveDate, Utc};
@@ -220,7 +220,10 @@ pub(super) fn run(op: &str, input: &str, rest: &[&str], named: bool) -> Result<(
         if options.json {
             return json(&entries.iter().map(|e| &e.raw).collect::<Vec<_>>());
         }
-        inset::block(&history_table(entries.iter().map(|e| &e.data), network)?);
+        println!(
+            "{}",
+            history_table(entries.iter().map(|e| &e.data), network)?
+        );
         return Ok(());
     }
     if let Some(method) = method {
@@ -233,11 +236,11 @@ pub(super) fn run(op: &str, input: &str, rest: &[&str], named: bool) -> Result<(
                 ("Exit code", result.data.exit_code.to_string()),
                 ("Gas used", result.data.gas_used.to_string()),
             ]);
-            let suffix = inset::field_suffix();
+            let suffix = wallet_output::field_suffix();
             for (i, entry) in result.data.stack.iter().enumerate() {
                 output.push_str(&format!("\n{:<11}{entry}", format!("Stack {i}{suffix}")));
             }
-            inset::block(&output);
+            println!("{output}");
         }
         if !matches!(result.data.exit_code, 0 | 1) {
             return Err(format!("Getter '{method}' failed with exit code {}. Check the method name and that it takes no arguments.",result.data.exit_code).into());
@@ -249,23 +252,26 @@ pub(super) fn run(op: &str, input: &str, rest: &[&str], named: bool) -> Result<(
     match options.view {
         View::Summary if options.json => json(&result.raw)?,
         View::Summary => {
-            inset::block(&fields(&[
-                ("Network", network.name().into()),
-                ("Address", friendly(addr, network)),
-                ("State", clean(&contract.status)),
-                ("Balance", amount(contract.balance)),
-                (
-                    "Interfaces",
-                    contract
-                        .interfaces
-                        .as_ref()
-                        .map(|names| clean(&names.join(", ")))
-                        .unwrap_or_else(|| "-".into()),
-                ),
-                ("Code hash", optional_hash(contract.code_hash)),
-                ("Data hash", optional_hash(contract.data_hash)),
-                ("Last tx", optional_hash(contract.last_transaction_hash)),
-            ]));
+            println!(
+                "{}",
+                fields(&[
+                    ("Network", network.name().into()),
+                    ("Address", friendly(addr, network)),
+                    ("State", clean(&contract.status)),
+                    ("Balance", amount(contract.balance)),
+                    (
+                        "Interfaces",
+                        contract
+                            .interfaces
+                            .as_ref()
+                            .map(|names| clean(&names.join(", ")))
+                            .unwrap_or_else(|| "-".into()),
+                    ),
+                    ("Code hash", optional_hash(contract.code_hash)),
+                    ("Data hash", optional_hash(contract.data_hash)),
+                    ("Last tx", optional_hash(contract.last_transaction_hash)),
+                ])
+            );
         }
         View::Methods => {
             let ids = contract.contract_methods.as_ref().ok_or(
@@ -274,16 +280,19 @@ pub(super) fn run(op: &str, input: &str, rest: &[&str], named: bool) -> Result<(
             if options.json {
                 return json(ids);
             }
-            inset::block(&table(
-                ["METHOD ID", "STANDARD NAME HINT"],
-                ids.iter().map(|&id| {
-                    [
-                        id.to_string(),
-                        Contract::method_hint(id).unwrap_or("-").into(),
-                    ]
-                }),
-                &[0],
-            ));
+            println!(
+                "{}",
+                table(
+                    ["METHOD ID", "STANDARD NAME HINT"],
+                    ids.iter().map(|&id| {
+                        [
+                            id.to_string(),
+                            Contract::method_hint(id).unwrap_or("-").into(),
+                        ]
+                    }),
+                    &[0],
+                )
+            );
         }
         View::Data | View::Code => {
             let boc = if options.view == View::Code {
@@ -453,19 +462,22 @@ fn transaction(tx: &TxView, network: Network, view: View) -> Result<()> {
         .action
         .as_ref()
         .map_or_else(|| "-".into(), |p| p.result_code.to_string());
-    inset::block(&fields(&[
-        ("Hash", tx.hash.to_base64()),
-        ("Network", network.name().into()),
-        ("Account", friendly(tx.account, network)),
-        ("Time UTC", time(tx.now)),
-        ("Block", tx.block_ref.seqno.to_string()),
-        ("Logical time", clean(&tx.lt)),
-        ("Status", status(tx).into()),
-        ("Exit code", exit),
-        ("Action result", result),
-        ("Aborted", desc.aborted.to_string()),
-        ("Destroyed", desc.destroyed.to_string()),
-    ]));
+    println!(
+        "{}",
+        fields(&[
+            ("Hash", tx.hash.to_base64()),
+            ("Network", network.name().into()),
+            ("Account", friendly(tx.account, network)),
+            ("Time UTC", time(tx.now)),
+            ("Block", tx.block_ref.seqno.to_string()),
+            ("Logical time", clean(&tx.lt)),
+            ("Status", status(tx).into()),
+            ("Exit code", exit),
+            ("Action result", result),
+            ("Aborted", desc.aborted.to_string()),
+            ("Destroyed", desc.destroyed.to_string()),
+        ])
+    );
     let amounts = [
         "Before",
         "After",
@@ -478,8 +490,8 @@ fn transaction(tx: &TxView, network: Network, view: View) -> Result<()> {
     .zip(fees)
     .map(|(key, value)| (key, format!("{value:>width$}")))
     .collect::<Vec<_>>();
-    inset::section(&fields(&amounts));
-    inset::section(&fields(&[
+    wallet_output::section(&fields(&amounts));
+    wallet_output::section(&fields(&[
         ("Incoming", usize::from(tx.in_msg.is_some()).to_string()),
         ("Outgoing", tx.out_msgs.len().to_string()),
     ]));
@@ -520,7 +532,7 @@ fn message(label: &str, m: &Message, network: Network, view: View) -> Result<()>
             details.push(("Body (BoC)", clean(body)));
         }
     }
-    inset::section(&format!("{label}\n{}", fields(&details)));
+    wallet_output::section(&format!("{label}\n{}", fields(&details)));
     if let Some(c) = &m.message_content {
         if view == View::Raw {
             println!("{}", c.cells()?);
@@ -532,11 +544,14 @@ fn message(label: &str, m: &Message, network: Network, view: View) -> Result<()>
 }
 
 fn print_trace(trace: &Trace, network: Network) -> Result<()> {
-    inset::block(&fields(&[
-        ("Trace", trace.trace_id.to_base64()),
-        ("Network", network.name().into()),
-        ("Incomplete", trace.is_incomplete.to_string()),
-    ]));
+    println!(
+        "{}",
+        fields(&[
+            ("Trace", trace.trace_id.to_base64()),
+            ("Network", network.name().into()),
+            ("Incomplete", trace.is_incomplete.to_string()),
+        ])
+    );
     fn visit(
         node: &TraceNode,
         trace: &Trace,
@@ -564,9 +579,7 @@ fn print_trace(trace: &Trace, network: Network) -> Result<()> {
         }
         Ok(())
     }
-    visit(&trace.trace, trace, network, inset::margin(), true)?;
-    inset::gap();
-    Ok(())
+    visit(&trace.trace, trace, network, "", true)
 }
 
 #[cfg(test)]
