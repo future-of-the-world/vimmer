@@ -58,7 +58,7 @@ class DeployTest(unittest.TestCase):
         self.write(DIALOG_JS_URL[1:], "shared drawing dialog behavior")
         self.write(TON_URL[1:], "wallet bundle")
         self.write(CANVAS_URL[1:], "canvas bundle")
-        self.write(WALLET, json.dumps({"name": "Vimmers", "url": "https://vimmer.lol"}))
+        self.write(WALLET, json.dumps({"name": "Vimmers", "url": "https://vimmer.fun"}))
         self.write("collection/index.html", "retired page")
         self.write("collection/tonconnect-manifest.json", "{}")
         self.write(ICON_URL[1:], "icon")
@@ -132,7 +132,7 @@ class DeployTest(unittest.TestCase):
         self.assertEqual(json.loads((self.stage / WALLET).read_text()), {
             "name": "Vimmers", "url": ORIGIN, "iconUrl": ORIGIN + ICON_URL,
         })
-        self.assertEqual(json.loads((self.build / WALLET).read_text())["url"], "https://vimmer.lol")
+        self.assertEqual(json.loads((self.build / WALLET).read_text())["url"], "https://vimmer.fun")
         self.assertEqual((self.stage / ICON_URL[1:]).read_text(), "icon")
         self.assertEqual((self.stage / "index.html").read_text(), GALLERY_HTML)
         self.assertEqual((self.stage / "status.html").read_text(), "network status")
@@ -220,7 +220,7 @@ class DeployTest(unittest.TestCase):
         self.assertFalse(self.upload.exists())
 
     def test_cannot_upload_to_a_different_origin(self):
-        result = self.deploy(origin="https://vimmers.lol")
+        result = self.deploy(origin="https://vimmers.fun")
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(self.upload.exists())
 
