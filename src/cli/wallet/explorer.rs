@@ -233,8 +233,8 @@ pub(super) fn run(op: &str, input: &str, rest: &[&str], named: bool) -> Result<(
                 ("Exit code", result.data.exit_code.to_string()),
                 ("Gas used", result.data.gas_used.to_string()),
             ]);
+            let suffix = inset::field_suffix();
             for (i, entry) in result.data.stack.iter().enumerate() {
-                let suffix = if io::stdout().is_terminal() { "" } else { ":" };
                 output.push_str(&format!("\n{:<11}{entry}", format!("Stack {i}{suffix}")));
             }
             inset::block(&output);

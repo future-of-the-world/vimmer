@@ -2,20 +2,45 @@
 use std::io::{self, IsTerminal};
 use unicode_width::UnicodeWidthStr;
 
+#[derive(Clone, Copy)]
+enum Stream {
+    Stdout,
+    Stderr,
+}
+
+impl Stream {
+    fn columns(self) -> Option<usize> {
+        let terminal = match self {
+            Self::Stdout => io::stdout().is_terminal(),
+            Self::Stderr => io::stderr().is_terminal(),
+        };
+        if !terminal {
+            return None;
+        }
+        #[cfg(unix)]
+        {
+            use rustix::termios::tcgetwinsize;
+            let size = match self {
+                Self::Stdout => tcgetwinsize(io::stdout()),
+                Self::Stderr => tcgetwinsize(io::stderr()),
+            };
+            if let Ok(size) = size
+                && size.ws_col > 0
+            {
+                return Some(usize::from(size.ws_col));
+            }
+        }
+        Some(
+            std::env::var("COLUMNS")
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(80),
+        )
+    }
+}
+
 fn columns() -> usize {
-    if !io::stdout().is_terminal() {
-        return usize::MAX;
-    }
-    #[cfg(unix)]
-    if let Ok(size) = rustix::termios::tcgetwinsize(io::stdout())
-        && size.ws_col > 0
-    {
-        return usize::from(size.ws_col);
-    }
-    std::env::var("COLUMNS")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(80)
+    Stream::Stdout.columns().unwrap_or(usize::MAX)
 }
 
 pub(super) fn page(text: &str) {
@@ -148,22 +173,62 @@ pub(super) mod inset {
 
     const MARGIN: &str = "  ";
 
-    fn layout(terminal: bool) -> (usize, &'static str) {
-        if terminal {
-            (columns().saturating_sub(MARGIN.len()), "")
-        } else {
-            (usize::MAX, ":")
+    // None means redirected, not an interactive terminal of unknown width.
+    struct Layout(Option<usize>);
+
+    impl Layout {
+        fn terminal(&self) -> bool {
+            self.0.is_some()
+        }
+
+        fn width(&self) -> usize {
+            self.0
+                .map_or(usize::MAX, |width| width.saturating_sub(MARGIN.len()))
+        }
+
+        fn suffix(&self) -> &'static str {
+            if self.terminal() { "" } else { ":" }
+        }
+
+        fn margin(&self) -> &'static str {
+            if self.terminal() { MARGIN } else { "" }
+        }
+
+        fn fields(&self, rows: &[(&str, String)]) -> String {
+            fields_at(rows, self.width(), self.suffix())
+        }
+
+        fn frame(&self, text: &str) -> String {
+            if !self.terminal() {
+                return text.to_owned();
+            }
+            let mut out = String::new();
+            for line in text.lines() {
+                if !line.is_empty() {
+                    out.push_str(self.margin());
+                    out.push_str(line);
+                }
+                out.push('\n');
+            }
+            out
+        }
+
+        fn print(&self, text: &str, blank_before: bool) {
+            let prefix = if blank_before { "\n" } else { "" };
+            println!("{prefix}{}", self.frame(text));
         }
     }
 
+    fn stdout() -> Layout {
+        Layout(Stream::Stdout.columns())
+    }
+
     pub(in crate::cli) fn fields(rows: &[(&str, String)]) -> String {
-        let (width, suffix) = layout(io::stdout().is_terminal());
-        fields_at(rows, width, suffix)
+        stdout().fields(rows)
     }
 
     pub(in crate::cli) fn diagnostic_fields(rows: &[(&str, String)]) -> String {
-        let (width, suffix) = layout(io::stderr().is_terminal());
-        fields_at(rows, width, suffix)
+        Layout(Stream::Stderr.columns()).fields(rows)
     }
 
     pub(in crate::cli) fn table<const N: usize>(
@@ -171,63 +236,48 @@ pub(super) mod inset {
         rows: impl IntoIterator<Item = [String; N]>,
         numeric: &[usize],
     ) -> String {
-        let (width, suffix) = layout(io::stdout().is_terminal());
-        table_at(headers, rows, numeric, width, suffix)
-    }
-
-    fn frame(text: &str) -> String {
-        let mut out = String::new();
-        for line in text.lines() {
-            if !line.is_empty() {
-                out.push_str(MARGIN);
-                out.push_str(line);
-            }
-            out.push('\n');
-        }
-        out
+        let layout = stdout();
+        table_at(headers, rows, numeric, layout.width(), layout.suffix())
     }
 
     pub(in crate::cli) fn gap() {
-        if io::stdout().is_terminal() {
+        if stdout().terminal() {
             println!();
         }
     }
 
     pub(in crate::cli) fn margin() -> &'static str {
-        if io::stdout().is_terminal() {
-            MARGIN
-        } else {
-            ""
-        }
+        stdout().margin()
+    }
+
+    pub(in crate::cli) fn field_suffix() -> &'static str {
+        stdout().suffix()
     }
 
     pub(in crate::cli) fn block(text: &str) {
-        gap();
-        next(text);
+        let layout = stdout();
+        layout.print(text, layout.terminal());
     }
 
     /// Separate sections even when the output is redirected.
     pub(in crate::cli) fn section(text: &str) {
-        if !io::stdout().is_terminal() {
-            println!();
-        }
-        next(text);
+        let layout = stdout();
+        // The preceding interactive block already left a blank line.
+        layout.print(text, !layout.terminal());
     }
 
     /// Follow a block that already printed its trailing blank line.
     pub(in crate::cli) fn next(text: &str) {
-        if io::stdout().is_terminal() {
-            println!("{}", frame(text));
-        } else {
-            println!("{text}");
-        }
+        stdout().print(text, false);
     }
 
     pub(in crate::cli) fn diagnostic(text: &str) -> String {
-        if io::stderr().is_terminal() {
-            format!("\n{}", frame(text))
+        let layout = Layout(Stream::Stderr.columns());
+        let frame = layout.frame(text);
+        if layout.terminal() {
+            format!("\n{frame}")
         } else {
-            text.to_owned()
+            frame
         }
     }
 
@@ -239,13 +289,30 @@ pub(super) mod inset {
     #[test]
     fn groups_have_one_margin_and_preserve_long_values() {
         let rows = [("Key", "one".into()), ("Value", "0123456789".into())];
+        let layout = Layout(Some(12));
         assert_eq!(
-            frame(&fields_at(&rows, 10, "")),
+            layout.frame(&layout.fields(&rows)),
             "  Key    one\n  Value\n  0123456789\n"
         );
-        let table = table_at(["A", "B"], [["one".into(), "two".into()]], &[], 7, "");
-        assert_eq!(frame(&table), "  A  one\n  B  two\n");
-        assert_eq!(frame("one\n\ntwo"), "  one\n\n  two\n");
+        let layout = Layout(Some(9));
+        let table = table_at(
+            ["A", "B"],
+            [["one".into(), "two".into()]],
+            &[],
+            layout.width(),
+            layout.suffix(),
+        );
+        assert_eq!(layout.frame(&table), "  A  one\n  B  two\n");
+        assert_eq!(layout.frame("one\n\ntwo"), "  one\n\n  two\n");
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn redirected_groups_keep_punctuation_and_whitespace() {
+        let layout = Layout(None);
+        let rows = [("Value", "0123456789".into())];
+        assert_eq!(layout.frame(&layout.fields(&rows)), "Value:  0123456789");
+        assert_eq!(layout.frame("one\n\ntwo\n"), "one\n\ntwo\n");
     }
 }
 
