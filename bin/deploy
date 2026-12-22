@@ -30,7 +30,7 @@ WALLET_HEADERS = f"""/{WALLET_MANIFEST}
   Cache-Control: no-cache
 """
 MAX_ASSET_BYTES = 25 * 1024 * 1024
-WRANGLER = "wrangler@4.173.1"
+WRANGLER = "wrangler@4.177.0"
 SITES = ("vimmer", "vimmers")
 RAW_ADDRESS = r"0:[0-9a-f]{64}"
 
