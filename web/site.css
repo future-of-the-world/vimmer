@@ -88,7 +88,7 @@ pre { overflow-x: auto; padding: 1rem; background: #e1e3dd; }
 
 /* One quiet line at the end of each page; links speak only on hover or focus. */
 .colophon {
-  display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .5ch;
+  display: flex; flex-wrap: wrap; align-items: baseline; justify-content: center; gap: .25rem .5ch;
   margin-top: 2.5rem; padding-top: .75rem; border-top: 1px solid #abb0a6;
   font-size: var(--text-small); color: #50594d;
 }
