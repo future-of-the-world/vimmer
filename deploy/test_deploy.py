@@ -180,6 +180,7 @@ class DeployTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         site = json.loads(self.upload.with_suffix(".json").read_text())
         self.assertEqual(site["main"], "discovery.mjs")
+        self.assertEqual(site["compatibility_flags"], ["fetch_redirect_error"])
         self.assertEqual(site["d1_databases"], [{"binding": "DB", "database_id": db},
                                                 {"binding": "MONITOR", "database_id": history}])
         self.assertEqual(site["triggers"]["crons"], ["* * * * *", "*/15 * * * *"])
