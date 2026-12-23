@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
-import { Blockchain } from '@ton/sandbox';
+import { createChain } from './chain.mjs';
 import { beginCell, contractAddress, toNano } from '@ton/core';
 import { code } from './testnet.mjs';
 import { giftBody } from './client.mjs';
@@ -10,7 +10,7 @@ import { artwork, identity, seal, activate } from './core-item.mjs';
 
 const [itemCode,initializer] = await Promise.all(['core/item','core/initializer'].map(code));
 const fixture = async (bytes,width) => {
-  const chain = await Blockchain.create();
+  const chain = await createChain();
   chain.now = 1900000000; // Do not charge a second of rent during transfer assertions.
   const [collection,alice,bob] = await Promise.all(['collection','alice','bob'].map(n=>chain.treasury(n)));
   const id = BigInt('0x'+createHash('sha256').update(bytes).digest('hex'));

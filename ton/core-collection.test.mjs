@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
-import { Blockchain, internal } from '@ton/sandbox';
+import { internal } from '@ton/sandbox';
+import { createChain } from './chain.mjs';
 import { beginCell, contractAddress, Dictionary, toNano } from '@ton/core';
 import { code } from './testnet.mjs';
 import { artwork } from './core-item.mjs';
@@ -14,7 +15,7 @@ const hash = data => BigInt('0x'+createHash('sha256').update(data).digest('hex')
 const nameKey = name => BigInt('0x'+beginCell().storeStringTail(name.toLowerCase()).endCell().hash().toString('hex'));
 const arg = value => ({type:'int',value});
 const setup = async () => {
-  const chain = await Blockchain.create();
+  const chain = await createChain();
   chain.now = 1900000000;
   const [admin,controller,owner] = await Promise.all(['admin','controller','owner'].map(n=>chain.treasury(n)));
   const init = {code:registry,data:registryData(admin.address,controller.address,item,initializer,page)};

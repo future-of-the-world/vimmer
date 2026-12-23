@@ -4,13 +4,19 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { Dictionary, Cell } from '@ton/core';
-import { defaultConfig } from '@ton/sandbox/dist/config/defaultConfig.js';
+import { defaultConfig } from '@ton/sandbox';
 
 export const bundledConfig = Cell.fromBase64(defaultConfig);
 export const bundledConfigSeqno = 92871331;
 export const maxAccountStateBytes = 65_535;
 export const blockTime = 5;
+// The global version both live networks run. The bundled snapshot is older,
+// so the default sandbox config is raised to this; the fidelity test fails
+// when a network moves on and this constant has to follow.
+export const liveGlobalVersion = 18;
+export const configCacheDir = fileURLToPath(new URL('../artifacts/',import.meta.url));
 
 // The configuration cell maps parameter numbers to bare values. Neither the
 // bundled snapshot nor getConfigAll includes the ConfigParamV1 number prefix.
@@ -94,30 +100,36 @@ export function accountStateSize(contract) {
 }
 
 // Live public configuration only. Emulation and signing never leave the
-// process. Network configuration changes only by governance vote, so a copy
-// from the last day is used as is and a failed fetch falls back to it.
-export function liveConfig(network,{cacheDir,ttl=24*3600_000,fetch=true}={}) {
+// process. A copy fetched within the last hour is reused so the suite's runs
+// agree; otherwise it is fetched again and a failure is an error, because a
+// stale copy is not the actual network. VIMMER_TON_OFFLINE=1 accepts the
+// cached copy when there is no network.
+export function liveConfig(network,{cacheDir=configCacheDir,ttl=3600_000,offline=process.env.VIMMER_TON_OFFLINE==='1'}={}) {
   assert(['mainnet','testnet'].includes(network),'network');
   const cache = cacheDir && `${cacheDir}/config-${network}.json`;
   const read = () => JSON.parse(readFileSync(cache,'utf8'));
-  if (cache && !fetch) return read();
-  if (cache && fetch) {
-    try {
-      if (Date.now()-statSync(cache).mtimeMs<ttl) return read();
-    } catch { /* fetch below */ }
+  const cached = () => { try { return statSync(cache).mtimeMs; } catch { return 0; } };
+  if (offline) {
+    assert(cached(),`No cached ${network} configuration under ${cacheDir}; run once with network access`);
+    return read();
   }
+  if (cache && cached() && Date.now()-cached()<ttl) return read();
   const here = new URL('.',import.meta.url).pathname;
-  try {
-    const out = JSON.parse(execFileSync(process.execPath,[`${here}wallet-live-config.mjs`,network],{encoding:'utf8',stdio:['ignore','pipe','ignore']}));
-    const result = {network,fetched:new Date().toISOString(),...out};
-    if (cache) {
-      mkdirSync(cacheDir,{recursive:true});
-      writeFileSync(cache,JSON.stringify(result));
+  for (let attempt=1;attempt<=2;attempt++) {
+    try {
+      const out = JSON.parse(execFileSync(process.execPath,[`${here}wallet-live-config.mjs`,network],{encoding:'utf8',stdio:['ignore','pipe','ignore']}));
+      const result = {network,fetched:new Date().toISOString(),...out};
+      if (cache) {
+        mkdirSync(cacheDir,{recursive:true});
+        writeFileSync(cache,JSON.stringify(result));
+      }
+      return result;
+    } catch (error) {
+      if (attempt===2) {
+        const age = cached() ? `the cached copy is ${Math.round((Date.now()-cached())/3600_000)} hours old; set VIMMER_TON_OFFLINE=1 to accept it` : 'there is no cached copy';
+        throw new Error(`Could not fetch the live ${network} configuration from TON Center (${String(error.message??error).split('\n')[0].slice(0,160)}); ${age}`);
+      }
     }
-    return result;
-  } catch (error) {
-    if (cache) return read();
-    throw error;
   }
 }
 

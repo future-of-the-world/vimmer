@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { beginCell, Cell, contractAddress, Dictionary, toNano } from '@ton/core';
 import { runTolkCompiler } from '@ton/tolk-js';
-import { Blockchain } from '@ton/sandbox';
+import { createChain } from './chain.mjs';
 import { snake as page } from './core-validator.mjs';
 const pageSize = 192*127; // historical multipart baseline
 
@@ -47,7 +47,7 @@ function layout(bytes,width) {
 test('storage benchmark: compare delivery fees, cells, depth, gas and annual rent',async t=>{
   const compiled = await runTolkCompiler({entrypointFileName:'store.tolk',fsReadCallback:()=>store});
   assert.equal(compiled.status,'ok',compiled.message);
-  const chain = await Blockchain.create();
+  const chain = await createChain();
   chain.now = 1900000000;
   const owner = await chain.treasury('owner'), buyer = await chain.treasury('buyer');
   const init = {code:Cell.fromBase64(compiled.codeBoc64),

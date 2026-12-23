@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Address, Cell, loadStateInit, toNano } from '@ton/core';
-import { Blockchain } from '@ton/sandbox';
+import { createChain } from './chain.mjs';
 import { plan } from './testnet.mjs';
 import { createHash } from 'node:crypto';
 import { offerKey } from './client.mjs';
@@ -36,7 +36,7 @@ test('external mainnet configuration builds a gallery from an unsigned deploymen
 });
 
 test('offline plans rotate the historical validator and replay a funded sale', async () => {
-  const net = await Blockchain.create();
+  const net = await createChain();
   const [payer,admin,buyer,treasury] = await Promise.all(['payer','admin','buyer','treasury'].map(n=>net.treasury(n)));
   const str = account => account.address.toString();
   async function replay(wallet,args) {

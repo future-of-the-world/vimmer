@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { PassThrough } from 'node:stream';
 import { Address, beginCell, Cell, toNano } from '@ton/core';
 import { keyPairFromSeed, mnemonicWordList } from '@ton/crypto';
-import { Blockchain } from '@ton/sandbox';
+import { createChain } from './chain.mjs';
 import { WalletContractV4, WalletContractV5R1 } from '@ton/ton';
 import { activeSigner, adminReview, checkAdminTarget, checkTargets, checkValidatorRollout, createTestnetRpc, createTonRpc, deploymentReview,
   readRecoveryWords, runValidatorRollout, signedPlan, testnetAddress, validatorRolloutReview, verifyAdmin } from './testnet-local-sign.mjs';
@@ -141,7 +141,7 @@ test('rate limited reads retry, but a broadcast is attempted only once', async (
 });
 
 test('an exact signed W5 deployment activates both contracts in Sandbox; collection-only keeps the same address', async () => {
-  const net = await Blockchain.create();
+  const net = await createChain();
   const alice = await net.treasury('wallet-funder');
   const treasury = await net.treasury('treasury');
   const args = ['deploy',treasury.address.toString(),alice.address.toString(),'1','0.05','0.02','500'];
@@ -255,7 +255,7 @@ test('an exact signed W5 deployment activates both contracts in Sandbox; collect
 });
 
 test('V4R2 can deploy and nominate, then W5R1 can accept and switch validators in Sandbox', async () => {
-  const net = await Blockchain.create();
+  const net = await createChain();
   const funder = await net.treasury('funder');
   const oldKeys = keyPairFromSeed(Buffer.alloc(32,9)), newKeys = keyPairFromSeed(Buffer.alloc(32,10));
   const old = WalletContractV4.create({workchain:0,publicKey:oldKeys.publicKey,walletId:123});
@@ -315,7 +315,7 @@ test('V4R2 can deploy and nominate, then W5R1 can accept and switch validators i
 
 for (const version of ['v4r2','w5r1']) {
   test(`one ${version} signer deploys then switches validators, skips an existing deployment, and stops on an unverified deploy`, async () => {
-    const net = await Blockchain.create();
+    const net = await createChain();
     const funder = await net.treasury('rollout');
     const keys = keyPairFromSeed(Buffer.alloc(32,42));
     const wallet = version === 'v4r2' ? WalletContractV4.create({workchain:0,publicKey:keys.publicKey})

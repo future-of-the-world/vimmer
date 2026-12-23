@@ -20,7 +20,8 @@ import { controllerData } from './core-controller.mjs';
 import { pricingData, policy, itemStorage } from './core-pricing.mjs';
 import { actionAllowance } from './client.mjs';
 import { canvasEngine } from './canvas-engine.mjs';
-import { accountStateSize, maxAccountStateBytes, blockTime, economicConfig, bundledConfig } from './core-chain-config.mjs';
+import { accountStateSize, maxAccountStateBytes, blockTime, economicConfig } from './core-chain-config.mjs';
+import { chainConfig } from './chain.mjs';
 
 export const DAY = 86_400, DAY_BLOCKS = DAY/blockTime, HOUR_BLOCKS = 3600/blockTime;
 export const PAGE_SIZE = 16000, FIRST_BITS = 10;
@@ -429,7 +430,7 @@ const TON = n => `${Number(n)/1e9}`;
 
 export async function simulate(options) {
   const {
-    name='scenario', days=1, rate=300, burst=0, bursts=0, wallets=20, seed=11, config=bundledConfig, start=1_900_000_000,
+    name='scenario', days=1, rate=300, burst=0, bursts=0, wallets=20, seed=11, config=chainConfig('bundled'), start=1_900_000_000,
     price=toNano('0.2'), share={dot:0.5,small:0.2,medium:0.19,large:0.1,verticals:0.01}, adversarial=false,
     ramp=null, walletBalance=toNano('30'), checkEveryDays=1, drain=null, policyChanges=[], rotations=[], outages=[], probes=[],
     finalMints=0, onEvent=null,
@@ -752,7 +753,7 @@ export async function verifyFinal(ctx,{sample=200}={}) {
 // the network's account state limit without minting sixteen thousand
 // drawings. Keys are built with the page's own 10-bit prefix; values use the
 // production Receipt (drawings) or a 256-bit drawing id (names).
-export async function probePageCapacity({config=bundledConfig,start=1_900_000_000,kind='drawings',upTo=PAGE_SIZE,step=250,prefix=0x155}={}) {
+export async function probePageCapacity({config=chainConfig('bundled'),start=1_900_000_000,kind='drawings',upTo=PAGE_SIZE,step=250,prefix=0x155}={}) {
   const {codes} = await coreArtifacts();
   const chain = await Blockchain.create({config});
   chain.now = start;

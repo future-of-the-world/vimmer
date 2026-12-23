@@ -1,19 +1,20 @@
 // Synthetic-load scenarios for the core contracts. The default run keeps
 // every scenario short enough for `npm test` and writes each report under
-// artifacts/; VIMMER_SIM_LONG=1 adds a full simulated year, VIMMER_SIM_SCALE
-// stretches the short scenarios and VIMMER_SIM_OFFLINE=1 reuses the cached
-// network configuration.
+// artifacts/; VIMMER_SIM_LONG=1 adds a full simulated year and
+// VIMMER_SIM_SCALE stretches the short scenarios. Scenarios assume mainnet
+// block limits (the bundled config at the live version, which the first test
+// checks against live mainnet); the load-step test itself runs both networks.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { Cell, toNano } from '@ton/core';
 import { simulate, verifyFinal, probePageCapacity, DAY_BLOCKS, HOUR_BLOCKS } from './core-simulation.mjs';
-import { bundledConfig, economicConfig, liveConfig, diffConfigs, describeConfig, maxAccountStateBytes } from './core-chain-config.mjs';
+import { bundledConfig, economicConfig, liveConfig, liveGlobalVersion, diffConfigs, describeConfig, maxAccountStateBytes } from './core-chain-config.mjs';
+import { chainConfig } from './chain.mjs';
 
 const LONG = process.env.VIMMER_SIM_LONG==='1';
 const SCALE = Number(process.env.VIMMER_SIM_SCALE??1);
-const ONLINE = process.env.VIMMER_SIM_OFFLINE!=='1';
 const artifacts = fileURLToPath(new URL('../artifacts/',import.meta.url));
 const json = v => JSON.stringify(v,((k,x)=>typeof x==='bigint'?x.toString():x),1);
 const tons = n => `${(Number(n)/1e9).toFixed(4)} TON`;
@@ -53,21 +54,22 @@ function expectClean(t,{report},{allowedAborted=[]}={}) {
   }
 }
 
-const live = network => ONLINE ? liveConfig(network,{cacheDir:artifacts}) : liveConfig(network,{cacheDir:artifacts,fetch:false});
 
-test('sandbox config matches live mainnet economics and differs from testnet where it does',async t=>{
-  const bundled = economicConfig(bundledConfig);
-  t.diagnostic(describeConfig(bundledConfig,{label:'bundled @ton/sandbox'}));
+test('the default sandbox config runs at the live version with mainnet economics; testnet differs where it does',async t=>{
+  const bundled = economicConfig(bundledConfig), suite = economicConfig(chainConfig('bundled'));
+  t.diagnostic(describeConfig(bundledConfig,{label:'bundled @ton/sandbox as shipped'}));
+  t.diagnostic(describeConfig(chainConfig('bundled'),{label:'suite default: bundled at the live version'}));
   assert.ok(bundled.block.gas.soft>0 && bundled.storage.length>0 && bundled.gas.values[0]>0);
+  assert.equal(suite.global.version,liveGlobalVersion,'suite default is raised to the live version');
   for (const network of ['testnet','mainnet']) {
-    const root = Cell.fromBase64(live(network).boc), e = economicConfig(root);
+    const root = Cell.fromBase64(liveConfig(network).boc), e = economicConfig(root);
     t.diagnostic(describeConfig(root,{label:`live ${network}`}));
-    for (const line of diffConfigs(bundledConfig,root)) t.diagnostic(`  ${network}: ${line}`);
-    assert.ok(e.global.version>=bundled.global.version,`${network} global version`);
+    for (const line of diffConfigs(chainConfig('bundled'),root)) t.diagnostic(`  ${network} vs suite default: ${line}`);
+    assert.equal(e.global.version,liveGlobalVersion,`${network} moved to a new global version; update liveGlobalVersion`);
     assert.ok(e.block.gas.soft>0 && e.block.bytes.soft>0,`${network} block limits`);
     assert.ok(e.storage.at(-1).cell>0,`${network} storage prices`);
   }
-  const testnet = economicConfig(Cell.fromBase64(live('testnet').boc)), mainnet = economicConfig(Cell.fromBase64(live('mainnet').boc));
+  const testnet = economicConfig(Cell.fromBase64(liveConfig('testnet').boc)), mainnet = economicConfig(Cell.fromBase64(liveConfig('mainnet').boc));
   assert.equal(mainnet.block.gas.soft,1000000,'mainnet block gas soft limit');
   assert.equal(testnet.block.gas.soft,100000,'testnet block gas soft limit is one tenth of mainnet');
 });
@@ -123,7 +125,7 @@ test('an idle year of storage rent leaves every service active and still mints',
 test('load steps find the sustained throughput ceiling under mainnet and testnet block limits',async t=>{
   const steps = {mainnet:[0.5,1,2,4,6],testnet:[0.05,0.2,0.5,1]};
   for (const [label,plateaus] of Object.entries(steps)) {
-    const config = Cell.fromBase64(live(label).boc);
+    const config = Cell.fromBase64(liveConfig(label).boc);
     const hours = plateaus.length*(HOUR_BLOCKS/8)/HOUR_BLOCKS;
     const run = await simulate({name:`saturate-${label}`,config,days:hours/24,ramp:{plateaus},wallets:80,
       share:{dot:0.6,small:0.3,medium:0.1},checkEveryDays:0});

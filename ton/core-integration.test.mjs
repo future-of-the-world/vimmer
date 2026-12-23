@@ -5,7 +5,8 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Blockchain, internal } from '@ton/sandbox';
+import { internal } from '@ton/sandbox';
+import { createChain } from './chain.mjs';
 import { Address, Cell, loadStateInit, toNano } from '@ton/core';
 import { readTargets } from './core-pricing.mjs';
 import { setItemTemplateBody } from './client.mjs';
@@ -16,7 +17,7 @@ import { canvasEngine } from './canvas-engine.mjs';
 import { canvasBudget, maxMintBoc } from './core-validator.mjs';
 
 async function fixture(t) {
-  const chain = await Blockchain.create();
+  const chain = await createChain();
   chain.now = 1900000000;
   const [admin,treasury,artist] = await Promise.all(['admin','treasury','artist'].map(n=>chain.treasury(n)));
   const str = x => x.address.toString({testOnly:true});

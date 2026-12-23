@@ -7,7 +7,7 @@ import { PassThrough } from 'node:stream';
 import { spawnSync } from 'node:child_process';
 import { Address, Cell, toNano } from '@ton/core';
 import { keyPairFromSeed, mnemonicWordList } from '@ton/crypto';
-import { Blockchain } from '@ton/sandbox';
+import { createChain } from './chain.mjs';
 import { WalletContractV4, WalletContractV5R1 } from '@ton/ton';
 import { readRecoveryWords } from './testnet-local-sign.mjs';
 import { prepareDeployment, deployTestnet } from './deploy-testnet.mjs';
@@ -54,7 +54,7 @@ test('deployment offers both hidden recovery modes with correction and cancellat
 });
 
 async function fixture(t,version) {
-  const chain = await Blockchain.create();
+  const chain = await createChain();
   const funder = await chain.treasury('test');
   const wallet = version==='v4r2' ? WalletContractV4.create({workchain:0,publicKey:keys.publicKey})
     : WalletContractV5R1.create({publicKey:keys.publicKey,walletId:{networkGlobalId:-3}});

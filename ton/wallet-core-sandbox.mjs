@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { Address, Cell } from '@ton/core';
 import { WalletContractV5R1 } from '@ton/ton';
-import { Blockchain } from '@ton/sandbox';
+import { createChain } from './chain.mjs';
 import { deploymentHashes } from './core-release.mjs';
 import { checkRoute } from './core-verify.mjs';
 
 const fixture = JSON.parse(readFileSync(0, 'utf8'));
-const chain = await Blockchain.create();
+const chain = await createChain();
 const funder = await chain.treasury('test');
 const wallet = WalletContractV5R1.create({
   publicKey: Buffer.from(fixture.publicKey), walletId: {networkGlobalId: -3},

@@ -4,7 +4,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { capture, monitoringWindow } from './monitoring.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { Blockchain, createShardAccount, internal } from '@ton/sandbox';
+import { createShardAccount, internal } from '@ton/sandbox';
+import { createChain } from './chain.mjs';
 import { Address, beginCell, Cell, contractAddress, Dictionary, storeShardAccount, toNano } from '@ton/core';
 import { code, plan as makePlan } from './testnet.mjs';
 import { canvasBudget, contentTree, expireScan, submission, validatorData, validationAllowance, validationCells } from './core-validator.mjs';
@@ -27,7 +28,7 @@ const arg = value => ({type:'int',value});
 const op = tx => tx.inMessage?.body.bits.length >= 32 && tx.inMessage.body.beginParse().preloadUint(32);
 const rejected = receipt => receipt.transactions.find(t=>op(t)===0x52454a32)?.inMessage.info.value.coins;
 const setup = async () => {
-  const chain = await Blockchain.create();
+  const chain = await createChain();
   chain.now = 1900000000;
   const [admin,alice,bob,treasury] = await Promise.all(['admin','alice','bob','treasury'].map(n=>chain.treasury(n)));
   async function deploy(code,data) {

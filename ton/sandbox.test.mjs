@@ -8,7 +8,8 @@ import { canvasEngine } from './canvas-engine.mjs';
 import test, { before } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { Blockchain, internal } from '@ton/sandbox';
+import { internal } from '@ton/sandbox';
+import { createChain } from './chain.mjs';
 import { beginCell, contractAddress, toNano } from '@ton/core';
 
 const engine = canvasEngine();
@@ -63,7 +64,7 @@ async function minted() {
 }
 
 before(async () => {
-  chain = await Blockchain.create(); chain.now = 1800000000;
+  chain = await createChain(); chain.now = 1800000000;
   [admin,alice,bob,cara,treasury] = await Promise.all(['admin','alice','bob','cara','treasury'].map(name=>chain.treasury(name)));
   const [vCode,cCode,iCode] = await Promise.all(['validator-v1','collection','item'].map(code));
   itemCode = iCode;
