@@ -227,7 +227,7 @@ pub(super) fn run(op: &str, input: &str, rest: &[&str], named: bool) -> Result<(
         return Ok(());
     }
     if let Some(method) = method {
-        let result = rpc.getter(network, addr, method)?;
+        let result = rpc.getter(network, addr, method, &[])?;
         if options.json {
             json(&result.raw)?;
         } else {

@@ -4,7 +4,7 @@ use crate::{Gram, Network, Result, Toncenter};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::collections::HashMap;
-use ton_core::{cell::TonCell, traits::tlb::TLB};
+use ton_core::{cell::TonCell, traits::tlb::TLB, types::tlb_core::MsgAddress};
 pub use ton_core::{cell::TonHash, types::TonAddress};
 
 /// Resolve an explicitly supplied address. TonAddress discards the test-only tag.
@@ -113,6 +113,79 @@ pub struct GetResult {
     pub exit_code: i32,
     pub gas_used: u64,
     pub stack: Vec<Value>,
+}
+
+impl GetResult {
+    fn entry(&self, index: usize) -> Result<&Value> {
+        if !matches!(self.exit_code, 0 | 1) {
+            return Err(format!("getter exited with code {}", self.exit_code).into());
+        }
+        self.stack.get(index).ok_or_else(|| {
+            format!(
+                "getter returned {} values; expected at least {}",
+                self.stack.len(),
+                index + 1
+            )
+            .into()
+        })
+    }
+
+    // TON Center v3 writes integers as 0x-prefixed hex, or decimal, with a
+    // leading minus; TVM true arrives as -1.
+    pub fn number(&self, index: usize) -> Result<i128> {
+        let entry = self.entry(index)?;
+        if entry["type"] != "num" {
+            return Err(format!("getter value {index} is not a number").into());
+        }
+        let value = entry["value"]
+            .as_str()
+            .ok_or("getter returned no number value")?;
+        let (negative, digits) = value
+            .strip_prefix('-')
+            .map_or((false, value), |d| (true, d));
+        let magnitude = if let Some(hex) = digits.strip_prefix("0x") {
+            u128::from_str_radix(hex, 16)
+        } else {
+            digits.parse::<u128>()
+        }
+        .map_err(|_| format!("getter returned an unreadable number {value:?}"))?;
+        let magnitude = i128::try_from(magnitude)
+            .map_err(|_| format!("getter returned an out-of-range number {value:?}"))?;
+        Ok(if negative { -magnitude } else { magnitude })
+    }
+
+    pub fn coins(&self, index: usize) -> Result<Gram> {
+        Ok(Gram(
+            u128::try_from(self.number(index)?).map_err(|_| "getter returned a negative amount")?,
+        ))
+    }
+
+    pub fn flag(&self, index: usize) -> Result<bool> {
+        Ok(self.number(index)? != 0)
+    }
+
+    // An address result is a cell holding exactly one address; null is addr_none.
+    pub fn address(&self, index: usize) -> Result<TonAddress> {
+        self.optional_address(index)?
+            .ok_or_else(|| format!("getter value {index} is a null address").into())
+    }
+
+    pub fn optional_address(&self, index: usize) -> Result<Option<TonAddress>> {
+        let entry = self.entry(index)?;
+        if entry["type"] != "cell" {
+            return Err(format!("getter value {index} is not an address").into());
+        }
+        let boc = entry["value"]
+            .as_str()
+            .ok_or("getter returned no cell value")?;
+        let cell = TonCell::from_boc_base64(boc)?;
+        let mut parser = cell.parser();
+        let address = match MsgAddress::read(&mut parser)? {
+            MsgAddress::Int(inner) => Some(TonAddress::from_msg_address(inner)?),
+            _ => None,
+        };
+        Ok(address)
+    }
 }
 
 #[derive(Deserialize)]
@@ -289,12 +362,13 @@ impl Toncenter {
         network: Network,
         address: TonAddress,
         method: &str,
+        stack: &[Value],
     ) -> Result<Record<GetResult>> {
         #[derive(Serialize)]
         struct Request<'a> {
             address: String,
             method: &'a str,
-            stack: [(); 0],
+            stack: &'a [Value],
         }
         Record::parse(self.post(
             network,
@@ -302,7 +376,7 @@ impl Toncenter {
             Request {
                 address: address.to_hex(),
                 method,
-                stack: [],
+                stack,
             },
         )?)
     }
@@ -377,6 +451,45 @@ mod tests {
             id
         );
         assert!(hash("bad").is_err());
+    }
+
+    #[test]
+    fn getter_values_follow_ton_center_v3_encoding() -> Result<()> {
+        let (addr, _) = address("0QCf9EYCGEnzNflKo0BRm4IM0g2i094C_uqgJBSBmHZMUG87", false)?;
+        let mut cell = TonCell::builder();
+        addr.to_msg_address_int().write(&mut cell)?;
+        let mut empty = TonCell::builder();
+        TonAddress::ZERO.to_msg_address_none()?.write(&mut empty)?;
+        let result: GetResult = serde_json::from_value(serde_json::json!({
+            "exit_code": 0, "gas_used": 1, "stack": [
+                {"type":"num","value":"0x1"},
+                {"type":"num","value":"0xee6b280"},
+                {"type":"num","value":"-0x1"},
+                {"type":"num","value":"42"},
+                {"type":"cell","value": cell.build()?.to_boc_base64()?},
+                {"type":"cell","value": empty.build()?.to_boc_base64()?},
+                {"type":"cell","value": TonCell::empty().to_boc_base64()?},
+                {"type":"num","value":"0x0"}
+            ]
+        }))?;
+        assert_eq!(result.number(0)?, 1);
+        assert_eq!(result.number(1)?, 250_000_000);
+        assert_eq!(result.number(2)?, -1);
+        assert_eq!(result.number(3)?, 42);
+        assert!(result.flag(2)? && !result.flag(7)?);
+        assert_eq!(result.coins(1)?, Gram(250_000_000));
+        assert_eq!(result.address(4)?, addr);
+        assert_eq!(result.optional_address(5)?, None);
+        assert!(result.address(5).is_err());
+        assert!(result.number(4).is_err());
+        assert!(result.number(8).is_err());
+        assert!(result.coins(2).is_err());
+        assert!(result.optional_address(6).is_err());
+        let failed: GetResult = serde_json::from_value(
+            serde_json::json!({"exit_code": 9, "gas_used": 0, "stack": []}),
+        )?;
+        assert!(failed.number(0).is_err());
+        Ok(())
     }
 
     #[test]
