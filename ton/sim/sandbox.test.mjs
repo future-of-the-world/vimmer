@@ -3,8 +3,9 @@ import { acceptAdminBody, acceptOfferBody, actionAllowance, cancelOfferBody, col
   placeOfferBody, reclaimBody, retryAckBody, setConfigBody, setItemTemplateBody, setValidatorBody } from '../protocol/client.mjs';
 import { mintAllowance, mintBody, packVma } from './historical-mint-fixture.mjs';
 import { code } from '../cli/testnet.mjs';
-import { canvasBudget, submission, validatorData, validationAllowance } from '../protocol/core-validator.mjs';
+import { submission } from '../protocol/core-validator.mjs';
 import { canvasEngine } from '../build/canvas-engine.mjs';
+import { coreOracle } from './core-oracle.mjs';
 import test, { before } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -326,37 +327,8 @@ function strokeBytes(strokes) {
   return Uint8Array.from(bytes);
 }
 
-// Frozen historical contracts use explicit fixtures. Exercise the new core over
-// actual Check messages so hashing, checkpoints and the quote are tested too.
-async function coreOracle() {
-  await chain.loadFrom(initial);
-  const init = {code:await code('core/validator'),data:validatorData(1,admin.address)};
-  const dest = contractAddress(0,init);
-  await admin.send({to:dest,value:n('0.2'),init});
-
-  return async (bytes,label,expected) => {
-    let work;
-    try { work = engine.validate_mint_vma(bytes,canvasBudget.bytes,canvasBudget.strokes); } catch {}
-    const ok = Boolean(work);
-    if (expected !== undefined) assert.equal(ok,expected,label);
-    const signed = submission(bytes,alice.address,{handle:'Check',revision:1,route:1});
-    const draft = signed.beginParse().loadRef();
-    const check = beginCell().storeUint(0x43484b21,32).storeUint(1,64).storeAddress(alice.address).storeRef(draft).endCell();
-    const receipt = await send(alice,check,ok ? validationAllowance(bytes,work) : n('5'),dest);
-    for (const tx of receipt.transactions) exit(tx);
-    const decision = txAt(receipt,alice.address,0x44454349).inMessage.body.beginParse();
-    decision.skip(96);
-    assert(decision.loadAddress().equals(alice.address));
-    assert.equal(decision.loadUint(32)===0,ok,label);
-    const issue = decision.loadMaybeRef();
-    assert.equal(Boolean(issue),ok);
-    if (ok) assert.equal(issue.beginParse().skip(96).loadUintBig(256),fingerprint(bytes));
-    return ok;
-  };
-}
-
 test('core packed vectors, coverage, row predictors and logical work match Canvas',async()=>{
-  const compare = await coreOracle();
+  const compare = await coreOracle({chain,snapshot:initial,admin,alice,engine});
   const packed = hex => Buffer.from('564d41'+hex,'hex');
   for (const tail of [
     'e0','fe1d002010c0', // dot and two touching, non-collinear diagonals
@@ -458,9 +430,9 @@ test('seeded differential fuzz: WASM reference vs TVM, packed records and mutati
     state ^= state << 13; state ^= state >>> 17; state ^= state << 5;
     return (state >>> 0) % n;
   }
-  const oracle = await coreOracle();
+  const oracle = await coreOracle({chain,snapshot:initial,admin,alice,engine});
   async function compare(bytes,label) {
-    if (await oracle(bytes,`seed=${seed} case=${label}`)) accepted++; else rejected++;
+    if ((await oracle(bytes,`seed=${seed} case=${label}`)) === 0) accepted++; else rejected++;
   }
   const ops = ['h','j','k','l','f;kl;',';jl;',';hj;',';kh;',"'gfljg",'agkljhg','ddddddddddddddl'];
   for (let i = 0; i < 128; i++) {

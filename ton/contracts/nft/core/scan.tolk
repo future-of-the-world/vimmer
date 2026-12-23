@@ -67,6 +67,8 @@ fun part(mutate s: slice, mutate leaf: uint16, leaves: map<uint16, cell>, n: int
     } else {
         s = s.loadRef().beginParse();
     }
+    // A truncated stream can end in a short cell before the group does.
+    assert (s.remainingBitsCount() >= n-k) throw BAD_VMA;
     return (head<<(n-k))|s.loadUint(n-k);
 }
 
@@ -264,6 +266,7 @@ fun checkDots(points: int, x: int, y: int, dx: int, dy: int) {
 
 fun startCanvasScan(payload: cell, size: int, leaves: map<uint16, cell>, total: int): (CanvasScan,int) {
     var s = payload.beginParse();
+    assert (s.remainingBitsCount() >= 24) throw BAD_VMA;
     assert (s.loadUint(24) == 0x564d41) throw BAD_VMA;
     var flags = 0;
     var remaining = 0;
@@ -279,6 +282,7 @@ fun startCanvasScan(payload: cell, size: int, leaves: map<uint16, cell>, total: 
         if ((flags&SHORT) != 0) {
             widths = (4<<16)|(5<<11)|(2<<6)|5;
         } else {
+            assert (s.remainingBitsCount() >= 24) throw BAD_VMA;
             widths = s.loadUint(24);
             assert (widths>0 && widths<(1<<21) && (widths&63) <= 32) throw BAD_VMA;
         }
