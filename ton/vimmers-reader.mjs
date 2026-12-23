@@ -162,6 +162,14 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
   const matchesId = (bytes, id) => bytes instanceof Uint8Array && bytes.length > 0 && bytes.length <= (core ? canvasBudget.bytes : 8192) &&
     sha256_sync(Buffer.from(bytes)).toString('hex') === id;
 
+  // Derive Item addresses locally from the same initializer as the Collection.
+  function derivedItem(id) {
+    if (!core) return null;
+    const code = Cell.fromBase64(config.initializer);
+    if (code.hash().toString('hex')!==config.mintCode.initializer) throw Error('Unexpected initializer');
+    return {id:hexId(id),address:format(contractAddress(0,{code,data:identity(vimmersContract,id)})),derived:true};
+  }
+
   async function readBytes(address,id,individual,signal) {
     const info = await get(address,'get_drawing_info',[],signal);
     const size = Number(stackValue(info,2,'num'));
@@ -192,7 +200,21 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
   }
 
   // No name or metadata lookup is needed to render the authenticated bytes.
+  // One indexed state read replaces the six getters: the address is derived
+  // from the pinned initializer, so an active Item with the pinned code is
+  // itself the proof of the mint. Only an unavailable index or a foreign
+  // template falls back to the getters.
   async function previewBytes(id) {
+    const item = derivedItem(id);
+    if (item) {
+      let state;
+      try { state = (await accountStates([item])).get(item.address); }
+      catch { /* The V2 getters can still be available when the index is down. */ }
+      if (state?.status === 'active') {
+        return decodeArtwork(item, state)?.bytes ?? (await readArt(Address.parse(item.address), id)).bytes;
+      }
+      if (state) return null;
+    }
     if (await claimStatus(id) !== 2n) return null;
     return (await readArt(await itemAddress(id), id)).bytes;
   }
@@ -344,15 +366,12 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
     if (!Array.isArray(rows) || rows.length>limit || typeof more!=='boolean' || (more && rows.length!==limit)) {
       throw Error('Invalid search page');
     }
-    const code = Cell.fromBase64(config.initializer);
-    if (code.hash().toString('hex')!==config.mintCode.initializer) throw Error('Unexpected initializer');
     let cursor = after || '';
     const items = rows.map(({name,id})=>{
       if (!validName(name) || name!==name.toLowerCase() || !name.startsWith(prefix) ||
           name<=cursor || typeof id!=='string' || !/^[0-9a-f]{64}$/.test(id)) throw Error('Invalid search result');
       cursor = name;
-      const data = identity(vimmersContract,BigInt('0x'+id));
-      return {id,address:format(contractAddress(0,{code,data})),searchName:name};
+      return {...derivedItem(BigInt('0x'+id)),searchName:name};
     });
     return { items:await drawings(items,cache,signal,limit), after:more ? cursor : null };
   }
@@ -378,7 +397,7 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
 
   function decodeArtwork(item, state) {
     if (!itemCodeHash || state?.status !== 'active' || state.code_hash !== itemCodeHash ||
-        (!item.searchName && (item.codeHash !== itemCodeHash || state.data_hash !== item.dataHash)) ||
+        (!item.derived && (item.codeHash !== itemCodeHash || state.data_hash !== item.dataHash)) ||
         state.code_boc.length > 36_000 || state.data_boc.length > 500_000) return;
     const root = Cell.fromBase64(state.data_boc);
     if (root.isExotic || root.hash().toString('base64') !== state.data_hash ||

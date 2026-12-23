@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Address, beginCell, Cell } from '@ton/core';
+import { Address, beginCell, Cell, contractAddress } from '@ton/core';
 import { createHash } from 'node:crypto';
 import { code } from './testnet.mjs';
-import { artwork } from './core-item.mjs';
+import { artwork, identity } from './core-item.mjs';
 import { createReader, readDrawing } from './vimmers-reader.mjs';
 
 const config = { vimmersAddress: `0:${'f'.repeat(64)}`, network: 'testnet', rpc: 'https://rpc.invalid' };
@@ -239,6 +239,60 @@ test('previews require a confirmed claim and hash-verified item bytes', async ()
   assert.deepEqual(await read(), art);
   bytes = Uint8Array.of(9);
   await assert.rejects(read(), /on-chain ID/);
+});
+
+test('core preview renders from one indexed state and only falls back to the getters when needed', async () => {
+  const template = await code('core/item'), initializer = await code('core/initializer');
+  const core = {...config, controllerCodeHash:'core', initializer:initializer.toBoc().toString('base64'),
+    mintCode:{item:template.hash().toString('hex'),initializer:initializer.hash().toString('hex')}};
+  const bytes = Buffer.concat([Buffer.from('564d41e0','hex'),Buffer.alloc(7)]);
+  const id = BigInt('0x'+createHash('sha256').update(bytes).digest('hex'));
+  const {descriptor,content} = artwork(bytes,'symbol');
+  const data = beginCell().storeAddress(Address.parse(config.vimmersAddress)).storeBuffer(Buffer.from(id.toString(16).padStart(64,'0'),'hex'))
+    .storeUint(1,64).storeAddress(Address.parse(owner)).storeRef(descriptor).storeRef(content).endCell();
+  const address = contractAddress(0,{code:initializer,data:identity(Address.parse(config.vimmersAddress),id)})
+    .toString({testOnly:true,bounceable:false});
+  const state = {address,status:'active',code_hash:template.hash().toString('base64'),data_hash:data.hash().toString('base64'),
+    code_boc:template.toBoc().toString('base64'),data_boc:data.toBoc().toString('base64')};
+  let current = state, available = true;
+  const calls = [];
+  const cell = builder => ['cell', {bytes:builder.endCell().toBoc().toString('base64')}];
+  const account = value => cell(beginCell().storeAddress(Address.parse(value)));
+  const reader = createReader(core, {wait:async () => {}, fetcher:async (url,{body})=>{
+    if (!body) {
+      calls.push('accountStates');
+      if (!available) throw Error('index down');
+      const request = new URL(url);
+      assert.equal(request.pathname,'/api/v3/accountStates');
+      assert.deepEqual(request.searchParams.getAll('address'),[address]);
+      assert.equal(request.searchParams.get('include_boc'),'true');
+      return Response.json({accounts:[current]});
+    }
+    const {method} = JSON.parse(body);
+    calls.push(method);
+    if (method === 'get_registry') {
+      return Response.json({ok:true,result:{exit_code:0,stack:[['num','-1'],['num','0'],account(owner)]}});
+    }
+    assert.equal(method,'get_nft_data');
+    return Response.json({ok:true,result:{exit_code:0,stack:[
+      ['num','-1'], ['num',id.toString()], account(owner), account(owner), cell(beginCell()),
+    ]}});
+  }});
+  // The happy path is one indexed read; no getter runs.
+  assert.deepEqual(await reader.previewBytes(id), new Uint8Array(bytes));
+  assert.deepEqual(calls,['accountStates']);
+  // An Item that was never installed is not a minted drawing; still one read.
+  calls.length = 0; current = {...state,status:'uninitialized'};
+  assert.equal(await reader.previewBytes(id), null);
+  assert.deepEqual(calls,['accountStates']);
+  // A foreign template may keep the getter ABI: only the Item getters run, no registry lookup.
+  calls.length = 0; current = {...state,code_hash:'other'};
+  await assert.rejects(reader.previewBytes(id), /Item does not match/);
+  assert.deepEqual(calls,['accountStates','get_nft_data']);
+  // An unavailable index falls back to the registry claim status.
+  calls.length = 0; current = state; available = false;
+  assert.equal(await reader.previewBytes(id), null);
+  assert.deepEqual(calls,['accountStates','get_registry']);
 });
 
 test('mint preflight rejects pending and completed claims before quoting a retry', async () => {
