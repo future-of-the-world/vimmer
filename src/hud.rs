@@ -265,6 +265,13 @@ fn glyph_top_offset(layout: &TextLayoutInfo) -> Option<f32> {
         .map(|top| top / layout.scale_factor)
 }
 
+// Parley shapes an empty string as a fake space so a cursor can be sized. Native
+// builds resolve that space to a system font, so an empty label reports a
+// non-zero size without any glyph. Only labels with content earn paper.
+fn has_content(text: &Text2d) -> bool {
+    !text.0.trim().is_empty()
+}
+
 fn text_group(node: Option<&SceneNode>, world: Option<&WorldNode>) -> Option<Group> {
     match (node, world) {
         (Some(SceneNode::Coordinates), _) => Some(Group::Coordinates),
@@ -423,16 +430,14 @@ fn paint(
         (With<CounterInkIndicator>, Without<Island>, Without<Text2d>),
     >,
     mut ink_dot: Query<&mut Visibility, (With<CounterInkDot>, Without<CounterInkIndicator>)>,
-    mut texts: Query<
-        (
-            Option<&SceneNode>,
-            Option<&WorldNode>,
-            &TextLayoutInfo,
-            &Anchor,
-            &mut Transform,
-        ),
-        With<Text2d>,
-    >,
+    mut texts: Query<(
+        Option<&SceneNode>,
+        Option<&WorldNode>,
+        &TextLayoutInfo,
+        &Anchor,
+        &Text2d,
+        &mut Transform,
+    )>,
 ) {
     let _span = crate::profile::span(crate::profile::Stage::Hud);
     let size = Vec2::new(window.width(), window.height());
@@ -445,8 +450,8 @@ fn paint(
     let fullmap = map.as_ref().is_some_and(|m| m.active);
     let coordinate_fit = texts
         .iter()
-        .filter(|(node, world, ..)| is_coordinate(*node, *world))
-        .map(|(node, world, layout, anchor, transform)| {
+        .filter(|(node, world, _, _, text, _)| is_coordinate(*node, *world) && has_content(text))
+        .map(|(node, world, layout, anchor, _, transform)| {
             let slot = text_group(node, world)
                 .unwrap()
                 .slot(size, mode, &utility_layout);
@@ -464,7 +469,7 @@ fn paint(
             .flatten()
     });
     let mut counter_glyph_top = None;
-    for (node, world, layout, anchor, mut transform) in &mut texts {
+    for (node, world, layout, anchor, text, mut transform) in &mut texts {
         let Some(group) = text_group(node, world) else {
             continue;
         };
@@ -521,7 +526,7 @@ fn paint(
         };
         let text_scale = base_scale * fit;
         transform.scale = Vec3::splat(text_scale);
-        if layout.size.cmpgt(Vec2::ZERO).all() {
+        if has_content(text) && layout.size.cmpgt(Vec2::ZERO).all() {
             let text = text_rectangle(position, anchor, layout.size * text_scale);
             if group == Group::Counter {
                 counter_glyph_top = glyph_top_offset(layout).map(|y| text.max.y - y * text_scale);
@@ -1057,6 +1062,130 @@ mod tests {
             app.world().get::<Transform>(target).unwrap().scale,
             Vec3::splat(scene::ui_scale(SIZES[7]))
         );
+    }
+
+    // Bevy lays out an empty Text2d as a fake space. Native builds resolve that
+    // space to a system font, so the layout reports a small size with no glyphs.
+    #[test]
+    fn empty_rows_from_the_real_text_pipeline_leave_no_paper_island() {
+        use bevy::{
+            asset::AssetId,
+            camera::{ComputedCameraValues, RenderTargetInfo, visibility::VisibleEntities},
+            sprite::update_text2d_layout,
+            text::{
+                Font, FontAtlasSet, FontCx, LayoutCx, RemSize, ScaleCx, TextIterScratch,
+                TextPipeline, detect_text_needs_rerender,
+            },
+        };
+
+        fn pipeline(mode: Mode) -> App {
+            let mut app = crate::tests::mode_app(mode);
+            app.init_resource::<Assets<Font>>()
+                .init_resource::<Assets<Image>>()
+                .init_resource::<Assets<TextureAtlasLayout>>()
+                .init_resource::<FontAtlasSet>()
+                .init_resource::<TextPipeline>()
+                .init_resource::<FontCx>()
+                .init_resource::<LayoutCx>()
+                .init_resource::<ScaleCx>()
+                .init_resource::<TextIterScratch>()
+                .init_resource::<RemSize>()
+                .init_resource::<Assets<Mesh>>()
+                .init_resource::<Assets<ColorMaterial>>();
+            // Bevy keeps its default font at the default asset id.
+            app.world_mut()
+                .resource_mut::<Assets<Font>>()
+                .insert(
+                    AssetId::default(),
+                    Font::from_bytes(
+                        include_bytes!("../assets/fonts/FiraMono-Regular.ttf").to_vec(),
+                    ),
+                )
+                .unwrap();
+            // Text layout only runs for a camera that sees a sprite-class entity.
+            let mut visible = VisibleEntities::default();
+            visible.push(
+                Entity::PLACEHOLDER,
+                core::any::TypeId::of::<bevy::sprite::Sprite>(),
+            );
+            app.world_mut().spawn((
+                Camera {
+                    computed: ComputedCameraValues {
+                        target_info: Some(RenderTargetInfo {
+                            physical_size: UVec2::new(1920, 1280),
+                            scale_factor: 2.0,
+                        }),
+                        ..default()
+                    },
+                    ..default()
+                },
+                visible,
+            ));
+            app.add_systems(
+                Startup,
+                |mut commands: Commands,
+                 mut meshes: ResMut<Assets<Mesh>>,
+                 mut materials: ResMut<Assets<ColorMaterial>>| {
+                    scene::spawn(&mut commands, &mut meshes, &mut materials);
+                    spawn(&mut commands, &mut meshes, &mut materials);
+                },
+            )
+            .add_systems(Update, scene::paint)
+            .add_systems(
+                PostUpdate,
+                (
+                    detect_text_needs_rerender,
+                    update_text2d_layout,
+                    paint,
+                    apply_visibility,
+                )
+                    .chain(),
+            );
+            for _ in 0..3 {
+                app.update();
+            }
+            app
+        }
+
+        let row = |app: &mut App, group: Group| {
+            let mut query = app.world_mut().query::<(&Island, &Transform)>();
+            let (island, transform) = query
+                .iter(app.world())
+                .find(|(island, _)| island.group == group)
+                .unwrap();
+            (island.rectangle, transform.scale)
+        };
+        let label = |app: &mut App, node: WorldNode| {
+            app.world_mut()
+                .query_filtered::<(&WorldNode, &TextLayoutInfo), With<Text2d>>()
+                .iter(app.world())
+                .find(|(world, _)| **world == node)
+                .unwrap()
+                .1
+                .glyphs
+                .len()
+        };
+
+        for mode in [Mode::Hub, Mode::Canvas] {
+            let mut app = pipeline(mode);
+            assert_eq!(label(&mut app, WorldNode::Clock), 0, "{mode:?}");
+            assert_eq!(label(&mut app, WorldNode::MissionLabel), 0, "{mode:?}");
+            for group in [Group::Mission, Group::Clock] {
+                assert_eq!(
+                    row(&mut app, group),
+                    (None, Vec3::ZERO),
+                    "{mode:?} {group:?}"
+                );
+            }
+        }
+        // The same pipeline still paints rows that carry glyphs.
+        let mut app = pipeline(Mode::Journey);
+        assert!(label(&mut app, WorldNode::Clock) > 0);
+        for group in [Group::Mission, Group::Clock] {
+            let (rectangle, scale) = row(&mut app, group);
+            assert!(rectangle.is_some(), "{group:?}");
+            assert_eq!(scale, Vec3::ONE);
+        }
     }
 
     #[test]

@@ -19,7 +19,7 @@ pub(crate) const HEADER_TOP_ROW: f32 = 29.0;
 const PAPER: Color = Color::srgb_u8(0xD4, 0xD6, 0xD1);
 const INK: Color = Color::srgb_u8(0x42, 0x49, 0x40);
 
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum WorldNode {
     Goal,
     GoalFill,
