@@ -170,8 +170,16 @@ impl GetResult {
             .ok_or_else(|| format!("getter value {index} is a null address").into())
     }
 
+    // A nullable address that is absent arrives as TVM null: an empty list.
     pub fn optional_address(&self, index: usize) -> Result<Option<TonAddress>> {
         let entry = self.entry(index)?;
+        if entry["type"] == "list" {
+            return if entry["value"].as_array().is_some_and(Vec::is_empty) {
+                Ok(None)
+            } else {
+                Err(format!("getter value {index} is not an address").into())
+            };
+        }
         if entry["type"] != "cell" {
             return Err(format!("getter value {index} is not an address").into());
         }
@@ -469,7 +477,9 @@ mod tests {
                 {"type":"cell","value": cell.build()?.to_boc_base64()?},
                 {"type":"cell","value": empty.build()?.to_boc_base64()?},
                 {"type":"cell","value": TonCell::empty().to_boc_base64()?},
-                {"type":"num","value":"0x0"}
+                {"type":"num","value":"0x0"},
+                {"type":"list","value":[]},
+                {"type":"list","value":[{"type":"num","value":"0x1"}]}
             ]
         }))?;
         assert_eq!(result.number(0)?, 1);
@@ -485,6 +495,10 @@ mod tests {
         assert!(result.number(8).is_err());
         assert!(result.coins(2).is_err());
         assert!(result.optional_address(6).is_err());
+        // get_successor of a Validator that was never retired.
+        assert_eq!(result.optional_address(8)?, None);
+        assert!(result.address(8).is_err());
+        assert!(result.optional_address(9).is_err());
         let failed: GetResult = serde_json::from_value(
             serde_json::json!({"exit_code": 9, "gas_used": 0, "stack": []}),
         )?;

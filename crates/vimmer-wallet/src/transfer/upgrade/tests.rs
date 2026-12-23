@@ -17,10 +17,9 @@ fn address(address: TonAddress) -> Result<Value> {
     Ok(json!({"type": "cell", "value": cell.build()?.to_boc_base64()?}))
 }
 
-fn null_address() -> Result<Value> {
-    let mut cell = TonCell::builder();
-    TonAddress::ZERO.to_msg_address_none()?.write(&mut cell)?;
-    Ok(json!({"type": "cell", "value": cell.build()?.to_boc_base64()?}))
+// TON Center v3 returns an absent `address?` as TVM null.
+fn null_address() -> Value {
+    json!({"type": "list", "value": []})
 }
 
 fn active(code: &str, balance: &str) -> Value {
@@ -212,7 +211,7 @@ impl World {
             "get_migration",
             vec![num(ROLE_VALIDATOR), address(owner)?, num(0)],
         );
-        table.getter(previous, "get_successor", vec![null_address()?]);
+        table.getter(previous, "get_successor", vec![null_address()]);
         table.getter(previous, "get_capacity", vec![num(0); 6]);
         table.getter(
             previous,
