@@ -61,7 +61,7 @@ export const gallery = {
     [`reveal-${size}`, `A · ${size} characters · Tap shortened name to expand`],
     [`adaptive-${size}`, `B · ${size} characters · Adaptive font size`],
   ])),
-  drawing: { detail: 'Drawing · TON →', cached: 'Restored drawing',
+  drawing: { detail: 'Drawing · TON ↗', cached: 'Restored drawing',
     'long-name': 'Long drawing title', preview: 'Preview unavailable',
     'canvas-error': 'Allow pop-ups to open Canvas' },
 };
