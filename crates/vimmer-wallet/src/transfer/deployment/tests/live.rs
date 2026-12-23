@@ -1,7 +1,9 @@
+use super::super::core::{Target, bundle, cell, validator_data};
 use super::*;
 use crate::transfer::tests::sandbox::funded;
+use crate::upgrade::{RESERVE, Upgrade};
 use ton::block_tlb::{
-    AccountState, AccountStateActive, MaybeAccount, Msg, ShardAccount, StateInit, TxDescr,
+    AccountState, AccountStateActive, MaybeAccount, Msg, ShardAccount, StateInit, Tx, TxDescr,
 };
 use ton::emulators::{
     emul_bc_config::EmulBCConfig,
@@ -144,7 +146,7 @@ fn check_network(network: &str) -> Result<()> {
         );
     }
     assert!(deployment.check_states(|addr| state(&contracts[&addr]))? == Stage::Authorize);
-    let sender = sent.shard_account_parsed()?;
+    let mut sender = sent.shard_account_parsed()?;
     let tx = emulate(
         &sender,
         sign(&deployment, Stage::Authorize, &sender)?,
@@ -157,5 +159,73 @@ fn check_network(network: &str) -> Result<()> {
     assert_eq!(TonAddress::from_msg_address(msg.dst())?, addr);
     contracts.insert(addr, deliver(&contracts[&addr], msg, 4_000_000)?);
     assert!(deployment.check_states(|addr| state(&contracts[&addr]))? == Stage::Complete);
+
+    // The same wallet then upgrades the Validator: deploy the replacement with its
+    // operating reserve, switch the Controller, retire the previous Validator.
+    let validator = cell(&bundle()?, "validator")?;
+    let previous = deployment.core.targets[0].address;
+    let upgrade = Upgrade::assemble(
+        Collection::new("upgrade", &deployment.collection.address)?,
+        admin.clone(),
+        deployment.core.controller().address,
+        1,
+        Some(previous),
+        Target::new(
+            "Validator",
+            validator.clone(),
+            validator_data(addr, 0)?,
+            None,
+            RESERVE.0,
+        )?,
+        *validator.hash()?,
+    );
+    let (replacement, controller) = (upgrade.validator(), deployment.core.controller().address);
+    let apply = |state: &ShardAccount, message: &[u8], lt| -> Result<(ShardAccount, Tx)> {
+        let result = emulate(state, message.to_vec(), lt)?;
+        let tx = result.tx_parsed()?;
+        assert!(matches!(&*tx.descr, TxDescr::Ord(d) if !d.aborted));
+        Ok((result.shard_account_parsed()?, tx))
+    };
+    let balance = |s: &ShardAccount| s.account.get_balance().map_or(0, |c| c.to_u128());
+    let before = balance(&contracts[&previous]);
+    let mut lt = 5_000_000;
+    for (step, target) in [replacement, controller, previous].into_iter().enumerate() {
+        let signed = STANDARD.decode(upgrade.signed_step(step, &state(&sender)?, &accounts)?)?;
+        let (after, tx) = apply(&sender, &signed, lt)?;
+        assert_eq!(tx.out_msgs_cnt, 1);
+        assert_eq!(tx.descr.action().unwrap().skipped_actions, 0);
+        let message = tx.msgs.out_msgs[0].clone();
+        assert_eq!(TonAddress::from_msg_address(message.dst())?, target);
+        sender = after;
+        lt += 1_000_000;
+        let (next, delivered) = apply(
+            contracts.get(&target).unwrap_or(&ShardAccount::NON_EXIST),
+            &message.to_boc()?,
+            lt,
+        )?;
+        contracts.insert(target, next);
+        if step == 2 {
+            // Retirement forwards everything above the floor to the replacement.
+            assert_eq!(delivered.out_msgs_cnt, 1);
+            let funds = delivered.msgs.out_msgs[0].clone();
+            assert_eq!(TonAddress::from_msg_address(funds.dst())?, replacement);
+            let (credited, _) = apply(&contracts[&replacement], &funds.to_boc()?, lt + 1_000_000)?;
+            contracts.insert(replacement, credited);
+        }
+    }
+    assert_eq!(balance(&contracts[&previous]), 40_000_000);
+    assert!(balance(&contracts[&replacement]) > before + 50_000_000);
+    let data = TonCell::from_boc_base64(&boc(contracts[&controller].account.get_data().unwrap())?)?;
+    let mut terms = data.parser();
+    assert_eq!(
+        TonAddress::read(&mut terms)?,
+        deployment.core.collection().address
+    );
+    let mut terms = terms.read_next_ref()?.parser();
+    for _ in 0..2 {
+        TonAddress::read(&mut terms)?;
+    }
+    assert_eq!(TonAddress::read(&mut terms)?, replacement);
+    assert_eq!(terms.read_num::<u64>(64)?, 2);
     Ok(())
 }

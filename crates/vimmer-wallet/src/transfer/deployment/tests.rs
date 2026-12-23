@@ -1,7 +1,9 @@
 #[cfg(feature = "sandbox")]
 mod live;
 
+use super::core::{Target, bundle, cell, validator_data};
 use super::*;
+use crate::upgrade::{RESERVE, Upgrade};
 use serde_json::json;
 use std::{
     io::Write,
@@ -119,7 +121,9 @@ fn independent_cores_resume_and_execute_on_w5() -> Result<()> {
         wallet.wallet_id,
     )?)?;
     let mut messages = vec![];
-    for core in [&one, &two] {
+    let bundle = bundle()?;
+    let validator = cell(&bundle, "validator")?;
+    for (i, core) in [&one, &two].into_iter().enumerate() {
         let mut signed = vec![];
         for stage in [Stage::Deploy, Stage::Authorize] {
             let state = serde_json::from_value(json!({"balance":"3000000000","status":"active",
@@ -128,8 +132,44 @@ fn independent_cores_resume_and_execute_on_w5() -> Result<()> {
             signed.push(plan.signed(&accounts)?.encoded);
             data.seqno += 1;
         }
+        // The same wallet then replaces the Validator of the first core. The
+        // replacement address depends only on the release and the admin, so a
+        // second collection of the same wallet would reuse it and skip the deploy.
+        let mut upgrade = None;
+        if i == 0 {
+            let previous = core.core.targets[0].address;
+            let replacement = Upgrade::assemble(
+                Collection::new("upgrade", &core.collection.address)?,
+                admin.clone(),
+                core.core.controller().address,
+                1,
+                Some(previous),
+                Target::new(
+                    "Validator",
+                    validator.clone(),
+                    validator_data(admin.address.parse()?, 0)?,
+                    None,
+                    RESERVE.0,
+                )?,
+                *validator.hash()?,
+            );
+            let mut steps = vec![];
+            for step in 0..3 {
+                let state = serde_json::from_value(
+                    json!({"balance":"3000000000","status":"active",
+                    "code":boc(WalletVersion::get_code(wallet.version)?)?,"data":boc(&data.to_cell()?)?}),
+                )?;
+                steps.push(replacement.signed_step(step, &state, &accounts)?);
+                data.seqno += 1;
+            }
+            upgrade = Some(
+                json!({"replacement":replacement.validator().to_hex(),"previous":previous.to_hex(),
+                "controller":core.core.controller().address.to_hex(),"signed":steps}),
+            );
+        }
         messages.push(json!({"signed":signed,"address":core.collection.address,"authorized":core.core.authorized.to_hex(),
-            "targets":core.core.targets.iter().map(|t|t.address.to_hex()).collect::<Vec<_>>()}));
+            "targets":core.core.targets.iter().map(|t|t.address.to_hex()).collect::<Vec<_>>(),
+            "upgrade":upgrade}));
     }
     let mut child = Command::new("node")
         .arg("../../ton/sim/wallet-core-sandbox.mjs")
@@ -143,8 +183,22 @@ fn independent_cores_resume_and_execute_on_w5() -> Result<()> {
         .as_bytes(),
     )?;
     let output = child.wait_with_output()?;
-    assert!(output.status.success());
-    let snapshots: [serde_json::Value; 4] = serde_json::from_slice(&output.stdout)?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+    let snapshots: [serde_json::Value; 4] = serde_json::from_value(report["snapshots"].clone())?;
+    let upgrades: [serde_json::Value; 1] = serde_json::from_value(report["upgrades"].clone())?;
+    for upgrade in &upgrades {
+        let nano = |key: &str| upgrade[key].as_str().unwrap().parse::<u128>().unwrap();
+        assert!(nano("afterDeploy") <= 100_000_000 && nano("afterDeploy") > 90_000_000);
+        // The previous primary kept its floor and passed on everything else.
+        assert!(nano("inherited") > nano("afterDeploy") + 50_000_000);
+        assert!(nano("inherited") <= nano("before") - 40_000_000 + 100_000_000 + 50_000_000);
+        assert_eq!(upgrade["revision"], "2");
+    }
     for (core, steps) in [&one, &two].into_iter().zip(snapshots.as_chunks::<2>().0) {
         let check = |snapshot: &serde_json::Value| {
             core.check_states(|address| {
