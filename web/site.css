@@ -10,7 +10,7 @@
 /* A page is at least one viewport tall and the colophon sits at its bottom until the content outgrows it. */
 body {
   display: flex; flex-direction: column; min-height: 100svh;
-  max-width: 56rem; margin: auto; padding: 0 clamp(1.2rem, 5vw, 4rem) 4rem;
+  max-width: 56rem; margin: auto; padding: 0 clamp(1.2rem, 5vw, 4rem) 1.5rem;
 }
 a { color: inherit; text-underline-offset: .25em; }
 a:focus-visible { outline: 2px solid currentColor; outline-offset: 4px; }
