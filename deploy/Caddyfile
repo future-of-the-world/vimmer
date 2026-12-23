@@ -6,6 +6,8 @@
 	rewrite /canvas /canvas/index.html
 	rewrite /tour /tour/index.html
 	rewrite /vimmers /vimmers/index.html
+	rewrite /privacy /privacy/index.html
+	rewrite /terms /terms/index.html
 
 	@sidecar path *.br *.gz
 	respond @sidecar 404

@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#d4d6d1">
   <title>Page not found — Vimmer</title>
+  <link rel="license" href="__VIMMER_LICENSE__">
   <link rel="stylesheet" href="/typography.css">
   <style>
     body {
@@ -17,6 +18,9 @@
     p { margin: .75rem 0 1.5rem; }
     a { display: inline-block; padding: .55rem .9rem; background: #353b34; color: #f2f3ee; text-decoration: none; }
     a:focus-visible { outline: 2px solid #353b34; outline-offset: 4px; }
+    .colophon { display: flex; flex-wrap: wrap; justify-content: center; gap: .25rem .5ch; margin-top: 1.75rem; font-size: .875rem; color: #50594d; }
+    .colophon a { display: inline; padding: 0; background: none; color: inherit; }
+    .colophon a:hover, .colophon a:focus-visible { text-decoration: underline; text-underline-offset: .25em; }
   </style>
 </head>
 <body>
@@ -36,6 +40,9 @@
     <h1>Page not found</h1>
     <p>Vimmy couldn’t find this page</p>
     <a href="/"><!-- SITE_DOMAIN -->Home →</a>
+    <footer class="colophon">
+      <a href="__VIMMER_SITE_ORIGIN__/privacy">Privacy</a><span aria-hidden="true">·</span><a href="__VIMMER_SITE_ORIGIN__/terms">Terms</a><span aria-hidden="true">·</span><a href="__VIMMER_LICENSE__">MIT license</a><!-- VIMMER_SOURCE -->
+    </footer>
   </main>
   <script>
     document.addEventListener('keydown', event => {

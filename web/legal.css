@@ -1,0 +1,11 @@
+body { max-width: 68rem; padding-inline: clamp(1rem, 4vw, 2.5rem); }
+main { margin-top: clamp(1.25rem, 4vw, 2.5rem); }
+h1 { margin: 0; font-size: clamp(1.2rem, 5.6vw, 1.65rem); }
+h1 a { text-decoration: none; }
+h1 a:hover { text-decoration: underline; }
+section { border-top: 1px solid #abb0a6; margin-top: 1.65rem; }
+h2 { margin: 1.5rem 0 .75rem; }
+p, li { color: #50594d; }
+p { margin: .55rem 0; }
+ul { padding: 0; margin: .55rem 0; list-style: none; }
+li { margin: .3rem 0; }

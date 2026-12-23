@@ -70,7 +70,15 @@ fn embedded_server_negotiates_only_shipped_assets() {
     let home = String::from_utf8_lossy(&html);
     assert!(home.contains(&manifest["home-nav.mjs"]));
     let typography = &manifest["typography.css"];
-    for path in ["/", "/canvas", "/tour", "/vimmers", "/404.html"] {
+    for path in [
+        "/",
+        "/canvas",
+        "/tour",
+        "/vimmers",
+        "/privacy",
+        "/terms",
+        "/404.html",
+    ] {
         let (_, html) = request(addr, "GET", path, "");
         assert!(
             String::from_utf8_lossy(&html).contains(typography),
@@ -149,6 +157,56 @@ fn embedded_server_negotiates_only_shipped_assets() {
         assert!(body.contains(&redirect));
         assert!(body.contains(&manifest["return-home.mjs"]));
     }
+    // Both legal pages and the MIT notice are served; the colophon links them from every page.
+    let license = &manifest["LICENSE.txt"];
+    for path in ["/privacy", "/privacy/", "/terms", "/terms/"] {
+        let (head, body) = request(addr, "GET", path, "");
+        assert!(head.starts_with("http/1.1 200"), "{path}");
+        assert!(head.contains("content-type: text/html"), "{path}");
+        let page = std::fs::read(format!(
+            "{}/{}/index.html",
+            env!("VIMMER_WEB_DIR"),
+            path.trim_matches('/')
+        ))
+        .unwrap();
+        assert_eq!(body, page, "{path}");
+        let body = String::from_utf8(body).unwrap();
+        assert!(
+            body.contains(&format!("rel=\"license\" href=\"{license}\"")),
+            "{path}"
+        );
+        assert!(
+            body.contains(&format!("<a href=\"{license}\">MIT license</a>")),
+            "{path}"
+        );
+        assert!(body.contains(&manifest["legal.css"]), "{path}");
+        assert!(body.contains(&manifest["return-home.mjs"]), "{path}");
+        assert!(
+            !body.contains("__VIMMER_") && !body.contains("<!-- VIMMER_"),
+            "{path}"
+        );
+    }
+    let (head, body) = request(addr, "GET", license, "");
+    assert!(head.starts_with("http/1.1 200"));
+    assert!(head.contains("content-type: text/plain"));
+    assert_eq!(body, include_bytes!("../LICENSE"));
+    for path in ["/", "/tour", "/vimmers", "/404.html"] {
+        let (_, body) = request(addr, "GET", path, "");
+        let body = String::from_utf8(body).unwrap();
+        assert!(
+            body.contains(&format!("rel=\"license\" href=\"{license}\"")),
+            "{path}"
+        );
+        assert!(body.contains("<footer class=\"colophon\">"), "{path}");
+        assert!(
+            !body.contains("__VIMMER_") && !body.contains("<!-- VIMMER_"),
+            "{path}"
+        );
+    }
+    let (_, canvas) = request(addr, "GET", "/canvas", "");
+    let canvas = String::from_utf8(canvas).unwrap();
+    assert!(canvas.contains(&format!("rel=\"license\" href=\"{license}\"")));
+    assert!(!canvas.contains("__VIMMER_") && !canvas.contains("<!-- VIMMER_"));
     assert!(String::from_utf8_lossy(&html).contains("href=\"https://vimmers.dev/\""));
     for path in ["/vimmers", "/vimmers/", "/vimmers/index.html"] {
         let (head, body) = request(addr, "GET", path, "");

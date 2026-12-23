@@ -20,7 +20,7 @@ VIMMERS_SHARED = {
     "assets/fonts/FiraMono-Regular.ttf", "assets/fonts/FiraMono-OFL.txt", "typography.css",
     "site.css", "pointer-focus.mjs", "vimmer-preview-core.mjs",
     "vimmer_preview_engine.js", "vimmer_preview_engine_bg.wasm", "drawing-handoff.mjs",
-    "drawing-dialog.css", "drawing-dialog.mjs",
+    "drawing-dialog.css", "drawing-dialog.mjs", "LICENSE.txt",
 }
 HEADERS = """/_immutable/*
   Cache-Control: public, max-age=31536000, immutable
@@ -112,7 +112,8 @@ def stage(build, output, site, origin, worker, sites):
         files["webp/vimmy.webp"] = "webp/vimmy.webp"
         files["status.html"] = "vimmers/status.html"
     else:
-        files.update((name, name) for name in ("index.html", "canvas/index.html", "tour/index.html"))
+        files.update((name, name) for name in ("index.html", "canvas/index.html", "tour/index.html",
+                                               "privacy/index.html", "terms/index.html"))
     selected = {}
     for name, url in assets.items():
         if (not isinstance(url, str)

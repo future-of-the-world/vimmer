@@ -115,6 +115,7 @@ pub fn build(out: &Path) -> io::Result<()> {
     for input in [
         "Cargo.toml",
         "Cargo.lock",
+        "LICENSE",
         "build.rs",
         "build",
         "src",

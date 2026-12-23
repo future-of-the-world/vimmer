@@ -18,6 +18,8 @@ DIALOG = "drawing-dialog.css"
 DIALOG_JS = "drawing-dialog.mjs"
 TYPOGRAPHY = "typography.css"
 REGULAR = "assets/fonts/FiraMono-Regular.ttf"
+LICENSE = "LICENSE.txt"
+LICENSE_TEXT = "MIT License\n"
 TON_URL = f"/_immutable/{'b' * 32}/{TON}"
 GALLERY_HTML = f'<body data-mode="live" data-ton-module="{TON_URL}"><a href="https://vimmer.dev/">Vimmer</a>s gallery home</body>'
 COLLECTION = "0:" + "ab" * 32
@@ -34,6 +36,7 @@ DIALOG_URL = f"/_immutable/{'f' * 32}/{DIALOG}"
 DIALOG_JS_URL = f"/_immutable/{'1' * 32}/{DIALOG_JS}"
 TYPOGRAPHY_URL = f"/_immutable/{'2' * 32}/{TYPOGRAPHY}"
 REGULAR_URL = f"/_immutable/{'3' * 32}/{REGULAR}"
+LICENSE_URL = f"/_immutable/{'6' * 32}/{LICENSE}"
 ORIGIN = "https://staging.example.com"
 
 
@@ -45,7 +48,8 @@ class DeployTest(unittest.TestCase):
         self.build = self.root / "build"
         self.stage = self.root / "stage"
         self.upload = self.root / "upload"
-        for name in ("index.html", "canvas/index.html", "tour/index.html", "vimmers/index.html"):
+        for name in ("index.html", "canvas/index.html", "tour/index.html", "vimmers/index.html",
+                     "privacy/index.html", "terms/index.html"):
             self.write(name, "site")
         self.write("404.html", (DEPLOY.parents[1] / "web/404.html").read_text())
         self.write("index.html", DESKTOP_HTML)
@@ -55,10 +59,11 @@ class DeployTest(unittest.TestCase):
         self.write("asset-manifest.json", json.dumps({
             ICON: ICON_URL, TON: TON_URL, CANVAS: CANVAS_URL, POINTER: POINTER_URL,
             HANDOFF: HANDOFF_URL, DIALOG: DIALOG_URL, DIALOG_JS: DIALOG_JS_URL,
-            TYPOGRAPHY: TYPOGRAPHY_URL, REGULAR: REGULAR_URL,
+            TYPOGRAPHY: TYPOGRAPHY_URL, REGULAR: REGULAR_URL, LICENSE: LICENSE_URL,
         }))
         self.write(TYPOGRAPHY_URL[1:], f'@font-face {{ src: url("{REGULAR_URL}") }}')
         self.write(REGULAR_URL[1:], "bundled font")
+        self.write(LICENSE_URL[1:], LICENSE_TEXT)
         self.write(POINTER_URL[1:], "shared pointer focus")
         self.write(HANDOFF_URL[1:], "shared drawing handoff")
         self.write(DIALOG_URL[1:], "shared drawing dialog style")
@@ -121,6 +126,10 @@ class DeployTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.stage / "index.html").read_text(), DESKTOP_HTML)
         self.assertTrue((self.stage / "canvas/index.html").exists())
+        # The legal pages live on the Vimmer site; the MIT notice ships with both sites.
+        self.assertTrue((self.stage / "privacy/index.html").exists())
+        self.assertTrue((self.stage / "terms/index.html").exists())
+        self.assertEqual((self.stage / LICENSE_URL[1:]).read_text(), LICENSE_TEXT)
         self.assertFalse((self.stage / "vimmers").exists())
         self.assertFalse((self.stage / WALLET).exists())
         self.assertFalse((self.stage / "status.html").exists())
@@ -129,7 +138,7 @@ class DeployTest(unittest.TestCase):
         self.assertEqual(json.loads((self.stage / "asset-manifest.json").read_text()), {
             ICON: ICON_URL, CANVAS: CANVAS_URL, POINTER: POINTER_URL,
             HANDOFF: HANDOFF_URL, DIALOG: DIALOG_URL, DIALOG_JS: DIALOG_JS_URL,
-            TYPOGRAPHY: TYPOGRAPHY_URL, REGULAR: REGULAR_URL,
+            TYPOGRAPHY: TYPOGRAPHY_URL, REGULAR: REGULAR_URL, LICENSE: LICENSE_URL,
         })
         self.assertTrue((self.stage / POINTER_URL[1:]).is_file())
 
@@ -148,10 +157,12 @@ class DeployTest(unittest.TestCase):
         self.assertEqual((self.stage / "webp/vimmy.webp").read_text(), "vimmy")
         self.assertFalse((self.stage / "vimmers").exists())
         self.assertFalse((self.stage / "canvas").exists())
+        self.assertFalse((self.stage / "privacy").exists())
+        self.assertFalse((self.stage / "terms").exists())
         self.assertEqual(json.loads((self.stage / "asset-manifest.json").read_text()), {
             ICON: ICON_URL, TON: TON_URL, POINTER: POINTER_URL, HANDOFF: HANDOFF_URL,
             DIALOG: DIALOG_URL, DIALOG_JS: DIALOG_JS_URL,
-            TYPOGRAPHY: TYPOGRAPHY_URL, REGULAR: REGULAR_URL,
+            TYPOGRAPHY: TYPOGRAPHY_URL, REGULAR: REGULAR_URL, LICENSE: LICENSE_URL,
         })
         self.assertTrue((self.stage / POINTER_URL[1:]).is_file())
         self.assertTrue((self.stage / HANDOFF_URL[1:]).is_file())
@@ -159,7 +170,8 @@ class DeployTest(unittest.TestCase):
         self.assertTrue((self.stage / DIALOG_JS_URL[1:]).is_file())
         self.assertTrue((self.stage / TYPOGRAPHY_URL[1:]).is_file())
         self.assertTrue((self.stage / REGULAR_URL[1:]).is_file())
-        self.assertEqual(len([f for f in self.stage.rglob("*") if f.is_file()]), 15)
+        self.assertEqual((self.stage / LICENSE_URL[1:]).read_text(), LICENSE_TEXT)
+        self.assertEqual(len([f for f in self.stage.rglob("*") if f.is_file()]), 16)
         self.assertIn("Access-Control-Allow-Origin: *", (self.stage / "_headers").read_text())
 
     def test_discovery_is_bound_only_to_the_core_gallery(self):

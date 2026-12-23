@@ -1,5 +1,5 @@
 //! Package a dependency-ordered, content-addressed static site and its embedded routes.
-use std::{collections::BTreeMap, fmt::Write as _, fs, io, path::Path};
+use std::{collections::BTreeMap, env, fmt::Write as _, fs, io, path::Path};
 
 pub const DOOM: &str = "assets/doom/freedoom1.wad.zlib";
 
@@ -52,6 +52,7 @@ struct Site<'a> {
     urls: BTreeMap<&'static str, String>,
     files: Vec<String>,
     sites: Sites,
+    repository: Option<String>,
 }
 
 impl Site<'_> {
@@ -85,6 +86,36 @@ impl Site<'_> {
         *text = text.replace("__VIMMER_GALLERY_ORIGIN__", &self.sites.gallery);
     }
 
+    // Legal links are the same on both sites; the pages themselves live on the Vimmer site.
+    fn legal(&self, text: &mut String) -> io::Result<()> {
+        replace(text, "__VIMMER_LICENSE__", &self.urls["LICENSE.txt"])?;
+        // The colophon offers the repository only once the manifest names one. Optional tokens are
+        // removed where they have nothing to show: Canvas has no colophon, Doom may be disabled.
+        let source = self.repository.as_deref().map_or(String::new(), |repository| {
+            format!(
+                "<span aria-hidden=\"true\">·</span>\
+                 <a href=\"{repository}\">Source<span class=\"selection-arrow\" aria-hidden=\"true\">→</span></a>"
+            )
+        });
+        *text = text.replace("<!-- VIMMER_SOURCE -->", &source);
+        *text = text.replace(
+            "__VIMMER_FONT_LICENSE__",
+            &self.urls["assets/fonts/FiraMono-OFL.txt"],
+        );
+        let credits = match (
+            self.urls.get("assets/doom/Freedoom-LICENSE.txt"),
+            self.urls.get("assets/doom/NeuroDoom-LICENSE.txt"),
+        ) {
+            (Some(freedoom), Some(neurodoom)) => format!(
+                "<li><a href=\"{freedoom}\">Freedoom: Phase 1</a> — BSD 3-Clause License</li>\
+                 <li><a href=\"{neurodoom}\">NeuroDoom</a> — BSD 3-Clause License</li>"
+            ),
+            _ => String::new(),
+        };
+        *text = text.replace("<!-- VIMMER_DOOM_CREDITS -->", &credits);
+        Ok(())
+    }
+
     fn routes(&self) -> io::Result<()> {
         let mut source = String::from("match path {\n");
         for (alias, path) in [
@@ -95,6 +126,10 @@ impl Site<'_> {
             ("/status", "vimmers/status.html"),
             ("/vimmers", "vimmers/index.html"),
             ("/vimmers/", "vimmers/index.html"),
+            ("/privacy", "privacy/index.html"),
+            ("/privacy/", "privacy/index.html"),
+            ("/terms", "terms/index.html"),
+            ("/terms/", "terms/index.html"),
         ] {
             writeln!(source, "{alias:?} => asset!({path:?}, {:?}),", mime(path)).unwrap();
         }
@@ -155,6 +190,10 @@ pub fn prepare(
         urls: BTreeMap::new(),
         files: Vec::new(),
         sites: sites(network)?,
+        // Cargo exports the manifest's repository to the build script; absent means no Source link yet.
+        repository: env::var("CARGO_PKG_REPOSITORY")
+            .ok()
+            .filter(|repository| repository.starts_with("https://")),
     };
     for name in [
         "assets/vimmy.svg",
@@ -166,6 +205,8 @@ pub fn prepare(
     ] {
         site.asset(name, &fs::read(name)?)?;
     }
+    // The MIT notice travels with every copy of the site: each page head links it and the colophon names it.
+    site.asset("LICENSE.txt", &fs::read("LICENSE")?)?;
     if doom {
         site.asset(DOOM, &fs::read("src/doom/data/freedoom1.wad.zlib")?)?;
         for (name, source) in [
@@ -204,6 +245,7 @@ pub fn prepare(
             ][..],
         ),
         ("site.css", &[][..]),
+        ("legal.css", &[][..]),
         ("pointer-focus.mjs", &[][..]),
         ("tour/scripts.mjs", &[][..]),
         ("drawing-handoff.mjs", &[][..]),
@@ -271,6 +313,7 @@ pub fn prepare(
     )?;
     let icon = ("/assets/vimmy.svg", "assets/vimmy.svg");
     let css = ("/site.css", "site.css");
+    let legal_css = ("/legal.css", "legal.css");
     let typography = ("/typography.css", "typography.css");
     let escape = ("/return-home.mjs", "return-home.mjs");
     // Run the phone redirect before desktop scripts without adding a blocking request.
@@ -331,13 +374,20 @@ pub fn prepare(
                 ("/vimmers/status.mjs", "vimmers/status.mjs"),
             ][..],
         ),
+        (
+            "privacy/index.html",
+            &[icon, typography, css, legal_css, escape][..],
+        ),
+        (
+            "terms/index.html",
+            &[icon, typography, css, legal_css, escape][..],
+        ),
         ("404.html", &[typography][..]),
     ] {
         let mut text = site.linked(Path::new("web").join(name), links)?;
         if text.contains("/* PHONE_ENTRY */") {
             replace(&mut text, "/* PHONE_ENTRY */", phone_entry.trim_end())?;
         }
-        site.origins(&mut text);
         if name == "vimmers/index.html" {
             replace(
                 &mut text,
@@ -381,6 +431,10 @@ pub fn prepare(
                 doom_url.as_deref().unwrap_or("null"),
             )?;
         }
+        // Canvas embeds the 404 body, whose colophon carries its own origin tokens, so origins
+        // and legal links are resolved after that embedding.
+        site.origins(&mut text);
+        site.legal(&mut text)?;
         site.write(name, text.as_bytes())?;
     }
     site.write("webp/vimmy.webp", &fs::read("web/webp/vimmy.webp")?)?;
