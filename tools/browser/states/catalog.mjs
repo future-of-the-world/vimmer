@@ -34,7 +34,7 @@ export const gallery = {
     confirming: 'Waiting for confirmation',
     retry: 'Expired · Mint', 'retry-connect': 'Expired · Connect',
     'wrong-wallet': 'Reconnect the original wallet', 'retry-bill': 'Expired · fresh bill',
-    'preview-error': 'Invalid drawing', 'save-error': 'Could not save draft',
+    'preview-loading': 'Loading…', 'preview-error': 'Invalid drawing', 'save-error': 'Could not save draft',
     'discard-error': 'Could not discard draft',
     'canvas-error': 'Allow pop-ups to open Canvas',
   },

@@ -105,9 +105,10 @@ try {
         if (path==='/gallery/noscript') {
           assert.equal(await page.locator('.shelf-status:visible').evaluate(offset), shelfOffset);
         }
-        const preview = {'/gallery/preview':'#drawings', '/drawing/preview':'#detail-picture', '/mint/preview-error':'#draft-picture'}[path];
+        const preview = {'/gallery/preview':'#drawings .preview-message', '/drawing/preview':'#detail-picture .preview-message',
+          '/mint/preview-error':'#draft-picture .preview-message', '/mint/preview-loading':'#draft-picture .preview-loading'}[path];
         if (preview) {
-          const label = page.locator(preview+' .preview-message').first();
+          const label = page.locator(preview).first();
           assert.deepEqual(await label.evaluate(labelStyle), canvasLabel, path);
           assert(await label.evaluate(el => {
             const style = getComputedStyle(el);
@@ -157,6 +158,12 @@ try {
         if (key==='preview-error') {
           assert.equal(await page.locator('#draft-picture').innerText(), 'Invalid drawing');
           assert.equal(await page.locator('#draft-note').textContent(), '');
+          assert(await page.locator('#draft-action').isDisabled());
+        }
+        if (key==='preview-loading') {
+          assert.equal(await page.locator('#draft-picture').innerText(), 'Loading…');
+          assert.equal(await page.locator('#draft-picture svg path').count(), 0);
+          assert.equal(await page.locator('#draft-picture').getAttribute('aria-disabled'), 'true');
           assert(await page.locator('#draft-action').isDisabled());
         }
       } else if ((group==='text' && !['recording','multiline'].includes(state)) ||

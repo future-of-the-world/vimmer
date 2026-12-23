@@ -961,7 +961,9 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
     }
   });
   const svg = drawingSvg('Preview of drawing draft');
-  picture.replaceChildren(svg);
+  // The preview engine loads asynchronously; keep the empty canvas from reading as a blank drawing.
+  const loading = node('span', 'Loading…', 'preview-loading');
+  picture.replaceChildren(loading, svg);
   input.value = record.handle;
 
   let saved = !fresh, saving = Promise.resolve(), discarding = false;
@@ -1336,6 +1338,7 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
   async function preparePreview() {
     try {
       const dimensions = await renderDraftPreview(svg, bytes);
+      loading.remove();
       picture.append(drawingSizeLabel(dimensions));
       previewReady = true;
       picture.setAttribute('aria-disabled', 'false');

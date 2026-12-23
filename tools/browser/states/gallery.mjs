@@ -158,7 +158,8 @@ export async function show({$,wait,input}) {
     card.closest('li').click();
     const name = $('#draft-name-input');
     const action = $('#draft-action');
-    await wait(()=>$('#draft-picture svg path, #draft-picture .preview-message') || $('#draft-note').textContent);
+    await wait(()=>is('preview-loading') ? $('#draft-picture .preview-loading')
+      : $('#draft-picture svg path, #draft-picture .preview-message') || $('#draft-note').textContent);
     if (is('discard')) $('#discard-draft').focus();
     if (is('save-error')) input(name,'string');
     if (is('discard-error')) $('#discard-draft').click();

@@ -104,7 +104,7 @@
 /* Match the desktop export inset: 10% of the short side on all four edges of the 16:9 stage. */
 .vimmers-stage svg { position: absolute; inset: 0; margin: auto; width: 88.75%; height: 80%; }
 /* Mask the dots with the preview's own solid color, not its background image. */
-.preview-message {
+.preview-message, .preview-loading {
   position: absolute; inset: 0; margin: auto; width: fit-content; height: fit-content;
   padding: .5em .75em; font-size: var(--text-small); line-height: normal; text-align: center;
   color: #424940; background-color: inherit;

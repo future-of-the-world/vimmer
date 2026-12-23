@@ -110,6 +110,8 @@ function snapshot(info) {
     html = html.replace(/data-ton-module="[^"]*"/, 'data-ton-module="/mock/gallery.mjs"')
       .replace(/data-mode="[^"]*"/, `data-mode="${state==='unconfigured'?'preview':'live'}"`);
     if (state === 'unavailable') html = html.replace('data-ton-module="/mock/gallery.mjs"','data-ton-module="/mock/unavailable.mjs"');
+    // Keep the draft preview loading: the script then never prepares it.
+    if (group === 'mint' && state === 'preview-loading') html = html.replace(`src="${galleryJS}"`, `src="${galleryJS}?loading"`);
     if (group === 'wallet' && ['picker','draft-picker','all','signing'].includes(state)) {
       html = html.replace('</head>','<script src="/mock/wallet.js"></script></head>');
     }
@@ -158,7 +160,11 @@ const server = createServer((req,res) => {
     const mock = /^\/mock\/(\w+)\.mjs$/.exec(pathname)?.[1];
     if (mock==='unavailable') return send('throw Error("Failed to fetch dynamically imported module: /vimmers/ton-live.mjs")',types['.mjs']);
     if (scripts.has(mock)) return send(readFileSync(new URL(`./${mock}.mjs`,import.meta.url)),types['.mjs']);
-    if (pathname === galleryJS) return send(read(pathname).replace(store,'/mock/gallery.mjs'),types['.mjs']);
+    if (pathname === galleryJS) {
+      let script = read(pathname).replace(store,'/mock/gallery.mjs');
+      if (req.url.includes('?loading')) script = script.replace('void preparePreview();', 'void new Promise(() => {});');
+      return send(script,types['.mjs']);
+    }
     if (paths.has(pathname) && ![store,assets['vimmers/ton-live.mjs']].includes(pathname)) {
       return send(readFileSync(join(root,pathname)), types[extname(pathname)] || 'text/plain',200,true);
     }
