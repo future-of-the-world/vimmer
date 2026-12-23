@@ -77,6 +77,7 @@ fn embedded_server_negotiates_only_shipped_assets() {
         "/vimmers",
         "/privacy",
         "/terms",
+        "/license",
         "/404.html",
     ] {
         let (_, html) = request(addr, "GET", path, "");
@@ -157,9 +158,16 @@ fn embedded_server_negotiates_only_shipped_assets() {
         assert!(body.contains(&redirect));
         assert!(body.contains(&manifest["return-home.mjs"]));
     }
-    // Both legal pages and the MIT notice are served; the colophon links them from every page.
+    // The legal pages and the MIT notice are served; the colophon links them from every page.
     let license = &manifest["LICENSE.txt"];
-    for path in ["/privacy", "/privacy/", "/terms", "/terms/"] {
+    for path in [
+        "/privacy",
+        "/privacy/",
+        "/terms",
+        "/terms/",
+        "/license",
+        "/license/",
+    ] {
         let (head, body) = request(addr, "GET", path, "");
         assert!(head.starts_with("http/1.1 200"), "{path}");
         assert!(head.contains("content-type: text/html"), "{path}");
@@ -176,7 +184,7 @@ fn embedded_server_negotiates_only_shipped_assets() {
             "{path}"
         );
         assert!(
-            body.contains(&format!("<a href=\"{license}\">MIT license</a>")),
+            body.contains("<a href=\"https://vimmer.dev/license\">License</a>"),
             "{path}"
         );
         assert!(body.contains(&manifest["legal.css"]), "{path}");
@@ -190,6 +198,16 @@ fn embedded_server_negotiates_only_shipped_assets() {
     assert!(head.starts_with("http/1.1 200"));
     assert!(head.contains("content-type: text/plain"));
     assert_eq!(body, include_bytes!("../LICENSE"));
+    // The license page shows the repository's LICENSE text in full, paragraph by paragraph.
+    let (_, page) = request(addr, "GET", "/license", "");
+    let page = String::from_utf8(page).unwrap();
+    for paragraph in include_str!("../LICENSE").split("\n\n") {
+        let paragraph = paragraph.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            !paragraph.is_empty() && page.contains(&paragraph),
+            "{paragraph}"
+        );
+    }
     for path in ["/", "/tour", "/vimmers", "/404.html"] {
         let (_, body) = request(addr, "GET", path, "");
         let body = String::from_utf8(body).unwrap();

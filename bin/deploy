@@ -113,7 +113,8 @@ def stage(build, output, site, origin, worker, sites):
         files["status.html"] = "vimmers/status.html"
     else:
         files.update((name, name) for name in ("index.html", "canvas/index.html", "tour/index.html",
-                                               "privacy/index.html", "terms/index.html"))
+                                               "privacy/index.html", "terms/index.html",
+                                               "license/index.html"))
     selected = {}
     for name, url in assets.items():
         if (not isinstance(url, str)

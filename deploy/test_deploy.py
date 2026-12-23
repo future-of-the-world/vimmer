@@ -49,7 +49,7 @@ class DeployTest(unittest.TestCase):
         self.stage = self.root / "stage"
         self.upload = self.root / "upload"
         for name in ("index.html", "canvas/index.html", "tour/index.html", "vimmers/index.html",
-                     "privacy/index.html", "terms/index.html"):
+                     "privacy/index.html", "terms/index.html", "license/index.html"):
             self.write(name, "site")
         self.write("404.html", (DEPLOY.parents[1] / "web/404.html").read_text())
         self.write("index.html", DESKTOP_HTML)
@@ -129,6 +129,7 @@ class DeployTest(unittest.TestCase):
         # The legal pages live on the Vimmer site; the MIT notice ships with both sites.
         self.assertTrue((self.stage / "privacy/index.html").exists())
         self.assertTrue((self.stage / "terms/index.html").exists())
+        self.assertTrue((self.stage / "license/index.html").exists())
         self.assertEqual((self.stage / LICENSE_URL[1:]).read_text(), LICENSE_TEXT)
         self.assertFalse((self.stage / "vimmers").exists())
         self.assertFalse((self.stage / WALLET).exists())
@@ -159,6 +160,7 @@ class DeployTest(unittest.TestCase):
         self.assertFalse((self.stage / "canvas").exists())
         self.assertFalse((self.stage / "privacy").exists())
         self.assertFalse((self.stage / "terms").exists())
+        self.assertFalse((self.stage / "license").exists())
         self.assertEqual(json.loads((self.stage / "asset-manifest.json").read_text()), {
             ICON: ICON_URL, TON: TON_URL, POINTER: POINTER_URL, HANDOFF: HANDOFF_URL,
             DIALOG: DIALOG_URL, DIALOG_JS: DIALOG_JS_URL,

@@ -130,6 +130,8 @@ impl Site<'_> {
             ("/privacy/", "privacy/index.html"),
             ("/terms", "terms/index.html"),
             ("/terms/", "terms/index.html"),
+            ("/license", "license/index.html"),
+            ("/license/", "license/index.html"),
         ] {
             writeln!(source, "{alias:?} => asset!({path:?}, {:?}),", mime(path)).unwrap();
         }
@@ -205,7 +207,7 @@ pub fn prepare(
     ] {
         site.asset(name, &fs::read(name)?)?;
     }
-    // The MIT notice travels with every copy of the site: each page head links it and the colophon names it.
+    // The MIT notice travels with every copy of the site: each page head links it and the Terms credits name it.
     site.asset("LICENSE.txt", &fs::read("LICENSE")?)?;
     if doom {
         site.asset(DOOM, &fs::read("src/doom/data/freedoom1.wad.zlib")?)?;
@@ -380,6 +382,10 @@ pub fn prepare(
         ),
         (
             "terms/index.html",
+            &[icon, typography, css, legal_css, escape][..],
+        ),
+        (
+            "license/index.html",
             &[icon, typography, css, legal_css, escape][..],
         ),
         ("404.html", &[typography][..]),

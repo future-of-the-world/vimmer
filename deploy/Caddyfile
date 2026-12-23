@@ -8,6 +8,7 @@
 	rewrite /vimmers /vimmers/index.html
 	rewrite /privacy /privacy/index.html
 	rewrite /terms /terms/index.html
+	rewrite /license /license/index.html
 
 	@sidecar path *.br *.gz
 	respond @sidecar 404
