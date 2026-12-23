@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 
-const origins = JSON.parse(readFileSync(new URL('../../../deploy/origins.json', import.meta.url), 'utf8'));
+// Snapshots review the testnet build, the default of the web build script.
+const origins = JSON.parse(readFileSync(new URL('../../../deploy/origins.json', import.meta.url), 'utf8')).testnet;
 export const domains = {vimmer:new URL(origins.vimmer).hostname, vimmers:new URL(origins.vimmers).hostname};
 
 // Keys are stable review URLs. Labels double as searchable examples of dynamic errors.
