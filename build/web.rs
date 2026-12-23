@@ -144,22 +144,11 @@ pub fn build(out: &Path) -> io::Result<()> {
         for input in [
             "ton/package.json",
             "ton/package-lock.json",
-            "ton/build-vimmers.mjs",
-            "ton/network.mjs",
-            "ton/vimmers-buffer.mjs",
-            "ton/vimmers-live.mjs",
-            "ton/client.mjs",
-            "ton/core-collection.mjs",
-            "ton/core-item.mjs",
-            "ton/core-controller.mjs",
-            "ton/core-release.mjs",
-            "ton/core-verify.mjs",
-            "ton/mint-history.mjs",
-            "ton/core-pricing.mjs",
-            "ton/core-validator.mjs",
+            "ton/build/build-vimmers.mjs",
             "ton/contracts/nft",
-            "ton/vimmers-reader.mjs",
-            "ton/vimmers-wallet.mjs",
+            "ton/protocol",
+            "ton/chain",
+            "ton/gallery",
         ] {
             println!("cargo:rerun-if-changed={input}");
             timestamp = timestamp.max(newest(Path::new(input))?);
@@ -226,7 +215,7 @@ pub fn build(out: &Path) -> io::Result<()> {
     if ton_mode.is_some() {
         run(
             Command::new("node")
-                .arg("ton/build-vimmers.mjs")
+                .arg("ton/build/build-vimmers.mjs")
                 .arg(bundle.join("vimmers/ton-live.mjs")),
             "install the wallet build dependencies with npm ci --prefix ton",
         )?;

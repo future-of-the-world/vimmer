@@ -25,7 +25,7 @@ DESKTOP_HTML = '<a href="https://vimmers.dev/">Vimmers</a> desktop home'
 
 
 def ton_bundle(network="testnet", collection=COLLECTION, body="wallet bundle"):
-    # Mirror the header ton/build-vimmers.mjs writes, followed by a body the stub verifier accepts.
+    # Mirror the header ton/build/build-vimmers.mjs writes, followed by a body the stub verifier accepts.
     return f'const VIMMER_TON_CONFIG = {json.dumps({"network": network, "vimmersAddress": collection})};\n{body}\n'
 CANVAS_URL = f"/_immutable/{'c' * 32}/{CANVAS}"
 POINTER_URL = f"/_immutable/{'d' * 32}/{POINTER}"

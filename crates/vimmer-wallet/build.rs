@@ -23,12 +23,12 @@ fn compile_core() {
     }
     println!("cargo::rustc-cfg=wallet_core");
     for input in [
-        "build-wallet-core.mjs",
+        "build/build-wallet-core.mjs",
         "contracts/nft",
-        "core-release.mjs",
-        "core-collection.mjs",
-        "core-pricing.mjs",
-        "testnet.mjs",
+        "protocol/core-release.mjs",
+        "protocol/core-collection.mjs",
+        "protocol/core-pricing.mjs",
+        "cli/testnet.mjs",
         "package-lock.json",
     ] {
         println!("cargo::rerun-if-changed={}", ton.join(input).display());
@@ -36,7 +36,7 @@ fn compile_core() {
     assert!(
         Command::new("node")
             .current_dir(ton)
-            .arg("build-wallet-core.mjs")
+            .arg("build/build-wallet-core.mjs")
             .arg(out)
             .status()
             .expect("cannot run TON compiler")

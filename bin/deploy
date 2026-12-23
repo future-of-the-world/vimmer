@@ -198,7 +198,7 @@ def publish(args, environment, output):
         print("Dry run: no upload.")
         return
     if ton:
-        subprocess.run(["node", str(ROOT / "ton/testnet-deploy-verify.mjs"), str(output / ton[1:])],
+        subprocess.run(["node", str(ROOT / "ton/cli/testnet-deploy-verify.mjs"), str(output / ton[1:])],
                        check=True)
     # Keep Wrangler configuration and local state outside the public directory.
     with TemporaryDirectory(prefix="vimmer-worker-") as tmp:
@@ -210,7 +210,7 @@ def publish(args, environment, output):
             "not_found_handling": "404-page",
         }
         if args.site == "vimmers":
-            subprocess.run(["node", str(ROOT / "ton/build-preview.mjs"), str(output / ton[1:]), tmp],
+            subprocess.run(["node", str(ROOT / "ton/build/build-preview.mjs"), str(output / ton[1:]), tmp],
                            check=True)
             if (Path(tmp) / "discovery.mjs").exists():
                 if not args.discovery_db or not args.monitoring_db:
@@ -257,8 +257,8 @@ def main():
                         help="override the site origin for a dry run only")
     parser.add_argument("--dry-run", action="store_true", help="stage and validate without running Wrangler")
     parser.add_argument("--stage-dir", type=Path, help="keep staged files in this new directory instead of a temporary directory")
-    parser.add_argument("--discovery-db", help="existing D1 database ID for this core gallery; apply ton/discovery.sql first")
-    parser.add_argument("--monitoring-db", help="separate D1 database ID for history; apply ton/monitoring.sql first")
+    parser.add_argument("--discovery-db", help="existing D1 database ID for this core gallery; apply ton/chain/discovery.sql first")
+    parser.add_argument("--monitoring-db", help="separate D1 database ID for history; apply ton/chain/monitoring.sql first")
     args = parser.parse_args()
     for name, db in (("discovery", args.discovery_db), ("monitoring", args.monitoring_db)):
         if db is not None and (args.site != "vimmers" or not re.fullmatch(

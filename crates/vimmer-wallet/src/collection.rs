@@ -12,7 +12,7 @@ use std::{
 use tempfile::NamedTempFile;
 use ton_core::{cell::TonCell, traits::tlb::TLB};
 
-// ton/core-release.mjs: only the permanent Collection implementation identifies a registry.
+// ton/protocol/core-release.mjs: only the permanent Collection implementation identifies a registry.
 pub(crate) const COLLECTION_HASH: &str =
     "486442bbe07e31491d5a922a0018eab7c952d6d6a31ae76ffa15e575a698bc6a";
 

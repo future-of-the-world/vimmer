@@ -30,7 +30,7 @@ fn matches_live_ton_deployment_rules() -> Result<()> {
 
 fn check_network(network: &str) -> Result<()> {
     let fetched = Command::new("node")
-        .args(["../../ton/wallet-live-config.mjs", network])
+        .args(["../../ton/gallery/wallet-live-config.mjs", network])
         .output()?;
     if !fetched.status.success() {
         return Err(format!(

@@ -7,16 +7,19 @@
 //   node suite.mjs --list     print the runs without executing them
 import { spawnSync } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chainConfig, chainConfigs } from './chain.mjs';
-import { economicConfig } from './core-chain-config.mjs';
+import { chainConfig, chainConfigs } from './sim/chain.mjs';
+import { economicConfig } from './sim/core-chain-config.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const files = readdirSync(here).filter(f=>f.endsWith('.test.mjs')).sort();
+// Tests sit beside their module in any folder of the package.
+const files = readdirSync(here,{recursive:true})
+  .map(f=>relative(here,join(here,f)).split('\\').join('/'))
+  .filter(f=>f.endsWith('.test.mjs') && !f.startsWith('node_modules/')).sort();
 // The simulation file already runs both live networks itself and its other
 // scenarios assume mainnet limits, so it takes part in the default run only.
-const chainFiles = files.filter(f=>f!=='core-simulation.test.mjs' && /createChain\(/.test(readFileSync(join(here,f),'utf8')));
+const chainFiles = files.filter(f=>f!=='sim/core-simulation.test.mjs' && /createChain\(/.test(readFileSync(join(here,f),'utf8')));
 
 const runs = chainConfigs.map(name=>{
   const e = economicConfig(chainConfig(name));

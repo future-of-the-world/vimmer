@@ -132,7 +132,7 @@ fn independent_cores_resume_and_execute_on_w5() -> Result<()> {
             "targets":core.core.targets.iter().map(|t|t.address.to_hex()).collect::<Vec<_>>()}));
     }
     let mut child = Command::new("node")
-        .arg("../../ton/wallet-core-sandbox.mjs")
+        .arg("../../ton/sim/wallet-core-sandbox.mjs")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()?;

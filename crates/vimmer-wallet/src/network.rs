@@ -380,7 +380,7 @@ fn fill_missing(
 const MAINNET_KEY: &str = "VIMMER_TONCENTER_MAINNET_API_KEY";
 const TESTNET_KEY: &str = "VIMMER_TONCENTER_TESTNET_API_KEY";
 const ANONYMOUS_INTERVAL: Duration = Duration::from_millis(1500);
-// Match the authenticated pacing used by ton/discovery.mjs.
+// Match the authenticated pacing used by ton/chain/discovery.mjs.
 const KEYED_INTERVAL: Duration = Duration::from_millis(110);
 const BROADCAST: &str = "message";
 type Response = std::result::Result<ureq::http::Response<ureq::Body>, ureq::Error>;
