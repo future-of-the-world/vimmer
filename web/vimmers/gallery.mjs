@@ -137,7 +137,7 @@ bindPointerFocus(detail, '.canvas-preview, #detail-ton', canHoverFocus);
 detail.addEventListener('keydown', event => {
   if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.altKey ||
       event.shiftKey || event.metaKey || !['j','k'].includes(event.key)) return;
-  const actions = reveal.disabled ? [detailTon, detailPicture] : [reveal, detailTon, detailPicture];
+  const actions = reveal.disabled ? [detailPicture, detailTon] : [detailPicture, reveal, detailTon];
   const index = actions.indexOf(event.target);
   if (index < 0) return;
   event.preventDefault();

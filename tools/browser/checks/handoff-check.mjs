@@ -278,9 +278,9 @@ try {
   const preview = samples.getByRole('button', { name: 'Open in Canvas' });
   await samples.locator('#detail-picture[aria-disabled=false]').waitFor();
   assert(await preview.evaluate(el => document.activeElement === el));
-  await samples.keyboard.press('k');
-  assert(await samples.locator('#detail-ton').evaluate(el => document.activeElement === el));
   await samples.keyboard.press('j');
+  assert(await samples.locator('#detail-ton').evaluate(el => document.activeElement === el));
+  await samples.keyboard.press('k');
   const [canvas] = await Promise.all([
     samples.waitForEvent('popup'), samples.keyboard.press('Enter'),
   ]);
