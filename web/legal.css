@@ -1,4 +1,6 @@
-body { max-width: 68rem; padding-inline: clamp(1rem, 4vw, 2.5rem); }
+/* The frame hugs the text column so the rules and colophon share its width; the body sets it, paragraphs just fill it. */
+body { --gutter: clamp(1rem, 4vw, 2.5rem); max-width: calc(64ch + 2 * var(--gutter)); padding-inline: var(--gutter); }
+p { max-width: none; }
 main { margin-top: clamp(1.25rem, 4vw, 2.5rem); }
 h1 { margin: 0; font-size: clamp(1.2rem, 5.6vw, 1.65rem); }
 h1 a { text-decoration: none; }
