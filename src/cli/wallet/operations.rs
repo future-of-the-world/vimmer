@@ -53,7 +53,7 @@ fn authorize<'a>(path: &'a Path, source: &Account) -> Result<Vault<'a>> {
     unlock(path, source, "Vault password to authorize: ")
 }
 
-fn unlock<'a>(path: &'a Path, source: &Account, label: &str) -> Result<Vault<'a>> {
+pub(super) fn unlock<'a>(path: &'a Path, source: &Account, label: &str) -> Result<Vault<'a>> {
     let vault = Vault::unlock(path, &prompt(label)?)?;
     if vault.accounts.get(&source.name)? != source {
         return Err("account changed; review the request again".into());

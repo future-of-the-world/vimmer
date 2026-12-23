@@ -40,6 +40,8 @@ fn help_aliases() {
         &["collection"],
         &["collection", "add"],
         &["collection", "genesis", "info"],
+        &["collection", "genesis", "upgrade"],
+        &["collection", "--name", "genesis", "upgrade"],
         &["wallet", "alice", "deploy"],
         &["wallet", "alice", "send"],
         &["wallet", "alice", "sign"],
@@ -97,7 +99,7 @@ fn collection_registry_is_independent_of_the_wallet_vault() {
         format!("{address}\n").as_bytes()
     );
     let mut name = "originals";
-    for reserved in ["list", "add", "rename", "remove"] {
+    for reserved in ["list", "add", "rename", "upgrade", "remove"] {
         success(run(&["rename", name, reserved]));
         name = reserved;
         assert_eq!(
@@ -110,6 +112,82 @@ fn collection_registry_is_independent_of_the_wallet_vault() {
     assert!(!run(&["--name"]).status.success());
     success(run(&["remove", "remove"]));
     assert!(!run(&["--name", "remove", "address"]).status.success());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn collection_upgrade_validates_arguments_before_the_network() {
+    let dir = std::env::temp_dir().join(format!("vimmer-upgrade-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join(".vimmer")).unwrap();
+    let address =
+        vimmer_wallet::explorer::TonAddress::new(0, [11; 32].into()).to_base64(false, true, true);
+    std::fs::write(
+        dir.join(".vimmer/collections.json"),
+        serde_json::json!({
+            "collections": [{"name": "genesis", "network": "testnet", "address": address}]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_vimmer"))
+            .arg("collection")
+            .args(args)
+            .env("HOME", &dir)
+            .env_remove("VIMMER_WALLET_VAULT")
+            .output()
+            .unwrap()
+    };
+    let fails_with = |args: &[&str], message: &str| {
+        let output = run(args);
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success() && output.stdout.is_empty() && error.contains(message),
+            "{args:?}: {error}"
+        );
+    };
+    fails_with(&["upgrade"], "select a collection");
+    fails_with(&["genesis", "upgrade"], "requires a component");
+    fails_with(&["--name", "genesis", "upgrade"], "requires a component");
+    fails_with(&["genesis", "upgrade", "pricing"], "unknown component");
+    fails_with(
+        &[
+            "--name",
+            "genesis",
+            "upgrade",
+            "validator",
+            "--release",
+            "2",
+        ],
+        "takes no arguments",
+    );
+    // The vault is checked before any chain request.
+    fails_with(&["genesis", "upgrade", "validator"], "Vault not found");
+    for (args, usage) in [
+        (
+            &["genesis", "upgrade", "--help"][..],
+            "Usage:\n  vimmer collection NAME upgrade validator\n",
+        ),
+        (
+            &["--name", "genesis", "upgrade", "-h"],
+            "Usage:\n  vimmer collection --name NAME upgrade validator\n",
+        ),
+        (
+            &["upgrade", "--help"],
+            "Usage:\n  vimmer collection NAME upgrade validator\n",
+        ),
+    ] {
+        let help = String::from_utf8(success(run(args))).unwrap();
+        assert!(help.contains(usage), "{args:?}: {help}");
+        for step in ["Deploy", "Switch", "Inherit", "Repeat the same command"] {
+            assert!(help.contains(step), "{args:?}: {step}");
+        }
+    }
+    assert!(
+        !run(&["--name", "bad name", "upgrade", "--help"])
+            .status
+            .success()
+    );
     std::fs::remove_dir_all(dir).unwrap();
 }
 

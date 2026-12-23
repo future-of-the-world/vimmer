@@ -10,7 +10,7 @@ use std::{
     env,
     ffi::OsString,
     io::{self, IsTerminal},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 use sync::View;
 use vimmer_wallet::{Account, Network, Recovery, Scheme, Vault, address, validate_name};
@@ -354,7 +354,7 @@ Signing:
     Ok(())
 }
 
-fn path() -> Result<PathBuf> {
+pub(super) fn path() -> Result<PathBuf> {
     match env::var_os("VIMMER_WALLET_VAULT") {
         Some(value) if value.is_empty() => Err("VIMMER_WALLET_VAULT cannot be empty".into()),
         Some(value) => Ok(value.into()),
@@ -380,6 +380,20 @@ fn new_password() -> Result<Zeroizing<String>> {
         return Err("passwords do not match".into());
     }
     Ok(first)
+}
+
+/// A collection upgrade signs with a wallet account. Keep the password prompt,
+/// the account-unchanged check and the cache refresh in one place.
+pub(in crate::cli) fn authorize<'a>(
+    path: &'a Path,
+    source: &Account,
+    label: &str,
+) -> Result<Vault<'a>> {
+    operations::unlock(path, source, label)
+}
+
+pub(in crate::cli) fn refreshed(addresses: &[&str]) {
+    sync::after_transaction(addresses);
 }
 
 fn table(accounts: &[Account]) -> String {

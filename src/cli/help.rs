@@ -18,11 +18,10 @@ pub(super) fn show_topic(args: &[OsString]) -> Result<()> {
         _ => {}
     }
 
-    if let [group, ..] = args
+    if let [group, rest @ ..] = args
         && group == "collection"
     {
-        Command::Collection.print_help();
-        return Ok(());
+        return super::collection::help(rest);
     }
     if let [group, rest @ ..] = args
         && group == "wallet"
