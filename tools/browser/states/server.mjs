@@ -153,6 +153,8 @@ const server = createServer((req,res) => {
     if (pages.has(pathname)) return send(snapshot(pages.get(pathname)));
     // The picker preloads an optional wallet image before a choice is made.
     if (pathname === '/wallet/undefined') return send('', 'image/svg+xml', 204);
+    // The gallery Worker answers a minted drawing's byte offer with 204; the mock has no index to fill.
+    if (req.method === 'PUT' && /^\/api\/drawings\/[0-9a-f]{64}$/.test(pathname)) return send('', 'text/plain', 204);
     if (pathname === '/mock/wallet.js') {
       const sdk = new URL('../../../ton/node_modules/@tonconnect/ui/dist/tonconnect-ui.min.js',import.meta.url);
       return send(readFileSync(sdk),types['.js']);
