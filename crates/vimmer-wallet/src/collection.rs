@@ -1,6 +1,6 @@
 //! Public collection identities and interrupted deployment records. No signing keys.
 use crate::{
-    Network, Result, Toncenter,
+    Network, Result, State, Status, Toncenter,
     explorer::{self, TonAddress},
     validate_name,
 };
@@ -51,6 +51,18 @@ impl Collection {
     }
 }
 
+/// The same checks as `verify` for a caller that already holds account state.
+pub(crate) fn verify_state(state: &State) -> Result<()> {
+    if !matches!(state.status, Status::Active) {
+        return Err("Collection contract is not active. Check the address and network, or wait for deployment to complete.".into());
+    }
+    let code = state.code.as_deref().ok_or("missing collection code")?;
+    if TonCell::from_boc_base64(code)?.hash()?.to_hex() != COLLECTION_HASH {
+        return Err("Unsupported Collection code hash. Check that the address belongs to a supported Vimmer Collection.".into());
+    }
+    Ok(())
+}
+
 fn verify_contract(contract: &explorer::Contract) -> Result<()> {
     if contract.status != "active" {
         return Err("Collection contract is not active. Check the address and network, or wait for deployment to complete.".into());
@@ -86,6 +98,18 @@ struct Records {
     collections: Vec<Collection>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pending: Vec<Pending>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    inheritance: Vec<Inheritance>,
+}
+
+/// A Validator whose balance transfer to its replacement is not yet complete.
+/// Only public addresses: the Controller forgets the previous Validator as
+/// soon as it is switched, so this is how a repeated command finds it again.
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct Inheritance {
+    pub collection: String,
+    pub previous: String,
+    pub successor: String,
 }
 
 pub struct Registry {
@@ -123,6 +147,20 @@ impl Registry {
             validate_name(&pending.name)?;
             if !names.insert(&pending.name) {
                 return Err("duplicate pending deployment".into());
+            }
+        }
+        let mut previous = std::collections::HashSet::new();
+        for record in &records.inheritance {
+            friendly(&record.previous)?;
+            friendly(&record.successor)?;
+            if record.previous == record.successor
+                || !previous.insert(&record.previous)
+                || !records
+                    .collections
+                    .iter()
+                    .any(|c| c.name == record.collection)
+            {
+                return Err("inconsistent collection registry".into());
             }
         }
         Ok(Self {
@@ -213,6 +251,39 @@ impl Registry {
         self.records.collections.push(entry);
         self.save()
     }
+
+    pub(crate) fn inheritance(&self, previous: &str) -> Option<&Inheritance> {
+        self.records
+            .inheritance
+            .iter()
+            .find(|i| i.previous == previous)
+    }
+
+    /// The unfinished transfer, if any, that names this Validator as successor.
+    pub(crate) fn inheritance_into(&self, successor: &str) -> Option<&Inheritance> {
+        self.records
+            .inheritance
+            .iter()
+            .find(|i| i.successor == successor)
+    }
+
+    // Written before the switch is broadcast, so a later run can always finish the transfer.
+    pub(crate) fn pin(&mut self, record: Inheritance) -> Result<()> {
+        self.records
+            .inheritance
+            .retain(|i| i.previous != record.previous);
+        self.records.inheritance.push(record);
+        self.save()
+    }
+
+    pub(crate) fn unpin(&mut self, previous: &str) -> Result<()> {
+        if self.inheritance(previous).is_some() {
+            self.records.inheritance.retain(|i| i.previous != previous);
+            self.save()
+        } else {
+            Ok(())
+        }
+    }
 }
 
 #[cfg(test)]
@@ -275,6 +346,60 @@ mod tests {
         value["collections"][0]["network"] = json!("testnet");
         fs::write(&path, value.to_string())?;
         assert!(Registry::open(&path).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn unfinished_inheritances_survive_reloads_and_older_files_load() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("collections.json");
+        let address = |byte: u8| TonAddress::new(0, [byte; 32].into()).to_base64(false, true, true);
+        let mut registry = Registry::open(&path)?;
+        registry.finish(Collection::new("one", &address(1))?)?;
+        let (previous, successor) = (address(2), address(3));
+        assert!(registry.inheritance(&previous).is_none());
+        registry.unpin(&previous)?;
+        registry.pin(Inheritance {
+            collection: "one".into(),
+            previous: previous.clone(),
+            successor: successor.clone(),
+        })?;
+        // A repeated pin replaces the destination rather than accumulating records.
+        registry.pin(Inheritance {
+            collection: "one".into(),
+            previous: previous.clone(),
+            successor: address(4),
+        })?;
+        drop(registry);
+        let mut registry = Registry::open(&path)?;
+        assert!(registry.inheritance_into(&successor).is_none());
+        assert_eq!(
+            registry.inheritance_into(&address(4)).unwrap().previous,
+            previous
+        );
+        registry.unpin(&previous)?;
+        assert!(registry.inheritance_into(&address(4)).is_none());
+        drop(registry);
+        for (field, value) in [
+            ("collection", json!("another")),
+            ("successor", json!(previous)),
+        ] {
+            let mut record = json!({"collection":"one","previous":previous,"successor":successor});
+            record[field] = value;
+            let mut records: serde_json::Value = serde_json::from_reader(File::open(&path)?)?;
+            records["inheritance"] = json!([record, record]);
+            if field == "successor" {
+                records["inheritance"] = json!([record]);
+            }
+            fs::write(&path, records.to_string())?;
+            assert!(Registry::open(&path).is_err(), "{field}");
+        }
+        // Registries written before inheritances existed have no such field.
+        let mut records: serde_json::Value = serde_json::from_reader(File::open(&path)?)?;
+        records.as_object_mut().unwrap().remove("inheritance");
+        fs::write(&path, records.to_string())?;
+        let registry = Registry::open(&path)?;
+        assert_eq!(registry.list().len(), 1);
         Ok(())
     }
 }

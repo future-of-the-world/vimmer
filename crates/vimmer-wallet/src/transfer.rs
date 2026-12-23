@@ -20,6 +20,7 @@ use ton_core::{
 pub mod deployment;
 #[cfg(test)]
 mod tests;
+pub mod upgrade;
 
 fn now() -> Result<u32> {
     Ok(SystemTime::now()

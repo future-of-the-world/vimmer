@@ -24,7 +24,7 @@ impl std::fmt::Display for Warning {
 impl std::error::Error for Warning {}
 pub use quantum::QuantumBackup;
 use serde::{Deserialize, Serialize};
-pub use transfer::{Receipt, Transfer, deployment};
+pub use transfer::{Receipt, Transfer, deployment, upgrade};
 pub use vault::Vault;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
