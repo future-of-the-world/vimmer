@@ -93,7 +93,7 @@ function snapshot(info) {
   let html = read(file).replace(' data-phone-redirect','');
   if (standalone) {
     if (webgl) {
-      html = html.replace('Page not found — Vimmer','Vimmer')
+      html = html.replace('404 — Vimmer','Vimmer')
         .replace('<h1>Page not found</h1>', '<h1>' + escape(site.canvas.error) + '</h1>');
       html = state==='error' ? html.replace('Vimmy couldn’t find this page','Vimmy needs WebGL2 to draw')
         : html.replace('<h1>', '<h1 style="margin-bottom:1.5rem">').replace(/<p>.*?<\/p>/,'');

@@ -357,7 +357,7 @@ for (const name of names) {
     await page.waitForURL(new URL('/tour', base).href);
     assert.equal(new URL(page.url()).pathname, '/tour');
     assert.equal(await page.locator('h1').textContent(), 'Interactive tour');
-    assert.equal(await page.title(), 'Interactive tour - Vimmer');
+    assert.equal(await page.title(), 'Tour - Vimmer');
     await page.locator('.guide-try').first().waitFor();
     assert.deepEqual(await introStyles('.guide-try'), homeIntro);
     const cards = page.locator('.guide');
