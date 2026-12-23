@@ -227,7 +227,10 @@ export async function store(request,env,reader,scope) {
   if (await DB.prepare('SELECT 1 FROM drawing_bytes WHERE id=?').bind(key).first()) return new Response(null,{status:204});
   let drawing;
   try { drawing = await reader.mintedDrawing(BigInt('0x'+id)); }
-  catch { return new Response(null,{status:503,headers:{'Retry-After':'10'}}); }
+  catch (errorReason) {
+    console.error('[drawings]',id,errorReason);
+    return new Response(null,{status:503,headers:{'Retry-After':'10'}});
+  }
   if (!drawing) return new Response(null,{status:404});
   await DB.prepare('INSERT OR IGNORE INTO drawing_bytes VALUES(?,?)').bind(key,Buffer.from(drawing.bytes)).run();
   const named = await DB.prepare(`INSERT INTO drawings(name,id) VALUES(?,?) ON CONFLICT(name) DO NOTHING RETURNING name`)

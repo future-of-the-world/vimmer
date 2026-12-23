@@ -209,7 +209,10 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
     if (!item) return undefined;
     let state;
     try { state = (await accountStates([item])).get(item.address); }
-    catch { return undefined; }
+    catch (errorReason) {
+      console.warn('[ton] index read failed, using getters',errorReason);
+      return undefined;
+    }
     if (state?.status !== 'active') return state ? null : undefined;
     const data = decodeArtwork(item, state);
     return data ? { id:item.id, handle:data.handle, address:item.address, owner:format(data.owner),
