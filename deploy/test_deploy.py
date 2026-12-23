@@ -183,9 +183,12 @@ class DeployTest(unittest.TestCase):
         self.assertEqual(site["d1_databases"], [{"binding": "DB", "database_id": db},
                                                 {"binding": "MONITOR", "database_id": history}])
         self.assertEqual(site["triggers"]["crons"], ["* * * * *", "*/15 * * * *"])
-        self.assertEqual(site["ratelimits"][0]["simple"], {"limit": 30, "period": 60})
-        self.assertEqual(site["assets"]["run_worker_first"], ["/api/search", "/api/status"])
-        self.assertNotIn("d1_databases", json.loads(self.upload.with_suffix(".art").read_text()))
+        self.assertEqual([limit["name"] for limit in site["ratelimits"]], ["SEARCH_LIMIT", "DRAWING_LIMIT"])
+        self.assertTrue(all(limit["simple"] == {"limit": 30, "period": 60} for limit in site["ratelimits"]))
+        self.assertEqual(site["assets"]["run_worker_first"], ["/api/search", "/api/status", "/api/drawings/*"])
+        # The preview shares only the discovery index, never the monitoring history.
+        self.assertEqual(json.loads(self.upload.with_suffix(".art").read_text())["d1_databases"],
+                         [{"binding": "DB", "database_id": db}])
 
     def test_upload_separates_art_from_static_sites(self):
         for site in ("vimmer", "vimmers"):
@@ -210,6 +213,7 @@ class DeployTest(unittest.TestCase):
                 self.assertEqual(art["name"], "vimmers-preview-testnet")
                 self.assertEqual(art["main"], "worker.mjs")
                 self.assertNotIn("assets", art)
+                self.assertNotIn("d1_databases", art)
                 self.assertEqual(art["routes"], [{"pattern": "preview.vimmers.dev", "custom_domain": True}])
             else:
                 self.assertFalse(art_config.exists())

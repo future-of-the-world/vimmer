@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { Address, beginCell, contractAddress } from '@ton/core';
-import { discovery, search } from './discovery.mjs';
+import { discovery, search, store } from './discovery.mjs';
 import { identity } from './core-item.mjs';
+import { canvasBudget } from './core-validator.mjs';
 import { code } from './testnet.mjs';
 
 const initializer = await code('core/initializer');
@@ -88,8 +89,6 @@ test('discovery retries gaps, delays and atomic failures; refusals and replays a
   items.push(item(3,'Catfish'));
   items[1].address = items[0].address;
   await assert.rejects(poll(),/address/);
-  items[1] = item(3,'CAT');
-  await assert.rejects(poll(),/NOT NULL/);
   assert.deepEqual(names(),[]);
   assert.equal(position(),'0');
   items = [item(3,'Catfish'),item(1,'Cat')];
@@ -187,7 +186,7 @@ test('search validates, limits, normalizes cache keys and pages literal prefixes
     assert.equal((await find('cat&limit='+limit)).status,400);
   }
   assert.equal((await find('Cat')).status,503);
-  DB.prepare("INSERT INTO checkpoint VALUES(1,'test','0','',1)").run();
+  DB.prepare("INSERT INTO checkpoint VALUES(1,'test','0','',1,0)").run();
   for (const name of ['cat','cat_','cat_1',...Array.from({length:60},(_,i)=>'cat'+i)]) {
     DB.prepare('INSERT INTO drawings VALUES(?,randomblob(32))').bind(name).run();
   }
@@ -218,4 +217,98 @@ test('search validates, limits, normalizes cache keys and pages literal prefixes
   DB.prepare('DELETE FROM drawings').run();
   assert.deepEqual((await (await find('cat')).json()).rows,rows);
   assert.deepEqual((await (await find('cat&limit=50')).json()).rows,rows);
+  // Cached pages are keyed by generation; a bump leaves the old pages to expire.
+  assert([...cache.keys()].every(k=>k.includes('generation=0')));
+  DB.prepare('UPDATE checkpoint SET generation=1').run();
+  await find('cat');
+  assert([...cache.keys()].some(k=>k.includes('generation=1')));
+});
+
+const hex = buffer => buffer.toString('hex');
+const digest = async data => Buffer.from(await crypto.subtle.digest('SHA-256',data)).toString('hex');
+const scope = 'testnet:'+config.vimmersAddress;
+const checkpoint = (DB,ready=0) => DB.prepare(`INSERT OR IGNORE INTO checkpoint(singleton,collection,lt,hash,ready,generation)
+  VALUES (1,?,'0','${'0'.repeat(64)}',?,0)`).bind(scope,ready).run();
+const mapping = (DB,name) => DB.prepare('SELECT lower(hex(id)) AS id FROM drawings WHERE name=?').bind(name).first()?.id;
+const generation = DB => DB.prepare('SELECT generation FROM checkpoint').first().generation;
+
+test('PUT stores chain-verified bytes and a new name, skips existing mappings and never trusts the offer',async t=>{
+  const DB = database(t);
+  checkpoint(DB,1);
+  const id = await digest(Uint8Array.of(1,2,3));
+  let reads = 0;
+  const reader = { async mintedDrawing(value) {
+    reads++;
+    assert.equal(value.toString(16).padStart(64,'0'),id);
+    return {handle:'Symbol',bytes:Uint8Array.of(9)};
+  } };
+  const env = {DB,DRAWING_LIMIT:{limit:({key})=>({success:key==='client'})}};
+  const put = (body,path='/api/drawings/'+id,ip='client',method='PUT') => store(new Request('https://vimmers.dev'+path,
+    {method,headers:{'CF-Connecting-IP':ip},body}),env,reader,scope);
+  assert.equal((await put(Uint8Array.of(1),undefined,'client','POST')).status,405);
+  assert.equal((await put(Uint8Array.of(1),'/api/drawings/abc')).status,404);
+  assert.equal((await put(Uint8Array.of(1),undefined,'limited')).status,429);
+  assert.equal((await put(Uint8Array.of(1))).status,400);
+  assert.equal((await put(new Uint8Array(canvasBudget.bytes+1))).status,413);
+  assert.equal(reads,0);
+  // The chain's bytes, not the offer, become the record.
+  assert.equal((await put(Uint8Array.of(1,2,3))).status,201);
+  assert.equal(reads,1);
+  const stored = DB.prepare('SELECT bytes FROM drawing_bytes WHERE id=?').bind(Buffer.from(id,'hex')).first();
+  assert.deepEqual(Buffer.from(stored.bytes),Buffer.from(Uint8Array.of(9)));
+  assert.equal(mapping(DB,'symbol'),id);
+  assert.equal(generation(DB),1);
+  // A repeated offer needs no chain read.
+  assert.equal((await put(Uint8Array.of(1,2,3))).status,204);
+  assert.equal(reads,1);
+  // An existing name mapping is the indexer's to resolve: bytes are stored, the name stays.
+  const other = await digest(Uint8Array.of(7));
+  reader.mintedDrawing = async () => ({handle:'SYMBOL',bytes:Uint8Array.of(7)});
+  assert.equal((await put(Uint8Array.of(7),'/api/drawings/'+other)).status,201);
+  assert.equal(DB.prepare('SELECT count(*) AS n FROM drawing_bytes').first().n,2);
+  assert.equal(mapping(DB,'symbol'),id);
+  assert.equal(generation(DB),1);
+  // An unminted offer and a chain outage are different answers.
+  const missing = await digest(Uint8Array.of(5));
+  reader.mintedDrawing = async () => null;
+  assert.equal((await put(Uint8Array.of(5),'/api/drawings/'+missing)).status,404);
+  reader.mintedDrawing = async () => { throw Error('index down'); };
+  assert.equal((await put(Uint8Array.of(5),'/api/drawings/'+missing)).status,503);
+  assert.equal(DB.prepare('SELECT count(*) AS n FROM drawing_bytes').first().n,2);
+});
+
+test('indexer skips equal mappings, lets TON Center replace conflicting ones and invalidates cached pages',async t=>{
+  const DB = database(t);
+  checkpoint(DB);
+  const one = Buffer.from('0'.repeat(63)+'1','hex'), two = Buffer.from('0'.repeat(63)+'2','hex');
+  // The gallery stored this mapping when it confirmed the mint.
+  DB.prepare('INSERT INTO drawings VALUES(?,?)').bind('cat',one).run();
+  const transactions = [transaction(1,1)];
+  let items = [item(1,'Cat')];
+  const {sync} = discovery(config,initializer,async url=>{
+    const u = new URL(url);
+    if (u.pathname.endsWith('/transactions')) {
+      const from = BigInt(u.searchParams.get('start_lt'));
+      return Response.json({transactions:transactions.filter(tx=>BigInt(tx.lt)>=from)});
+    }
+    const ids = u.searchParams.getAll('index');
+    return Response.json({nft_items:items.filter(i=>ids.includes(i.index))});
+  });
+  const poll = ()=>sync({DB,TONCENTER_API_KEY:'local'});
+  await poll();
+  assert.equal(mapping(DB,'cat'),hex(one));
+  assert.equal(generation(DB),0);
+  // TON Center later reports the name for another drawing: it wins and cached pages expire.
+  const logged = t.mock.method(console,'error',()=>{});
+  transactions.push(transaction(2,2));
+  items.push(item(2,'CAT'));
+  await poll();
+  assert.equal(mapping(DB,'cat'),hex(two));
+  assert.equal(generation(DB),1);
+  assert.equal(logged.mock.callCount(),1);
+  // Replaying the same registration is equal again.
+  transactions.push(transaction(3,2));
+  await poll();
+  assert.equal(generation(DB),1);
+  assert.equal(logged.mock.callCount(),1);
 });

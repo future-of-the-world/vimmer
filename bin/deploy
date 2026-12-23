@@ -215,13 +215,15 @@ def publish(args, environment, output):
             if (Path(tmp) / "discovery.mjs").exists():
                 if not args.discovery_db or not args.monitoring_db:
                     raise ValueError("Core gallery requires --discovery-db and --monitoring-db")
-                assets.update(binding="ASSETS", run_worker_first=["/api/search", "/api/status"])
+                assets.update(binding="ASSETS", run_worker_first=["/api/search", "/api/status", "/api/drawings/*"])
                 site.update(
                     main="discovery.mjs",
                     d1_databases=[{"binding": "DB", "database_id": args.discovery_db},
                                   {"binding": "MONITOR", "database_id": args.monitoring_db}],
                     triggers={"crons": ["* * * * *", "*/15 * * * *"]},
                     ratelimits=[{"name": "SEARCH_LIMIT", "namespace_id": "67",
+                                 "simple": {"limit": 30, "period": 60}},
+                                {"name": "DRAWING_LIMIT", "namespace_id": "68",
                                  "simple": {"limit": 30, "period": 60}}],
                 )
             elif args.discovery_db or args.monitoring_db:
@@ -230,6 +232,9 @@ def publish(args, environment, output):
             # from vimmers-art-dev and verify it before retiring the old Worker.
             art = worker_config(f"vimmers-preview-{name}", "preview." + host)
             art.update(main="worker.mjs", compatibility_flags=["fetch_redirect_error"])
+            # The preview reads and writes verified drawing bytes in the core gallery's index.
+            if args.discovery_db:
+                art.update(d1_databases=[{"binding": "DB", "database_id": args.discovery_db}])
             publish_worker(tmp, art)
         publish_worker(tmp, site)
 

@@ -2,6 +2,7 @@ import { Address, Cell, contractAddress } from '@ton/core';
 import { Buffer } from 'buffer';
 import { validName } from './client.mjs';
 import { identity } from './core-item.mjs';
+import { canvasBudget } from './core-validator.mjs';
 import { collectionAddress, tonNetwork } from './network.mjs';
 
 const initialPage = 30;
@@ -10,6 +11,8 @@ const maxPages = 50;
 const itemBatch = 50;
 export const syncBudget = 45_000;
 const zeroHash = '0'.repeat(64);
+const hexId = id => id.toString(16).padStart(64,'0');
+const sha256 = async bytes => Buffer.from(await crypto.subtle.digest('SHA-256',bytes)).toString('hex');
 
 export function transactionHash(hash) {
   if (typeof hash !== 'string') throw Error('Missing transaction hash');
@@ -94,7 +97,8 @@ export function discovery(config, initializer, fetcher = fetch) {
   async function syncPage(DB,read,pageSize) {
     let cursor = await DB.prepare('SELECT * FROM checkpoint WHERE singleton=1').first();
     if (!cursor) {
-      await DB.prepare('INSERT OR IGNORE INTO checkpoint VALUES (1,?,?,?,0)').bind(scope,'0',zeroHash).run();
+      await DB.prepare('INSERT OR IGNORE INTO checkpoint(singleton,collection,lt,hash,ready,generation) VALUES (1,?,?,?,0,0)')
+        .bind(scope,'0',zeroHash).run();
       cursor = await DB.prepare('SELECT * FROM checkpoint WHERE singleton=1').first();
     }
     if (cursor.collection !== scope) throw Error('Wrong discovery database');
@@ -109,7 +113,8 @@ export function discovery(config, initializer, fetcher = fetch) {
     for (const tx of finalized) registrations(tx,collection,ids);
 
     if (lt === cursor.lt && (cursor.ready || lt === '0')) return;
-    const writes = [];
+    const writes = [], names = new Map();
+    let conflicted = false;
     // Decimal 256-bit indices share the URL. Bound its size independently
     // of transaction page size and commit only after every chunk verifies.
     const keys = [...ids];
@@ -119,8 +124,8 @@ export function discovery(config, initializer, fetcher = fetch) {
       for (const id of chunk) params.append('index',id);
       const items = await read('nft/items',params);
       if (items === undefined) return;
-      const {nft_items} = items;
-      for (const item of nft_items) {
+      const page = [];
+      for (const item of items.nft_items) {
         if (!ids.delete(item.index) || !item.init || !Address.parse(item.collection_address).equals(collection) ||
             !validName(item.content?.name)) throw Error('Invalid indexed NFT');
         const id = BigInt(item.index);
@@ -128,14 +133,31 @@ export function discovery(config, initializer, fetcher = fetch) {
         if (!contractAddress(0,{code:initializer,data}).equals(Address.parse(item.address))) {
           throw Error('Unexpected indexed Item address');
         }
-        // Replays are harmless. A conflicting identity fails the NOT NULL
-        // constraint and rolls back the entire page, including its cursor.
-        writes.push(DB.prepare(`INSERT INTO drawings(name,id) VALUES (?,?)
-          ON CONFLICT(name) DO UPDATE SET id=NULL WHERE id<>excluded.id`)
-          .bind(item.content.name.toLowerCase(),Buffer.from(id.toString(16).padStart(64,'0'),'hex')));
+        page.push({name:item.content.name.toLowerCase(),id:hexId(id)});
+      }
+      if (!page.length) continue;
+      // Compare with what the gallery may already have stored for a mint it
+      // confirmed itself. An equal mapping is left alone; a different one is
+      // replaced by the indexer's view and invalidates every cached page.
+      for (const row of (await DB.prepare(`SELECT name,lower(hex(id)) AS id FROM drawings
+        WHERE name IN (${page.map(()=>'?').join(',')})`).bind(...page.map(entry=>entry.name)).all()).results) {
+        names.set(row.name,row.id);
+      }
+      for (const {name,id} of page) {
+        const previous = names.get(name);
+        if (previous===id) continue;
+        if (previous) {
+          console.error('[discovery] name conflict',name,previous,'->',id);
+          writes.push(DB.prepare('UPDATE drawings SET id=? WHERE name=?').bind(Buffer.from(id,'hex'),name));
+          conflicted = true;
+        } else {
+          writes.push(DB.prepare('INSERT INTO drawings(name,id) VALUES (?,?)').bind(name,Buffer.from(id,'hex')));
+        }
+        names.set(name,id);
       }
     }
     if (ids.size) throw Error('NFT index has not caught up');
+    if (conflicted) writes.push(DB.prepare('UPDATE checkpoint SET generation=generation+1 WHERE singleton=1 AND collection=?').bind(scope));
     // Never rewind a newer checkpoint when scheduled invocations overlap.
     writes.push(DB.prepare(`UPDATE checkpoint SET lt=?,hash=?,ready=?
       WHERE singleton=1 AND collection=? AND lt=? AND hash=?`)
@@ -163,12 +185,14 @@ export async function search(request,env,context,scope,cache) {
   if (!(await env.SEARCH_LIMIT.limit({key:key || 'unknown'})).success) {
     return new Response(null,{status:429,headers:{'Retry-After':'60'}});
   }
-  const cacheKey = new Request(url.origin+'/api/search?'+new URLSearchParams({scope,q,after:after ?? '',limit}));
+  const {DB} = env;
+  // A gallery write or a resolved conflict bumps the generation, leaving every
+  // page cached under the previous one to expire.
+  const ready = await DB.prepare('SELECT ready,generation FROM checkpoint WHERE singleton=1 AND collection=?').bind(scope).first();
+  if (!ready?.ready) return new Response(null,{status:503,headers:{'Retry-After':'60'}});
+  const cacheKey = new Request(url.origin+'/api/search?'+new URLSearchParams({scope,q,after:after ?? '',limit,generation:ready.generation ?? 0}));
   const hit = await cache.match(cacheKey).catch(()=>undefined);
   if (hit) return hit;
-  const {DB} = env;
-  const ready = await DB.prepare('SELECT ready FROM checkpoint WHERE singleton=1 AND collection=?').bind(scope).first();
-  if (!ready?.ready) return new Response(null,{status:503,headers:{'Retry-After':'60'}});
   // ASCII handles sort below '{'. Literal ranges keep '_' literal and
   // allow a primary-key seek even for a common prefix or a deep page.
   const {results} = await DB.prepare(`SELECT name,lower(hex(id)) AS id FROM drawings
@@ -178,4 +202,38 @@ export async function search(request,env,context,scope,cache) {
   });
   context.waitUntil(cache.put(cacheKey,response.clone()).catch(()=>{}));
   return response;
+}
+
+// PUT /api/drawings/<id>: the gallery offers the bytes of a drawing whose mint
+// it has just confirmed, so Find and the preview need neither the indexer nor
+// a chain read. The chain decides what is stored: one indexed read must show
+// an active Item with the pinned code whose decoded bytes hash to the id, and
+// those bytes become the record. An existing name mapping is left alone; the
+// indexer owns conflicts.
+export async function store(request,env,reader,scope) {
+  const url = new URL(request.url);
+  const match = /^\/api\/drawings\/([0-9a-f]{64})$/.exec(url.pathname);
+  if (request.method!=='PUT') return new Response(null,{status:405,headers:{Allow:'PUT'}});
+  if (!match) return new Response(null,{status:404});
+  if (!(await env.DRAWING_LIMIT.limit({key:request.headers.get('CF-Connecting-IP') || 'unknown'})).success) {
+    return new Response(null,{status:429,headers:{'Retry-After':'60'}});
+  }
+  const id = match[1], key = Buffer.from(id,'hex');
+  const offered = new Uint8Array(await request.arrayBuffer());
+  if (!offered.length || offered.length>canvasBudget.bytes || await sha256(offered)!==id) {
+    return new Response(null,{status:offered.length>canvasBudget.bytes ? 413 : 400});
+  }
+  const {DB} = env;
+  if (await DB.prepare('SELECT 1 FROM drawing_bytes WHERE id=?').bind(key).first()) return new Response(null,{status:204});
+  let drawing;
+  try { drawing = await reader.mintedDrawing(BigInt('0x'+id)); }
+  catch { return new Response(null,{status:503,headers:{'Retry-After':'10'}}); }
+  if (!drawing) return new Response(null,{status:404});
+  await DB.prepare('INSERT OR IGNORE INTO drawing_bytes VALUES(?,?)').bind(key,Buffer.from(drawing.bytes)).run();
+  const named = await DB.prepare(`INSERT INTO drawings(name,id) VALUES(?,?) ON CONFLICT(name) DO NOTHING RETURNING name`)
+    .bind(drawing.handle.toLowerCase(),key).all();
+  if (named.results.length) {
+    await DB.prepare('UPDATE checkpoint SET generation=generation+1 WHERE singleton=1 AND collection=?').bind(scope).run();
+  }
+  return new Response(null,{status:201,headers:{'Cache-Control':'no-store'}});
 }

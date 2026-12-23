@@ -199,28 +199,44 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
     return { owner, art, bytes };
   }
 
-  // No name or metadata lookup is needed to render the authenticated bytes.
   // One indexed state read replaces the six getters: the address is derived
   // from the pinned initializer, so an active Item with the pinned code is
-  // itself the proof of the mint. Only an unavailable index or a foreign
-  // template falls back to the getters.
-  async function previewBytes(id) {
+  // itself the proof of the mint. Resolves to the decoded Item, to null for an
+  // Item that was never installed, or to undefined when the index is
+  // unavailable or carries a foreign template and the getters must answer.
+  async function indexedDrawing(id) {
     const item = derivedItem(id);
-    if (item) {
-      let state;
-      try { state = (await accountStates([item])).get(item.address); }
-      catch { /* The V2 getters can still be available when the index is down. */ }
-      if (state?.status === 'active') {
-        return decodeArtwork(item, state)?.bytes ?? (await readArt(Address.parse(item.address), id)).bytes;
-      }
-      if (state) return null;
-    }
+    if (!item) return undefined;
+    let state;
+    try { state = (await accountStates([item])).get(item.address); }
+    catch { return undefined; }
+    if (state?.status !== 'active') return state ? null : undefined;
+    const data = decodeArtwork(item, state);
+    return data ? { id:item.id, handle:data.handle, address:item.address, owner:format(data.owner),
+      ownerKey:data.owner.toRawString(), bytes:data.bytes } : itemAt(Address.parse(item.address), id);
+  }
+
+  // No name or metadata lookup is needed to render the authenticated bytes.
+  async function previewBytes(id) {
+    const drawing = await indexedDrawing(id);
+    if (drawing !== undefined) return drawing?.bytes ?? null;
     if (await claimStatus(id) !== 2n) return null;
     return (await readArt(await itemAddress(id), id)).bytes;
   }
 
+  // A confirmed mint for the gallery and the drawing store: the same read,
+  // answered by the getters when the index cannot.
+  async function mintedDrawing(id) {
+    const drawing = await indexedDrawing(id);
+    if (drawing !== undefined) return drawing;
+    if (await claimStatus(id) !== 2n) return null;
+    return readItem(id);
+  }
+
   async function readItem(id) {
-    const address = await itemAddress(id);
+    return itemAt(await itemAddress(id), id);
+  }
+  async function itemAt(address, id) {
     const { owner, art, bytes } = await readArt(address, id);
     const metadata = await get(vimmersContract, 'get_nft_content', [numberArg(id), cellArg(art)]);
     return { id: hexId(id), handle: readName(stackValue(metadata, 0, 'cell')), address: format(address),
@@ -249,7 +265,7 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
     return {id,price,storage,tracking,message:message(pricing,price+validationAllowance(bytes,work,mint,compact,strokes)+storage,mint)};
   }
 
-  const confirmedMint = async id => await claimStatus(id) === 2n ? readItem(id) : null;
+  const confirmedMint = async id => await claimStatus(id) === 2n ? mintedDrawing(id) : null;
 
   // One shared wallet read for simultaneous cards. A missing receipt (or an
   // unavailable index) is not evidence that funds have been returned.
@@ -317,7 +333,7 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
     }
     const status = await claimStatus(id);
     if (status===1n || (outcome.state==='minted' && status!==2n)) return {state:'submitted'};
-    const item = status===2n ? await readItem(id) : null;
+    const item = status===2n ? await mintedDrawing(id) : null;
     if (outcome.state==='minted') return {state:'minted',item};
     if (outcome.state==='declined') return {state:'declined',item};
     if (item) return {state:'drawing',item};
@@ -516,7 +532,7 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
   function prepareOfferAction(item,key,accept) {
     return message(Address.parse(item.address),actionAllowance,accept ? acceptOfferBody(key) : cancelOfferBody(key));
   }
-  const gallery = { page, drawings, prepareMint, confirmedMint, previewBytes,
+  const gallery = { page, drawings, prepareMint, confirmedMint, previewBytes, mintedDrawing,
     address:format(vimmersContract), network:config.network };
   return core ? { ...gallery, search, discoverMints, mintOutcome } : { ...gallery, market, prepareOffer, offerPage, getOffer, prepareOfferAction };
 }

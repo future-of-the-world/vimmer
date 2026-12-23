@@ -757,7 +757,7 @@ async function addDraft(record, fresh = false, recovered = false) {
     return;
   }
   let editor, entry, item, reading, polling;
-  const local = { open, confirm, check, restore, resume, state: 'DRAFT', setState,
+  const local = { open, confirm, check, restore, resume, state: 'DRAFT', setState, offered: false,
     stale: owner => item?.cached && item.ownerKey === owner,
     recover(mint) {
       if (!item && local.state==='DRAFT' && !record.mint) setState('MINTING',mint);
@@ -837,6 +837,14 @@ async function addDraft(record, fresh = false, recovered = false) {
     } else {
       Object.assign(item, next);
       item.cached = false;
+    }
+    if (!local.offered) {
+      // Offer the bytes once the chain shows the mint: the gallery Worker
+      // verifies them against the Item and stores them for Find and previews.
+      local.offered = true;
+      const bytes = next.bytes ?? record.bytes;
+      void fetch('/api/drawings/' + id, { method: 'PUT', body: bytes, keepalive: bytes.length < 65536 })
+        .catch(() => { /* Indexer and preview fall back to their own chain reads. */ });
     }
     const { handle, ownerKey, address } = item;
     if (record.mint?.ownerKey !== ownerKey || record.mint?.address !== address ||
