@@ -1,0 +1,31 @@
+[package]
+name = "vimmer-ton-gallery"
+description = "Vimmer TON contracts, verified on TON Verifier with acton verify"
+version = "0.1.0"
+
+# Acton 1.2.1 bundles Tolk 1.5.0, the compiler that produced the deployed code.
+[toolchain]
+acton = "1.2.1"
+
+# One entry per deployed code. Verification is keyed by code hash, so the
+# Item, Initializer and Page templates are verified like standalone contracts.
+[contracts.Collection]
+src = "contracts/nft/core/collection.tolk"
+
+[contracts.Controller]
+src = "contracts/nft/core/controller.tolk"
+
+[contracts.Pricing]
+src = "contracts/nft/core/pricing.tolk"
+
+[contracts.Validator]
+src = "contracts/nft/core/validator.tolk"
+
+[contracts.Initializer]
+src = "contracts/nft/core/initializer.tolk"
+
+[contracts.Page]
+src = "contracts/nft/core/page.tolk"
+
+[contracts.Item]
+src = "contracts/nft/core/item.tolk"
