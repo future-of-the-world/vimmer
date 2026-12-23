@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: |
+            ton/package-lock.json
+            tools/browser/package-lock.json
+      # build.rs compiles the web edition and refuses a wasm-bindgen that differs from Cargo.lock.
+      - name: Install wasm-bindgen-cli at the locked version
+        run: |
+          version=$(sed -n '/^name = "wasm-bindgen"$/,/^$/p' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')
+          cargo install wasm-bindgen-cli --version "$version" --locked
+      # brotli makes build.rs publish .br sidecars; ALSA is linked by bevy_audio on Linux.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends brotli libasound2-dev
+      - run: npm ci --prefix ton
+      - run: npm ci --prefix tools/browser
+      - run: ./bin/check
+      - run: npm --prefix ton test
+      - run: npm --prefix tools/browser test
+      - run: python3 -m unittest deploy/test_deploy.py
