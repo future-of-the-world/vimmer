@@ -8,6 +8,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.95.0"
 description = "A quiet Vim-key playground for the moments between thoughts"
+license = "MIT"
 publish = false
 
 [[bin]]

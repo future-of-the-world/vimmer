@@ -1,6 +1,7 @@
 {
   "name": "vimmer-browser-checks",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "check": "node checks/browser-check.mjs",

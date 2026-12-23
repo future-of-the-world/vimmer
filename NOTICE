@@ -1,0 +1,15 @@
+Vimmer and Vimmy
+
+The Vimmer software, the Vimmy character and all artwork in this repository
+are licensed under the MIT License; see LICENSE.
+
+Everyone is free to use the names "Vimmer" and "Vimmy" for any purpose,
+including other projects and commercial use, without asking permission.
+Please do not register either name as a trademark or claim exclusive
+rights to it.
+
+Vimmer is an independent project, not affiliated with or endorsed by the
+Vim project.
+
+License texts for bundled third-party assets stay with the assets:
+assets/fonts/FiraMono-OFL.txt and src/doom/data/*-LICENSE.
