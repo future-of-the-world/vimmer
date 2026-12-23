@@ -15,7 +15,7 @@ const fixtureModule = '/handoff-test-backend.mjs';
 const draftStore = assets['vimmers/draft-store.mjs'];
 assert(handoff && previewEngine && draftStore);
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
-async function openContext(options, {holdDraftChecks = false, failedModule = false} = {}) {
+async function openContext(options, {holdDraftChecks = false} = {}) {
   const context = await browser.newContext(options);
   await context.addInitScript(() => {
     window.addEventListener('message', event => {
@@ -69,8 +69,6 @@ async function openContext(options, {holdDraftChecks = false, failedModule = fal
     }
     // Only the browser harness supplies fixture drawings. Release HTML and code use the chain.
     if (url.origin === gallery && url.pathname === fixtureModule) {
-      if (failedModule) return route.fulfill({ contentType: 'text/javascript',
-        body: 'throw Error("Failed to fetch dynamically imported module")' });
       return route.fulfill({ contentType: 'text/javascript', body: `
         import init, { compile_vms } from '${previewEngine}';
         await init();
@@ -83,9 +81,6 @@ async function openContext(options, {holdDraftChecks = false, failedModule = fal
           { id: 'vimmy', handle: 'vimmy', bytes: compile_vms(vimmy), ownerKey: 'first' },
           { id: 'diamond', handle: 'a small diamond', bytes: compile_vms('a;kl;a;jl;a;hj;a;hk;'), ownerKey: 'second' },
         ];
-        // The diamond as minted from another browser, keyed by its content hash.
-        const diamondId = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', items[1].bytes)),
-          byte => byte.toString(16).padStart(2, '0')).join('');
         const holdDraftChecks = ${holdDraftChecks};
         let active = window.restoreWallet ? accounts[1] : holdDraftChecks ? null : accounts[0];
         let minted = null;
@@ -152,9 +147,6 @@ async function openContext(options, {holdDraftChecks = false, failedModule = fal
           },
           confirmedMint: async id => {
             window.claimReads = (window.claimReads ?? 0) + 1;
-            if (window.failClaimRead) throw Error('RPC unavailable');
-            if (window.claimedDrawing && id === BigInt('0x' + diamondId))
-              return {id:diamondId, handle:'Taken_diamond', ownerKey:'second', address:'other-wallet-nft', bytes:items[1].bytes};
             if (window.archiveMint && BigInt('0x'+window.archiveMint.id) === id)
               return {...window.archiveMint, bytes:items[1].bytes};
             if (window.holdConfirmation) await new Promise(resolve => { window.releaseConfirmation = resolve; });
@@ -962,53 +954,6 @@ try {
     assert.equal(await page.evaluate(()=>window.mintSends),undefined);
     await device.close();
   }
-
-  // A drawing minted from another browser opens that mint instead of a mint editor.
-  const elsewhere = await openContext();
-  await elsewhere.addInitScript(() => { window.claimedDrawing = true; });
-  const elsewhereSender = await elsewhere.newPage();
-  await elsewhereSender.goto(desktop + '/large-drawing-test');
-  const [taken] = await Promise.all([
-    elsewhereSender.waitForEvent('popup'), elsewhereSender.getByRole('button', { name: 'Send diamond', exact: true }).click(),
-  ]);
-  await taken.locator('#drawing-detail[open]').waitFor();
-  assert.equal(await taken.locator('#reveal-name').textContent(), 'Taken_diamond');
-  assert.match(await taken.locator('#detail-ton').getAttribute('href'), /testnet\.tonviewer\.com\/other-wallet-nft$/);
-  await taken.locator('#detail-picture[aria-disabled=false]').waitFor();
-  assert.equal(await taken.evaluate(() => window.claimReads), 1, 'the handoff reads the claim once');
-  assert.equal(await taken.getByRole('dialog', { name: 'Drawing draft' }).count(), 0, 'a claimed drawing opens no editor');
-  assert.deepEqual(await savedNames(taken), [], 'a claimed drawing saves no draft');
-  await taken.keyboard.press('Escape');
-  await taken.locator('#drawing-detail').waitFor({ state: 'hidden' });
-  const takenCard = taken.getByRole('listitem', { name: 'Taken_diamond', exact: true });
-  assert(await takenCard.isHidden(), "another wallet's drawing stays out of My");
-  await taken.getByRole('button', { name: 'Find', exact: true }).click();
-  await taken.getByRole('textbox', { name: 'Find by name' }).fill('taken');
-  await takenCard.waitFor();
-  await takenCard.click();
-  await taken.locator('#drawing-detail[open]').waitFor();
-  await taken.close();
-  await elsewhere.close();
-
-  // An unreadable claim or an unavailable backend leaves the draft flow unchanged.
-  const outage = await openContext();
-  await outage.addInitScript(() => { window.failClaimRead = true; });
-  const outageSender = await outage.newPage();
-  await outageSender.goto(desktop + '/large-drawing-test');
-  const { page: unreadable, name: unreadableName } = await openFixtureDraft('Send diamond', outageSender);
-  await unreadableName.waitFor();
-  assert.equal(await unreadable.evaluate(() => window.claimReads), 1, 'an unreadable claim still opens the editor');
-  await unreadable.close();
-  await outage.close();
-  const broken = await openContext({}, { failedModule: true });
-  const brokenSender = await broken.newPage();
-  await brokenSender.goto(desktop + '/large-drawing-test');
-  const { page: unconfigured, name: unconfiguredName } = await openFixtureDraft('Send diamond', brokenSender);
-  await unconfiguredName.waitFor();
-  assert.equal(await unconfigured.locator('#shelf-status').textContent(), 'Could not load drawings — reload page');
-  assert.equal(await unconfigured.evaluate(() => window.claimReads), undefined, 'no reader, no claim read');
-  await unconfigured.close();
-  await broken.close();
   console.log('Drawing handoff, same-tab wallet switching, preview sizing, responsive drafts and mint limits passed.');
 } finally {
   await browser.close();

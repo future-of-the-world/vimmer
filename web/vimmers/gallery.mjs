@@ -35,9 +35,6 @@ const draftCards = new Set();
 let draftsLoading = true;
 let reader, mintBudget, wallet, account, walletReady = false, openingWallet = false, archiveFailed = false;
 let accountEpoch = 0, syncDraft = () => {};
-// Resolves once the chain reader is loaded, failed to load or not configured for this build.
-let readerArrived;
-const readerReady = new Promise(resolve => { readerArrived = resolve; });
 const localDrawings = new Map();
 let collection;
 const collectionKey = () => collection && collection.network + ':' + collection.address;
@@ -688,7 +685,6 @@ async function start() {
   if (mode !== 'live') {
     walletButton.hidden = true;
     status.textContent = 'TON is not configured in this build';
-    readerArrived();
     return;
   }
   try {
@@ -696,7 +692,6 @@ async function start() {
     collection = live.reader;
     for (const local of localDrawings.values()) local.restore();
     ({ reader, mintBudget } = live);
-    readerArrived();
     for (const local of localDrawings.values()) local.resume();
     syncDraft();
     scan();
@@ -704,7 +699,6 @@ async function start() {
   } catch (error) {
     archiveFailed = true;
     console.warn('[gallery] startup', error);
-    readerArrived();
     showLoadError();
     syncDraft();
   }
@@ -753,35 +747,10 @@ async function drawingId(bytes) {
   return Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
-// A drawing handed off from Canvas may have been minted from another browser or
-// wallet. Its content hash is the claim key, so read the confirmed mint before
-// opening an editor. An unreadable chain leaves the draft flow as it was.
-async function confirmedClaim(id) {
-  if (!reader) return null;
-  try { return await reader.confirmedMint(BigInt('0x' + id)); }
-  catch (error) {
-    console.warn('[mint] handoff claim', error);
-    return null;
-  }
-}
-
-// Show the existing mint in place of the editor. A restored wallet session
-// changes the account, which closes the detail, so open it after startup.
-async function openClaimed(item) {
-  card(item);
-  update();
-  await started;
-  openDetail(item);
-}
-
 // The storage key belongs to a local edit. The content hash identifies the
 // drawing across handoffs, the public archive and individual claim reads.
 async function addDraft(record, fresh = false, recovered = false) {
   const id = await drawingId(record.bytes);
-  if (fresh && !localDrawings.has(id)) {
-    const claimed = await confirmedClaim(id);
-    if (claimed) return openClaimed(claimed);
-  }
   const known = localDrawings.get(id);
   if (known) {
     if (fresh) known.open();
@@ -1398,8 +1367,7 @@ const restored = loadDrafts().then(async records => {
   update();
 });
 void receiveDrawing(canvasSite, ['vma']).then(async drawing => {
-  if (!drawing) return;
-  await Promise.all([restored, readerReady]);
-  addDraft({ id: crypto.randomUUID(), handle: '', bytes: new Uint8Array(drawing.data) }, true);
+  await restored;
+  if (drawing) addDraft({ id: crypto.randomUUID(), handle: '', bytes: new Uint8Array(drawing.data) }, true);
 });
-const started = start();
+void start();
