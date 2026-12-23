@@ -24,9 +24,14 @@ function classify(role,tx,controllers,discover) {
   if (tx.description?.aborted) return;
   const input = tx.in_msg, out = tx.out_msgs;
   if (tx.description?.aborted!==false || !Array.isArray(out)) throw Error('Incomplete activity transaction');
-  const hash = tx.account_state_after?.code_hash;
-  if (!hash && !out.length) return;
-  if (!hash || !approvedService(role,transactionHash(hash))) throw Error('Unexpected historical '+role+' code');
+  // TON Center reports an account's state only around a block: before its
+  // first transaction there and after its last. Within a block the code is
+  // one of those states, so every reported state must be an approved service.
+  const before = tx.account_state_before, after = tx.account_state_after;
+  for (const state of [before,after]) {
+    if (state?.account_status!=='active') continue;
+    if (!approvedService(role,transactionHash(state.code_hash))) throw Error('Unexpected historical '+role+' code');
+  }
   const event = emptyTotals();
   if (role==='collection') {
     const authorize = message(input,0x4354524c);
@@ -61,9 +66,14 @@ function classify(role,tx,controllers,discover) {
     const distribution = message(input,0x53504c54);
     if (distribution) {
       // A late duplicate can return gas but cannot delete the request again.
-      const before = tx.account_state_before?.data_hash, after = tx.account_state_after?.data_hash;
-      if (!before || !after) throw Error('Missing settlement states');
-      if (transactionHash(before)===transactionHash(after)) return;
+      // Alone in its block, its unchanged data shows it; between other
+      // transactions only the missing payouts do: a duplicate sends nothing
+      // but the payer's refund, while a settlement pays the shares.
+      distribution.skip(64);
+      const payer = distribution.loadAddress();
+      const known = before?.account_status==='active' && after?.account_status==='active' && before.data_hash && after.data_hash;
+      if (known ? transactionHash(before.data_hash)===transactionHash(after.data_hash)
+        : !out.some(m=>m.opcode!=null || !Address.parse(m.destination).equals(payer))) return;
       const split = distribution.loadRef().beginParse();
       let revenue = 0n;
       for (const key of shares) {

@@ -77,7 +77,8 @@ async function fixture() {
         {in_msg:from(pricing,0x53504c54,distribution),out_msgs:[to(addr(6))]}, // ignored duplicate
         {out_msgs:[{...to(addr(6),0x52454a32),value:'23'}]},
       ],
-      [{in_msg:from(pricing,0x53504c54,distribution),account_state_after:{data_hash:hash(6)}}], // ignored duplicate
+      [{in_msg:from(pricing,0x53504c54,distribution),out_msgs:settlement}],
+      [{in_msg:from(pricing,0x53504c54,distribution),account_state_after:{data_hash:hash(7)}}], // ignored duplicate
       [{in_msg:from(pricing,0x53504c54,distribution),description:{aborted:true}}],
     ]],
     ['pricing',pricing,[[...[controller,addr(9)].map(a=>({in_msg:from(controller,0x514d494e,quote(a)),out_msgs:[to(controller,0x4d464149)]}))]]],
@@ -127,10 +128,11 @@ test('historical activity has one atomic cursor, ignores replays and keeps exact
   assert(complete);
   assert.equal(through,time);
   assert.deepEqual(totals,{registered:2,admitted:1,settled:2,refunded:1,declined:1,
-    revenue:'18001438509482042',refunds:'23',treasury:'18001438509481986',collection:'2',
+    revenue:'18014398509482042',refunds:'23',treasury:'18014398509481986',collection:'2',
     controller:'4',validator:'6',workers:'8',pricing:'10',drawings:'12',names:'14'});
   assert.deepEqual(JSON.parse(db.prepare('SELECT totals FROM daily WHERE scope=?').bind(scope).first().totals),totals);
-  sample.core.health.controller.lastHash=hash(9);
+  sample.snapshot.block.time++;
+  sample.core.health.controller.lastHash=hash(99);
   await assert.rejects(aggregate(db,sample),/head mismatch/);
   assert.equal(read().published.through,time);
 });
