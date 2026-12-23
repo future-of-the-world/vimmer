@@ -14,11 +14,16 @@ const hash = n=>BigInt(n).toString(16).padStart(64,'0');
 const time = 1900000000;
 const body = op=>beginCell().storeUint(op,32);
 const msg = builder=>({message_content:{body:builder.endCell().toBoc().toString('base64')}});
+// Messages as TON Center reports them: the opcode in hex, or null for an empty body.
+const from = (source,op,m=msg(op==null?beginCell():body(op)))=>({opcode:op==null?null:'0x'+op.toString(16),source:source.toRawString(),...m});
+const to = (dest,op,m=msg(op==null?beginCell():body(op)))=>({opcode:op==null?null:'0x'+op.toString(16),destination:dest.toRawString(),...m});
 const receipt = owner=>msg(body(0x444f4e49).storeUint(0,320).storeBit(1).storeRef(beginCell()
   .storeAddress(addr(4)).storeAddress(addr(5)).storeAddress(owner).storeRef(beginCell())));
+const quote = a=>msg(body(0x514d494e).storeUint(1,128).storeAddress(a));
 const split = beginCell();
 for (const amount of [9007199254740993n,1n,2n,3n,4n,5n,6n,7n]) split.storeCoins(amount);
 const distribution = msg(body(0x53504c54).storeUint(1,64).storeAddress(addr(6)).storeRef(split));
+const settlement = [to(addr(7)),to(addr(8)),to(addr(6))]; // shares, then the payer's change
 
 function database(t) {
   const db = new DatabaseSync(':memory:');
@@ -43,26 +48,59 @@ function database(t) {
   };
 }
 
+// TON Center reports an account's state only around a block: before its first
+// transaction there and after its last. A mint touches the Collection five
+// times in one block and settles the Controller between other transactions.
 async function fixture() {
   const history = new Map(),health = {};
-  for (const [role,address,rows] of [
-    ['collection',collection,[{out_msgs:[receipt(addr(6))]},{out_msgs:[receipt(null)]}]],
-    ['controller',controller,[
-      {in_msg:{...msg(body(0x504d494e)),source:pricing.toRawString()},out_msgs:[msg(body(0x43484b21))]},
-      {in_msg:distribution},
-      {in_msg:distribution,account_state_before:{data_hash:hash(3)}}, // ignored duplicate
-      {in_msg:distribution,description:{aborted:true}},
-      {out_msgs:[{...msg(body(0x52454a32)),value:'23'}]},
+  for (const [role,address,blocks] of [
+    ['collection',collection,[
+      [{in_msg:from(controller,null),account_state_before:{account_status:'uninit',code_hash:null,data_hash:null}}], // deployment
+      [{out_msgs:[to(controller,0x444f4e49,receipt(addr(6)))]}],
+      [{out_msgs:[to(controller,0x444f4e49,receipt(null))]}],
+      [
+        {in_msg:from(controller,0x49534654),out_msgs:[to(addr(8),0x494e5354)]},
+        {in_msg:from(addr(8),0x53454144),out_msgs:[to(addr(9),0x50414745)]},
+        {in_msg:from(addr(9),0x50414744),out_msgs:[to(addr(8),0x50414745)]},
+        {in_msg:from(addr(8),0x50414744),out_msgs:[to(controller,0x444f4e49,receipt(addr(6)))]},
+        {in_msg:from(controller,null)},
+      ],
     ]],
-    ['pricing',pricing,[controller,addr(9)].map(a=>({
-      in_msg:msg(body(0x514d494e).storeUint(1,128).storeAddress(a)),out_msgs:[msg(body(0x4d464149))],
-    }))],
+    ['controller',controller,[
+      [
+        {in_msg:from(pricing,0x504d494e),out_msgs:[to(addr(9),0x43484b21)]},
+        {in_msg:from(pricing,0x53504c54,distribution),out_msgs:settlement},
+        {in_msg:from(collection,0x444f4e49)},
+      ],
+      [
+        {in_msg:from(pricing,null)},
+        {in_msg:from(pricing,0x53504c54,distribution),out_msgs:[to(addr(6))]}, // ignored duplicate
+        {out_msgs:[{...to(addr(6),0x52454a32),value:'23'}]},
+      ],
+      [{in_msg:from(pricing,0x53504c54,distribution),account_state_after:{data_hash:hash(6)}}], // ignored duplicate
+      [{in_msg:from(pricing,0x53504c54,distribution),description:{aborted:true}}],
+    ]],
+    ['pricing',pricing,[[...[controller,addr(9)].map(a=>({in_msg:from(controller,0x514d494e,quote(a)),out_msgs:[to(controller,0x4d464149)]}))]]],
   ]) {
     const account = address.toRawString();
     const code_hash = (await code('core/'+role)).hash().toString('base64');
-    history.set(account,rows.map((fields,i)=>({account,lt:String(i+1),prev_trans_lt:String(i),
-      hash:hash(i+1),prev_trans_hash:hash(i),now:time-86400,finality:2,description:{aborted:false},
-      account_state_before:{data_hash:hash(i)},account_state_after:{data_hash:hash(i+1),code_hash},out_msgs:[],...fields})));
+    const edge = i=>({account_status:'active',code_hash,data_hash:hash(i)});
+    const none = {account_status:null,code_hash:null,data_hash:null};
+    const rows = [];
+    let i = 0;
+    for (const block of blocks) for (const [j,fields] of block.entries()) {
+      const row = {account,lt:String(i+1),prev_trans_lt:String(i),hash:hash(i+1),prev_trans_hash:hash(i),
+        now:time-86400,finality:2,description:{aborted:false},out_msgs:[],
+        account_state_before:j===0?edge(i):none,account_state_after:j===block.length-1?edge(i+1):none};
+      const {account_state_before,account_state_after,...rest} = fields;
+      Object.assign(row,rest);
+      for (const [key,value] of Object.entries({account_state_before,account_state_after})) {
+        if (value) row[key] = {...row[key],...value};
+      }
+      rows.push(row);
+      i++;
+    }
+    history.set(account,rows);
     health[role] = {status:'active',lastTransactionLt:String(rows.length),lastHash:hash(rows.length)};
   }
   const core = {address:collection.toRawString(),controller:controller.toRawString(),pricing:pricing.toRawString(),health};
@@ -88,11 +126,10 @@ test('historical activity has one atomic cursor, ignores replays and keeps exact
   const {published:{totals,through},complete} = read();
   assert(complete);
   assert.equal(through,time);
-  assert.deepEqual(totals,{registered:1,admitted:1,settled:1,refunded:1,declined:1,
-    revenue:'9007199254741021',refunds:'23',treasury:'9007199254740993',collection:'1',
-    controller:'2',validator:'3',workers:'4',pricing:'5',drawings:'6',names:'7'});
+  assert.deepEqual(totals,{registered:2,admitted:1,settled:2,refunded:1,declined:1,
+    revenue:'18001438509482042',refunds:'23',treasury:'18001438509481986',collection:'2',
+    controller:'4',validator:'6',workers:'8',pricing:'10',drawings:'12',names:'14'});
   assert.deepEqual(JSON.parse(db.prepare('SELECT totals FROM daily WHERE scope=?').bind(scope).first().totals),totals);
-  sample.snapshot.block.time++;
   sample.core.health.controller.lastHash=hash(9);
   await assert.rejects(aggregate(db,sample),/head mismatch/);
   assert.equal(read().published.through,time);
@@ -110,9 +147,9 @@ test('status is scope-bound and conditional; discovery is not required to read p
   MONITOR.prepare('INSERT INTO snapshots VALUES(?,?,?,?,?)').bind(scope,time,time,1,JSON.stringify(sample.core)).run();
   const response = await get(),data = await response.json();
   assert.equal(data.activity.days.length,30);
-  assert.equal(data.activity.days.at(-2).registered,1);
+  assert.equal(data.activity.days.at(-2).registered,2);
   assert.equal(data.activity.days.at(-1).registered,0);
-  assert.equal(data.activity.totals.settled,1);
+  assert.equal(data.activity.totals.settled,2);
   assert(!('streams' in data.activity));
   assert.equal((await get('other')).status,503);
   sample.snapshot.block.time+=900;
