@@ -196,7 +196,7 @@
       console.error(error);
       if (webglScreen.isConnected) return;
       if (webglUnavailable()) {
-        document.title = "WebGL2 required — Vimmer";
+        document.title = "WebGL2 — Vimmer";
         document.querySelector("#canvas-style").replaceWith(webglFallback.querySelector("style"));
         document.body.replaceChildren(webglScreen);
         return;
