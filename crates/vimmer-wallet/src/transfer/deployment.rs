@@ -1,5 +1,5 @@
 //! Two signed W5 transactions: initialize the core, then authorize its controller.
-mod core;
+pub(super) mod core;
 #[cfg(test)]
 mod tests;
 use super::*;

@@ -3,7 +3,37 @@ use std::collections::HashMap;
 use ton::block_tlb::{SimpleLib, StateInit};
 use ton_core::types::tlb_core::TLBEitherRef;
 
-pub(super) struct Target {
+// Release-pinned cells compiled into the binary by build.rs. Nothing is
+// downloaded or trusted from an RPC: a deployment and an upgrade both use these.
+pub(in crate::transfer) fn bundle() -> Result<HashMap<String, String>> {
+    Ok(serde_json::from_str(include_str!(concat!(
+        env!("OUT_DIR"),
+        "/core.json"
+    )))?)
+}
+
+pub(in crate::transfer) fn cell(bundle: &HashMap<String, String>, key: &str) -> Result<TonCell> {
+    let boc = bundle
+        .get(key)
+        .ok_or("deployment unavailable: run npm ci --prefix ton and rebuild Vimmer")?;
+    Ok(TonCell::from_boc_base64(boc)?)
+}
+
+// A fresh primary: release, job sequence, no active or reserved work, the admin
+// as authority, slot 0, and the worker earmark of 0.25 GRAM inside the balance.
+pub(in crate::transfer) fn validator_data(admin: TonAddress, sequence: u64) -> Result<TonCell> {
+    let mut v = TonCell::builder();
+    v.write_num(&1u32, 32)?; // Validator release
+    v.write_num(&sequence, 64)?;
+    v.write_num(&0u32, 8 + 16 + 1)?;
+    admin.to_msg_address_int().write(&mut v)?;
+    v.write_num(&0u16, 16)?;
+    TLBCoins::from_num(&250_000_000u128)?.write(&mut v)?;
+    v.write_num(&0u8, 3)?;
+    Ok(v.build()?)
+}
+
+pub(in crate::transfer) struct Target {
     pub role: &'static str,
     pub address: TonAddress,
     pub amount: Gram,
@@ -11,7 +41,7 @@ pub(super) struct Target {
 }
 
 impl Target {
-    fn new(
+    pub(in crate::transfer) fn new(
         role: &'static str,
         code: TonCell,
         data: TonCell,
@@ -88,14 +118,7 @@ impl Core {
         id: [u8; 16],
         legacy: bool,
     ) -> Result<Self> {
-        let bundle: HashMap<String, String> =
-            serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/core.json")))?;
-        let cell = |key: &str| -> Result<TonCell> {
-            let boc = bundle
-                .get(key)
-                .ok_or("deployment unavailable: run npm ci --prefix ton and rebuild Vimmer")?;
-            Ok(TonCell::from_boc_base64(boc)?)
-        };
+        let bundle = bundle()?;
         let mut salt = TonCell::builder();
         salt.write_bits(id, 128)?;
         let salt = salt.build()?;
@@ -111,18 +134,10 @@ impl Core {
         };
         let sequence = seed(id[..8].try_into()?);
         let policy = seed(id[8..].try_into()?) + 1;
-        let mut v = TonCell::builder();
-        v.write_num(&1u32, 32)?; // Validator release
-        v.write_num(&sequence, 64)?;
-        v.write_num(&0u32, 8 + 16 + 1)?;
-        admin.to_msg_address_int().write(&mut v)?;
-        v.write_num(&0u16, 16)?;
-        TLBCoins::from_num(&250_000_000u128)?.write(&mut v)?;
-        v.write_num(&0u8, 3)?;
         let validator = Target::new(
             "Validator",
-            cell("validator")?,
-            v.build()?,
+            cell(&bundle, "validator")?,
+            validator_data(admin, sequence)?,
             legacy_salt,
             350_000_000,
         )?;
@@ -133,12 +148,12 @@ impl Core {
         p.write_num(&policy, 64)?;
         TLBCoins::from_num(&price.0)?.write(&mut p)?;
         p.write_bit(false)?;
-        p.write_ref(cell("funding")?)?;
+        p.write_ref(cell(&bundle, "funding")?)?;
         p.write_num(&0u64, 2 + 32)?;
-        p.write_ref(cell("targets")?)?;
+        p.write_ref(cell(&bundle, "targets")?)?;
         let pricing = Target::new(
             "Pricing",
-            cell("pricing")?,
+            cell(&bundle, "pricing")?,
             p.build()?,
             legacy_salt,
             100_000_000,
@@ -150,7 +165,7 @@ impl Core {
             settings.write_num(&0u8, 2)?;
             issuer.to_msg_address_int().write(&mut settings)?;
             for key in ["item", "prefix", "extension", "routing"] {
-                settings.write_ref(cell(key)?)?;
+                settings.write_ref(cell(&bundle, key)?)?;
             }
             let mut root = TonCell::builder();
             root.write_num(&epoch, 64)?;
@@ -160,7 +175,7 @@ impl Core {
             root.write_num(&0u64, 8 + 1 + 1 + 2 + 32)?;
             Ok(root.build()?)
         };
-        let code = cell("collection")?;
+        let code = cell(&bundle, "collection")?;
         if code.hash()?.to_hex() != crate::collection::COLLECTION_HASH {
             return Err("unsupported Collection code hash".into());
         }
@@ -182,7 +197,7 @@ impl Core {
         c.write_num(&0u128, 64 + 4 + 1 + 1 + 2 + 1 + 32 + 4 + 1)?;
         let controller = Target::new(
             "Controller",
-            cell("controller")?,
+            cell(&bundle, "controller")?,
             c.build()?,
             legacy_salt,
             250_000_000,
