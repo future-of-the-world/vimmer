@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { internal } from '@ton/sandbox';
 import { createChain } from './chain.mjs';
 import { Address, Cell, loadStateInit, toNano } from '@ton/core';
+import { authorize } from '../protocol/core-collection.mjs';
 import { readTargets } from '../protocol/core-pricing.mjs';
 import { setItemTemplateBody } from '../protocol/client.mjs';
 import { plan as makePlan, deploymentOptions } from '../cli/testnet.mjs';
@@ -67,7 +68,7 @@ async function fixture(t) {
     },
   };
   assert.equal(await verifyGallery(source,rpc),'testnet');
-  const transport = { wait:async()=>{}, fetcher:async (url,{body})=>{
+  const transport = { drawingId:canvasEngine().drawing_id, wait:async()=>{}, fetcher:async (url,{body})=>{
     if (!body) return Response.json({ok:true,result:await rpc.getState(Address.parse(new URL(url).searchParams.get('address')))});
     const {address,method,stack} = JSON.parse(body);
     return Response.json({ok:true,result:{exit_code:0,stack:await rpc.getMethod(Address.parse(address),method,stack)}});
@@ -107,6 +108,8 @@ test('unsigned core plans, verified gallery quotes, NFT reads and preview use th
     (await rpc.getMethod(Address.parse(collection.address),'get_item_cells'))[0][1],
   ];
   const cli = await plan(['plan-mint',controller.address,'3',contracts.pricing.address,'1','0.2',...await tariff(contracts.pricing.address),'Cat',file]);
+  assert.equal(cli.contracts.drawingId,'0xb1514998da2f2cc03a07d778c48309d6aa09a44b3ffcef24f9b26e2ba505d77f');
+  assert.equal(quote.id,BigInt(cli.contracts.drawingId));
   assert.deepEqual(quote.message,cli.transaction.messages[0]);
   await assert.rejects(plan(['plan-mint',controller.address,'3',contracts.pricing.address,'1','0.3',
     ...await tariff(contracts.pricing.address),'Cat',file]),/Stale mint quote/);
@@ -342,7 +345,7 @@ test('wallet history identifies the submitted attempt, refund and actual winner 
   await assert.rejects(freshReader([{}]).mintOutcome(again.id,tracked(again)),/Invalid wallet/);
 });
 
-test('only versioned Validators can take new mints across service rotations',async t=>{
+test('only geometry Validators can take new mints across service rotations',async t=>{
   const {plan,chain,admin,artist,treasury,str,collection,prepare,reader,rpc,source,config,transport,replay} = await fixture(t);
   const roles = ['controller','pricing','validator'];
   const state = async address=>{
@@ -384,13 +387,26 @@ test('only versioned Validators can take new mints across service rotations',asy
   await assert.rejects(plan(services('12','16709af'),options),/Unapproved/);
   await assert.rejects(plan(services('12','branch'),options),/Git commit hash/);
   await assert.rejects(plan(a,{getState:async()=>({state:'frozen'})}),/Incompatible Collection/);
+  // Reproduce a pre-existing route directly. Current tools must not
+  // authorize it, even though monitoring still recognizes the release.
+  const install = async group=>replay(admin,[{address:collection.address,amount:toNano('0.1'),
+    payload:authorize(Address.parse(group.controller.address)).toBoc().toString('base64')}]);
   const legacy = await deploy('10','e98dbc8');
-  await action('authorize',collection.address,legacy.controller.address);
+  await assert.rejects(action('authorize',collection.address,legacy.controller.address),/geometry identity/);
+  await install(legacy);
   assert.equal(await verifyGallery(source,rpc),'testnet');
   const bytes = Buffer.from('564d4101e0','hex');
-  await assert.rejects(prepare(bytes,'Test'),/does not support VMA version 1/);
+  await assert.rejects(prepare(bytes,'Test'),/does not support VMA 1 geometry identity/);
+  // A version byte alone does not establish the identity scheme.
+  const byteId = await deploy('9','c4fcc2c');
+  await assert.rejects(action('authorize',collection.address,byteId.controller.address),/geometry identity/);
+  await install(byteId);
+  await assert.rejects(prepare(bytes,'Test'),/does not support VMA 1 geometry identity/);
   const first = await deploy('11','HEAD');
-  await action('authorize',collection.address,first.controller.address);
+  await assert.rejects(action('set-validator',byteId.controller.address,first.validator.address),/fresh collection/);
+  await assert.rejects(action('authorize',collection.address,first.controller.address),/fresh collection/);
+  // No drawing was ever registered on the two synthetic historical routes.
+  await install(first);
   assert.equal(await verifyGallery(source,rpc),'testnet');
   const restricted = createReader({...config,controllerCodeHash:'wrong'},transport);
   await assert.rejects(prepare(bytes,'Test',restricted),{mintCode:'CONTROLLER_MISMATCH'});

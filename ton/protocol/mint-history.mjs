@@ -1,13 +1,12 @@
 import { Address, Cell, loadTransaction } from '@ton/core';
 import { Buffer } from 'buffer';
-import { sha256_sync } from '@ton/crypto';
 import { validName } from './client.mjs';
 import { readContentTree, submission } from './core-validator.mjs';
 
 // Read only the wallet's own outgoing quotes and incoming receipts. An
 // identical drawing, a name lookup or current NFT ownership cannot tell us
 // which of two competing payments settled.
-function quote(message) {
+function quote(message,matchesId) {
   const s = message.body.beginParse();
   if (s.remainingBits<160 || s.loadUint(32)!==0x514d494e) return;
   const token = s.loadUintBig(128);
@@ -22,8 +21,8 @@ function quote(message) {
   const art = draft.loadRef().beginParse();
   const id = art.loadBuffer(32).toString('hex');
   const bytes = readContentTree(art.loadRef());
-  if (sha256_sync(bytes).toString('hex')!==id ||
-      !submission(bytes,controller,{handle,route,revision,token,template}).equals(message.body)) return;
+  if (!matchesId(bytes,id) ||
+      !submission(bytes,controller,{id:BigInt('0x'+id),handle,route,revision,token,template}).equals(message.body)) return;
   return {id,bytes,handle,controller:controller.toRawString(),pricing:message.info.dest.toRawString(),
     token:token.toString(16),amount:message.info.value.coins.toString()};
 }
@@ -62,7 +61,7 @@ export function walletPage(payer,rows) {
   }).sort((a,b)=>a.lt>b.lt ? -1 : a.lt<b.lt ? 1 : 0);
 }
 
-export function walletMints(payer,transactions) {
+export function walletMints(payer,transactions,matchesId) {
   const wallet = Address.parse(payer);
   const results = new Map(), attempts = [];
   // Newest first. A message received before a payment is not its receipt.
@@ -72,7 +71,7 @@ export function walletMints(payer,transactions) {
           m.body.bits.length<32 || m.body.beginParse().preloadUint(32)!==0x514d494e) continue;
       let sent;
       // Other apps may use the same opcode. Only accept a fully reproduced quote.
-      try { sent = quote(m); } catch { continue; }
+      try { sent = quote(m,matchesId); } catch { continue; }
       if (!sent) continue;
       const outcome = results.get(sent.controller+':'+sent.token) ?? results.get(sent.pricing+':'+sent.token);
       const matched = outcome && outcome.from===(outcome.state==='declined'?sent.pricing:sent.controller) &&

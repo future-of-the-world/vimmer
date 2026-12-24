@@ -89,6 +89,8 @@ test('offline plans rotate the historical validator and replay a funded sale', a
   // Adapt Sandbox's TVM stack to the RPC response shape. The gallery reader and
   // wallet message codecs are real, rather than a second mock contract.
   const reader = createReader({vimmersAddress:collection,network:'testnet',rpc:'https://rpc.invalid'}, {
+    // This fixture alone uses the frozen market contract's original ID.
+    drawingId:bytes=>createHash('sha256').update(bytes).digest(),
     wait:async () => {}, fetcher:async (_url,{body}) => {
       const {address,method,stack} = JSON.parse(body);
       const params = stack.map(([type,arg]) => type === 'num' ? {type:'int',value:BigInt(arg)} :

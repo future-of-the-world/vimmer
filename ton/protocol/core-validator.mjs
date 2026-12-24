@@ -1,5 +1,4 @@
 import { beginCell } from '@ton/core';
-import { sha256_sync } from '@ton/crypto';
 import { Buffer } from 'buffer';
 import { nameRule, validName } from './client.mjs';
 import { acceptQuote } from './core-pricing.mjs';
@@ -59,6 +58,7 @@ function scanPlan(bytes,work,compact) {
 
 // Physical cells are shared, but every logical leaf needs a dictionary
 // entry. Include exactly the same ticket overhead as Validator admission.
+const jobOverhead = 12+1; // ticket and one geometry checkpoint
 function framingCells(mint) {
   const seen = new Set();
   let leaves = 0;
@@ -68,21 +68,21 @@ function framingCells(mint) {
     for (const ref of cell.refs) walk(ref,branch && !cell.bits.length);
   }
   walk(mint.refs[0].refs[1].refs[0],true);
-  return seen.size+2*leaves+12;
+  return seen.size+2*leaves+jobOverhead;
 }
 
 export function validationCells(bytes,work,mint,compact=true) {
   return scanPlan(bytes,work,compact).cells+framingCells(mint);
 }
 
-// Refundable allowance, not a fee. Keep the prior schedule on approved
-// older Validators and for any path without a tested tighter bound.
+// Refundable allowance, not a fee. Account for folding independently of
+// compression, including on the baseline and column fast paths.
 export function validationAllowance(bytes,work,mint,compact=true,strokes=canvasBudget.strokes) {
   const [rows,vectors,dots,checks,lineEntries,shared] = work;
   const plan = scanPlan(bytes,work,compact);
   // Even the largest allowed tree (2560 cells, 64 leaves) fits below
   // this threshold. Avoid walking it twice for ordinary mints.
-  if (rows+vectors>strokes || (mint && plan.cells+2560+128+12>60000 && plan.cells+framingCells(mint)>60000)) {
+  if (rows+vectors>strokes || (mint && plan.cells+2560+128+jobOverhead>60000 && plan.cells+framingCells(mint)>60000)) {
     throw Object.assign(Error('Drawing exceeds Validator capacity'),{mintCode:'VALIDATOR_CAPACITY'});
   }
   const axes = vectors && (bytes[5]&1);
@@ -92,7 +92,7 @@ export function validationAllowance(bytes,work,mint,compact=true,strokes=canvasB
   const indexed = indexDots ? vectors : separate ? 0 : lineEntries;
   const mixed = vectors && indexDots && !axes;
   const base = 340_000_000n + 60_000n*BigInt(bytes.length) + 1_000_000n*BigInt(Math.ceil(bytes.length/127))
-    + 245_000n*BigInt(rows);
+    + 245_000n*BigInt(rows) + 100_000n*BigInt(rows+vectors);
   const normal = 490_000n*BigInt(vectors)
     + (axes ? 460_000n : 900_000n)*BigInt(indexed)
     + (direct ? 125_000n*BigInt(vectors*dots) : 400_000n*BigInt(checks))
@@ -151,17 +151,18 @@ export function readContentTree(root) {
   return Buffer.concat(chunks);
 }
 
-export function submission(bytes,controller,{handle,route,revision,token,template}) {
+// The ID comes from verified geometry. This layer only packs the wire message.
+export function submission(bytes,controller,{id,handle,route,revision,token,template}) {
   if (!validName(handle)) throw Error(nameRule);
   if (!bytes.length || bytes.length > canvasBudget.bytes) throw Error('Outside the Canvas byte budget');
   const data = Buffer.from(bytes);
-  const id = sha256_sync(data);
+  if (typeof id!=='bigint') throw Error('Missing drawing identity');
   const name = beginCell().storeStringTail(handle).endCell();
   let best, size = maxMintBoc+1;
   for (const width of [1016,2032,4064,8128,16256]) {
     if (data.length>64*width) continue;
     const tree = contentTree(data,width);
-    const art = beginCell().storeBuffer(id).storeRef(tree).endCell();
+    const art = beginCell().storeUint(id,256).storeRef(tree).endCell();
     const payload = beginCell();
     if (template!==undefined) payload.storeUint(template,256);
     const draft = payload.storeRef(name).storeRef(art).endCell();

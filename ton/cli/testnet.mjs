@@ -1,8 +1,7 @@
 import { execFileSync } from 'node:child_process';
-import { checkPeer, serviceLayout } from '../protocol/core-release.mjs';
+import { checkPeer, serviceLayout, geometryValidators, supportsGeometryMint } from '../protocol/core-release.mjs';
 import { checkedCode, checkPool, checkQuote, checkRoute } from '../protocol/core-verify.mjs';
 import { readFileSync } from 'node:fs';
-import { createHash } from 'node:crypto';
 import { join, posix } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Address, beginCell, Cell, contractAddress, storeStateInit, toNano } from '@ton/core';
@@ -49,7 +48,7 @@ const help = `Usage: node ton/testnet.mjs COMMAND [OPTIONS]
   plan-preview COLLECTION HTTPS_PREFIX EXTENSION
   plan-mint CONTROLLER ROUTE PRICING REVISION MINT_FEE_TON UNIT_NANO ITEM_CODE_CELLS NAME FILE.vma
       Use storageUnitNano and itemCodeCells from core-status. Rechecks the live testnet route and quote.
-      Validate VMA with Cargo and wasm-bindgen; require one wallet message.
+      Validate canonical VMA and derive its geometry ID with Wasm; require one wallet message.
   plan-resume COLLECTION DRAWING_ID
   plan-recover CONTROLLER REQUEST_SEQ    Fund an overdue recovery on the original Controller
   core-status COLLECTION                  Read the current mint route, terms and funding health
@@ -182,9 +181,16 @@ export async function plan([cmd,...args],{only,network='testnet',read=getter,get
   }
   const state = getState ?? createTonRpc(network).getState;
   const verify = async (value,role)=>checkedCode(await state(parse(value)),role);
+  // Prior byte-keyed claims cannot be migrated by a service rotation.
+  async function checkIdentity(controller) {
+    const [active] = await read(controller,'get_validator');
+    const hash = await verify(str(active.beginParse().loadAddress()),'validator');
+    if (!geometryValidators.includes(hash)) throw Error('Use a fresh collection for geometry IDs');
+  }
   async function route(root,replacement) {
     const io = {state,read:(address,method)=>read(str(address),method),expected:await mintCode()};
     const result = await checkRoute(root,io,replacement);
+    if (!result.geometryMint) throw Error('Validator does not support VMA 1 geometry identity');
     if (result.mintPaused) throw Error('Controller is draining or Pricing is paused');
     return result;
   }
@@ -238,6 +244,7 @@ export async function plan([cmd,...args],{only,network='testnet',read=getter,get
     case 'plan-controller': {
       await verify(a,'collection');
       const checker = await verify(c,'validator');
+      if (!supportsGeometryMint(checker)) throw Error('Incompatible Validator identity');
       checkPeer((await code('core/controller')).hash().toString('hex'),'validator',checker);
       checkPool(await read(c,'get_pool'),await read(c,'get_limits'),checker);
       const pricing = deploy('pricing',{code:await code('core/pricing'),data:pricingData(parse(b),parse(d),coins(e),funding(5))},'0.1');
@@ -249,7 +256,9 @@ export async function plan([cmd,...args],{only,network='testnet',read=getter,get
     case 'plan-set-validator': {
       const checker = await verify(b,'validator');
       checkPeer(await verify(a,'controller'),'validator',checker);
+      if (!supportsGeometryMint(checker)) throw Error('Incompatible Validator identity');
       checkPool(await read(b,'get_pool'),await read(b,'get_limits'),checker);
+      await checkIdentity(a);
       send(setValidatorBody(parse(b)));
       break;
     }
@@ -288,6 +297,7 @@ export async function plan([cmd,...args],{only,network='testnet',read=getter,get
         throw Error('Unexpected current controller');
       }
       await route(root,next);
+      await checkIdentity(b);
       const [paused,snapshot] = await read(b,'get_drain');
       if (paused!==-1n) throw Error('Drain the current controller first');
       const body = beginCell().storeUint(0x47524345,32).storeUint(epoch,64)
@@ -311,7 +321,12 @@ export async function plan([cmd,...args],{only,network='testnet',read=getter,get
     case 'plan-authorize': {
       const next = parse(b);
       if (next.equals(new Address(0,Buffer.alloc(32)))) await verify(a,'collection');
-      else await route(parse(a),next);
+      else {
+        await route(parse(a),next);
+        const [active] = await read(a,'get_mint_controller');
+        const current = active.beginParse().loadAddress();
+        if (!current.equals(new Address(0,Buffer.alloc(32)))) await checkIdentity(str(current));
+      }
       send(authorize(next));
       break;
     }
@@ -375,13 +390,12 @@ export async function plan([cmd,...args],{only,network='testnet',read=getter,get
       await verify(a,'controller');
       const config = await read(a,'get_config');
       const active = await route(config[4].beginParse().loadAddress());
-      if (!active.versioned) throw Error('Validator does not support VMA version 1');
       if (!active.controller.equals(parse(a)) || !active.pricing.equals(parse(c)) ||
           active.route!==uint(b,64) || active.revision!==uint(d,64) || active.mintFee!==coins(e) ||
           active.unit!==uint(f,120) || active.codeCells!==uint(g,16)) throw Error('Stale mint quote');
-      const mint = submission(bytes,active.controller,{route:active.route,revision:active.revision,
+      contracts.drawingId = '0x'+Buffer.from(canvasEngine().drawing_id(bytes)).toString('hex');
+      const mint = submission(bytes,active.controller,{id:BigInt(contracts.drawingId),route:active.route,revision:active.revision,
         handle:args[7],template:active.template});
-      contracts.drawingId = '0x'+createHash('sha256').update(bytes).digest('hex');
       messages.push({address:str(parse(c)),amount:String(coins(e)+validationAllowance(bytes,work,mint,active.compact,active.strokes)+itemStorage(mint,uint(f,120),uint(g,16))),payload:boc(mint)});
       break;
     }

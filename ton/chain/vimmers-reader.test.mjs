@@ -1,17 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Address, beginCell, Cell, contractAddress } from '@ton/core';
-import { createHash } from 'node:crypto';
+import { canvasEngine } from '../build/canvas-engine.mjs';
 import { code } from '../cli/testnet.mjs';
 import { artwork, identity } from '../protocol/core-item.mjs';
-import { createReader, readDrawing } from './vimmers-reader.mjs';
+import { createReader as readerWith, readDrawing } from './vimmers-reader.mjs';
 
 const config = { vimmersAddress: `0:${'f'.repeat(64)}`, network: 'testnet', rpc: 'https://rpc.invalid' };
 const result = num => Response.json({ ok: true, result: { exit_code: 0, stack: [['num', num.toString()]] } });
 
 const owner = '0:' + '1'.repeat(64);
-const art = Uint8Array.of(1, 2, 3);
-const hash = createHash('sha256').update(art).digest('hex');
+const drawingId = canvasEngine().drawing_id;
+const createReader = (config,options) => readerWith(config,{drawingId,...options});
+const idOf = bytes => Buffer.from(drawingId(bytes)).toString('hex');
+const dots = n => Buffer.concat([Buffer.from('564d4101e0','hex'),Buffer.alloc(n)]);
+const art = new Uint8Array(dots(0));
+const hash = idOf(art);
 const row = { init: true, index: BigInt('0x' + hash).toString(), collection_address: config.vimmersAddress,
   owner_address: owner, address: '0:' + '2'.repeat(64), content: {name: 'Compass'} };
 
@@ -50,8 +54,8 @@ test('batch uncached state reads by address, verify ItemData, and fall back only
   const states = new Map();
   const rows = Array.from({length: 53}, (_, i) => {
     const address = '0:' + (i+10).toString(16).padStart(64, '0');
-    const content = Buffer.from([i]);
-    const id = BigInt('0x' + createHash('sha256').update(content).digest('hex'));
+    const content = dots(i);
+    const id = BigInt('0x' + idOf(content));
     const data = beginCell().storeUint(id, 256).storeAddress(Address.parse(config.vimmersAddress))
       .storeAddress(Address.parse(owner)).storeBit(true).storeUint(0, 64).storeCoins(0)
       .storeRef(beginCell().storeStringTail('Compass')).storeRef(beginCell().storeBuffer(content))
@@ -75,10 +79,10 @@ test('batch uncached state reads by address, verify ItemData, and fall back only
     return Response.json({accounts:addresses.reverse().map(address => states.get(address))});
   }});
   const {items} = await reader.page();
-  const saved = new Map([[items[0].id, Uint8Array.of(0)]]);
+  const saved = new Map([[items[0].id, art]]);
   const cache = {get:async key => saved.get(key.at(-1)), put:async (key, data) => saved.set(key.at(-1), data)};
   const loaded = await reader.drawings(items, cache);
-  assert.deepEqual(loaded.map(item => item.bytes[0]), items.map((_, i) => i));
+  assert.deepEqual(loaded.map(item => item.bytes.length - 5), items.map((_, i) => i));
   await reader.drawings(items, cache);
   assert.deepEqual(batches, [50,2]);
   assert.deepEqual(methods, []);
@@ -95,8 +99,8 @@ test('Find loads 50 drawings first and 100 per continuation, one account batch e
     mintCode:{item:template.hash().toString('hex'),initializer:initializer.hash().toString('hex')}};
   const calls = [], collection = Address.parse(config.vimmersAddress);
   const rows = Array.from({length:151},(_,i)=>{
-    const bytes = Buffer.concat([Buffer.from('564d4101e0','hex'),Buffer.alloc(i)]);
-    const id = createHash('sha256').update(bytes).digest('hex');
+    const bytes = dots(i);
+    const id = idOf(bytes);
     const name = 'cat'+String(i).padStart(3,'0');
     const {descriptor,content} = artwork(bytes,name);
     const data = beginCell().storeAddress(collection).storeBuffer(Buffer.from(id,'hex'))
@@ -132,8 +136,8 @@ test('core batches verify code, descriptor, tree and drawing identity before cac
   const core = {...config, controllerCodeHash:'core', mintCode:{item:template.hash().toString('hex')}};
   const states = new Map(), saved = new Map(), batches = [], methods = [];
   const rows = Array.from({length:100}, (_,i) => {
-    const bytes = Buffer.concat([Buffer.from('564d4101e0','hex'),Buffer.alloc(i)]);
-    const id = createHash('sha256').update(bytes).digest('hex');
+    const bytes = dots(i);
+    const id = idOf(bytes);
     const address = '0:' + (i+10).toString(16).padStart(64,'0');
     const {descriptor,content} = artwork(bytes,'Compass');
     const data = beginCell().storeAddress(Address.parse(config.vimmersAddress)).storeBuffer(Buffer.from(id,'hex'))
@@ -246,7 +250,7 @@ test('core preview renders from one indexed state and only falls back to the get
   const core = {...config, controllerCodeHash:'core', initializer:initializer.toBoc().toString('base64'),
     mintCode:{item:template.hash().toString('hex'),initializer:initializer.hash().toString('hex')}};
   const bytes = Buffer.concat([Buffer.from('564d4101e0','hex'),Buffer.alloc(7)]);
-  const id = BigInt('0x'+createHash('sha256').update(bytes).digest('hex'));
+  const id = BigInt('0x'+idOf(bytes));
   const {descriptor,content} = artwork(bytes,'symbol');
   const data = beginCell().storeAddress(Address.parse(config.vimmersAddress)).storeBuffer(Buffer.from(id.toString(16).padStart(64,'0'),'hex'))
     .storeUint(1,64).storeAddress(Address.parse(owner)).storeRef(descriptor).storeRef(content).endCell();
@@ -302,7 +306,7 @@ test('mint preflight rejects pending and completed claims before quoting a retry
       return result(status);
     } });
     await assert.rejects(reader.prepareMint(Uint8Array.of(1), 'bad name'), {mintCode:'INVALID_NAME'});
-    await assert.rejects(reader.prepareMint(Uint8Array.of(1), 'compass_needle'), {
+    await assert.rejects(reader.prepareMint(art, 'compass_needle'), {
       message:/already has an on-chain claim/, mintCode:'DRAWING_CLAIMED',
     });
   }

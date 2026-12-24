@@ -70,8 +70,9 @@ function readName(content) {
   return handle;
 }
 
-export function createReader(config, { fetcher = fetch, wait = ms => new Promise(resolve => setTimeout(resolve, ms)), now = Date.now } = {}) {
+export function createReader(config, { drawingId, fetcher = fetch, wait = ms => new Promise(resolve => setTimeout(resolve, ms)), now = Date.now } = {}) {
   const network = tonNetwork(config.network);
+  if (typeof drawingId!=='function') throw Error('Missing geometry verifier');
   const core = Boolean(config.controllerCodeHash);
   const itemCodeHash = core
     ? config.mintCode?.item && Buffer.from(config.mintCode.item,'hex').toString('base64')
@@ -159,8 +160,12 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
   const claimStatus = async id => core ? registryLookup(registryRead,vimmersContract,id) : stackValue(await get(vimmersContract, 'claim_status', [numberArg(id)]), 0, 'num');
 
   const itemAddress = async id => stackValue(await get(vimmersContract, 'get_nft_address_by_index', [numberArg(id)]), 0, 'address');
-  const matchesId = (bytes, id) => bytes instanceof Uint8Array && bytes.length > 0 && bytes.length <= (core ? canvasBudget.bytes : 8192) &&
-    sha256_sync(Buffer.from(bytes)).toString('hex') === id;
+  const geometry = bytes => Buffer.from(drawingId(bytes)).toString('hex');
+  function matchesId(bytes,id) {
+    if (!(bytes instanceof Uint8Array) || !bytes.length || bytes.length>canvasBudget.bytes) return false;
+    try { return geometry(bytes)===id; }
+    catch { return false; } // A damaged cache entry is a miss, never an alternate ID.
+  }
 
   // Derive Item addresses locally from the same initializer as the Collection.
   function derivedItem(id) {
@@ -253,17 +258,17 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
 
   async function prepareMint(bytes, handle, work, attempt) {
     if (!validName(handle)) throw mintError(nameRule, 'INVALID_NAME');
-    const id = BigInt(`0x${sha256_sync(Buffer.from(bytes)).toString('hex')}`);
+    const id = BigInt('0x'+geometry(bytes));
     if (await claimStatus(id) !== 0n) throw mintError('This drawing already has an on-chain claim.', 'DRAWING_CLAIMED');
     if (!core) throw mintError('Minting is unavailable for this collection', 'MINT_PAUSED');
     const key = BigInt('0x'+beginCell().storeStringTail(handle.toLowerCase()).endCell().hash().toString('hex'));
     const resolved = await registryLookup(registryRead,vimmersContract,key,true);
     if (resolved !== noClaim) throw mintError('This name is already claimed (names are case-insensitive).', 'NAME_CLAIMED');
-    const {controller,pricing,route,revision,mintFee:price,mintPaused,codeCells,unit,receipts,template,compact,strokes,versioned} = await controllerTerms();
-    if (!versioned) throw Error('Validator does not support VMA version 1');
+    const {controller,pricing,route,revision,mintFee:price,mintPaused,codeCells,unit,receipts,template,compact,strokes,geometryMint} = await controllerTerms();
+    if (!geometryMint) throw Error('Validator does not support VMA 1 geometry identity');
     if (mintPaused) throw mintError('Minting is paused on the contract.', 'MINT_PAUSED');
     const token = receipts && attempt ? BigInt('0x'+attempt.replaceAll('-','')) : undefined;
-    const mint = submission(bytes,controller,{handle,route,revision,token,template});
+    const mint = submission(bytes,controller,{id,handle,route,revision,token,template});
     const storage = itemStorage(mint,unit,codeCells);
     const tracking = token ? {token:token.toString(16),controller:controller.toRawString(),pricing:pricing.toRawString()} : null;
     return {id,price,storage,tracking,message:message(pricing,price+validationAllowance(bytes,work,mint,compact,strokes)+storage,mint)};
@@ -299,7 +304,7 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
       const page = await pages.get(i);
       if (cursor && page[0]?.lt!==cursor.prevTransactionLt) throw Error('Incomplete wallet history');
       transactions.push(...page);
-      const attempts = walletMints(payer,transactions);
+      const attempts = walletMints(payer,transactions,matchesId);
       if (!token || attempts.some(a=>a.token===token) || page.length<32 || !page.at(-1).prevTransactionLt) return attempts;
     }
     return [];
@@ -536,7 +541,7 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
   function prepareOfferAction(item,key,accept) {
     return message(Address.parse(item.address),actionAllowance,accept ? acceptOfferBody(key) : cancelOfferBody(key));
   }
-  const gallery = { page, drawings, prepareMint, confirmedMint, previewBytes, mintedDrawing,
+  const gallery = { matchesId, page, drawings, prepareMint, confirmedMint, previewBytes, mintedDrawing,
     address:format(vimmersContract), network:config.network };
   return core ? { ...gallery, search, discoverMints, mintOutcome } : { ...gallery, market, prepareOffer, offerPage, getOffer, prepareOfferAction };
 }
