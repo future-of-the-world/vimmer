@@ -856,7 +856,24 @@ test('rotating just the Validator keeps earlier checks on their original service
   const old = await finishStream(stream);
   assert(old.transactions.some(t=>op(t)===0x44454349 && t.inMessage.info.src.equals(f.validator)));
   assert.equal(await f.status(drawing),2);
-  assert.equal(rejected(await f.mint(drawing,'Duplicate',1,2)),price);
+  // Another payer, name and TON tree still reach the same registry key.
+  // The replacement Validator must accept the proof; only registration
+  // can reject this duplicate. Preserve even the original physical bytes.
+  const id = hash(drawing);
+  const address = async ()=>(await f.read(f.collection,'get_nft_address_by_index',arg(id))).readAddress();
+  const item = await address();
+  const data = async ()=>(await f.chain.getContract(item)).accountState.state.data;
+  const before = await data();
+  const alternate = contentTree(drawing,127);
+  assert(!before.refs[1].equals(alternate));
+  const draft = beginCell().storeRef(beginCell().storeStringTail('Duplicate'))
+    .storeRef(beginCell().storeUint(id,256).storeRef(alternate)).endCell();
+  const duplicate = await f.send(f.bob,acceptQuote(f.controller,2,1,draft),f.pricing,price+allowance(drawing));
+  assert.equal(rejected(duplicate),price);
+  const refusal = duplicate.transactions.find(t=>op(t)===0x52454a32);
+  assert.equal(refusal.inMessage.body.beginParse().skip(32).loadUint(32),415);
+  assert((await address()).equals(item));
+  assert((await data()).equals(before));
   assert.equal(await f.status(dot),2);
   assert.equal(await f.escrow(),0n);
 });
