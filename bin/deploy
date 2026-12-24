@@ -15,13 +15,6 @@ from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 WALLET_MANIFEST = "tonconnect-manifest.json"
 WALLET_ICON = "assets/vimmy-wallet.png"
-VIMMERS_SHARED = {
-    WALLET_ICON, "assets/vimmy.svg", "assets/vimmy.vms", "assets/fonts/FiraMono-Medium.ttf",
-    "assets/fonts/FiraMono-Regular.ttf", "assets/fonts/FiraMono-OFL.txt", "typography.css",
-    "site.css", "pointer-focus.mjs", "vimmer-preview-core.mjs",
-    "vimmer_preview_engine.js", "vimmer_preview_engine_bg.wasm", "drawing-handoff.mjs",
-    "drawing-dialog.css", "drawing-dialog.mjs", "LICENSE.txt",
-}
 HEADERS = """/_immutable/*
   Cache-Control: public, max-age=31536000, immutable
 """
@@ -31,7 +24,7 @@ WALLET_HEADERS = f"""/{WALLET_MANIFEST}
 """
 MAX_ASSET_BYTES = 25 * 1024 * 1024
 WRANGLER = "wrangler@4.177.0"
-SITES = ("vimmer", "vimmers")
+HOSTS = ("vimmer", "preview")
 RAW_ADDRESS = r"0:[0-9a-f]{64}"
 
 
@@ -53,13 +46,13 @@ def environments():
     path = Path(os.environ.get("VIMMER_ORIGINS") or ROOT / "deploy/origins.json")
     result = {}
     for name, entries in json.loads(path.read_text()).items():
-        if not isinstance(entries, dict) or not all(site in entries for site in SITES):
-            raise ValueError(f"{path} must define sites {' and '.join(SITES)} for {name}")
+        if not isinstance(entries, dict) or not all(site in entries for site in HOSTS):
+            raise ValueError(f"{path} must define hosts {' and '.join(HOSTS)} for {name}")
         pinned = entries.get("collection")
         if pinned is not None and not (isinstance(pinned, str) and re.fullmatch(RAW_ADDRESS, pinned)):
             raise ValueError(f"{path}: the {name} collection must be a raw {RAW_ADDRESS} address")
         try:
-            result[name] = {"sites": {site: https_origin(entries[site]) for site in SITES},
+            result[name] = {"sites": {site: https_origin(entries[site]) for site in HOSTS},
                             "collection": pinned}
         except argparse.ArgumentTypeError as error:
             raise ValueError(f"{path}: {error}") from None
@@ -97,41 +90,26 @@ def ton_config(bundle):
     match = re.match(r"const VIMMER_TON_CONFIG = (\{[^\n]*\});\n", bundle.read_text())
     config = json.loads(match[1]) if match else None
     if not isinstance(config, dict):
-        raise ValueError("Staged Vimmers bundle has no configuration header")
+        raise ValueError("Staged Gallery bundle has no configuration header")
     return config
 
 
-def stage(build, output, site, origin, worker, sites):
+def stage(build, output, origin, worker, expected_origin):
     assets = json.loads((build / "asset-manifest.json").read_text())
     if not isinstance(assets, dict) or WALLET_ICON not in assets:
         raise ValueError(f"asset-manifest.json must list {WALLET_ICON}")
-    wallet_site = site == "vimmers"
-    files = {"404.html": "404.html"}
-    if wallet_site:
-        files.update({"index.html": "vimmers/index.html", WALLET_MANIFEST: WALLET_MANIFEST})
-        files["webp/vimmy.webp"] = "webp/vimmy.webp"
-        files["status.html"] = "vimmers/status.html"
-    else:
-        files.update((name, name) for name in ("index.html", "canvas/index.html", "tour/index.html",
-                                               "privacy/index.html", "terms/index.html",
-                                               "license/index.html"))
-    selected = {}
+    files = {path: path for path in (
+        "index.html", "404.html", "canvas/index.html", "tour/index.html", "gallery/index.html",
+        "privacy/index.html", "terms/index.html", "license/index.html", "webp/vimmy.webp", WALLET_MANIFEST,
+    )}
+    files["status.html"] = "gallery/status.html"
     for name, url in assets.items():
         if (not isinstance(url, str)
                 or not re.fullmatch(r"/[A-Za-z0-9._/-]+", url)
                 or any(part in ("", ".", "..") for part in url[1:].split("/"))
                 or not re.fullmatch(r"/_immutable/[0-9a-f]{32}/" + re.escape(name), url)):
             raise ValueError(f"invalid asset URL for {name}: {url!r}")
-        if (wallet_site and (name.startswith("vimmers/") or name in VIMMERS_SHARED)
-                or not wallet_site and not name.startswith("vimmers/")):
-            selected[name] = url
-            files[url[1:]] = url[1:]
-
-    if wallet_site:
-        manifest = json.loads((build / WALLET_MANIFEST).read_text())
-        if not isinstance(manifest, dict) or not isinstance(manifest.get("name"), str) or not manifest["name"].strip():
-            raise ValueError(f"{WALLET_MANIFEST} must have an app name")
-        manifest.update(url=origin, iconUrl=origin + selected[WALLET_ICON])
+        files[url[1:]] = url[1:]
 
     for name in files.values():
         source = (build / name).resolve(strict=True)
@@ -145,20 +123,19 @@ def stage(build, output, site, origin, worker, sites):
         dest = output / dest_name
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(build / source_name, dest)
-    # Both sites serve the same template. Keep the home URL root-relative.
+    manifest = json.loads((output / WALLET_MANIFEST).read_text())
+    if not isinstance(manifest, dict) or manifest.get("name") != "Vimmer" or manifest.get("url") != expected_origin:
+        raise ValueError(f"{WALLET_MANIFEST} must identify Vimmer at {expected_origin}; rebuild for this environment")
+    manifest.update(url=origin, iconUrl=origin + assets[WALLET_ICON])
+    (output / WALLET_MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n")
     missing = output / "404.html"
     missing.write_text(missing.read_text().replace("<!-- SITE_DOMAIN -->Home", urlsplit(origin).hostname))
-    if not wallet_site:
-        validate_canvas_viewer(output, selected)
-    if wallet_site:
-        (output / WALLET_MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n")
-    (output / "asset-manifest.json").write_text(json.dumps(selected, indent=2) + "\n")
+    validate_canvas_viewer(output, assets)
+    (output / "asset-manifest.json").write_text(json.dumps(assets, indent=2) + "\n")
     headers = f"/*\n  X-Vimmer-Site: {worker}\n" + HEADERS
-    (output / "_headers").write_text(headers + (WALLET_HEADERS if wallet_site else ""))
-    # One build bakes the sibling links of a single environment. Never publish it in another.
-    sibling = sites["vimmers" if site == "vimmer" else "vimmer"]
-    if f'href="{sibling}/"' not in (output / "index.html").read_text():
-        raise ValueError(f"Staged page does not link to {sibling}; rebuild it for this environment")
+    (output / "_headers").write_text(headers + WALLET_HEADERS)
+    if 'href="/gallery"' not in (output / "index.html").read_text():
+        raise ValueError("Staged home page does not link to /gallery")
     print(f"Staged {len(files) + 2} files for {origin} as {worker} in {output}", flush=True)
 
 
@@ -181,65 +158,60 @@ def publish_worker(directory, settings):
 
 def publish(args, environment, output):
     sites, name = environment["sites"], args.environment
-    stage(args.build_dir.resolve(), output, args.site, args.origin, f"{args.site}-{name}", sites)
-    ton = None
-    if args.site == "vimmers":
-        ton = json.loads((output / "asset-manifest.json").read_text()).get("vimmers/ton-live.mjs")
-        gallery = (output / "index.html").read_text()
-        if not (ton and 'data-mode="live"' in gallery and f'data-ton-module="{ton}"' in gallery):
-            raise ValueError("Vimmers uploads require a configured TON build")
-        config = ton_config(output / ton[1:])
-        if config.get("network") != name:
-            raise ValueError(f"Staged gallery targets the {config.get('network')} network; rebuild it for {name}")
-        pinned = environment["collection"]
-        if not pinned and name == "mainnet":
-            raise ValueError(f"Pin the mainnet collection in deploy/origins.json before publishing")
-        if pinned and config.get("vimmersAddress") != pinned:
-            raise ValueError(f"Staged gallery collection {config.get('vimmersAddress')} is not the pinned collection {pinned}")
+    stage(args.build_dir.resolve(), output, args.origin, f"vimmer-{name}", sites["vimmer"])
+    ton = json.loads((output / "asset-manifest.json").read_text()).get("gallery/ton-live.mjs")
+    gallery = (output / "gallery/index.html").read_text()
+    if not (ton and 'data-mode="live"' in gallery and f'data-ton-module="{ton}"' in gallery):
+        raise ValueError("Vimmer uploads require a configured TON build")
+    config = ton_config(output / ton[1:])
+    if config.get("network") != name:
+        raise ValueError(f"Staged gallery targets the {config.get('network')} network; rebuild it for {name}")
+    pinned = environment["collection"]
+    if not pinned and name == "mainnet":
+        raise ValueError("Pin the mainnet collection in deploy/origins.json before publishing")
+    if pinned and config.get("vimmersAddress") != pinned:
+        raise ValueError(f"Staged gallery collection {config.get('vimmersAddress')} is not the pinned collection {pinned}")
     if args.dry_run:
         print("Dry run: no upload.")
         return
-    if ton:
-        subprocess.run(["node", str(ROOT / "ton/cli/testnet-deploy-verify.mjs"), str(output / ton[1:])],
-                       check=True)
+    subprocess.run(["node", str(ROOT / "ton/cli/testnet-deploy-verify.mjs"), str(output / ton[1:])],
+                   check=True)
     # Keep Wrangler configuration and local state outside the public directory.
     with TemporaryDirectory(prefix="vimmer-worker-") as tmp:
-        host = urlsplit(sites[args.site]).hostname
-        site = worker_config(f"{args.site}-{name}", host)
+        host = urlsplit(sites["vimmer"]).hostname
+        site = worker_config(f"vimmer-{name}", host)
         assets = site["assets"] = {
             "directory": str(output.resolve()),
             "html_handling": "auto-trailing-slash",
             "not_found_handling": "404-page",
         }
-        if args.site == "vimmers":
-            subprocess.run(["node", str(ROOT / "ton/build/build-preview.mjs"), str(output / ton[1:]), tmp],
-                           check=True)
-            if (Path(tmp) / "discovery.mjs").exists():
-                if not args.discovery_db or not args.monitoring_db:
-                    raise ValueError("Core gallery requires --discovery-db and --monitoring-db")
-                assets.update(binding="ASSETS", run_worker_first=["/api/search", "/api/status", "/api/drawings/*"])
-                # The reader refuses redirects on RPC reads; that needs this flag.
-                site.update(
-                    main="discovery.mjs",
-                    compatibility_flags=["fetch_redirect_error"],
-                    d1_databases=[{"binding": "DB", "database_id": args.discovery_db},
-                                  {"binding": "MONITOR", "database_id": args.monitoring_db}],
-                    triggers={"crons": ["* * * * *", "*/15 * * * *"]},
-                    ratelimits=[{"name": "SEARCH_LIMIT", "namespace_id": "67",
-                                 "simple": {"limit": 30, "period": 60}},
-                                {"name": "DRAWING_LIMIT", "namespace_id": "68",
-                                 "simple": {"limit": 30, "period": 60}}],
-                )
-            elif args.discovery_db or args.monitoring_db:
-                raise ValueError("Discovery and monitoring require a core gallery")
-            # At the replacement testnet rollout, move the existing preview domain
-            # from vimmers-art-dev and verify it before retiring the old Worker.
-            art = worker_config(f"vimmers-preview-{name}", "preview." + host)
-            art.update(main="worker.mjs", compatibility_flags=["fetch_redirect_error"])
-            # The preview reads and writes verified drawing bytes in the core gallery's index.
-            if args.discovery_db:
-                art.update(d1_databases=[{"binding": "DB", "database_id": args.discovery_db}])
-            publish_worker(tmp, art)
+        subprocess.run(["node", str(ROOT / "ton/build/build-preview.mjs"), str(output / ton[1:]), tmp],
+                       check=True)
+        if (Path(tmp) / "discovery.mjs").exists():
+            if not args.discovery_db or not args.monitoring_db:
+                raise ValueError("Core gallery requires --discovery-db and --monitoring-db")
+            assets.update(binding="ASSETS", run_worker_first=["/api/search", "/api/status", "/api/drawings/*"])
+            # The reader refuses redirects on RPC reads; that needs this flag.
+            site.update(
+                main="discovery.mjs",
+                compatibility_flags=["fetch_redirect_error"],
+                d1_databases=[{"binding": "DB", "database_id": args.discovery_db},
+                              {"binding": "MONITOR", "database_id": args.monitoring_db}],
+                triggers={"crons": ["* * * * *", "*/15 * * * *"]},
+                ratelimits=[{"name": "SEARCH_LIMIT", "namespace_id": "67",
+                             "simple": {"limit": 30, "period": 60}},
+                            {"name": "DRAWING_LIMIT", "namespace_id": "68",
+                             "simple": {"limit": 30, "period": 60}}],
+            )
+        elif args.discovery_db or args.monitoring_db:
+            raise ValueError("Discovery and monitoring require a core gallery")
+        # Existing items reference the preview hostname on the former gallery domain.
+        art = worker_config(f"vimmers-preview-{name}", urlsplit(sites["preview"]).hostname)
+        art.update(main="worker.mjs", compatibility_flags=["fetch_redirect_error"])
+        # The preview reads and writes verified drawing bytes in the core gallery's index.
+        if args.discovery_db:
+            art.update(d1_databases=[{"binding": "DB", "database_id": args.discovery_db}])
+        publish_worker(tmp, art)
         publish_worker(tmp, site)
 
 
@@ -254,7 +226,6 @@ def main():
                         help="existing web output directory (default: $WEB_BUILD or target/web)")
     parser.add_argument("--environment", choices=available, required=True,
                         help="environment to publish: a TON network with its own Workers and domains")
-    parser.add_argument("--site", choices=SITES, required=True, help="select the site to publish")
     parser.add_argument("--origin", type=https_origin,
                         help="override the site origin for a dry run only")
     parser.add_argument("--dry-run", action="store_true", help="stage and validate without running Wrangler")
@@ -263,15 +234,15 @@ def main():
     parser.add_argument("--monitoring-db", help="separate D1 database ID for history; apply ton/chain/monitoring.sql first")
     args = parser.parse_args()
     for name, db in (("discovery", args.discovery_db), ("monitoring", args.monitoring_db)):
-        if db is not None and (args.site != "vimmers" or not re.fullmatch(
-                r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", db)):
-            parser.error(f"--{name}-db requires a D1 UUID and --site vimmers")
+        if db is not None and not re.fullmatch(
+                r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", db):
+            parser.error(f"--{name}-db requires a D1 UUID")
     if args.discovery_db and args.monitoring_db and args.discovery_db.lower() == args.monitoring_db.lower():
         parser.error("Discovery and monitoring require separate databases")
     if args.origin and not args.dry_run:
         parser.error("--origin is only available with --dry-run")
     environment = available[args.environment]
-    args.origin = args.origin or environment["sites"][args.site]
+    args.origin = args.origin or environment["sites"]["vimmer"]
     try:
         if args.stage_dir:
             publish(args, environment, args.stage_dir.resolve())

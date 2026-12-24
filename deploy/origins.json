@@ -1,10 +1,10 @@
 {
   "testnet": {
     "vimmer": "https://vimmer.dev",
-    "vimmers": "https://vimmers.dev"
+    "preview": "https://preview.vimmers.dev"
   },
   "mainnet": {
     "vimmer": "https://vimmer.fun",
-    "vimmers": "https://vimmers.fun"
+    "preview": "https://preview.vimmers.fun"
   }
 }

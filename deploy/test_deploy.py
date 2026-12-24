@@ -10,7 +10,7 @@ DEPLOY = Path(__file__).resolve().parents[1] / "bin/deploy"
 ICON = "assets/vimmy-wallet.png"
 ICON_URL = f"/_immutable/{'a' * 32}/{ICON}"
 WALLET = "tonconnect-manifest.json"
-TON = "vimmers/ton-live.mjs"
+TON = "gallery/ton-live.mjs"
 CANVAS = "vimmer.js"
 POINTER = "pointer-focus.mjs"
 HANDOFF = "drawing-handoff.mjs"
@@ -21,9 +21,9 @@ REGULAR = "assets/fonts/FiraMono-Regular.ttf"
 LICENSE = "LICENSE.txt"
 LICENSE_TEXT = "MIT License\n"
 TON_URL = f"/_immutable/{'b' * 32}/{TON}"
-GALLERY_HTML = f'<body data-mode="live" data-ton-module="{TON_URL}"><a href="https://vimmer.dev/">Vimmer</a>s gallery home</body>'
+GALLERY_HTML = f'<body data-mode="live" data-ton-module="{TON_URL}"><a href="/">Vimmer</a> / Gallery</body>'
 COLLECTION = "0:" + "ab" * 32
-DESKTOP_HTML = '<a href="https://vimmers.dev/">Vimmers</a> desktop home'
+DESKTOP_HTML = '<a href="/gallery">Gallery</a> desktop home'
 
 
 def ton_bundle(network="testnet", collection=COLLECTION, body="wallet bundle"):
@@ -48,14 +48,14 @@ class DeployTest(unittest.TestCase):
         self.build = self.root / "build"
         self.stage = self.root / "stage"
         self.upload = self.root / "upload"
-        for name in ("index.html", "canvas/index.html", "tour/index.html", "vimmers/index.html",
+        for name in ("index.html", "canvas/index.html", "tour/index.html", "gallery/index.html",
                      "privacy/index.html", "terms/index.html", "license/index.html"):
             self.write(name, "site")
         self.write("404.html", (DEPLOY.parents[1] / "web/404.html").read_text())
         self.write("index.html", DESKTOP_HTML)
         self.write("webp/vimmy.webp", "vimmy")
-        self.write("vimmers/index.html", GALLERY_HTML)
-        self.write("vimmers/status.html", "network status")
+        self.write("gallery/index.html", GALLERY_HTML)
+        self.write("gallery/status.html", "network status")
         self.write("asset-manifest.json", json.dumps({
             ICON: ICON_URL, TON: TON_URL, CANVAS: CANVAS_URL, POINTER: POINTER_URL,
             HANDOFF: HANDOFF_URL, DIALOG: DIALOG_URL, DIALOG_JS: DIALOG_JS_URL,
@@ -70,7 +70,7 @@ class DeployTest(unittest.TestCase):
         self.write(DIALOG_JS_URL[1:], "shared drawing dialog behavior")
         self.write(TON_URL[1:], ton_bundle())
         self.write(CANVAS_URL[1:], "canvas bundle")
-        self.write(WALLET, json.dumps({"name": "Vimmers", "url": "https://vimmer.fun"}))
+        self.write(WALLET, json.dumps({"name": "Vimmer", "url": "https://vimmer.dev"}))
         self.write("collection/index.html", "retired page")
         self.write("collection/tonconnect-manifest.json", "{}")
         self.write(ICON_URL[1:], "icon")
@@ -94,54 +94,37 @@ class DeployTest(unittest.TestCase):
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text(text)
 
-    def deploy(self, *args, origin=None, site="vimmers", environment="testnet", origins=None):
+    def deploy(self, *args, origin=None, environment="testnet", origins=None):
         env = {**os.environ, "PATH": f"{self.root}:{os.environ['PATH']}", "UPLOAD": str(self.upload)}
         env.pop("SITE_ORIGIN", None)
         if origins:
             env["VIMMER_ORIGINS"] = str(origins)
         target = ["--origin", origin] if origin else []
         return subprocess.run(
-            [sys.executable, DEPLOY, "--environment", environment, "--site", site, "--build-dir", self.build, *target, *args],
+            [sys.executable, DEPLOY, "--environment", environment, "--build-dir", self.build, *target, *args],
             env=env, capture_output=True, text=True,
         )
 
-    def test_missing_page_uses_the_selected_domain_and_its_own_root(self):
-        for site, origin, domain in (("vimmer", None, "vimmer.dev"), ("vimmers", None, "vimmers.dev"),
-                                     ("vimmer", ORIGIN, ORIGIN.removeprefix("https://"))):
-            with self.subTest(site=site, domain=domain):
+    def test_missing_page_uses_the_canonical_domain_or_dry_run_override(self):
+        for origin, domain in ((None, "vimmer.dev"), (ORIGIN, ORIGIN.removeprefix("https://"))):
+            with self.subTest(domain=domain):
                 stage = self.root / domain
-                result = self.deploy("--dry-run", "--stage-dir", stage, site=site, origin=origin)
+                result = self.deploy("--dry-run", "--stage-dir", stage, origin=origin)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn(f'<a href="/">{domain} →</a>', (stage / "404.html").read_text())
 
-    def test_default_origin_is_the_vimmers_apex(self):
-        result = self.deploy("--dry-run", "--stage-dir", self.stage, origin=None)
+    def test_single_site_includes_canvas_gallery_and_wallet(self):
+        result = self.deploy("--dry-run", "--stage-dir", self.stage)
         self.assertEqual(result.returncode, 0, result.stderr)
         manifest = json.loads((self.stage / WALLET).read_text())
-        self.assertEqual(manifest["url"], "https://vimmers.dev")
-        self.assertEqual(manifest["iconUrl"], "https://vimmers.dev" + ICON_URL)
-
-    def test_desktop_does_not_ship_the_gallery_or_wallet(self):
-        result = self.deploy("--dry-run", "--stage-dir", self.stage, site="vimmer", origin=None)
-        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(manifest["url"], "https://vimmer.dev")
+        self.assertEqual(manifest["iconUrl"], "https://vimmer.dev" + ICON_URL)
         self.assertEqual((self.stage / "index.html").read_text(), DESKTOP_HTML)
-        self.assertTrue((self.stage / "canvas/index.html").exists())
-        # The legal pages live on the Vimmer site; the MIT notice ships with both sites.
-        self.assertTrue((self.stage / "privacy/index.html").exists())
-        self.assertTrue((self.stage / "terms/index.html").exists())
-        self.assertTrue((self.stage / "license/index.html").exists())
-        self.assertEqual((self.stage / LICENSE_URL[1:]).read_text(), LICENSE_TEXT)
-        self.assertFalse((self.stage / "vimmers").exists())
-        self.assertFalse((self.stage / WALLET).exists())
-        self.assertFalse((self.stage / "status.html").exists())
-        self.assertFalse((self.stage / "webp/vimmy.webp").exists())
-        self.assertFalse((self.stage / TON_URL[1:]).exists())
-        self.assertEqual(json.loads((self.stage / "asset-manifest.json").read_text()), {
-            ICON: ICON_URL, CANVAS: CANVAS_URL, POINTER: POINTER_URL,
-            HANDOFF: HANDOFF_URL, DIALOG: DIALOG_URL, DIALOG_JS: DIALOG_JS_URL,
-            TYPOGRAPHY: TYPOGRAPHY_URL, REGULAR: REGULAR_URL, LICENSE: LICENSE_URL,
-        })
-        self.assertTrue((self.stage / POINTER_URL[1:]).is_file())
+        self.assertEqual((self.stage / "gallery/index.html").read_text(), GALLERY_HTML)
+        for page in ("canvas", "tour", "privacy", "terms", "license"):
+            self.assertTrue((self.stage / page / "index.html").exists())
+        self.assertTrue((self.stage / TON_URL[1:]).exists())
+        self.assertTrue((self.stage / CANVAS_URL[1:]).exists())
 
     def test_dry_run_stages_only_current_files_and_rewrites_wallet_origin(self):
         result = self.deploy("--dry-run", "--stage-dir", self.stage, origin=ORIGIN)
@@ -149,20 +132,16 @@ class DeployTest(unittest.TestCase):
         self.assertFalse(self.upload.exists())
         self.assertFalse((self.stage / "collection").exists())
         self.assertEqual(json.loads((self.stage / WALLET).read_text()), {
-            "name": "Vimmers", "url": ORIGIN, "iconUrl": ORIGIN + ICON_URL,
+            "name": "Vimmer", "url": ORIGIN, "iconUrl": ORIGIN + ICON_URL,
         })
-        self.assertEqual(json.loads((self.build / WALLET).read_text())["url"], "https://vimmer.fun")
+        self.assertEqual(json.loads((self.build / WALLET).read_text())["url"], "https://vimmer.dev")
         self.assertEqual((self.stage / ICON_URL[1:]).read_text(), "icon")
-        self.assertEqual((self.stage / "index.html").read_text(), GALLERY_HTML)
+        self.assertEqual((self.stage / "gallery/index.html").read_text(), GALLERY_HTML)
         self.assertEqual((self.stage / "status.html").read_text(), "network status")
         self.assertEqual((self.stage / "webp/vimmy.webp").read_text(), "vimmy")
         self.assertFalse((self.stage / "vimmers").exists())
-        self.assertFalse((self.stage / "canvas").exists())
-        self.assertFalse((self.stage / "privacy").exists())
-        self.assertFalse((self.stage / "terms").exists())
-        self.assertFalse((self.stage / "license").exists())
         self.assertEqual(json.loads((self.stage / "asset-manifest.json").read_text()), {
-            ICON: ICON_URL, TON: TON_URL, POINTER: POINTER_URL, HANDOFF: HANDOFF_URL,
+            ICON: ICON_URL, TON: TON_URL, CANVAS: CANVAS_URL, POINTER: POINTER_URL, HANDOFF: HANDOFF_URL,
             DIALOG: DIALOG_URL, DIALOG_JS: DIALOG_JS_URL,
             TYPOGRAPHY: TYPOGRAPHY_URL, REGULAR: REGULAR_URL, LICENSE: LICENSE_URL,
         })
@@ -173,12 +152,11 @@ class DeployTest(unittest.TestCase):
         self.assertTrue((self.stage / TYPOGRAPHY_URL[1:]).is_file())
         self.assertTrue((self.stage / REGULAR_URL[1:]).is_file())
         self.assertEqual((self.stage / LICENSE_URL[1:]).read_text(), LICENSE_TEXT)
-        self.assertEqual(len([f for f in self.stage.rglob("*") if f.is_file()]), 16)
+        self.assertEqual(len([f for f in self.stage.rglob("*") if f.is_file()]), 23)
         self.assertIn("Access-Control-Allow-Origin: *", (self.stage / "_headers").read_text())
 
     def test_discovery_is_bound_only_to_the_core_gallery(self):
         db = "12345678-1234-1234-1234-123456789012"
-        self.assertNotEqual(self.deploy("--discovery-db", db, site="vimmer").returncode, 0)
         self.assertNotEqual(self.deploy("--discovery-db", db).returncode, 0)
         self.write(TON_URL[1:], ton_bundle(body="core"))
         self.assertNotEqual(self.deploy("--discovery-db", "invalid").returncode, 0)
@@ -205,40 +183,31 @@ class DeployTest(unittest.TestCase):
         self.assertEqual(json.loads(self.upload.with_suffix(".art").read_text())["d1_databases"],
                          [{"binding": "DB", "database_id": db}])
 
-    def test_upload_separates_art_from_static_sites(self):
-        for site in ("vimmer", "vimmers"):
-            stage = self.stage / site
-            result = self.deploy("--stage-dir", stage, site=site)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            check = self.upload.with_suffix(".check")
-            if site == "vimmers":
-                self.assertEqual(Path(check.read_text()), (stage / TON_URL[1:]).resolve())
-            else:
-                self.assertFalse(check.exists())
-            args = self.upload.read_text().splitlines()
-            self.assertEqual(args[0], "--yes")
-            self.assertTrue(args[1].startswith("wrangler@"))
-            self.assertEqual(args[2:], ["deploy", "--config", "wrangler.json"])
-            config = json.loads(self.upload.with_suffix(".json").read_text())
-            self.assertEqual(config["name"], site + "-testnet")
-            self.assertNotIn("main", config)
-            art_config = self.upload.with_suffix(".art")
-            if site == "vimmers":
-                art = json.loads(art_config.read_text())
-                self.assertEqual(art["name"], "vimmers-preview-testnet")
-                self.assertEqual(art["main"], "worker.mjs")
-                self.assertNotIn("assets", art)
-                self.assertNotIn("d1_databases", art)
-                self.assertEqual(art["routes"], [{"pattern": "preview.vimmers.dev", "custom_domain": True}])
-            else:
-                self.assertFalse(art_config.exists())
-            self.assertFalse(config["workers_dev"])
-            self.assertFalse(config["preview_urls"])
-            self.assertEqual(config["routes"], [{"pattern": site + ".dev", "custom_domain": True}])
-            self.assertEqual(config["assets"]["directory"], str(stage.resolve()))
-            self.assertEqual(config["assets"]["not_found_handling"], "404-page")
-            self.assertFalse((stage / "wrangler.json").exists())
-            self.assertIn(f"X-Vimmer-Site: {site}-testnet", (stage / "_headers").read_text())
+    def test_upload_preserves_preview_domain_and_verifies_unified_site(self):
+        result = self.deploy("--stage-dir", self.stage)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        check = self.upload.with_suffix(".check")
+        self.assertEqual(Path(check.read_text()), (self.stage / TON_URL[1:]).resolve())
+        args = self.upload.read_text().splitlines()
+        self.assertEqual(args[0], "--yes")
+        self.assertTrue(args[1].startswith("wrangler@"))
+        self.assertEqual(args[2:], ["deploy", "--config", "wrangler.json"])
+        config = json.loads(self.upload.with_suffix(".json").read_text())
+        self.assertEqual(config["name"], "vimmer-testnet")
+        self.assertNotIn("main", config)
+        art = json.loads(self.upload.with_suffix(".art").read_text())
+        self.assertEqual(art["name"], "vimmers-preview-testnet")
+        self.assertEqual(art["main"], "worker.mjs")
+        self.assertNotIn("assets", art)
+        self.assertNotIn("d1_databases", art)
+        self.assertEqual(art["routes"], [{"pattern": "preview.vimmers.dev", "custom_domain": True}])
+        self.assertFalse(config["workers_dev"])
+        self.assertFalse(config["preview_urls"])
+        self.assertEqual(config["routes"], [{"pattern": "vimmer.dev", "custom_domain": True}])
+        self.assertEqual(config["assets"]["directory"], str(self.stage.resolve()))
+        self.assertEqual(config["assets"]["not_found_handling"], "404-page")
+        self.assertFalse((self.stage / "wrangler.json").exists())
+        self.assertIn("X-Vimmer-Site: vimmer-testnet", (self.stage / "_headers").read_text())
 
     def test_failed_collection_check_prevents_upload(self):
         self.write(TON_URL[1:], ton_bundle(body="unverified"))
@@ -248,12 +217,12 @@ class DeployTest(unittest.TestCase):
         self.assertFalse(self.upload.exists())
 
     def test_cannot_upload_to_a_different_origin(self):
-        result = self.deploy(origin="https://vimmers.fun")
+        result = self.deploy(origin="https://vimmer.fun")
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(self.upload.exists())
 
     def test_gallery_refuses_upload_without_a_live_ton_build(self):
-        self.write("vimmers/index.html", '<body data-mode="preview" data-ton-module=""><a href="https://vimmer.dev/">Vimmer</a>s gallery home</body>')
+        self.write("gallery/index.html", '<body data-mode="preview" data-ton-module=""><a href="/">Vimmer</a> / Gallery</body>')
         result = self.deploy()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("require a configured TON build", result.stderr)
@@ -274,7 +243,7 @@ class DeployTest(unittest.TestCase):
 
     def test_canvas_gestures_reject_stale_glue_before_upload(self):
         self.mobile_canvas_release()
-        result = self.deploy(site="vimmer")
+        result = self.deploy()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("missing the set_mobile_canvas_view export", result.stderr)
         self.assertFalse(self.upload.exists())
@@ -285,7 +254,7 @@ class DeployTest(unittest.TestCase):
         canvas.write_text(canvas.read_text() + '<button id="canvas-speed"></button>')
         glue = "export function set_mobile_canvas_view() {}\n"
         self.write(CANVAS_URL[1:], glue + f"new URL('{wasm}', import.meta.url);")
-        result = self.deploy("--dry-run", site="vimmer")
+        result = self.deploy("--dry-run")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("missing the observe_mobile_playback_speed export", result.stderr)
 
@@ -295,7 +264,7 @@ class DeployTest(unittest.TestCase):
         canvas.write_text(canvas.read_text() + '<button id="canvas-map"></button>')
         glue = "export function set_mobile_canvas_view() {}\n"
         self.write(CANVAS_URL[1:], glue + f"new URL('{wasm}', import.meta.url);")
-        result = self.deploy("--dry-run", site="vimmer")
+        result = self.deploy("--dry-run")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("missing the observe_mobile_fullmap export", result.stderr)
 
@@ -303,10 +272,10 @@ class DeployTest(unittest.TestCase):
         wasm = self.mobile_canvas_release()
         glue = "export function set_mobile_canvas_view(x, y, zoom) {}\n"
         self.write(CANVAS_URL[1:], glue + f"new URL('/wrong{wasm}', import.meta.url);")
-        mismatch = self.deploy("--dry-run", site="vimmer")
+        mismatch = self.deploy("--dry-run")
         self.assertIn("mismatched vimmer.js and WebAssembly", mismatch.stderr)
         self.write(CANVAS_URL[1:], glue + f"new URL('{wasm}', import.meta.url);")
-        match = self.deploy("--dry-run", "--stage-dir", self.stage, site="vimmer")
+        match = self.deploy("--dry-run", "--stage-dir", self.stage)
         self.assertEqual(match.returncode, 0, match.stderr)
         self.assertTrue((self.stage / wasm[1:]).is_file())
 
@@ -329,7 +298,7 @@ class DeployTest(unittest.TestCase):
     def test_gallery_must_be_built_for_the_environment(self):
         other = "0:" + "cd" * 32
         origins = self.root / "origins.json"
-        origins.write_text(json.dumps({"testnet": {"vimmer": "https://vimmer.dev", "vimmers": "https://vimmers.dev",
+        origins.write_text(json.dumps({"testnet": {"vimmer": "https://vimmer.dev", "preview": "https://preview.vimmers.dev",
                                                    "collection": COLLECTION}}))
         self.write(TON_URL[1:], ton_bundle(network="mainnet"))
         result = self.deploy(origins=origins)
@@ -339,7 +308,7 @@ class DeployTest(unittest.TestCase):
         result = self.deploy(origins=origins)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("is not the pinned collection", result.stderr)
-        origins.write_text(json.dumps({"testnet": {"vimmer": "https://vimmer.dev", "vimmers": "https://vimmers.dev",
+        origins.write_text(json.dumps({"testnet": {"vimmer": "https://vimmer.dev", "preview": "https://preview.vimmers.dev",
                                                    "collection": "EQabc"}}))
         result = self.deploy(origins=origins)
         self.assertNotEqual(result.returncode, 0)
@@ -348,9 +317,9 @@ class DeployTest(unittest.TestCase):
 
     def test_mainnet_publishes_only_the_pinned_collection(self):
         origins = self.root / "origins.json"
-        origins.write_text(json.dumps({"mainnet": {"vimmer": "https://vimmer.fun", "vimmers": "https://vimmers.fun",
+        origins.write_text(json.dumps({"mainnet": {"vimmer": "https://vimmer.fun", "preview": "https://preview.vimmers.fun",
                                                    "collection": COLLECTION}}))
-        self.write("vimmers/index.html", GALLERY_HTML.replace("https://vimmer.dev/", "https://vimmer.fun/"))
+        self.write(WALLET, json.dumps({"name": "Vimmer", "url": "https://vimmer.fun"}))
         self.write(TON_URL[1:], ton_bundle(network="mainnet", collection="0:" + "cd" * 32))
         result = self.deploy(environment="mainnet", origins=origins)
         self.assertNotEqual(result.returncode, 0)
@@ -360,29 +329,30 @@ class DeployTest(unittest.TestCase):
         result = self.deploy(environment="mainnet", origins=origins)
         self.assertEqual(result.returncode, 0, result.stderr)
         config = json.loads(self.upload.with_suffix(".json").read_text())
-        self.assertEqual(config["name"], "vimmers-mainnet")
-        self.assertEqual(config["routes"], [{"pattern": "vimmers.fun", "custom_domain": True}])
+        self.assertEqual(config["name"], "vimmer-mainnet")
+        self.assertEqual(config["routes"], [{"pattern": "vimmer.fun", "custom_domain": True}])
         art = json.loads(self.upload.with_suffix(".art").read_text())
         self.assertEqual(art["name"], "vimmers-preview-mainnet")
         self.assertEqual(art["routes"], [{"pattern": "preview.vimmers.fun", "custom_domain": True}])
 
     def test_mainnet_requires_the_unpinned_default_origins_to_stay_unused(self):
         self.write(TON_URL[1:], ton_bundle(network="mainnet"))
-        self.write("vimmers/index.html", GALLERY_HTML.replace("https://vimmer.dev/", "https://vimmer.fun/"))
+        self.write(WALLET, json.dumps({"name": "Vimmer", "url": "https://vimmer.fun"}))
         result = self.deploy(environment="mainnet")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Pin the mainnet collection", result.stderr)
         self.assertFalse(self.upload.exists())
 
     def test_refuses_pages_built_for_another_environment(self):
-        self.write("vimmers/index.html", GALLERY_HTML.replace("https://vimmer.dev/", "https://vimmer.fun/"))
+        self.write(WALLET, json.dumps({"name": "Vimmer", "url": "https://vimmer.fun"}))
         result = self.deploy("--dry-run")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("does not link to https://vimmer.dev", result.stderr)
-        self.write("index.html", '<a href="https://vimmers.fun/">Vimmers</a> desktop home')
-        result = self.deploy("--dry-run", site="vimmer")
+        self.assertIn("must identify Vimmer at https://vimmer.dev", result.stderr)
+        self.write(WALLET, json.dumps({"name": "Vimmer", "url": "https://vimmer.dev"}))
+        self.write("index.html", '<a href="https://vimmers.dev/">Vimmers</a> desktop home')
+        result = self.deploy("--dry-run")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("does not link to https://vimmers.dev", result.stderr)
+        self.assertIn("does not link to /gallery", result.stderr)
 
 
 if __name__ == "__main__":
