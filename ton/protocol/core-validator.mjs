@@ -26,7 +26,7 @@ export const expireScan = job => beginCell().storeUint(0x45585052,32).storeUint(
 function scanPlan(bytes,work,compact) {
   const [rows,vectors,dots,,,,a,b,c,d,tail,left] = work;
   if (!vectors) return {cells:0};
-  const axes = bytes[4]&1, separate = bytes[4]&8;
+  const axes = bytes[5]&1, separate = bytes[5]&8;
   const choices = axes ? 3 : 2**(c+d);
   const inspected = dots && left!==undefined && rows<=(compact ? 16 : 8) && tail<=64;
   const afterColumn = inspected && a===0 && left>0;
@@ -85,8 +85,8 @@ export function validationAllowance(bytes,work,mint,compact=true,strokes=canvasB
   if (rows+vectors>strokes || (mint && plan.cells+2560+128+12>60000 && plan.cells+framingCells(mint)>60000)) {
     throw Object.assign(Error('Drawing exceeds Validator capacity'),{mintCode:'VALIDATOR_CAPACITY'});
   }
-  const axes = vectors && (bytes[4]&1);
-  const separate = vectors && (bytes[4]&8);
+  const axes = vectors && (bytes[5]&1);
+  const separate = vectors && (bytes[5]&8);
   const direct = vectors && dots && rows<=4;
   const indexDots = dots && !direct;
   const indexed = indexDots ? vectors : separate ? 0 : lineEntries;

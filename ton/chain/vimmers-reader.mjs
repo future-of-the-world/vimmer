@@ -259,7 +259,8 @@ export function createReader(config, { fetcher = fetch, wait = ms => new Promise
     const key = BigInt('0x'+beginCell().storeStringTail(handle.toLowerCase()).endCell().hash().toString('hex'));
     const resolved = await registryLookup(registryRead,vimmersContract,key,true);
     if (resolved !== noClaim) throw mintError('This name is already claimed (names are case-insensitive).', 'NAME_CLAIMED');
-    const {controller,pricing,route,revision,mintFee:price,mintPaused,codeCells,unit,receipts,template,compact,strokes} = await controllerTerms();
+    const {controller,pricing,route,revision,mintFee:price,mintPaused,codeCells,unit,receipts,template,compact,strokes,versioned} = await controllerTerms();
+    if (!versioned) throw Error('Validator does not support VMA version 1');
     if (mintPaused) throw mintError('Minting is paused on the contract.', 'MINT_PAUSED');
     const token = receipts && attempt ? BigInt('0x'+attempt.replaceAll('-','')) : undefined;
     const mint = submission(bytes,controller,{handle,route,revision,token,template});

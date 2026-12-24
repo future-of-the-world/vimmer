@@ -375,6 +375,7 @@ export async function plan([cmd,...args],{only,network='testnet',read=getter,get
       await verify(a,'controller');
       const config = await read(a,'get_config');
       const active = await route(config[4].beginParse().loadAddress());
+      if (!active.versioned) throw Error('Validator does not support VMA version 1');
       if (!active.controller.equals(parse(a)) || !active.pricing.equals(parse(c)) ||
           active.route!==uint(b,64) || active.revision!==uint(d,64) || active.mintFee!==coins(e) ||
           active.unit!==uint(f,120) || active.codeCells!==uint(g,16)) throw Error('Stale mint quote');

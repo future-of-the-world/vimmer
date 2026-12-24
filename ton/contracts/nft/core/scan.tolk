@@ -266,8 +266,8 @@ fun checkDots(points: int, x: int, y: int, dx: int, dy: int) {
 
 fun startCanvasScan(payload: cell, size: int, leaves: map<uint16, cell>, total: int): (CanvasScan,int) {
     var s = payload.beginParse();
-    assert (s.remainingBitsCount() >= 24) throw BAD_VMA;
-    assert (s.loadUint(24) == 0x564d41) throw BAD_VMA;
+    assert (s.remainingBitsCount() >= 32) throw BAD_VMA;
+    assert (s.loadUint(32) == 0x564d4101) throw BAD_VMA;
     var flags = 0;
     var remaining = 0;
     var widths = 0;
@@ -288,7 +288,7 @@ fun startCanvasScan(payload: cell, size: int, leaves: map<uint16, cell>, total: 
         }
     }
     val stride = (widths>>16)+((widths>>11)&31)+((widths>>6)&31)+(widths&63);
-    assert (remaining*stride <= (size-3)*8) throw BAD_VMA;
+    assert (remaining*stride <= (size-4)*8) throw BAD_VMA;
     var points = 0;
     var columnDots = 0;
     var afterColumn = false;

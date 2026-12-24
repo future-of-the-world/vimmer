@@ -56,7 +56,7 @@ async function upgradeValidator(root, {replacement: next, previous, controller, 
 
   // With only its reserve, the replacement already decides a check.
   const payer = await chain.treasury('upgrade-payer');
-  const draft = submission(Buffer.from('564d41e0', 'hex'), payer.address, {handle:'Check', revision:1, route:1}).beginParse().loadRef();
+  const draft = submission(Buffer.from('564d4101e0', 'hex'), payer.address, {handle:'Check', revision:1, route:1}).beginParse().loadRef();
   const check = beginCell().storeUint(0x43484b21, 32).storeUint(1, 64).storeAddress(payer.address).storeRef(draft).endCell();
   const {transactions} = await payer.send({to:replacement, value:toNano('0.5'), body:check});
   const decision = transactions.filter(tx => tx.inMessage?.info.dest.equals(payer.address) &&

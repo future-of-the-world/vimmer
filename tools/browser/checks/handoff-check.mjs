@@ -43,12 +43,12 @@ async function openContext(options, {holdDraftChecks = false} = {}) {
           function dots(dense) {
             // Use the full Canvas budget for the dense rectangle.
             const count = dense ? 32768 : 3000;
-            const bytes = new Uint8Array(3 + count);
-            bytes.set([86, 77, 65]);
+            const bytes = new Uint8Array(4 + count);
+            bytes.set([86, 77, 65, 1]);
             // Each row starts at x=0, then successive dots are one or two half-cells apart.
             const columns = dense ? 256 : count;
             for (let i = 0; i < count; i++) {
-              bytes[3 + i] = i % columns === 0 ? 224 : dense ? 0 : 16;
+              bytes[4 + i] = i % columns === 0 ? 224 : dense ? 0 : 16;
             }
             return bytes;
           }
@@ -432,7 +432,7 @@ try {
   await target.setViewportSize(viewport);
   assert.equal(target.url(), gallery);
   assert.equal(await target.evaluate(() => window.opener), null);
-  await sender.waitForFunction(() => Number(document.body.dataset.sent) === 3003);
+  await sender.waitForFunction(() => Number(document.body.dataset.sent) === 3004);
   assert(await mint.isDisabled());
   await name.click();
   await name.fill('   ');

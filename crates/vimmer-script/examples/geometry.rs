@@ -17,7 +17,9 @@
 //! ```
 
 use std::io::Write;
-use vimmer_script::{Stroke, decode_vma, encode_strokes, normalize_strokes, validate_mint_vma};
+use vimmer_script::{
+    MAGIC, Stroke, decode_vma, encode_strokes, normalize_strokes, validate_mint_vma,
+};
 
 const MAX_BYTES: usize = 256 * 1024;
 const MAX_STROKES: usize = 32_768;
@@ -105,7 +107,7 @@ fn compact(strokes: &[Stroke]) -> Option<Vec<u8>> {
         return None;
     }
     let bytes = encode_strokes(&sorted);
-    (bytes.get(3).is_none_or(|&b| b != 0)).then_some(bytes)
+    (bytes.get(MAGIC.len()).is_none_or(|&b| b != 0)).then_some(bytes)
 }
 
 // Encodes arbitrary strokes as a desktop tool would, leaving only the
@@ -236,7 +238,7 @@ struct Prefix {
 /// Splits a canonical file into its parts. `decode_vma` restores paint order,
 /// so vectors are selected by shape rather than by position.
 fn prefix(bytes: &[u8]) -> Option<Prefix> {
-    if bytes.get(3) != Some(&VECTORS) {
+    if bytes.get(MAGIC.len()) != Some(&VECTORS) {
         return None;
     }
     let strokes: Vec<Stroke> = decode_vma(bytes, usize::MAX).ok()?;
@@ -245,7 +247,7 @@ fn prefix(bytes: &[u8]) -> Option<Prefix> {
         .copied()
         .filter(|s| s.delta[1] != 0)
         .collect();
-    let (mut at, mut header, mut shift) = (4, 0i64, 0);
+    let (mut at, mut header, mut shift) = (MAGIC.len() + 1, 0i64, 0);
     loop {
         let b = bytes[at];
         at += 1;
@@ -348,7 +350,7 @@ fn perturb(out: &mut Vec<u8>, family: &str, bytes: &[u8]) {
     let fits = |w: [u32; 4]| w[..3].iter().all(|&x| x <= 31) && w[3] <= 32;
     let mut files: Vec<Vec<u8>> = Vec::new();
     let mut build = |widths: [u32; 4], flags: u8, pad: u8| {
-        let mut file = b"VMA".to_vec();
+        let mut file = MAGIC.to_vec();
         file.extend(encode_prefix(&vectors, widths, flags, pad));
         file.extend_from_slice(rows);
         files.push(file);

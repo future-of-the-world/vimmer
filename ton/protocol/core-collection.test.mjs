@@ -48,7 +48,7 @@ const setup = async () => {
 
 test('only the controller can issue; identities and metadata survive template and admin rotation',async()=>{
   const {admin,controller,owner,send,read,status,address,make,resolve} = await setup();
-  const bytes = Buffer.from('564d41e0','hex');
+  const bytes = Buffer.from('564d4101e0','hex');
   const {body,id,key} = make(bytes);
   // The Validator payload is not an issuance request, even with a template ref.
   const issue = body.refs[0];

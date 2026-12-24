@@ -77,7 +77,7 @@ fn boundaries_are_applied_to_logical_strokes_not_packed_bytes() {
         .map(|i| stroke(2 * i as i64, 0, 0, 1))
         .collect();
     let bytes = encode_strokes(&strokes[..BROWSER_VMA_STROKES]);
-    assert_eq!(bytes.len(), 8202);
+    assert_eq!(bytes.len(), 8203);
     validate_mint_vma(&bytes, BROWSER_VMA_BYTES, BROWSER_VMA_STROKES).unwrap();
     let over = encode_strokes(&strokes);
     assert_eq!(
@@ -107,7 +107,8 @@ fn compression_does_not_reduce_the_dot_work_budget() {
 
 #[test]
 fn malformed_packed_records_and_false_flags_are_rejected() {
-    assert_eq!(MAGIC, b"VMA");
+    assert_eq!(MAGIC, b"VMA\x01");
+    assert!(decode_vma(b"VMA\xe0", 1).is_err());
     assert!(decode_vma(b"VMA\x01\0\0\0\0", 1).is_err());
     assert!(decode_vma(b"VMA\x02\xe0", 1).is_err());
     for tail in [

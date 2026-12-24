@@ -854,17 +854,17 @@ fn decompile_round_trip_through_pipes() {
         assert_eq!(success(run(&["convert", "--from", "vms"], &redraw)), pic);
     }
     // Dump remains literal; recompiling the decompiled isolated dot anchors it.
-    let dot = b"VMA\xff\x00\x10";
+    let dot = b"VMA\x01\xff\x00\x10";
     assert_eq!(success(run(&["vma", "dump"], dot)), b"1 1 1 1\n");
     let redraw = success(run(&["convert", "--from", "vma"], dot));
     assert_eq!(
         success(run(&["convert", "--from", "vms"], &redraw)),
-        b"VMA\xe0"
+        b"VMA\x01\xe0"
     );
 }
 #[test]
 fn off_axis_strokes_round_trip_through_vms() {
-    let line = b"VMA\xfe\x08\x00\x10\x42\xb0";
+    let line = b"VMA\x01\xfe\x08\x00\x10\x42\xb0";
     assert_eq!(success(run(&["vma", "dump"], line)), b"0 2 1 0\n");
     let script = success(run(&["convert", "--from", "vma"], line));
     assert_eq!(success(run(&["convert", "--from", "vms"], &script)), line);
@@ -1060,7 +1060,7 @@ fn vimmy_exports_match_from_source_and_compiled_strokes() {
 #[test]
 fn webp_preserves_noncanonical_vma_and_supports_pixel_import() {
     // A translated stroke with an odd byte count exercises RIFF padding.
-    let original = b"VMA\xff\x01\x80\x01\x00";
+    let original = b"VMA\x01\xff\x01\x80\x01\x00";
     let webp = success(run(&["convert", "--from", "vma", "--to", "webp"], original));
     assert_eq!(webp.len() % 2, 0);
     assert_eq!(success(run(&["convert", "--to", "vma"], &webp)), original);
@@ -1079,7 +1079,7 @@ fn webp_preserves_noncanonical_vma_and_supports_pixel_import() {
 
 #[test]
 fn webp_rejects_broken_duplicate_and_stale_drawings() {
-    let vma = b"VMA\xc0\x08";
+    let vma = b"VMA\x01\xc0\x08";
     let webp = success(run(&["convert", "--from", "vma", "--to", "webp"], vma));
     let end = webp.len() - vma.len() % 2; // RIFF pads odd-sized chunks.
     let offset = end - vma.len();

@@ -23,12 +23,15 @@ test('a truncated vector prefix is malformed bytes, never a cell underflow', asy
   const draft = (bytes,content) => beginCell()
     .storeRef(beginCell().storeStringTail('Check').endCell())
     .storeRef(beginCell().storeUint(fingerprint(bytes),256).storeRef(content).endCell()).endCell();
-  // Fifty-nine complete 16-bit vector groups fill the first 127-byte cell;
-  // the sixtieth group continues into a cell that holds one byte.
-  const first = Buffer.concat([Buffer.from('564d41feb007032904','hex'),Buffer.alloc(118).fill(Buffer.from([0x20,0x11]))]);
+  // Fifty-two complete 18-bit vector groups fill the first 127-byte cell;
+  // the next group continues into a cell that holds one byte.
+  const groups = (0x8011).toString(2).padStart(18,'0').repeat(52);
+  const first = Buffer.concat([Buffer.from('564d4101fec006032984','hex'),
+    Buffer.from(groups.match(/.{8}/g).map(bits=>parseInt(bits,2)))]);
+  assert.equal(first.length,127);
   const split = Buffer.concat([first,Buffer.from([0x20])]);
   const branch = beginCell().storeRef(snake(first)).storeRef(snake(Buffer.from([0x20]))).endCell();
-  const one = Buffer.from('56','hex'), widths = Buffer.from('564d41fe39','hex');
+  const one = Buffer.from('56','hex'), widths = Buffer.from('564d4101fe39','hex');
   for (const [bytes,content] of [[one,snake(one)],[widths,snake(widths)],[split,snake(split)],[split,branch]]) {
     const {code,issue} = await checkDrawing(alice,validator,draft(bytes,content),toNano('5'));
     assert.equal(code,410,`${bytes.length} bytes: code ${code}`);

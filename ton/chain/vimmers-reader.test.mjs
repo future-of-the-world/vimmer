@@ -95,7 +95,7 @@ test('Find loads 50 drawings first and 100 per continuation, one account batch e
     mintCode:{item:template.hash().toString('hex'),initializer:initializer.hash().toString('hex')}};
   const calls = [], collection = Address.parse(config.vimmersAddress);
   const rows = Array.from({length:151},(_,i)=>{
-    const bytes = Buffer.concat([Buffer.from('564d41e0','hex'),Buffer.alloc(i)]);
+    const bytes = Buffer.concat([Buffer.from('564d4101e0','hex'),Buffer.alloc(i)]);
     const id = createHash('sha256').update(bytes).digest('hex');
     const name = 'cat'+String(i).padStart(3,'0');
     const {descriptor,content} = artwork(bytes,name);
@@ -132,7 +132,7 @@ test('core batches verify code, descriptor, tree and drawing identity before cac
   const core = {...config, controllerCodeHash:'core', mintCode:{item:template.hash().toString('hex')}};
   const states = new Map(), saved = new Map(), batches = [], methods = [];
   const rows = Array.from({length:100}, (_,i) => {
-    const bytes = Buffer.concat([Buffer.from('564d41e0','hex'),Buffer.alloc(i)]);
+    const bytes = Buffer.concat([Buffer.from('564d4101e0','hex'),Buffer.alloc(i)]);
     const id = createHash('sha256').update(bytes).digest('hex');
     const address = '0:' + (i+10).toString(16).padStart(64,'0');
     const {descriptor,content} = artwork(bytes,'Compass');
@@ -155,7 +155,7 @@ test('core batches verify code, descriptor, tree and drawing identity before cac
   const {items} = await reader.page();
   const cache = {get:async key=>saved.get(key.at(-1)),put:async(key,data)=>saved.set(key.at(-1),data)};
   const loaded = await reader.drawings(items,cache);
-  assert.deepEqual(loaded.map(item=>item.bytes.slice().buffer.byteLength),items.map((_,i)=>i+4));
+  assert.deepEqual(loaded.map(item=>item.bytes.slice().buffer.byteLength),items.map((_,i)=>i+5));
   await reader.drawings(items,cache);
   assert.deepEqual(batches,[50,50]);
   assert.deepEqual(methods,[]);
@@ -245,7 +245,7 @@ test('core preview renders from one indexed state and only falls back to the get
   const template = await code('core/item'), initializer = await code('core/initializer');
   const core = {...config, controllerCodeHash:'core', initializer:initializer.toBoc().toString('base64'),
     mintCode:{item:template.hash().toString('hex'),initializer:initializer.hash().toString('hex')}};
-  const bytes = Buffer.concat([Buffer.from('564d41e0','hex'),Buffer.alloc(7)]);
+  const bytes = Buffer.concat([Buffer.from('564d4101e0','hex'),Buffer.alloc(7)]);
   const id = BigInt('0x'+createHash('sha256').update(bytes).digest('hex'));
   const {descriptor,content} = artwork(bytes,'symbol');
   const data = beginCell().storeAddress(Address.parse(config.vimmersAddress)).storeBuffer(Buffer.from(id.toString(16).padStart(64,'0'),'hex'))

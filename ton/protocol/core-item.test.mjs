@@ -30,7 +30,7 @@ const fixture = async (bytes,width) => {
 };
 
 test('a complete authorized tree seals on deployment; transfers cannot rewrite it',async()=>{
-  const {collection,alice,bob,id,content,get,send,install} = await fixture(Buffer.from('564d41e0','hex'));
+  const {collection,alice,bob,id,content,get,send,install} = await fixture(Buffer.from('564d4101e0','hex'));
   const initial = install(7,content);
   await send(collection,initial,0,true);
   await send(collection,initial,414);
@@ -46,7 +46,7 @@ test('a complete authorized tree seals on deployment; transfers cannot rewrite i
 });
 
 test('standard static-data and ownership callbacks preserve query IDs and forward payloads',async()=>{
-  const {chain,to,collection,alice,bob,id,content,send,install} = await fixture(Buffer.from('564d41e0','hex'));
+  const {chain,to,collection,alice,bob,id,content,send,install} = await fixture(Buffer.from('564d4101e0','hex'));
   await send(collection,install(7,content),0,true);
   const request = beginCell().storeUint(0x2fcb26a2,32).storeUint(19,64).endCell();
   const info = await bob.send({to,body:request,value:toNano('0.1')});

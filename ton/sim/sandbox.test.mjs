@@ -329,7 +329,7 @@ function strokeBytes(strokes) {
 
 test('core packed vectors, coverage, row predictors and logical work match Canvas',async()=>{
   const compare = await coreOracle({chain,snapshot:initial,admin,alice,engine});
-  const packed = hex => Buffer.from('564d41'+hex,'hex');
+  const packed = hex => Buffer.from('564d4101'+hex,'hex');
   for (const tail of [
     'e0','fe1d002010c0', // dot and two touching, non-collinear diagonals
     'fe100017c3000000009bfffffffd', // full coordinate range
@@ -352,7 +352,9 @@ test('core packed vectors, coverage, row predictors and logical work match Canva
     'fe300008842656aeb0', // collinear pair in the second group of starts
     'fe100110841de4c0ff0001', // collinear overlap
   ]) await compare(packed(tail),tail,false);
-  await compare(dot,'old magic',false);
+  await compare(dot,'obsolete stroke layout',false);
+  await compare(Buffer.from('564d41e0','hex'),'missing version',false);
+  await compare(Buffer.from('564d4102e0','hex'),'unsupported version',false);
   // Four or five slopes followed by 128 dots. Five directions pass only
   // when larger logical offsets pay for the extra work.
   for (const [prefix,gap,valid] of [
@@ -440,14 +442,14 @@ test('seeded differential fuzz: WASM reference vs TVM, packed records and mutati
     const bytes = engine.compile_vms(source);
     await compare(bytes,`${i}/original`);
     let mut = Array.from(bytes);
-    const at = 3+random(mut.length-3);
+    const at = 4+random(mut.length-4);
     switch (i%6) {
       case 0: mut.splice(at,0,128,0); break;
       case 1: mut[at] ^= 1 << random(8); break;
       case 2: mut = mut.slice(0,at); break;
       case 3: mut.push(0,0,0,0); break;
       case 4: mut.splice(at,1); break;
-      case 5: mut.push(...mut.slice(3)); break;
+      case 5: mut.push(...mut.slice(4)); break;
     }
     await compare(Uint8Array.from(mut),`${i}/mutation`);
   }

@@ -75,12 +75,12 @@ export function rng(seed) {
 // drawing is unique and validated by the same engine the gallery uses before
 // it is quoted. Dots need even coordinates and rows 1..254.
 export function drawingClasses(engine) {
-  const packed = hex => Buffer.from('564d41'+hex,'hex');
+  const packed = hex => Buffer.from('564d4101'+hex,'hex');
   // Index into stroke count, then two tail lengths: thousands of unique
   // programs per class without changing its size class.
   const stairs = (lo,span,i) => engine.compile_vms('kl'.repeat(lo+i%span)+'jk'+'l'.repeat((i/span|0)%60)+'j'.repeat((i/span/60|0)%60));
   const make = {
-    dot:i=>Buffer.from([86,77,65,192,128+2*(i%64),1+((i>>6)%127)]),
+    dot:i=>Buffer.from([86,77,65,1,192,128+2*(i%64),1+((i>>6)%127)]),
     small:i=>stairs(10,90,i),
     medium:i=>stairs(200,200,i),
     large:i=>stairs(4000,80,i),

@@ -88,7 +88,7 @@ test('unsigned core plans, verified gallery quotes, NFT reads and preview use th
   const workerRole = [['num','1'],['num','0'],['num','0'],['num','0']];
   await assert.rejects(verifyGallery(source,{...rpc,getMethod:(address,method,args)=>
     method==='get_pool' ? workerRole : rpc.getMethod(address,method,args)}),/primary Validator/);
-  const bytes = Buffer.from('564d41e0','hex');
+  const bytes = Buffer.from('564d4101e0','hex');
   const file = join(dir,'test.vma');
   writeFileSync(file,bytes);
   const misrouted = createReader(config,{...transport,fetcher:(url,opts)=>
@@ -128,14 +128,14 @@ test('unsigned core plans, verified gallery quotes, NFT reads and preview use th
     collection:toNano('1.2'),controller:toNano('0.3'),validator:toNano('0.1'),workers:toNano('0.2'),
     pricing:toNano('0.08'),threshold:70,margin:15,registryYears:120,
   });
-  const adjusted = await prepare(Buffer.from('564d41e2','hex'),'Dog');
+  const adjusted = await prepare(Buffer.from('564d4101e2','hex'),'Dog');
   assert.equal(adjusted.storage*4n,quote.storage);
   await assert.rejects(plan([...update.slice(0,-1),'1']),/exceeds/);
   assert.equal(result.ownerKey,artist.address.toRawString());
   assert.deepEqual(Buffer.from(result.bytes),bytes);
   assert.deepEqual(Buffer.from(await reader.previewBytes(quote.id)),bytes);
   await assert.rejects(prepare(bytes,'Dog'),/claim/);
-  const second = Buffer.from('564d41e2','hex');
+  const second = Buffer.from('564d4101e2','hex');
   await assert.rejects(prepare(second,'cat'),/name/);
   const replacement = await plan(['plan-controller',collection.address,str(admin),contracts.validator.address,str(treasury),'0.3']);
   await replay(admin,replacement.transaction.messages);
@@ -152,7 +152,7 @@ test('unsigned core plans, verified gallery quotes, NFT reads and preview use th
   // Vary only the start to compare native subtree sharing with high entropy.
   const wideStrokes = 8192; // 14 bytes per row; keep both fixtures within the byte budget.
   function drawing(irregular) {
-    const bytes = [86,77,65,224];
+    const bytes = [86,77,65,1,224];
     for (let i=1;i<wideStrokes;i++) {
       const x = irregular ? createHash('sha256').update(String(i)).digest().readUInt32LE() % (2**30) : 2**28;
       bytes.push(255,129,128,2); // extended position, skip 16,384 rows
@@ -248,7 +248,7 @@ test('unsigned core plans, verified gallery quotes, NFT reads and preview use th
 
 test('changing Item code with the same cell count blocks payment and refunds an earlier quote',async t=>{
   const {plan,chain,admin,artist,contracts,collection,controller,prepare,reader,rpc,source,replay} = await fixture(t);
-  const bytes = Buffer.from('564d41e0','hex');
+  const bytes = Buffer.from('564d4101e0','hex');
   const quote = await prepare(bytes,'Cat');
   const to = Address.parse(collection.address);
   const original = (await chain.runGetMethod(to,'get_item_template')).stackReader.readCell();
@@ -277,7 +277,7 @@ test('changing Item code with the same cell count blocks payment and refunds an 
 test('wallet history identifies the submitted attempt, refund and actual winner without a saved draft',async t=>{
   const {plan,chain,admin,artist,treasury,str,contracts,collection,prepare,reader,rpc,config,transport,replay} = await fixture(t);
   const payer = artist.address.toRawString();
-  const bytes = Buffer.from('564d41e0','hex'), other = Buffer.from('564d41e2','hex');
+  const bytes = Buffer.from('564d4101e0','hex'), other = Buffer.from('564d4101e2','hex');
   const competitor = await chain.treasury('competitor');
   const freshReader = (records)=>createReader(config,{...transport,fetcher:async(url,options)=>{
     if (!url.includes('/getTransactions')) return transport.fetcher(url,options);
@@ -322,11 +322,11 @@ test('wallet history identifies the submitted attempt, refund and actual winner 
   assert.equal(success.state,'minted');
   assert.equal(success.item.ownerKey,payer);
   assert.equal((await after.discoverMints(payer)).length,1);
-  const stale = await submit(Buffer.from('564d41e4','hex'),'Stale','dd');
+  const stale = await submit(Buffer.from('564d4101e4','hex'),'Stale','dd');
   await replay(admin,(await plan(['plan-policy',contracts.pricing.address,str(treasury),'0.3','0'])).transaction.messages);
   await replay(artist,[stale.message]);
   assert.equal((await freshReader().mintOutcome(stale.id,tracked(stale))).state,'declined');
-  const bounced = await submit(Buffer.from('564d41e4','hex'),'Bounced','ee');
+  const bounced = await submit(Buffer.from('564d4101e4','hex'),'Bounced','ee');
   await replay(admin,(await plan(['plan-drain',contracts.controller.address,'1','1'])).transaction.messages);
   const {message} = bounced;
   const refusal = await artist.send({to:Address.parse(message.address),body:Cell.fromBase64(message.payload),
@@ -342,7 +342,7 @@ test('wallet history identifies the submitted attempt, refund and actual winner 
   await assert.rejects(freshReader([{}]).mintOutcome(again.id,tracked(again)),/Invalid wallet/);
 });
 
-test('retired implementations return at fresh addresses with their original code and policy',async t=>{
+test('only versioned Validators can take new mints across service rotations',async t=>{
   const {plan,chain,admin,artist,treasury,str,collection,prepare,reader,rpc,source,config,transport,replay} = await fixture(t);
   const roles = ['controller','pricing','validator'];
   const state = async address=>{
@@ -377,21 +377,25 @@ test('retired implementations return at fresh addresses with their original code
     return {...group,worker:worker.beginParse().loadAddress(),funding};
   };
 
-  const a = services('11','e98dbc8');
+  const a = services('11','HEAD');
   assert.throws(()=>deploymentOptions([...a,'--send']),/unsigned/);
   await assert.rejects(plan(a,{network:'mainnet'}),/testnet-only/);
   await assert.rejects(plan(services('0','HEAD'),options),/nonzero/);
   await assert.rejects(plan(services('12','16709af'),options),/Unapproved/);
   await assert.rejects(plan(services('12','branch'),options),/Git commit hash/);
   await assert.rejects(plan(a,{getState:async()=>({state:'frozen'})}),/Incompatible Collection/);
-  const first = await deploy('11','e98dbc8');
+  const legacy = await deploy('10','e98dbc8');
+  await action('authorize',collection.address,legacy.controller.address);
+  assert.equal(await verifyGallery(source,rpc),'testnet');
+  const bytes = Buffer.from('564d4101e0','hex');
+  await assert.rejects(prepare(bytes,'Test'),/does not support VMA version 1/);
+  const first = await deploy('11','HEAD');
   await action('authorize',collection.address,first.controller.address);
   assert.equal(await verifyGallery(source,rpc),'testnet');
-  const bytes = Buffer.from('564d41e0','hex');
   const restricted = createReader({...config,controllerCodeHash:'wrong'},transport);
   await assert.rejects(prepare(bytes,'Test',restricted),{mintCode:'CONTROLLER_MISMATCH'});
   const larger = Buffer.concat([bytes,Buffer.alloc(8192)]);
-  await assert.rejects(prepare(larger,'Larger'),{mintCode:'VALIDATOR_CAPACITY'});
+  await prepare(larger,'Larger');
   const one = await prepare(bytes,'Original');
   await replay(artist,[one.message]);
   const original = await reader.confirmedMint(one.id);
@@ -424,7 +428,7 @@ test('retired implementations return at fresh addresses with their original code
     await action('handover',collection.address,old.controller.address,next.controller.address);
     await action('policy',old.pricing.address,str(treasury),'0.2','1');
     assert.equal(await verifyGallery(source,rpc),'testnet');
-    const fresh = await prepare(Buffer.from([86,77,65,224+2*index]),'Fresh'+index);
+    const fresh = await prepare(Buffer.from([86,77,65,1,224+2*index]),'Fresh'+index);
     assert(Address.parse(fresh.message.address).equals(Address.parse(next.pricing.address)));
     await replay(artist,[fresh.message]);
     for (const it of [worker,held.pop()]) {
@@ -475,15 +479,15 @@ test('retired implementations return at fresh addresses with their original code
   await replace(first,second,1);
   await prepare(larger,'Larger');
   await assert.rejects(plan(a,options),/on-chain activity/);
-  const third = await deploy('13','e98dbc8');
+  const third = await deploy('13','HEAD');
   for (const role of roles) {
     assert.equal(first[role].codeHash,third[role].codeHash);
-    assert.equal(first[role].codeHash===second[role].codeHash,role!=='validator');
+    assert.equal(legacy[role].codeHash===second[role].codeHash,role!=='validator');
     assert.equal(new Set([first,second,third].map(g=>g[role].address)).size,3);
   }
   assert(first.funding.equals(third.funding));
   assert.equal(new Set([first,second,third].map(g=>g.worker.toRawString())).size,3);
   await replace(second,third,2);
-  await assert.rejects(prepare(larger,'Larger'),{mintCode:'VALIDATOR_CAPACITY'});
+  await prepare(larger,'Larger');
   assert.equal((await read(third.controller.address,'get_escrow'))[0],0n);
 });

@@ -1,5 +1,6 @@
 pub type Point = [i64; 2];
-pub const MAGIC: &[u8] = b"VMA";
+// Pre-mainnet format changes replace version 1 rather than adding decoders.
+pub const MAGIC: &[u8] = b"VMA\x01";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Stroke {
@@ -397,7 +398,7 @@ fn read_vectors(bytes: &mut &[u8], limit: usize, out: &mut Vec<Stroke>) -> Resul
 }
 
 pub fn decode_vma(bytes: &[u8], limit: usize) -> Result<Vec<Stroke>> {
-    let mut bytes = bytes.strip_prefix(MAGIC).ok_or("not VMA")?;
+    let mut bytes = bytes.strip_prefix(MAGIC).ok_or("not VMA version 1")?;
     if let Some((&LITERALS, rest)) = bytes.split_first() {
         return read_literals(rest, limit);
     }

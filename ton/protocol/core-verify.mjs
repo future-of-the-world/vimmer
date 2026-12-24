@@ -1,5 +1,5 @@
 import { Cell } from '@ton/core';
-import { acceptsService, approvedService, bindsTemplate, checkPeer, collectionHash, compactScan, supportsReceipts, validatorStrokes } from './core-release.mjs';
+import { acceptsService, approvedService, bindsTemplate, checkPeer, collectionHash, compactScan, supportsReceipts, supportsVma1, validatorStrokes } from './core-release.mjs';
 import { readTargets } from './core-pricing.mjs';
 import { canvasBudget } from './core-validator.mjs';
 
@@ -76,7 +76,7 @@ export async function checkRoute(root,io,replacement) {
   const strokes = checkPool(await read(validator,'get_pool'),await read(validator,'get_limits'),checker);
   const quote = await read(pricing,'get_quote');
   checkQuote(quote);
-  return {controller,pricing,validator,strokes,compact:compactScan(checker),route,revision:quote[0],mintFee:quote[2],unit:quote[5],codeCells,
+  return {controller,pricing,validator,versioned:supportsVma1(checker),strokes,compact:compactScan(checker),route,revision:quote[0],mintFee:quote[2],unit:quote[5],codeCells,
     draining:draining!==0n,mintPaused:draining!==0n || quote[3]!==0n,receipts:supportsReceipts(issuer,pricer),
     template:bindsTemplate(issuer) ? BigInt('0x'+expected.item) : undefined};
 }
