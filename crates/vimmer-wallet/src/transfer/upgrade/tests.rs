@@ -523,8 +523,9 @@ fn execute_sends_each_step_once_and_finishes_the_inheritance() -> Result<()> {
         vec![
             (
                 "Validator",
-                format!("{}  embedded release", text(w.table.replacement))
+                format!("{}  0.100000000 GRAM", text(w.table.replacement))
             ),
+            ("Inherited", "0.309912065 GRAM".to_owned()),
             (
                 "Previous validator",
                 format!("{}  0.040000000 GRAM retained", text(w.previous))
@@ -550,9 +551,13 @@ fn execute_resumes_from_the_first_unfinished_step() -> Result<()> {
     w.table.deployed();
     w.table.switched();
     w.pin()?;
-    w.run(&FULL[2..], accepting)?;
+    let outcome = w.run(&FULL[2..], accepting)?;
     assert_eq!(w.table.sent.len(), 1);
     assert!(w.registry()?.inheritance(&text(w.previous)).is_none());
+    assert_eq!(
+        outcome.fields[1],
+        ("Inherited", "0.309912065 GRAM".to_owned())
+    );
 
     // A busy Validator withholds the transfer. Nothing is sent and the record stays.
     let mut w = World::new()?;

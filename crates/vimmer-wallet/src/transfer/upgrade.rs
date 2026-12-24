@@ -377,11 +377,16 @@ impl Upgrade {
             let pending = sight.stage();
             sight = self.wait(chain, timeout, |s| s.stage() != pending)?;
         }
+        // The balance the previous Validator holds just before its retirement.
+        let mut transferred = None;
         for step in [Step::Deploy, Step::Switch, Step::Inherit] {
             if step == Step::Inherit && self.previous.is_none() {
                 continue;
             }
             if !step.reached(&sight) {
+                if step == Step::Inherit {
+                    transferred = sight.previous.as_ref().map(|p| p.balance);
+                }
                 let mut link = Link {
                     registry,
                     chain,
@@ -396,12 +401,23 @@ impl Upgrade {
         }
         let mut fields = vec![(
             "Validator",
-            format!("{}  embedded release", text(self.replacement.address)),
+            format!(
+                "{}  {} GRAM",
+                text(self.replacement.address),
+                chain.account(self.replacement.address)?.balance
+            ),
         )];
-        if let (Some(address), Some(state)) = (previous, sight.previous) {
+        if let Some(address) = previous {
+            let retained = sight.previous.map_or(Gram(0), |p| p.balance);
+            if let Some(before) = transferred {
+                fields.push((
+                    "Inherited",
+                    format!("{} GRAM", Gram(before.0.saturating_sub(retained.0))),
+                ));
+            }
             fields.push((
                 "Previous validator",
-                format!("{}  {} GRAM retained", text(address), state.balance),
+                format!("{}  {retained} GRAM retained", text(address)),
             ));
         }
         Ok(Outcome {

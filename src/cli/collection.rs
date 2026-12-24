@@ -95,15 +95,26 @@ pub(super) fn registry() -> Result<Registry> {
 }
 
 pub(super) fn show(entry: &Collection) {
-    println!(
-        "{}",
-        display::fields(&[
-            ("Collection", entry.name.clone()),
-            ("Network", entry.network.name().into()),
-            ("Address", entry.address.clone()),
-            ("Status", "Verified".into())
-        ])
-    );
+    println!("{}", display::fields(&identity(entry)));
+}
+
+fn identity(entry: &Collection) -> Vec<(&'static str, String)> {
+    vec![
+        ("Collection", entry.name.clone()),
+        ("Network", entry.network.name().into()),
+        ("Address", entry.address.clone()),
+        ("Status", "Verified".into()),
+    ]
+}
+
+// One block for the collection and the upgrade result, so every value starts
+// behind the longest label of either.
+fn report(entry: &Collection, fields: Vec<(&'static str, String)>) -> String {
+    wallet_output::fields(&rows(entry, fields))
+}
+
+fn rows(entry: &Collection, fields: Vec<(&'static str, String)>) -> Vec<(&'static str, String)> {
+    identity(entry).into_iter().chain(fields).collect()
 }
 
 fn selected(registry: &mut Registry, name: &str, args: &[&str]) -> Result<()> {
@@ -149,13 +160,15 @@ fn upgrade(registry: &mut Registry, name: &str, component: &str, args: &[&str]) 
     let upgrade = Upgrade::prepare(registry, &index, &mut rpc, name)?;
     if upgrade.finished() {
         upgrade.settle(registry)?;
-        show(registry.get(name)?);
         println!(
             "{}",
-            display::fields(&[(
-                "Validator",
-                format!("{}  already on the embedded release", upgrade.current()),
-            )])
+            report(
+                registry.get(name)?,
+                vec![(
+                    "Validator",
+                    format!("{}  already on the embedded release", upgrade.current()),
+                )],
+            )
         );
         return Ok(());
     }
@@ -176,8 +189,7 @@ fn upgrade(registry: &mut Registry, name: &str, component: &str, args: &[&str]) 
         Ok(())
     })?;
     wallet::refreshed(&[&source.address]);
-    show(&outcome.collection);
-    println!("{}", wallet_output::fields(&outcome.fields));
+    println!("{}", report(&outcome.collection, outcome.fields));
     Ok(())
 }
 
@@ -230,4 +242,43 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
         [name, operations @ ..] => return selected(&mut registry, name, operations),
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vimmer_wallet::explorer::TonAddress;
+
+    #[test]
+    fn upgrade_report_aligns_every_value_behind_the_longest_label() {
+        let entry = Collection::new(
+            "genesis",
+            &TonAddress::new(0, [1; 32].into()).to_base64(false, true, true),
+        )
+        .unwrap();
+        let text = display::fields(&rows(
+            &entry,
+            vec![
+                ("Validator", "kQ…  0.459308280 GRAM".into()),
+                ("Inherited", "0.309912065 GRAM".into()),
+                (
+                    "Previous validator",
+                    "kQ…  0.040000000 GRAM retained".into(),
+                ),
+            ],
+        ));
+        // In the plain layout every value follows its label's padding directly.
+        let starts: Vec<usize> = text
+            .lines()
+            .map(|line| {
+                let colon = line.find(':').unwrap() + 1;
+                colon + line[colon..].len() - line[colon..].trim_start().len()
+            })
+            .collect();
+        assert_eq!(starts.len(), 7);
+        assert!(starts.iter().all(|&start| start == starts[0]), "{text}");
+        // "Previous validator" is the longest label; every other label is padded to it.
+        let expected = format!("Inherited:{}0.309912065 GRAM", " ".repeat(11));
+        assert!(text.contains(&expected), "{text}");
+    }
 }
