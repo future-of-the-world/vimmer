@@ -35,6 +35,14 @@
 - Prefer background-safe checks for routine validation: `./bin/check` for desktop Rust, `npm --prefix tools/browser test` for browser tooling, and `npm --prefix tools/browser run check` or `npm --prefix tools/browser run check:pen` against the locally served web build. The live browser checks default to headless Chrome, Playwright Firefox, and Playwright WebKit; pass `-- chrome` to limit a run to Chrome.
 - Except for the standalone launch requests described under Approval, get explicit approval before launching anything that can take desktop focus, including headed browsers (`VIMMER_HEADLESS=0`), real Safari or stock Firefox WebDriver sessions, foreground benchmarks, and native app, screenshot, or `--smoke-*` runs. Native `--smoke-ink-offscreen` still creates a window. Approval to run tests in general is not approval to open windows. If a window is required and the user's desktop must stay undisturbed, use a separate graphical session or dedicated test machine.
 
+## Validator release changes
+
+- Approval is by compiled code hash. `ton/protocol/core-release.mjs` is the only place a hash is written; the CLI, the gallery and the JS plans compile or embed it, and each refuses a Validator hash missing there ("Unexpected validator release", "Unexpected validator code hash").
+- Pin a changed Validator before anything is built: append an `implementations` entry with the previous entry's flags, keep the earlier entries approved, and point `deploymentHashes.validator` at the new hash. Fresh deployments and `vimmer collection NAME upgrade validator` embed that entry. The previous Validator stays approved until every collection has upgraded.
+- Rebuild and reinstall the CLI, then run `vimmer collection NAME upgrade validator` per testnet collection. Controller, Pricing and the Item templates stay as deployed; the replacement deploys its own workers, and the previous Validator keeps 0.04 GRAM.
+- Publish the gallery (`bin/deploy --environment testnet`, site `vimmers`) before or right after the switch. The bundle and its Workers embed the approved list and the staged `validatorCodeHash`; a build from before the pin rejects the upgraded Validator and closes minting, status and monitoring until it is republished. A build from after the pin accepts both hashes on testnet, so publishing first avoids the gap.
+- Run `npm --prefix ton test` and `./bin/check`. `vimmer.dev` carries no TON code; a mainnet gallery matches its staged hash exactly and needs its own pin.
+
 ## Git
 
 - `master` is the main branch. Keep its checkout clean and use it only to integrate completed work. Never edit files or make development commits directly on `master`.
