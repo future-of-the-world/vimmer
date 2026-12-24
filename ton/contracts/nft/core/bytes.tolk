@@ -25,8 +25,7 @@ fun reverseLeaves(root:cell): array<cell> {
     return leaves;
 }
 
-// Storage framing, independent of validation budgets. Check every cell before
-// using the raw TVM stack for hashing, including the final slice of a leaf.
+// Check storage framing, including the final slice of each leaf.
 fun partLength(root:cell):int {
     var c = root;
     var size = 0;
@@ -41,20 +40,3 @@ fun partLength(root:cell):int {
     }
     throw 410;
 }
-
-// Every leaf has already been checked for canonical packing. TPOP visits the
-// reversed roots in byte order. Leave each slice below the counter and tuple;
-// HASHEXT consumes exactly the verified number, ignoring reference bits.
-fun hashBytes(reverse: array<cell>, cells:int, leaves:int): uint256 asm """
-  REPEAT:<{
-    SWAP TPOP
-    UNTIL:<{
-      CTOS -ROT
-      s2 PUSH SREFS
-      IF:<{ s2 PUSH PLDREF 0 PUSHINT }>ELSE<{ -1 PUSHINT }>
-    }>
-    SWAP
-  }>
-  NIP
-  HASHEXT_SHA256
-"""

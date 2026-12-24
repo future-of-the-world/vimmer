@@ -8,6 +8,7 @@ import "types"
 import "issuance"
 import "validation"
 import "scan"
+import "identity"
 import "retirement"
 
 // Internal scan index only. The content root, not this map, is installed.
@@ -17,6 +18,8 @@ struct Bundle {
     count:uint16
     checked:uint16
     leaves:map<uint16,cell>
+    // CanvasScan already uses all four refs. Framing jobs have no partial block.
+    partial:cell? = null
 }
 // Bound both the jobs dictionary and all reachable job data. The remaining
 // 5536 cells of the basechain account limit cover code and service state.
@@ -253,7 +256,7 @@ fun validate(mutate service:Service,original:Ticket,mutate data:Bundle,saved:Cel
     assert (budget >= grams("0.09")) throw 412;
     var scan:CanvasScan;
     if (saved == null) {
-        // Check a repeated leaf only once per batch, but count and hash every
+        // Check a repeated leaf only once per batch, but count every
         // occurrence. All but the last end on a full 127-byte cell.
         var seen:map<uint256,uint32> = [];
         while (data.checked < data.count && getGasConsumedAtTheMoment() < 560000) {
@@ -268,34 +271,27 @@ fun validate(mutate service:Service,original:Ticket,mutate data:Bundle,saved:Cel
             // per row, plus magic, vector opcode, count and widths.
             assert (data.size <= CANVAS_BYTES && data.size <= 11+16*CANVAS_STROKES) throw BAD_VMA;
         }
-        // HASHEXT must see the whole logical stream in one invocation.
-        // Leave room for traversal, hashing and saving another checkpoint.
-        val cells = (data.size+126)/127;
-        if (data.checked < data.count || getGasConsumedAtTheMoment()+cells*350 > 650000) {
+        if (data.checked < data.count || getGasConsumedAtTheMoment() > 650000) {
             checkpoint(mutate service,ticket,data,null,base);
             return;
         }
-        var reverse:array<cell> = [];
-        var i = data.count;
-        repeat (data.count) {
-            i -= 1;
-            reverse.push(data.leaves.mustGet(i));
-        }
-        assert (ticket.id == hashBytes(reverse,cells,data.count)) throw BAD_VMA;
         var indexCells:int;
         (scan,indexCells) = startCanvasScan(data.leaves.mustGet(0),data.size,data.leaves,data.count);
         // Framing checkpoints have no geometry. Reserve the entire scan
         // before any index grows and retain that reservation until completion.
-        val cellsNeeded = ticket.cells + indexCells;
+        val cellsNeeded = ticket.cells + indexCells + 1; // identity checkpoint
         assert (service.reserved + cellsNeeded <= JOB_CELLS) throw BUSY;
         ticket.cells = cellsNeeded;
     } else {
         scan = saved.load();
     }
-    if (!scan.advance(data.leaves,data.count)) {
+    var fold = saved == null ? beginIdentity() : beginCell().storeSlice(data.partial!.beginParse());
+    if (!scan.advance(data.leaves,data.count,mutate fold)) {
+        data.partial = fold.endCell();
         checkpoint(mutate service,ticket,data,scan.toCell(),base);
         return;
     }
+    assert (ticket.id == finishIdentity(fold)) throw BAD_VMA;
     val cells = (data.size+126)/127;
     assert (budget >= grams("0.09") + cells*grams("0.0005")) throw 412;
     val art = Artwork {name:ticket.name,size:data.size,commitment:data.content.hash()}.toCell();

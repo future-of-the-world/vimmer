@@ -1,5 +1,6 @@
 import "@stdlib/gas-payments"
 import "../validator"
+import "identity"
 
 // Match the browser's canonical VMA budgets, not the legacy Check service.
 const CANVAS_BYTES = 262144
@@ -401,7 +402,7 @@ fun recordDirection(ends: map<uint158, uint31>, mutate extra: map<uint16, slice>
 // SEPARATE avoids building a line index when there are no dots. Verify
 // the claim pairwise, including collinearity at touching X endpoints.
 // OR the packed fields across checkpoints to prove minimal widths.
-fun CanvasScan.vectors(mutate self, mutate s: slice, leaves: map<uint16, cell>): bool {
+fun CanvasScan.vectors(mutate self, mutate s: slice, leaves: map<uint16, cell>, mutate fold: builder): bool {
     val w = self.widths;
     val a = w>>16;
     val b = (w>>11)&31;
@@ -553,6 +554,7 @@ fun CanvasScan.vectors(mutate self, mutate s: slice, leaves: map<uint16, cell>):
                 }
             }
         }
+        appendStroke(mutate fold,x,y,end,v);
         prev = order;
         remaining -= 1;
     }
@@ -598,9 +600,9 @@ fun CanvasScan.vectors(mutate self, mutate s: slice, leaves: map<uint16, cell>):
     return true;
 }
 
-fun CanvasScan.advance(mutate self, leaves: map<uint16, cell>, total: int): bool {
+fun CanvasScan.advance(mutate self, leaves: map<uint16, cell>, total: int, mutate fold: builder): bool {
     var s = self.cursor.beginParse();
-    if (self.remain>0 && !self.vectors(mutate s, leaves)) {
+    if (self.remain>0 && !self.vectors(mutate s, leaves, mutate fold)) {
         self.cursor = beginCell().storeSlice(s).endCell();
         return false;
     }
@@ -667,6 +669,8 @@ fun CanvasScan.advance(mutate self, leaves: map<uint16, cell>, total: int): bool
         if (charge) {
             dotBudget += addCost(mutate known, x, y, len, 0);
         }
+        // A dot may need more checkpoints for coverage. Emit it only here.
+        appendStroke(mutate fold,x,y,x+len,y);
         x += len;
     }
     if (s.isEmpty() && leaf+1 == total && !dotPending) {
