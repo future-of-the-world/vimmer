@@ -384,14 +384,14 @@ test('only geometry Validators can take new mints across service rotations',asyn
   assert.throws(()=>deploymentOptions([...a,'--send']),/unsigned/);
   await assert.rejects(plan(a,{network:'mainnet'}),/testnet-only/);
   await assert.rejects(plan(services('0','HEAD'),options),/nonzero/);
-  await assert.rejects(plan(services('12','16709af'),options),/Unapproved/);
+  await assert.rejects(plan(services('12','448a395'),options),/Unapproved/);
   await assert.rejects(plan(services('12','branch'),options),/Git commit hash/);
   await assert.rejects(plan(a,{getState:async()=>({state:'frozen'})}),/Incompatible Collection/);
   // Reproduce a pre-existing route directly. Current tools must not
   // authorize it, even though monitoring still recognizes the release.
   const install = async group=>replay(admin,[{address:collection.address,amount:toNano('0.1'),
     payload:authorize(Address.parse(group.controller.address)).toBoc().toString('base64')}]);
-  const legacy = await deploy('10','e98dbc8');
+  const legacy = await deploy('10','52d0192');
   await assert.rejects(action('authorize',collection.address,legacy.controller.address),/geometry identity/);
   await install(legacy);
   assert.equal(await verifyGallery(source,rpc),'testnet');
