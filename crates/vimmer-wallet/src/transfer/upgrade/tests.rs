@@ -138,6 +138,15 @@ struct World {
     table: Table,
 }
 
+// The fixture uses the Item code as a distinct earlier Validator binary.
+// Approve it only in the simulated upgrade path, never in the release bundle.
+fn test_bundle() -> Result<core::Bundle> {
+    let mut bundle = core::bundle()?;
+    let previous = core::cell(&bundle, "item")?.hash()?.to_hex();
+    bundle.geometry_validators.push(previous);
+    Ok(bundle)
+}
+
 impl World {
     fn new() -> Result<Self> {
         let accounts = crate::transfer::tests::accounts()?;
@@ -260,6 +269,7 @@ impl World {
             &self.accounts.index,
             &mut self.table,
             "genesis",
+            &test_bundle()?,
         )
     }
 
@@ -269,7 +279,13 @@ impl World {
         confirm: impl FnMut(&str, Gram, Gram) -> Result<()>,
     ) -> Result<Outcome> {
         let mut registry = self.registry()?;
-        let upgrade = Upgrade::survey(&registry, &self.accounts.index, &mut self.table, "genesis")?;
+        let upgrade = Upgrade::survey(
+            &registry,
+            &self.accounts.index,
+            &mut self.table,
+            "genesis",
+            &test_bundle()?,
+        )?;
         self.table.effects = effects.iter().copied().collect();
         upgrade.run(
             &mut registry,
@@ -312,6 +328,19 @@ fn survey_refuses_unsafe_upgrades_before_anything_is_signed() -> Result<()> {
     controller["code"] = json!(w.codes["validator"]);
     w.table.accounts.insert(w.controller, controller);
     refused(&mut w, "Unsupported Controller");
+
+    let mut w = World::new()?;
+    let error = Upgrade::survey(
+        &w.registry()?,
+        &w.accounts.index,
+        &mut w.table,
+        "genesis",
+        &core::bundle()?,
+    )
+    .err()
+    .expect("unapproved identity scheme");
+    assert!(error.to_string().contains("fresh collection"));
+    assert!(w.table.sent.is_empty());
 
     let mut w = World::new()?;
     let mut config = w.table.stack(w.controller, "get_config");
@@ -359,10 +388,16 @@ fn survey_refuses_unsafe_upgrades_before_anything_is_signed() -> Result<()> {
     // The admin must be a local testnet account.
     let mut w = World::new()?;
     let index = Vec::from([w.accounts.get("main")?.clone()]);
-    let error = Upgrade::survey(&w.registry()?, &index, &mut w.table, "genesis")
-        .err()
-        .expect("expected a refusal")
-        .to_string();
+    let error = Upgrade::survey(
+        &w.registry()?,
+        &index,
+        &mut w.table,
+        "genesis",
+        &core::bundle()?,
+    )
+    .err()
+    .expect("expected a refusal")
+    .to_string();
     assert!(error.contains("not in this wallet"), "{error}");
     assert!(error.contains(&text(w.owner())), "{error}");
 
@@ -374,10 +409,16 @@ fn survey_refuses_unsafe_upgrades_before_anything_is_signed() -> Result<()> {
         &TonAddress::new(0, [9; 32].into()).to_base64(true, true, true),
     )?)?;
     drop(registry);
-    let error = Upgrade::survey(&w.registry()?, &w.accounts.index, &mut w.table, "main")
-        .err()
-        .expect("expected a refusal")
-        .to_string();
+    let error = Upgrade::survey(
+        &w.registry()?,
+        &w.accounts.index,
+        &mut w.table,
+        "main",
+        &core::bundle()?,
+    )
+    .err()
+    .expect("expected a refusal")
+    .to_string();
     assert!(error.contains("testnet-only"), "{error}");
     assert!(w.table.sent.is_empty());
     Ok(())
@@ -448,7 +489,13 @@ fn survey_reports_the_first_unfinished_step() -> Result<()> {
 fn steps_carry_the_contract_operations() -> Result<()> {
     let w = World::new()?;
     let mut table = w.table.clone();
-    let upgrade = Upgrade::survey(&w.registry()?, &w.accounts.index, &mut table, "genesis")?;
+    let upgrade = Upgrade::survey(
+        &w.registry()?,
+        &w.accounts.index,
+        &mut table,
+        "genesis",
+        &test_bundle()?,
+    )?;
     let (replacement, previous) = (w.table.replacement, w.previous);
 
     // The replacement is a fresh primary for this admin at a deterministic address.

@@ -53,7 +53,7 @@ Steps (each reviewed before signing):
   Inherit     Retire the previous Validator into it (0.05 GRAM); 0.04 GRAM stays there
 
 Checks:
-  Current     The active Validator must run another code hash than this build
+  Current     A different approved Validator using geometry IDs; byte-ID collections cannot upgrade
   Controller  Active, embedded Controller code, bound to the collection, not paused
   Admin       The Controller's admin must be an account in this vault with 0.2 GRAM plus fees
 

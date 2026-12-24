@@ -2,7 +2,7 @@
 import { writeFileSync } from 'node:fs';
 import { Address } from '@ton/core';
 import { code } from '../cli/testnet.mjs';
-import { deploymentHashes } from '../protocol/core-release.mjs';
+import { deploymentHashes, geometryValidators } from '../protocol/core-release.mjs';
 import { pricingData } from '../protocol/core-pricing.mjs';
 import { registryData } from '../protocol/core-collection.mjs';
 
@@ -18,6 +18,5 @@ const [funding, targets] = pricingData(zero, zero, 50_000_000n).refs;
 const [, prefix, extension, routing] = registryData(zero, zero, cells.item, cells.initializer, cells.page).refs[0].refs;
 const { collection, controller, pricing, validator, item } = cells;
 const bundle = { collection, controller, pricing, validator, item, prefix, extension, routing, funding, targets };
-writeFileSync(process.argv[2], JSON.stringify(Object.fromEntries(
-  Object.entries(bundle).map(([key, cell]) => [key, cell.toBoc().toString('base64')])
-)));
+const encoded = Object.fromEntries(Object.entries(bundle).map(([key, cell]) => [key, cell.toBoc().toString('base64')]));
+writeFileSync(process.argv[2], JSON.stringify({cells:encoded, geometryValidators}));

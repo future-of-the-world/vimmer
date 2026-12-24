@@ -184,7 +184,7 @@ impl Upgrade {
         rpc: &mut Toncenter,
         name: &str,
     ) -> Result<Self> {
-        Self::survey(registry, index, rpc, name)
+        Self::survey(registry, index, rpc, name, &core::bundle()?)
     }
 
     fn survey<C: Chain>(
@@ -192,6 +192,7 @@ impl Upgrade {
         index: &[Account],
         chain: &mut C,
         name: &str,
+        bundle: &core::Bundle,
     ) -> Result<Self> {
         let collection = registry.get(name)?;
         if collection.network != TESTNET {
@@ -204,10 +205,9 @@ impl Upgrade {
         let root: TonAddress = collection.address.parse()?;
         crate::collection::verify_state(&chain.account(root)?)?;
         let controller = chain.call(root, "get_mint_controller", &[])?.address(0)?;
-        let bundle = core::bundle()?;
         let state = chain.account(controller)?;
         if !matches!(state.status, Status::Active)
-            || code_hash(&state)? != *core::cell(&bundle, "controller")?.hash()?
+            || code_hash(&state)? != *core::cell(bundle, "controller")?.hash()?
         {
             return Err(
                 "Unsupported Controller. Only a core deployed by this CLI can be upgraded.".into(),
@@ -231,7 +231,7 @@ impl Upgrade {
                     text(admin)
                 )
             })?;
-        let code = core::cell(&bundle, "validator")?;
+        let code = core::cell(bundle, "validator")?;
         let mut upgrade = Self::assemble(
             collection.clone(),
             account,
@@ -258,7 +258,15 @@ impl Upgrade {
             upgrade.stage = upgrade.inspect(chain)?.stage();
             return Ok(upgrade);
         }
-        if code_hash(&chain.account(current)?)? == upgrade.code {
+        let previous_code = code_hash(&chain.account(current)?)?;
+        // Registry keys cannot be migrated by swapping a Validator. Mixing
+        // byte and geometry IDs would allow a second mint of the same art.
+        if !bundle.geometry_validators.contains(&previous_code.to_hex()) {
+            return Err(
+                "Incompatible Validator identity. Use a fresh collection for geometry IDs.".into(),
+            );
+        }
+        if previous_code == upgrade.code {
             // The embedded release, deployed from elsewhere: nothing to replace.
             upgrade.stage = Stage::Complete;
             return Ok(upgrade);

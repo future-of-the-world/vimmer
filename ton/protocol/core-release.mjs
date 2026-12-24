@@ -26,9 +26,8 @@ const implementations = [
   {...services,validator:geometryValidator,compact:true,strokes:32768,vmaVersion:1,geometryId:true},
 ];
 
-// Fresh deployments and Validator upgrades embed this release. It is narrower
-// than the compatible upgrade list: the initial testnet Validator stays
-// approved until each collection has upgraded.
+// Fresh deployments and Validator upgrades embed this release. Keep prior
+// code recognizable for monitoring, independently of mint eligibility.
 export const deploymentHashes = Object.freeze({
   collection:collectionHash,controller:services.controller,pricing:services.pricing,
   validator:geometryValidator,
@@ -36,6 +35,10 @@ export const deploymentHashes = Object.freeze({
   page:'4b002d1126f413a31bc3fb1431d5ecd56c61d586002762577e9dace7a3374ea9',
   item:'c8726e7877797eddd5a51843538915c17ae4bea32d6a396439fc3f2c37aa8cd3',
 });
+
+// Upgrading an existing registry also requires its previous Validator to
+// use the permanent ID. Future formats can share it without sharing VMA 1.
+export const geometryValidators = Object.freeze(implementations.filter(entry=>entry.geometryId).map(entry=>entry.validator));
 
 // The first versioned Validator still used byte IDs. Recognition for
 // monitoring does not make a release eligible for geometry mints.

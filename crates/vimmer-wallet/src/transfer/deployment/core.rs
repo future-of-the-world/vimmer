@@ -5,15 +5,23 @@ use ton_core::types::tlb_core::TLBEitherRef;
 
 // Release-pinned cells compiled into the binary by build.rs. Nothing is
 // downloaded or trusted from an RPC: a deployment and an upgrade both use these.
-pub(in crate::transfer) fn bundle() -> Result<HashMap<String, String>> {
+#[derive(Default, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub(in crate::transfer) struct Bundle {
+    cells: HashMap<String, String>,
+    pub(in crate::transfer) geometry_validators: Vec<String>,
+}
+
+pub(in crate::transfer) fn bundle() -> Result<Bundle> {
     Ok(serde_json::from_str(include_str!(concat!(
         env!("OUT_DIR"),
         "/core.json"
     )))?)
 }
 
-pub(in crate::transfer) fn cell(bundle: &HashMap<String, String>, key: &str) -> Result<TonCell> {
+pub(in crate::transfer) fn cell(bundle: &Bundle, key: &str) -> Result<TonCell> {
     let boc = bundle
+        .cells
         .get(key)
         .ok_or("deployment unavailable: run npm ci --prefix ton and rebuild Vimmer")?;
     Ok(TonCell::from_boc_base64(boc)?)
