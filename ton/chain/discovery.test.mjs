@@ -135,14 +135,18 @@ test('catch-up chunks metadata and resumes at the last complete page after a del
   });
   const poll = ()=>sync({DB,TONCENTER_API_KEY:'local'});
   const position = ()=>DB.prepare('SELECT lt,ready,(SELECT count(*) FROM drawings) AS n FROM checkpoint').first();
+  const {find} = searchClient(DB,scope);
   await assert.rejects(poll(),/not caught up/);
   assert.deepEqual(calls,[[1n,30],30,[BigInt(lt(31)),250],50,50,50,50,50]);
   assert.deepEqual({...position()},{lt:lt(30),ready:0,n:30});
+  assert.equal((await (await find('art_30')).json()).rows[0].name,'art_30');
+  assert.deepEqual(await (await find('art_280')).json(),{rows:[],more:false});
   calls.length = 0;
   delayed = false;
   await poll();
   assert.deepEqual(calls,[[BigInt(lt(31)),30],30,[BigInt(lt(61)),250],50,50,50,50,20]);
   assert.deepEqual({...position()},{lt:lt(280),ready:1,n:280});
+  assert.equal((await (await find('art_280')).json()).rows[0].name,'art_280');
 });
 
 test('catch-up stops at a pending tail, deadline or 50 pages, even with more history',async t=>{
@@ -176,24 +180,32 @@ test('catch-up stops at a pending tail, deadline or 50 pages, even with more his
   assert.equal(position(),lt(59+30+49*250));
 });
 
-test('search validates, limits, normalizes cache keys and pages literal prefixes with exact first',async t=>{
-  const DB = database(t);
+function searchClient(DB,defaultScope) {
   const cache = new Map(), pending = [];
   const edge = {match:async k=>cache.get(k.url)?.clone(),put:async(k,v)=>cache.set(k.url,v)};
   const env = {DB,SEARCH_LIMIT:{limit:({key})=>({success:key==='client'})}};
-  const find = (q,ip='client',scope='test')=>search(new Request('https://vimmer.dev/api/search?q='+q,
+  const find = (q,ip='client',scope=defaultScope)=>search(new Request('https://vimmer.dev/api/search?q='+q,
     {headers:{'CF-Connecting-IP':ip}}),env,{waitUntil:p=>pending.push(p)},scope,edge);
+  return {find,cache,pending};
+}
+
+test('search validates, limits, normalizes cache keys and pages literal prefixes with exact first',async t=>{
+  const DB = database(t);
+  const {find,cache,pending} = searchClient(DB,'test');
   for (const q of ['', 'a'.repeat(65),'cat%25','cat&after=dog']) assert.equal((await find(q)).status,400);
   for (const limit of ['', '0','-1','101','1.5','1e1','abc','2&limit=3']) {
     assert.equal((await find('cat&limit='+limit)).status,400);
   }
-  assert.equal((await find('Cat')).status,503);
+  const empty = await find('Cat');
+  assert.equal(empty.status,200);
+  assert.deepEqual(await empty.json(),{rows:[],more:false});
+  assert.equal(cache.size,0);
   DB.prepare("INSERT INTO checkpoint VALUES(1,'test','0','',1,0)").run();
   for (const name of ['cat','cat_','cat_1',...Array.from({length:60},(_,i)=>'cat'+i)]) {
     DB.prepare('INSERT INTO drawings VALUES(?,randomblob(32))').bind(name).run();
   }
   const first = await find('CAT');
-  assert.match(first.headers.get('Cache-Control'),/max-age=60/);
+  assert.match(first.headers.get('Cache-Control'),/max-age=0, s-maxage=60/);
   const {rows,more} = await first.json();
   assert(more);
   assert.equal(rows.length,50);
@@ -205,13 +217,14 @@ test('search validates, limits, normalizes cache keys and pages literal prefixes
   const three = await (await find('cat&limit=3&after='+one.rows[0].name)).json();
   assert.deepEqual(three,{rows:rows.slice(1,4),more:true});
   assert.equal((await find('cat','limited')).status,429);
+  t.mock.method(console,'error',()=>{});
   assert.equal((await find('cat','client','other')).status,503);
   const next = await (await find('cat&after='+rows.at(-1).name)).json();
   assert(!next.more);
   assert.deepEqual(await (await find('cat&limit=13&after='+rows.at(-1).name)).json(),next);
   assert.equal(new Set([...rows,...next.rows].map(r=>r.name)).size,63);
   assert.deepEqual((await (await find('cat_')).json()).rows.map(r=>r.name),['cat_','cat_1']);
-  assert.match((await find('unknown')).headers.get('Cache-Control'),/max-age=15/);
+  assert.match((await find('unknown')).headers.get('Cache-Control'),/s-maxage=15/);
   for (let i=0;i<101;i++) DB.prepare('INSERT INTO drawings VALUES(?,randomblob(32))').bind('dog'+i).run();
   const hundred = await (await find('dog&limit=100')).json();
   assert.equal(hundred.rows.length,100);
@@ -234,6 +247,41 @@ const checkpoint = (DB,ready=0) => DB.prepare(`INSERT OR IGNORE INTO checkpoint(
   VALUES (1,?,'0','${'0'.repeat(64)}',?,0)`).bind(scope,ready).run();
 const mapping = (DB,name) => DB.prepare('SELECT lower(hex(id)) AS id FROM drawings WHERE name=?').bind(name).first()?.id;
 const generation = DB => DB.prepare('SELECT generation FROM checkpoint').first().generation;
+
+test('search returns 503 for a database outage, not an empty result',async t=>{
+  t.mock.method(console,'error',()=>{});
+  const DB = database(t);
+  DB.prepare('DROP TABLE drawings').run();
+  const response = await searchClient(DB,scope).find('cat');
+  assert.equal(response.status,503);
+  assert.equal(response.headers.get('Cache-Control'),'no-store');
+});
+
+test('direct mints are searchable before replay starts and during a history outage',async t=>{
+  const DB = database(t);
+  const {find} = searchClient(DB,scope);
+  const reader = createReader(config,{drawingId:canvasEngine().drawing_id});
+  const env = {DB,DRAWING_LIMIT:{limit:()=>({success:true})}};
+  const put = async (n,handle)=>{
+    const bytes = picture(n), id = digest(bytes);
+    reader.mintedDrawing = async ()=>({handle,bytes});
+    const response = await store(new Request('https://vimmer.dev/api/drawings/'+id,{method:'PUT',body:bytes}),env,reader,scope);
+    assert.equal(response.status,201);
+    return {name:handle.toLowerCase(),id};
+  };
+  const cat = await put(0,'Cat');
+  assert.deepEqual(await (await find('cat')).json(),{rows:[cat],more:false});
+  const {sync} = discovery(config,initializer,async()=>new Response(null,{status:500}));
+  await assert.rejects(sync(env),/transactions HTTP 500/);
+  assert.deepEqual(await (await find('cat')).json(),{rows:[cat],more:false});
+  // Even if a preview already stored the bytes, a confirmed mint adds
+  // its name and invalidates the previously cached prefix.
+  DB.prepare('INSERT INTO drawing_bytes VALUES(?,?)').bind(Buffer.from(digest(picture(1)),'hex'),picture(1)).run();
+  const fish = await put(1,'Catfish');
+  assert.deepEqual(await (await find('cat')).json(),{rows:[cat,fish],more:false});
+  assert.deepEqual({...DB.prepare('SELECT collection,lt,ready FROM checkpoint').first()},
+    {collection:scope,lt:'0',ready:0});
+});
 
 test('PUT stores chain-verified bytes and a new name, skips existing mappings and never trusts the offer',async t=>{
   const DB = database(t);

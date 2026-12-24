@@ -15,8 +15,8 @@ CREATE TABLE drawing_bytes (
     bytes BLOB NOT NULL CHECK (length(bytes) BETWEEN 1 AND 262144)
 ) WITHOUT ROWID;
 
--- generation invalidates cached search pages whenever drawings change
--- outside the indexer's own page commits.
+-- Both ingestion paths invalidate cached search pages via generation.
+-- ready describes history coverage for monitoring, not search availability.
 CREATE TABLE checkpoint (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
     collection TEXT NOT NULL,

@@ -61,6 +61,19 @@ function registrations(tx, collection, ids) {
   }
 }
 
+// Either ingestion path can be first. Only the scheduled replay advances
+// the history cursor or marks catch-up complete.
+async function checkpoint(DB,scope) {
+  let cursor = await DB.prepare('SELECT * FROM checkpoint WHERE singleton=1').first();
+  if (!cursor) {
+    await DB.prepare('INSERT OR IGNORE INTO checkpoint(singleton,collection,lt,hash,ready,generation) VALUES (1,?,?,?,0,0)')
+      .bind(scope,'0',zeroHash).run();
+    cursor = await DB.prepare('SELECT * FROM checkpoint WHERE singleton=1').first();
+  }
+  if (cursor.collection !== scope) throw Error('Wrong discovery database');
+  return cursor;
+}
+
 export function discovery(config, initializer, fetcher = fetch) {
   const network = tonNetwork(config.network);
   const collection = collectionAddress(config.vimmersAddress,network);
@@ -94,13 +107,7 @@ export function discovery(config, initializer, fetcher = fetch) {
   }
 
   async function syncPage(DB,read,pageSize) {
-    let cursor = await DB.prepare('SELECT * FROM checkpoint WHERE singleton=1').first();
-    if (!cursor) {
-      await DB.prepare('INSERT OR IGNORE INTO checkpoint(singleton,collection,lt,hash,ready,generation) VALUES (1,?,?,?,0,0)')
-        .bind(scope,'0',zeroHash).run();
-      cursor = await DB.prepare('SELECT * FROM checkpoint WHERE singleton=1').first();
-    }
-    if (cursor.collection !== scope) throw Error('Wrong discovery database');
+    const cursor = await checkpoint(DB,scope);
 
     const result = await read('transactions',new URLSearchParams({
       account:address,start_lt:String(BigInt(cursor.lt)+1n),sort:'asc',limit:String(pageSize),
@@ -113,7 +120,6 @@ export function discovery(config, initializer, fetcher = fetch) {
 
     if (lt === cursor.lt && (cursor.ready || lt === '0')) return;
     const writes = [], names = new Map();
-    let conflicted = false;
     // Decimal 256-bit indices share the URL. Bound its size independently
     // of transaction page size and commit only after every chunk verifies.
     const keys = [...ids];
@@ -148,7 +154,6 @@ export function discovery(config, initializer, fetcher = fetch) {
         if (previous) {
           console.error('[discovery] name conflict',name,previous,'->',id);
           writes.push(DB.prepare('UPDATE drawings SET id=? WHERE name=?').bind(Buffer.from(id,'hex'),name));
-          conflicted = true;
         } else {
           writes.push(DB.prepare('INSERT INTO drawings(name,id) VALUES (?,?)').bind(name,Buffer.from(id,'hex')));
         }
@@ -156,11 +161,13 @@ export function discovery(config, initializer, fetcher = fetch) {
       }
     }
     if (ids.size) throw Error('NFT index has not caught up');
-    if (conflicted) writes.push(DB.prepare('UPDATE checkpoint SET generation=generation+1 WHERE singleton=1 AND collection=?').bind(scope));
+    // Search sees each committed page, including during initial replay.
+    // Invalidate cached misses on inserts as well as corrected mappings.
+    const changed = Number(writes.length>0);
     // Never rewind a newer checkpoint when scheduled invocations overlap.
-    writes.push(DB.prepare(`UPDATE checkpoint SET lt=?,hash=?,ready=?
+    writes.push(DB.prepare(`UPDATE checkpoint SET lt=?,hash=?,ready=?,generation=generation+?
       WHERE singleton=1 AND collection=? AND lt=? AND hash=?`)
-      .bind(lt,hash,Number(cursor.ready || transactions.length<pageSize),scope,cursor.lt,cursor.hash));
+      .bind(lt,hash,Number(cursor.ready || transactions.length<pageSize),changed,scope,cursor.lt,cursor.hash));
     await DB.batch(writes);
     return transactions.length === pageSize && transactions.at(-1).lt === lt;
   }
@@ -185,22 +192,31 @@ export async function search(request,env,context,scope,cache) {
     return new Response(null,{status:429,headers:{'Retry-After':'60'}});
   }
   const {DB} = env;
-  // A gallery write or a resolved conflict bumps the generation, leaving every
-  // page cached under the previous one to expire.
-  const ready = await DB.prepare('SELECT ready,generation FROM checkpoint WHERE singleton=1 AND collection=?').bind(scope).first();
-  if (!ready?.ready) return new Response(null,{status:503,headers:{'Retry-After':'60'}});
-  const cacheKey = new Request(url.origin+'/api/search?'+new URLSearchParams({scope,q,after:after ?? '',limit,generation:ready.generation ?? 0}));
-  const hit = await cache.match(cacheKey).catch(()=>undefined);
-  if (hit) return hit;
-  // ASCII handles sort below '{'. Literal ranges keep '_' literal and
-  // allow a primary-key seek even for a common prefix or a deep page.
-  const {results} = await DB.prepare(`SELECT name,lower(hex(id)) AS id FROM drawings
-    WHERE name ${after ? '>' : '>='} ? AND name < ? ORDER BY name LIMIT ?`).bind(after || q,q+'{',limit+1).all();
-  const response = Response.json({rows:results.slice(0,limit),more:results.length>limit},{
-    headers:{'Cache-Control':'public, max-age='+(results.length ? 60 : 15)},
-  });
-  context.waitUntil(cache.put(cacheKey,response.clone()).catch(()=>{}));
-  return response;
+  try {
+    // History coverage is a monitoring concern. Before the first write
+    // there's no collection-scoped generation to cache against.
+    const index = await DB.prepare('SELECT collection,generation FROM checkpoint WHERE singleton=1').first();
+    if (index && index.collection!==scope) throw Error('Wrong discovery database');
+    let cacheKey;
+    if (index) {
+      cacheKey = new Request(url.origin+'/api/search?'+new URLSearchParams({scope,q,after:after ?? '',limit,generation:index.generation}));
+      const hit = await cache.match(cacheKey).catch(()=>undefined);
+      if (hit) return hit;
+    }
+    // ASCII handles sort below '{'. Literal ranges keep '_' literal and
+    // allow a primary-key seek even for a common prefix or a deep page.
+    const {results} = await DB.prepare(`SELECT name,lower(hex(id)) AS id FROM drawings
+      WHERE name ${after ? '>' : '>='} ? AND name < ? ORDER BY name LIMIT ?`).bind(after || q,q+'{',limit+1).all();
+    // Only the Worker can key cached results by the current generation.
+    const response = Response.json({rows:results.slice(0,limit),more:results.length>limit},{
+      headers:{'Cache-Control':cacheKey ? 'public, max-age=0, s-maxage='+(results.length ? 60 : 15) : 'no-store'},
+    });
+    if (cacheKey) context.waitUntil(cache.put(cacheKey,response.clone()).catch(()=>{}));
+    return response;
+  } catch (error) {
+    console.error('[search]',error);
+    return new Response(null,{status:503,headers:{'Retry-After':'60','Cache-Control':'no-store'}});
+  }
 }
 
 // PUT /api/drawings/<id>: the gallery offers the bytes of a drawing whose mint
@@ -223,7 +239,10 @@ export async function store(request,env,reader,scope) {
     return new Response(null,{status:offered.length>canvasBudget.bytes ? 413 : 400});
   }
   const {DB} = env;
-  if (await DB.prepare('SELECT 1 FROM drawing_bytes WHERE id=?').bind(key).first()) return new Response(null,{status:204});
+  // A preview can have cached the bytes without indexing the name.
+  await checkpoint(DB,scope);
+  if (await DB.prepare(`SELECT 1 FROM drawing_bytes b WHERE b.id=?
+    AND EXISTS (SELECT 1 FROM drawings WHERE id=b.id)`).bind(key).first()) return new Response(null,{status:204});
   let drawing;
   try { drawing = await reader.mintedDrawing(BigInt('0x'+id)); }
   catch (errorReason) {
