@@ -9,6 +9,10 @@ function loadEngine() {
   });
 }
 
+export async function drawingIdentity() {
+  return (await loadEngine()).drawing_id;
+}
+
 export async function validateMintVma(bytes, { bytes: maxBytes, strokes }) {
   return (await loadEngine()).validate_mint_vma(bytes, maxBytes, strokes);
 }

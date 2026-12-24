@@ -6,6 +6,8 @@ import { Address, beginCell, contractAddress } from '@ton/core';
 import { discovery, search, store } from './discovery.mjs';
 import { identity } from '../protocol/core-item.mjs';
 import { canvasBudget } from '../protocol/core-validator.mjs';
+import { canvasEngine } from '../build/canvas-engine.mjs';
+import { createReader } from './vimmers-reader.mjs';
 import { code } from '../cli/testnet.mjs';
 
 const initializer = await code('core/initializer');
@@ -225,7 +227,8 @@ test('search validates, limits, normalizes cache keys and pages literal prefixes
 });
 
 const hex = buffer => buffer.toString('hex');
-const digest = async data => Buffer.from(await crypto.subtle.digest('SHA-256',data)).toString('hex');
+const digest = data => Buffer.from(canvasEngine().drawing_id(data)).toString('hex');
+const picture = n => Buffer.concat([Buffer.from('564d4101e0','hex'),Buffer.alloc(n)]);
 const scope = 'testnet:'+config.vimmersAddress;
 const checkpoint = (DB,ready=0) => DB.prepare(`INSERT OR IGNORE INTO checkpoint(singleton,collection,lt,hash,ready,generation)
   VALUES (1,?,'0','${'0'.repeat(64)}',?,0)`).bind(scope,ready).run();
@@ -235,13 +238,14 @@ const generation = DB => DB.prepare('SELECT generation FROM checkpoint').first()
 test('PUT stores chain-verified bytes and a new name, skips existing mappings and never trusts the offer',async t=>{
   const DB = database(t);
   checkpoint(DB,1);
-  const id = await digest(Uint8Array.of(1,2,3));
+  const id = digest(picture(0));
   let reads = 0;
-  const reader = { async mintedDrawing(value) {
+  const reader = createReader(config,{drawingId:canvasEngine().drawing_id});
+  reader.mintedDrawing = async value => {
     reads++;
     assert.equal(value.toString(16).padStart(64,'0'),id);
     return {handle:'Symbol',bytes:Uint8Array.of(9)};
-  } };
+  };
   const env = {DB,DRAWING_LIMIT:{limit:({key})=>({success:key==='client'})}};
   const put = (body,path='/api/drawings/'+id,ip='client',method='PUT') => store(new Request('https://vimmers.dev'+path,
     {method,headers:{'CF-Connecting-IP':ip},body}),env,reader,scope);
@@ -252,28 +256,28 @@ test('PUT stores chain-verified bytes and a new name, skips existing mappings an
   assert.equal((await put(new Uint8Array(canvasBudget.bytes+1))).status,413);
   assert.equal(reads,0);
   // The chain's bytes, not the offer, become the record.
-  assert.equal((await put(Uint8Array.of(1,2,3))).status,201);
+  assert.equal((await put(picture(0))).status,201);
   assert.equal(reads,1);
   const stored = DB.prepare('SELECT bytes FROM drawing_bytes WHERE id=?').bind(Buffer.from(id,'hex')).first();
   assert.deepEqual(Buffer.from(stored.bytes),Buffer.from(Uint8Array.of(9)));
   assert.equal(mapping(DB,'symbol'),id);
   assert.equal(generation(DB),1);
   // A repeated offer needs no chain read.
-  assert.equal((await put(Uint8Array.of(1,2,3))).status,204);
+  assert.equal((await put(picture(0))).status,204);
   assert.equal(reads,1);
   // An existing name mapping is the indexer's to resolve: bytes are stored, the name stays.
-  const other = await digest(Uint8Array.of(7));
-  reader.mintedDrawing = async () => ({handle:'SYMBOL',bytes:Uint8Array.of(7)});
-  assert.equal((await put(Uint8Array.of(7),'/api/drawings/'+other)).status,201);
+  const other = digest(picture(7));
+  reader.mintedDrawing = async () => ({handle:'SYMBOL',bytes:picture(7)});
+  assert.equal((await put(picture(7),'/api/drawings/'+other)).status,201);
   assert.equal(DB.prepare('SELECT count(*) AS n FROM drawing_bytes').first().n,2);
   assert.equal(mapping(DB,'symbol'),id);
   assert.equal(generation(DB),1);
   // An unminted offer and a chain outage are different answers.
-  const missing = await digest(Uint8Array.of(5));
+  const missing = digest(picture(5));
   reader.mintedDrawing = async () => null;
-  assert.equal((await put(Uint8Array.of(5),'/api/drawings/'+missing)).status,404);
+  assert.equal((await put(picture(5),'/api/drawings/'+missing)).status,404);
   reader.mintedDrawing = async () => { throw Error('index down'); };
-  assert.equal((await put(Uint8Array.of(5),'/api/drawings/'+missing)).status,503);
+  assert.equal((await put(picture(5),'/api/drawings/'+missing)).status,503);
   assert.equal(DB.prepare('SELECT count(*) AS n FROM drawing_bytes').first().n,2);
 });
 

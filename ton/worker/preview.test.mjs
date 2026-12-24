@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { canvasEngine } from '../build/canvas-engine.mjs';
+import { createReader } from '../chain/vimmers-reader.mjs';
 import { preview } from './preview.mjs';
 
 const id = '0'.repeat(63) + 'a';
@@ -46,15 +48,15 @@ test('invalid requests avoid RPC; unminted drawings are not cached', async () =>
   assert.equal(reads, 1);
 });
 
-const sha256 = async bytes => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),
-  byte => byte.toString(16).padStart(2,'0')).join('');
-
 test('stored bytes skip the chain read; damaged, missing or failing storage falls back and is written through', async () => {
-  const bytes = Uint8Array.of(1, 2, 3), id = await sha256(bytes), value = BigInt('0x' + id), path = '/' + id + '.webp';
+  const drawingId = canvasEngine().drawing_id;
+  const {matchesId} = createReader({network:'testnet',vimmersAddress:'0:'+'1'.repeat(64)},{drawingId});
+  const bytes = Buffer.from('564d4101e0','hex'), id = Buffer.from(drawingId(bytes)).toString('hex');
+  const value = BigInt('0x' + id), path = '/' + id + '.webp';
   const pending = [];
   const context = { waitUntil(p) { pending.push(p); } };
   const services = (load, save) => ({ cache: { match: () => undefined, put: async () => {} }, namespace: 'testnet:a',
-    read: async v => { reads.push(v); return bytes; }, render: b => b, load, save });
+    read: async v => { reads.push(v); return bytes; }, render: b => b, load, save, matchesId });
   let reads = [], saved = [];
   // A verified row serves the preview; nothing else runs.
   assert.equal((await preview(request(path), context, services(async () => bytes, async (...args) => saved.push(args)))).status, 200);

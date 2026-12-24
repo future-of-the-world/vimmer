@@ -65,7 +65,7 @@ export async function loadDrafts() {
   return [record];
 }
 export const mintBudget = {bytes:is('invalid-drawing')?1:256*1024,strokes:32768};
-export const reader = {
+export const reader = () => ({
   address:'mock', network:'testnet',
   async page(offset,owner) {
     if (is('loading')) return held;
@@ -96,7 +96,7 @@ export const reader = {
     if (mintCode) throw Object.assign(new Error(mintCode), {mintCode});
     return {price:1_000_000_000n,message:{amount:'1200000000'}};
   },
-};
+});
 export const hasWalletSession = () => connected;
 export async function createWallet(update, failed) {
   if (connected) update(is('network')?{wrongNetwork:true}:is('invalid') && group==='wallet'?{invalid:true}:account);

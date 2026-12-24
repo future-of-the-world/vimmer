@@ -1,11 +1,6 @@
-// Cache only verified drawings. The public identity is the SHA-256 of the
-// original bytes, independent of the owner, display name and upload time.
-const sha256 = async bytes => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),
-  byte => byte.toString(16).padStart(2,'0')).join('');
-
 // `load` reads bytes stored by PUT /api/drawings/<id> or an earlier render;
 // `save` stores what `read` returned from the chain. Both are optional.
-export async function preview(request, context, { cache, read, render, namespace, load, save }) {
+export async function preview(request, context, { cache, read, render, namespace, load, save, matchesId }) {
   const url = new URL(request.url);
   const match = /^\/([0-9a-f]{64})\.webp$/.exec(url.pathname);
   const error = (status, headers) => new Response(null, {
@@ -24,7 +19,7 @@ export async function preview(request, context, { cache, read, render, namespace
       // Stored bytes are verified again before use; a missing or damaged
       // row falls back to the chain, which is the only other source.
       const stored = load ? await load(value).catch(() => null) : null;
-      let bytes = stored?.length && await sha256(stored) === id ? stored : null;
+      let bytes = stored?.length && matchesId(stored,id) ? stored : null;
       if (!bytes) {
         bytes = await read(value);
         if (bytes && save) context.waitUntil(Promise.resolve(save(value, bytes)).catch(() => {}));

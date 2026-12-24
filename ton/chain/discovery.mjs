@@ -12,7 +12,6 @@ const itemBatch = 50;
 export const syncBudget = 45_000;
 const zeroHash = '0'.repeat(64);
 const hexId = id => id.toString(16).padStart(64,'0');
-const sha256 = async bytes => Buffer.from(await crypto.subtle.digest('SHA-256',bytes)).toString('hex');
 
 export function transactionHash(hash) {
   if (typeof hash !== 'string') throw Error('Missing transaction hash');
@@ -207,7 +206,7 @@ export async function search(request,env,context,scope,cache) {
 // PUT /api/drawings/<id>: the gallery offers the bytes of a drawing whose mint
 // it has just confirmed, so Find and the preview need neither the indexer nor
 // a chain read. The chain decides what is stored: one indexed read must show
-// an active Item with the pinned code whose decoded bytes hash to the id, and
+// an active Item with the pinned code whose geometry matches the id, and
 // those bytes become the record. An existing name mapping is left alone; the
 // indexer owns conflicts.
 export async function store(request,env,reader,scope) {
@@ -220,7 +219,7 @@ export async function store(request,env,reader,scope) {
   }
   const id = match[1], key = Buffer.from(id,'hex');
   const offered = new Uint8Array(await request.arrayBuffer());
-  if (!offered.length || offered.length>canvasBudget.bytes || await sha256(offered)!==id) {
+  if (!offered.length || offered.length>canvasBudget.bytes || !reader.matchesId(offered,id)) {
     return new Response(null,{status:offered.length>canvasBudget.bytes ? 413 : 400});
   }
   const {DB} = env;

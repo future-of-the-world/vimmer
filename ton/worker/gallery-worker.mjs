@@ -1,3 +1,4 @@
+import { drawingId } from './art-engine.mjs';
 import { Cell } from '@ton/core';
 import { aggregate } from '../chain/activity.mjs';
 import { status } from '../chain/status.mjs';
@@ -6,7 +7,7 @@ import { capture, monitoringWindow } from '../chain/monitoring.mjs';
 import { createReader } from '../chain/vimmers-reader.mjs';
 
 const index = discovery(VIMMER_TON_CONFIG,Cell.fromBase64(VIMMER_INITIALIZER));
-const reader = createReader(VIMMER_TON_CONFIG);
+const reader = createReader(VIMMER_TON_CONFIG,{drawingId});
 
 export default {
   fetch(request,env,context) {

@@ -90,13 +90,13 @@ async function openContext(options, {holdDraftChecks = false} = {}) {
         let active = window.restoreWallet ? accounts[1] : holdDraftChecks ? null : accounts[0];
         let minted = null;
         export const mintBudget = { bytes: 8192, strokes: 1024 };
-        export const reader = {
+        export const reader = drawingId => ({
           address: 'test-handoff', network: 'testnet',
           prepareMint: async (_bytes,handle) => {
             if (!holdDraftChecks) throw new Error('Unexpected mint review');
             if (window.blockedClaim) throw Object.assign(new Error(), {mintCode:'DRAWING_CLAIMED'});
             if (!window.autoQuote) await new Promise(resolve => { window.releaseDraftQuote = resolve; });
-            const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', _bytes));
+            const hash = drawingId(_bytes);
             window.claimId = Array.from(hash, byte => byte.toString(16).padStart(2,'0')).join('');
             const price = window.newPrice ?? 50_000_000n;
             return {id:BigInt('0x' + window.claimId), price, message:{address:window.controller,amount:String(price + 200_000_000n),payload:handle}};
@@ -136,7 +136,7 @@ async function openContext(options, {holdDraftChecks = false} = {}) {
           discoverMints: async payer => {
             if (!window.historyCase) return [];
             const bytes = items[1].bytes;
-            const hash = new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
+            const hash = drawingId(bytes);
             const id = Array.from(hash,b=>b.toString(16).padStart(2,'0')).join('');
             return [{id,payer,handle:'Recovered',bytes,token:'aaa',validUntil:1}];
           },
@@ -160,7 +160,7 @@ async function openContext(options, {holdDraftChecks = false} = {}) {
             }
             return minted && id === BigInt('0x' + minted.id) ? minted : null;
           },
-        };
+        });
         export const hasWalletSession = () => !!active;
         export const createWallet = async update => {
           update(active);

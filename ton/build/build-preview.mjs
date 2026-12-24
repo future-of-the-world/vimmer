@@ -11,19 +11,6 @@ const header = /^const VIMMER_TON_CONFIG = (\{[^\n]+\});\n/.exec(readFileSync(bu
 if (!header) throw Error('Missing staged Vimmers configuration');
 const config = JSON.parse(header[1]);
 const cwd = fileURLToPath(new URL('../..', import.meta.url));
-if (config.controllerCodeHash) {
-  const initializer = await code('core/initializer');
-  if (initializer.hash().toString('hex') !== config.mintCode.initializer) throw Error('Wrong staged initializer');
-  await build({
-    absWorkingDir: join(cwd,'ton'),
-    entryPoints: ['worker/gallery-worker.mjs'],
-    outfile: resolve(directory,'discovery.mjs'),
-    bundle:true, minify:true, format:'esm', target:'es2022',
-    inject:['./protocol/vimmers-buffer.mjs'],
-    define:{VIMMER_TON_CONFIG:JSON.stringify(config),
-      VIMMER_INITIALIZER:JSON.stringify(initializer.toBoc().toString('base64'))},
-  });
-}
 const target = resolve(cwd, 'target');
 const arch = 'wasm32-unknown-unknown';
 execFileSync('cargo', ['build', '--locked', '-p', 'vimmer-webp', '--profile', 'webp-release',
@@ -35,13 +22,10 @@ execFileSync('cargo', ['build', '--locked', '-p', 'vimmer-webp', '--profile', 'w
 execFileSync('wasm-bindgen', ['--target', 'web', '--out-dir', directory,
   join(target, arch, 'webp-release/vimmer_webp.wasm')], { stdio: 'inherit' });
 
-await build({
+const worker = {
   absWorkingDir: join(cwd, 'ton'),
-  entryPoints: ['worker/preview-worker.mjs'],
-  outfile: resolve(directory, 'worker.mjs'),
   bundle: true, minify: true, format: 'esm', target: 'es2022',
   inject: ['./protocol/vimmers-buffer.mjs'],
-  define: { VIMMER_TON_CONFIG: JSON.stringify(config) },
   external: ['./vimmer_webp_bg.wasm'],
   plugins: [{
     name: 'renderer',
@@ -49,4 +33,23 @@ await build({
       build.onResolve({ filter: /^\.\/vimmer_webp\.js$/ }, () => ({ path: resolve(directory, 'vimmer_webp.js') }));
     },
   }],
+};
+
+if (config.controllerCodeHash) {
+  const initializer = await code('core/initializer');
+  if (initializer.hash().toString('hex') !== config.mintCode.initializer) throw Error('Wrong staged initializer');
+  await build({
+    ...worker,
+    entryPoints: ['worker/gallery-worker.mjs'],
+    outfile: resolve(directory,'discovery.mjs'),
+    define:{VIMMER_TON_CONFIG:JSON.stringify(config),
+      VIMMER_INITIALIZER:JSON.stringify(initializer.toBoc().toString('base64'))},
+  });
+}
+
+await build({
+  ...worker,
+  entryPoints: ['worker/preview-worker.mjs'],
+  outfile: resolve(directory, 'worker.mjs'),
+  define: { VIMMER_TON_CONFIG: JSON.stringify(config) },
 });

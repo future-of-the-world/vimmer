@@ -1,4 +1,4 @@
-import { renderVmaPreview, renderDraftPreview, validateMintVma } from '../vimmer-preview-core.mjs';
+import { renderVmaPreview, renderDraftPreview, drawingIdentity, validateMintVma } from '../vimmer-preview-core.mjs';
 import { bindPointerFocus } from '../pointer-focus.mjs';
 import { bindBackdropDismiss, drawingSizeLabel } from '../drawing-dialog.mjs';
 import { receiveDrawing, sendDrawing } from '../drawing-handoff.mjs';
@@ -689,9 +689,10 @@ async function start() {
   }
   try {
     const live = await import(moduleUrl);
-    collection = live.reader;
+    collection = live.reader(await drawingIdentity());
     for (const local of localDrawings.values()) local.restore();
-    ({ reader, mintBudget } = live);
+    reader = collection;
+    mintBudget = live.mintBudget;
     for (const local of localDrawings.values()) local.resume();
     syncDraft();
     scan();
@@ -743,14 +744,18 @@ const preflightErrors = new Set(['WalletNotConnectedError', 'WalletNotInjectedEr
   'WalletWrongNetworkError', 'WalletNotSupportFeatureError']);
 
 async function drawingId(bytes) {
-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  const digest = (await drawingIdentity())(bytes);
   return Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
-// The storage key belongs to a local edit. The content hash identifies the
+// The storage key belongs to a local edit. The geometry ID identifies the
 // drawing across handoffs, the public archive and individual claim reads.
 async function addDraft(record, fresh = false, recovered = false) {
-  const id = await drawingId(record.bytes);
+  // A damaged or unsupported local draft stays editable/discardable but
+  // must never be restored as an NFT or queried under a made-up ID.
+  let id;
+  try { id = await drawingId(record.bytes); }
+  catch { id = 'draft:' + record.id; }
   const known = localDrawings.get(id);
   if (known) {
     if (fresh) known.open();
@@ -763,7 +768,7 @@ async function addDraft(record, fresh = false, recovered = false) {
       if (!item && local.state==='DRAFT' && !record.mint) setState('MINTING',mint);
     },
     match(row) {
-      // Restored bytes were hashed above. Refresh only ownership for a known mint.
+      // Restored geometry was verified above. Refresh only ownership for a known mint.
       if (!item || item.address !== row.address) return check();
       if (item.cached) confirm({ ...item, owner: row.owner, ownerKey: row.ownerKey });
     },
@@ -905,7 +910,7 @@ async function addDraft(record, fresh = false, recovered = false) {
     polling = setTimeout(resume, slow ? 30_000 : 3500);
   }
   function restore() {
-    if (!collection || item) return;
+    if (!collection || item || id.startsWith('draft:')) return;
     const existing = cards.find(card => card.item.id === id);
     if (existing) {
       cards.splice(cards.indexOf(existing), 1);
@@ -1367,7 +1372,7 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
 
 // A stored draft is a My card, not a received handoff that opens an editor.
 const restored = loadDrafts().then(async records => {
-  // Prefer a saved claim over an older duplicate with the same drawing bytes.
+  // Prefer a saved claim over an older duplicate with the same geometry.
   records.sort((a, b) => Number(!!b.mint) - Number(!!a.mint));
   for (const record of records) await addDraft(record);
 }, () => { /* Storage can be disabled; fresh handoffs still work in memory. */ }).finally(() => {
