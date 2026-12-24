@@ -3,12 +3,11 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { capture, monitoringWindow } from '../chain/monitoring.mjs';
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import { createShardAccount, internal } from '@ton/sandbox';
 import { createChain } from '../sim/chain.mjs';
 import { Address, beginCell, Cell, contractAddress, Dictionary, storeShardAccount, toNano } from '@ton/core';
 import { code, plan as makePlan } from '../cli/testnet.mjs';
-import { canvasBudget, contentTree, expireScan, submission, validatorData, validationAllowance, validationCells } from './core-validator.mjs';
+import { canvasBudget, contentTree, expireScan, submission as pack, validatorData, validationAllowance, validationCells } from './core-validator.mjs';
 import { actionAllowance, reclaimBody, setValidatorBody } from './client.mjs';
 import { initializer,page,lookup } from '../sim/core-registry-fixture.mjs';
 import { registryData, authorize, resume } from './core-collection.mjs';
@@ -22,7 +21,11 @@ const [item,registry,service,checker,pricer] = await Promise.all(['core/item','c
 const engine = canvasEngine();
 const dot = Buffer.from('564d4101e0','hex');
 const allowance = bytes => validationAllowance(bytes,engine.validate_mint_vma(bytes,canvasBudget.bytes,canvasBudget.strokes));
-const hash = bytes => BigInt('0x'+createHash('sha256').update(bytes).digest('hex'));
+function hash(bytes) {
+  try { return BigInt('0x'+Buffer.from(engine.drawing_id(bytes)).toString('hex')); }
+  catch { return 0n; } // malformed inputs still need a candidate ID to reach the Validator
+}
+const submission = (bytes,controller,options)=>pack(bytes,controller,{id:hash(bytes),...options});
 const price = toNano('0.2');
 const arg = value => ({type:'int',value});
 const op = tx => tx.inMessage?.body.bits.length >= 32 && tx.inMessage.body.beginParse().preloadUint(32);
@@ -834,14 +837,26 @@ test('primary and all three workers finish under pinned terms across a full serv
 
 test('rotating just the Validator keeps earlier checks on their original service',async()=>{
   const f = await generations();
-  const stream = await holdScan(f);
+  const drawing = rows.subarray(0,1004); // 1,000 dots
+  const stream = await holdScan(f,drawing);
+  // Inspect the actual job, not a simulated split of the input.
+  const state = (await f.chain.getContract(f.validator)).accountState.state.data.beginParse().skip(32+64+8+16);
+  const jobs = state.loadDict(Dictionary.Keys.BigUint(64),Dictionary.Values.Cell());
+  const bundle = jobs.values()[0].refs[1].beginParse().skip(32+16+16);
+  bundle.loadRef(); // content
+  bundle.loadMaybeRef(); // leaves
+  const partial = bundle.loadMaybeRef();
+  assert(partial && !partial.refs.length);
+  const pending = (partial.bits.length-256)/124;
+  assert(Number.isInteger(pending) && pending>0 && pending<6,`pending records: ${pending}`);
   success(await f.run('set-validator',f.controller,f.next.validator));
   const newer = await f.mint(dot,'New',1,2);
   success(newer);
   assert(newer.transactions.some(t=>op(t)===0x43484b21 && t.inMessage.info.dest.equals(f.next.validator)));
   const old = await finishStream(stream);
   assert(old.transactions.some(t=>op(t)===0x44454349 && t.inMessage.info.src.equals(f.validator)));
-  assert.equal(await f.status(rows),2);
+  assert.equal(await f.status(drawing),2);
+  assert.equal(rejected(await f.mint(drawing,'Duplicate',1,2)),price);
   assert.equal(await f.status(dot),2);
   assert.equal(await f.escrow(),0n);
 });

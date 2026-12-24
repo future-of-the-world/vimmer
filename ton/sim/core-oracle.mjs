@@ -9,6 +9,30 @@ import { canvasBudget, submission, validatorData, validationAllowance } from '..
 
 export const fingerprint = bytes => BigInt('0x'+createHash('sha256').update(bytes).digest('hex'));
 
+// Test-only independent packing, including for decodable but noncanonical
+// samples. A dummy ID would mask a failure to reject redundant geometry.
+function candidate(engine,bytes) {
+  let decoded;
+  try { decoded = engine.preview_vma(bytes); } catch { return 0n; }
+  const vectors = [], rows = [];
+  for (let i=0;i<decoded.length;i+=5) {
+    const record = Array.from(decoded.subarray(i,i+4));
+    if (record.some(x=>x<0 || x>=2**31)) return 0n;
+    (record[1]===record[3] ? rows : vectors).push(record);
+  }
+  // preview_vma already returns (x,y,dx,dy) order.
+  const records = vectors.concat(rows.sort((a,b)=>a[1]-b[1] || a[0]-b[0]));
+  let state = fingerprint('unique');
+  for (let i=0;i<records.length;i+=6) {
+    const group = records.slice(i,i+6);
+    const block = beginCell().storeUint(state,256);
+    for (const record of group) for (const n of record) block.storeUint(n,31);
+    for (let j=group.length;j<6;j++) block.storeUint(0,124);
+    state = fingerprint(block.storeUint(group.length,8).endCell().beginParse().loadBuffer(126));
+  }
+  return state;
+}
+
 export async function deployCoreValidator(chain,admin) {
   const init = {code:await code('core/validator'),data:validatorData(1,admin.address)};
   const dest = contractAddress(0,init);
@@ -49,11 +73,14 @@ export async function coreOracle({chain,snapshot,admin,alice,engine}) {
     try { work = engine.validate_mint_vma(bytes,canvasBudget.bytes,canvasBudget.strokes); } catch {}
     const ok = Boolean(work);
     if (expected !== undefined) assert.equal(ok,expected,label);
-    const draft = submission(bytes,alice.address,{handle:'Check',revision:1,route:1}).beginParse().loadRef();
+    const id = candidate(engine,bytes);
+    if (ok) assert.equal(BigInt('0x'+Buffer.from(engine.drawing_id(bytes)).toString('hex')),id,label);
+    else assert.throws(()=>engine.drawing_id(bytes),label);
+    const draft = submission(bytes,alice.address,{id,handle:'Check',revision:1,route:1}).beginParse().loadRef();
     const {code,issue} = await checkDrawing(alice,validator,draft,ok ? validationAllowance(bytes,work) : toNano('5'));
     assert.equal(code===0,ok,label);
     assert.equal(Boolean(issue),ok);
-    if (ok) assert.equal(issue.beginParse().skip(96).loadUintBig(256),fingerprint(bytes));
+    if (ok) assert.equal(issue.beginParse().skip(96).loadUintBig(256),id);
     return code;
   };
 }

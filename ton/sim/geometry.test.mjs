@@ -7,7 +7,9 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createChain } from './chain.mjs';
-import { coreOracle } from './core-oracle.mjs';
+import { beginCell } from '@ton/core';
+import { canvasBudget, contentTree, validationAllowance } from '../protocol/core-validator.mjs';
+import { checkDrawing, deployCoreValidator, fingerprint, coreOracle } from './core-oracle.mjs';
 import { canvasEngine } from '../build/canvas-engine.mjs';
 
 const engine = canvasEngine();
@@ -17,6 +19,36 @@ const setup = async () => {
   const [admin,alice] = await Promise.all(['admin','alice'].map(name=>chain.treasury(name)));
   return {chain,admin,alice,snapshot:chain.snapshot()};
 };
+
+test('geometry ID is independent of tail size, layout and transaction boundaries',async()=>{
+  const {chain,admin,alice} = await setup();
+  const validator = await deployCoreValidator(chain,admin);
+  const dot = Buffer.from('564d4101e0','hex');
+  const dots = n=>Buffer.concat([dot,Buffer.alloc(n-1,16)]);
+  for (const count of [...Array.from({length:13},(_,i)=>i+1),1800,32768]) {
+    const bytes = dots(count);
+    const work = engine.validate_mint_vma(bytes,canvasBudget.bytes,canvasBudget.strokes);
+    const id = BigInt('0x'+Buffer.from(engine.drawing_id(bytes)).toString('hex'));
+    if (count===1) assert.equal(id,0xb1514998da2f2cc03a07d778c48309d6aa09a44b3ffcef24f9b26e2ba505d77fn);
+    for (const width of count===1800 ? [127,1016,4064] : [4064]) {
+      const tree = contentTree(bytes,width);
+      const check = key => checkDrawing(alice,validator,beginCell()
+        .storeRef(beginCell().storeStringTail('Probe'))
+        .storeRef(beginCell().storeUint(key,256).storeRef(tree)).endCell(),validationAllowance(bytes,work));
+      const {code,issue} = await check(id);
+      assert.equal(code,0);
+      const result = issue.beginParse().skip(96);
+      assert.equal(result.loadUintBig(256),id);
+      assert(result.loadRef().beginParse().skip(32).loadBuffer(32).equals(tree.hash()));
+      assert(result.loadRef().equals(tree));
+      if (count===1800) {
+        for (const wrong of [fingerprint(bytes),id^1n]) {
+          assert.deepEqual(await check(wrong),{code:410,issue:null});
+        }
+      }
+    }
+  }
+});
 
 // `<verdict><TAB><family><TAB><hex>`: the reference's verdict for each drawing.
 function corpus(seed,cases) {

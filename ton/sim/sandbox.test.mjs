@@ -378,7 +378,7 @@ test('core packed vectors, coverage, row predictors and logical work match Canva
   // A full staircase is valid Canvas geometry but too large for one wallet message.
   const staircase = engine.compile_vms('kl'.repeat(16384));
   engine.validate_draft_vma(staircase);
-  assert.throws(()=>submission(staircase,alice.address,{handle:'Check',revision:1,route:1}),
+  assert.throws(()=>submission(staircase,alice.address,{id:1n,handle:'Check',revision:1,route:1}),
     {mintCode:'MESSAGE_TOO_LARGE'});
   // Packed verticals isolate the stroke boundary from the wallet byte limit.
   await compare(packed('fef9ff1f0200002a'+'aa'.repeat(8191)),'32768 strokes',true);

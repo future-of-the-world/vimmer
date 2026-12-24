@@ -11,7 +11,6 @@ import { Address, beginCell, contractAddress, external, SendMode, toNano } from 
 import { internal as relaxedInternal } from '@ton/core';
 import { WalletContractV5R1 } from '@ton/ton';
 import { getSecureRandomBytes, keyPairFromSeed } from '@ton/crypto';
-import { createHash } from 'node:crypto';
 import { code } from '../cli/testnet.mjs';
 import { submission, validatorData, validationAllowance, canvasBudget } from '../protocol/core-validator.mjs';
 import { initializer, page, lookup } from './core-registry-fixture.mjs';
@@ -41,7 +40,6 @@ const OP_NAME = Object.fromEntries(Object.entries(OP).map(([k,v])=>[v,k]));
 const opcode = cell => cell?.bits.length>=32 ? cell.beginParse().preloadUint(32) : null;
 // Slice positioned after a 32-bit operation tag.
 const afterOp = cell => { const s = cell.beginParse(); s.loadUint(32); return s; };
-const hash32 = bytes => BigInt('0x'+createHash('sha256').update(bytes).digest('hex'));
 const isAddress = a => a instanceof Address;
 
 let compiled, enginePromise;
@@ -102,10 +100,10 @@ export function drawingClasses(engine) {
         let b, work;
         try { b = make[name](v); work = Array.from(engine.validate_mint_vma(b,canvasBudget.bytes,canvasBudget.strokes)); }
         catch (error) { failure = String(error.message??error); continue; }
-        const key = createHash('sha256').update(b).digest('hex');
+        const key = BigInt('0x'+Buffer.from(engine.drawing_id(b)).toString('hex'));
         if (seen.has(key)) continue;
         seen.add(key);
-        found = c.cache.get(key)??{bytes:b,work,allowance:validationAllowance(b,work),className:name,size:b.length};
+        found = c.cache.get(key)??{id:key,bytes:b,work,allowance:validationAllowance(b,work),className:name,size:b.length};
         c.cache.set(key,found);
       }
       assert(found,`${name} has no fresh valid drawing near ${i}: ${failure}`);
@@ -529,7 +527,7 @@ export async function simulate(options) {
     let drawing;
     if (reuse.drawing) drawing = reuse.drawing;
     else if (kind==='duplicate' && mintedDrawings.length) drawing = mintedDrawings[random.int(mintedDrawings.length)];
-    else if (kind==='invalid') drawing = {bytes:Buffer.from('564d410100000000','hex'),allowance:dotAllowance,className:'invalid',size:7};
+    else if (kind==='invalid') drawing = {id:0n,bytes:Buffer.from('564d410100000000','hex'),allowance:dotAllowance,className:'invalid',size:7};
     else {
       // Single dots have 8,128 distinct coordinates; beyond that the load
       // falls back to the smallest staircase of the same byte budget.
@@ -538,7 +536,7 @@ export async function simulate(options) {
       drawing.index = i; mintedDrawings.push(drawing);
     }
     const q = kind==='stale' ? stale : quote;
-    const body = submission(drawing.bytes,core.controller,{handle:'Art'+i,route:q.route,revision:q.revision,token:token++});
+    const body = submission(drawing.bytes,core.controller,{id:drawing.id,handle:'Art'+i,route:q.route,revision:q.revision,token:token++});
     const value = q.price+drawing.allowance+itemStorage(body,q.unit,q.itemCells);
     const record = tracker.track(afterOp(body).loadUintBig(128),{className:drawing.className??'invalid',bytes:drawing.bytes.length,sent:sim.block,wallet:wallet.address,walletObj:wallet,handle:'Art'+i,value,drawing,kind,retries:reuse.retries??0});
     const expireAt = sim.now+60;
@@ -738,7 +736,7 @@ export async function verifyFinal(ctx,{sample=200}={}) {
     if (random.next()<0.2) {
       const name = BigInt('0x'+beginCell().storeStringTail(m.handle.toLowerCase()).endCell().hash().toString('hex'));
       assert.equal(await lookup(chain,core.collection,name,true),m.id,'name resolves to the drawing');
-      assert.equal(await lookup(chain,core.collection,hash32(m.drawing.bytes)),2n,'drawing is settled');
+      assert.equal(await lookup(chain,core.collection,m.drawing.id),2n,'drawing is settled');
     }
   }
   const pages = [];
