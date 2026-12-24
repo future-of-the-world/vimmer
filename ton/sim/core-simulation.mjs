@@ -502,6 +502,9 @@ export async function simulate(options) {
     const m = item.mint;
     if (!m || !info.external) { unexpected.push(info); return; }
     if (item.wallet) item.wallet.seqno--;
+    // An expired reclaim leaves the original mint in escrow. Keep it open
+    // for the next recovery round rather than retrying the mint itself.
+    if (m.admitted!=null && item.expireAt!==null && sim.now>=item.expireAt) return;
     tracker.outcomes.expired = (tracker.outcomes.expired??0)+1;
     if ((m.retries??0)<3) retries.push({block:sim.block+60+random.int(240),wallet:item.wallet,drawing:m.drawing,kind:m.kind,attempt:m.retries??0});
     else dropped++;
