@@ -45,7 +45,7 @@ test('normalizes wallet identities and rejects accounts on the wrong network', (
 });
 
 test('mainnet TON Connect binds both connection and approval to -239', async t => {
-  Object.defineProperty(globalThis, 'location', { value:{origin:'https://vimmers.dev'}, configurable:true });
+  Object.defineProperty(globalThis, 'location', { value:{origin:'https://vimmer.dev'}, configurable:true });
   t.after(()=>delete globalThis.location);
   let ui;
   class StubUI {
@@ -62,7 +62,7 @@ test('mainnet TON Connect binds both connection and approval to -239', async t =
 });
 
 test('testnet wallet refuses stale senders and switches signing accounts in the same session', async t => {
-  Object.defineProperty(globalThis, 'location', { value: { origin: 'https://vimmers.dev' }, configurable: true });
+  Object.defineProperty(globalThis, 'location', { value: { origin: 'https://vimmer.dev' }, configurable: true });
   t.after(() => delete globalThis.location);
   const accounts = [], sends = [];
   const second = { ...testnet, address: `0:${'b'.repeat(64)}` };
@@ -71,7 +71,7 @@ test('testnet wallet refuses stale senders and switches signing accounts in the 
     account = mainnet;
     connectionRestored = Promise.resolve();
     constructor(options) {
-      assert.equal(options.manifestUrl, 'https://vimmers.dev/tonconnect-manifest.json');
+      assert.equal(options.manifestUrl, 'https://vimmer.dev/tonconnect-manifest.json');
       assert.equal(options.analytics.mode, 'off');
       assert.equal(options.widgetRootId, 'tc-widget-root');
       ui = this;

@@ -141,7 +141,7 @@ test('status is scope-bound and conditional; discovery is not required to read p
   const MONITOR = database(t), sample = await fixture(), store = new Map();
   const cache = {match:async key=>store.get(key)?.clone(),put:async(key,res)=>store.set(key,res)};
   const DB = {prepare:()=>({bind:()=>({first:()=>null})})};
-  const get = (key=scope,options)=>status(new Request('https://vimmers.dev/api/status',options),
+  const get = (key=scope,options)=>status(new Request('https://vimmer.dev/api/status',options),
     {MONITOR,DB},{waitUntil:()=>{}},key,cache);
   assert.equal((await get()).status,503);
   assert.equal((await get(scope,{method:'POST'})).status,405);

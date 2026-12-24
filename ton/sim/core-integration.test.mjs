@@ -199,7 +199,7 @@ test('unsigned core plans, verified gallery quotes, NFT reads and preview use th
   const requests = [];
   let hint = {name:'wide',id:wideItem.id};
   const gallery = createReader(config,{...transport,fetcher:async(url,options)=>{
-    const req = new URL(url,'https://vimmers.dev');
+    const req = new URL(url,'https://vimmer.dev');
     if (req.pathname==='/api/search') {
       requests.push(req.search);
       return Response.json({rows:[hint],more:false});

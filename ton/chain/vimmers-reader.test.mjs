@@ -109,7 +109,7 @@ test('Find loads 50 drawings first and 100 per continuation, one account batch e
   });
   let page;
   const reader = createReader(core,{wait:async()=>{},fetcher:async url=>{
-    const request = new URL(url,'https://vimmers.dev');
+    const request = new URL(url,'https://vimmer.dev');
     if (request.pathname==='/api/search') {
       calls.push(request.search);
       const after = request.searchParams.get('after');

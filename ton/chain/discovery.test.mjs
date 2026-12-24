@@ -181,7 +181,7 @@ test('search validates, limits, normalizes cache keys and pages literal prefixes
   const cache = new Map(), pending = [];
   const edge = {match:async k=>cache.get(k.url)?.clone(),put:async(k,v)=>cache.set(k.url,v)};
   const env = {DB,SEARCH_LIMIT:{limit:({key})=>({success:key==='client'})}};
-  const find = (q,ip='client',scope='test')=>search(new Request('https://vimmers.dev/api/search?q='+q,
+  const find = (q,ip='client',scope='test')=>search(new Request('https://vimmer.dev/api/search?q='+q,
     {headers:{'CF-Connecting-IP':ip}}),env,{waitUntil:p=>pending.push(p)},scope,edge);
   for (const q of ['', 'a'.repeat(65),'cat%25','cat&after=dog']) assert.equal((await find(q)).status,400);
   for (const limit of ['', '0','-1','101','1.5','1e1','abc','2&limit=3']) {
@@ -247,7 +247,7 @@ test('PUT stores chain-verified bytes and a new name, skips existing mappings an
     return {handle:'Symbol',bytes:Uint8Array.of(9)};
   };
   const env = {DB,DRAWING_LIMIT:{limit:({key})=>({success:key==='client'})}};
-  const put = (body,path='/api/drawings/'+id,ip='client',method='PUT') => store(new Request('https://vimmers.dev'+path,
+  const put = (body,path='/api/drawings/'+id,ip='client',method='PUT') => store(new Request('https://vimmer.dev'+path,
     {method,headers:{'CF-Connecting-IP':ip},body}),env,reader,scope);
   assert.equal((await put(Uint8Array.of(1),undefined,'client','POST')).status,405);
   assert.equal((await put(Uint8Array.of(1),'/api/drawings/abc')).status,404);
