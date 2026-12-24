@@ -23,6 +23,7 @@ fn compile_core() {
     }
     println!("cargo::rustc-cfg=wallet_core");
     for input in [
+        "../deploy/origins.json",
         "build/build-wallet-core.mjs",
         "contracts/nft",
         "protocol/core-release.mjs",

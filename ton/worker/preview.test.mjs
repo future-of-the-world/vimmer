@@ -6,7 +6,7 @@ import { preview } from './preview.mjs';
 
 const id = '0'.repeat(63) + 'a';
 const path = '/' + id + '.webp';
-const request = (path, method = 'GET') => new Request('https://preview.vimmers.dev' + path, { method });
+const request = (path, method = 'GET') => new Request('https://preview.vimmer.dev' + path, { method });
 
 test('WebP responses share a cache across query strings and HEAD, but not collections', async () => {
   const entries = new Map();

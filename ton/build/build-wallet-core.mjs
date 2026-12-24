@@ -15,7 +15,7 @@ for (const [role, hash] of Object.entries(deploymentHashes)) {
 // Reuse the release's exact funding policy, registry templates and preview defaults.
 const zero = new Address(0, Buffer.alloc(32));
 const [funding, targets] = pricingData(zero, zero, 50_000_000n).refs;
-const [, prefix, extension, routing] = registryData(zero, zero, cells.item, cells.initializer, cells.page).refs[0].refs;
+const [, prefix, extension, routing] = registryData(zero, zero, cells.item, cells.initializer, cells.page, 'testnet').refs[0].refs;
 const { collection, controller, pricing, validator, item } = cells;
 const bundle = { collection, controller, pricing, validator, item, prefix, extension, routing, funding, targets };
 const encoded = Object.fromEntries(Object.entries(bundle).map(([key, cell]) => [key, cell.toBoc().toString('base64')]));

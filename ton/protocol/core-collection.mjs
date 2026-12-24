@@ -1,10 +1,13 @@
 import { beginCell } from '@ton/core';
+import origins from '../../deploy/origins.json' with { type: 'json' };
 
 const text = value => beginCell().storeStringTail(value).endCell();
-export function registryData(admin,controller,itemCode,initializer,page) {
+export function registryData(admin,controller,itemCode,initializer,page,network) {
+  const preview = origins[network]?.preview;
+  if (!preview) throw Error('Missing preview origin for '+network);
   const routing = beginCell().storeRef(initializer).storeRef(page).storeBuffer(itemCode.hash()).storeDict(null).storeUint(0,16).endCell();
   const settings = beginCell().storeAddress(admin).storeAddress(null).storeAddress(controller)
-    .storeRef(itemCode).storeRef(text('https://preview.vimmers.dev/')).storeRef(text('.webp')).storeRef(routing).endCell();
+    .storeRef(itemCode).storeRef(text(preview+'/')).storeRef(text('.webp')).storeRef(routing).endCell();
   return beginCell().storeUint(0,64).storeMaybeRef(null).storeRef(settings).storeUint(0,64).storeUint(0,8).storeDict(null).storeDict(null)
     .storeAddress(null).storeUint(0,32).endCell();
 }

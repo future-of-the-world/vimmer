@@ -40,7 +40,7 @@ const setup = async () => {
     await admin.send({to,init,value:toNano(amount)});
     return to;
   }
-  const collection = await deploy(registry,registryData(admin.address,new Address(0,Buffer.alloc(32)),item,initializer,page));
+  const collection = await deploy(registry,registryData(admin.address,new Address(0,Buffer.alloc(32)),item,initializer,page,'testnet'));
   const validator = await deploy(checker,validatorData(42,admin.address));
   const pricing = await deploy(pricer,pricingData(admin.address,treasury.address,price));
   const controller = await deploy(service,controllerData(collection,admin.address,validator,pricing));

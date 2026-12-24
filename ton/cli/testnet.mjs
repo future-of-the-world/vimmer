@@ -211,7 +211,7 @@ export async function plan([cmd,...args],{only,network='testnet',read=getter,get
       const pricing = deploy('pricing',{code:pricer,data:pricingData(parse(b),parse(a),coins(d),funding(4))},'0.1');
       // No issuer until the admin explicitly authorizes the deployed controller.
       const collection = deploy('collection',{code:registry,
-        data:registryData(parse(b),new Address(0,Buffer.alloc(32)),itemCode,initializer,page)},'0.4');
+        data:registryData(parse(b),new Address(0,Buffer.alloc(32)),itemCode,initializer,page,network)},'0.4');
       deploy('controller',{code:controller,
         data:controllerData(collection,parse(b),validator,pricing)},'0.25');
       break;

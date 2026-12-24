@@ -205,8 +205,7 @@ def publish(args, environment, output):
             )
         elif args.discovery_db or args.monitoring_db:
             raise ValueError("Discovery and monitoring require a core gallery")
-        # Existing items reference the preview hostname on the former gallery domain.
-        art = worker_config(f"vimmers-preview-{name}", urlsplit(sites["preview"]).hostname)
+        art = worker_config(f"vimmer-preview-{name}", urlsplit(sites["preview"]).hostname)
         art.update(main="worker.mjs", compatibility_flags=["fetch_redirect_error"])
         # The preview reads and writes verified drawing bytes in the core gallery's index.
         if args.discovery_db:

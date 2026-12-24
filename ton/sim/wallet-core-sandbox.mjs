@@ -99,6 +99,8 @@ for (const {signed, address, authorized, targets, upgrade} of fixture.messages) 
   }
   const data = (await chain.getContract(root)).accountState.state.data;
   assert.equal(data.hash().toString('hex'), authorized);
+  // A fresh testnet Collection embeds the preview origin in Settings.
+  assert.equal(data.refs[0].refs[1].beginParse().loadStringTail(),'https://preview.vimmer.dev/');
   assert((await read(root,'get_admin'))[0].beginParse().loadAddress().equals(wallet.address));
   const route = await checkRoute(root, {read, state, expected:deploymentHashes});
   assert.deepEqual([route.validator,route.pricing,root,route.controller].map(x => x.toRawString()), targets);

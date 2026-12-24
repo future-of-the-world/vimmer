@@ -14,11 +14,11 @@ const [item,registry] = await Promise.all(['core/item','core/collection'].map(co
 const hash = data => BigInt('0x'+createHash('sha256').update(data).digest('hex'));
 const nameKey = name => BigInt('0x'+beginCell().storeStringTail(name.toLowerCase()).endCell().hash().toString('hex'));
 const arg = value => ({type:'int',value});
-const setup = async () => {
+const setup = async (network='testnet') => {
   const chain = await createChain();
   chain.now = 1900000000;
   const [admin,controller,owner] = await Promise.all(['admin','controller','owner'].map(n=>chain.treasury(n)));
-  const init = {code:registry,data:registryData(admin.address,controller.address,item,initializer,page)};
+  const init = {code:registry,data:registryData(admin.address,controller.address,item,initializer,page,network)};
   const to = contractAddress(0,init);
   await admin.send({to,init,value:toNano('1')});
   const send = async (wallet,body,exit=0,dest=to) => {
@@ -46,6 +46,23 @@ const setup = async () => {
   return {chain,admin,controller,owner,send,read,status,address,make,to,resolve};
 };
 
+async function image(read,id) {
+  const result = await read('get_nft_content',arg(id),{type:'cell',cell:beginCell().storeStringTail('Cat').endCell()});
+  const metadata = result.readCell().beginParse();
+  assert.equal(metadata.loadUint(8),0);
+  const fields = metadata.loadDict(Dictionary.Keys.BigUint(256),Dictionary.Values.Cell());
+  const image = fields.get(hash('image')).beginParse();
+  assert.equal(image.loadUint(8),0);
+  return image.loadStringTail();
+}
+
+test('fresh collections publish image metadata on the matching preview subdomain',async()=>{
+  for (const [network,host] of [['testnet','preview.vimmer.dev'],['mainnet','preview.vimmer.fun']]) {
+    const {read} = await setup(network);
+    assert.equal(await image(read,0xabcn),'https://'+host+'/'+'abc'.padStart(64,'0')+'.webp');
+  }
+});
+
 test('only the controller can issue; identities and metadata survive template and admin rotation',async()=>{
   const {admin,controller,owner,send,read,status,address,make,resolve} = await setup();
   const bytes = Buffer.from('564d4101e0','hex');
@@ -68,17 +85,8 @@ test('only the controller can issue; identities and metadata survive template an
     assert(!result.loadBit());
   }
   assert.equal(await resolve(key),id);
-  const image = async () => {
-    const result = await read('get_nft_content',arg(id),{type:'cell',cell:beginCell().storeStringTail('Cat').endCell()});
-    const metadata = result.readCell().beginParse();
-    assert.equal(metadata.loadUint(8),0);
-    const fields = metadata.loadDict(Dictionary.Keys.BigUint(256),Dictionary.Values.Cell());
-    const image = fields.get(hash('image')).beginParse();
-    assert.equal(image.loadUint(8),0);
-    return image.loadStringTail();
-  };
   const hex = id.toString(16).padStart(64,'0');
-  assert.equal(await image(),'https://preview.vimmers.dev/'+hex+'.webp');
+  assert.equal(await image(read,id),'https://preview.vimmer.dev/'+hex+'.webp');
   await send(owner,setPreview('https://other.example/','.png'),413);
   await send(owner,nominateAdminBody(owner.address),413);
   await send(admin,nominateAdminBody(admin.address),416);
@@ -91,7 +99,7 @@ test('only the controller can issue; identities and metadata survive template an
   await send(owner,setItemTemplateBody(registry));
   await send(controller,make(Buffer.of(42),'Other').body,416); // no template commitment
   await send(owner,setPreview('https://other.example/','.png'));
-  assert.equal(await image(),'https://other.example/'+hex+'.png');
+  assert.equal(await image(read,id),'https://other.example/'+hex+'.png');
   assert(original.equals(await address(id)));
 });
 

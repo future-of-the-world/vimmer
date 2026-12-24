@@ -183,7 +183,7 @@ class DeployTest(unittest.TestCase):
         self.assertEqual(json.loads(self.upload.with_suffix(".art").read_text())["d1_databases"],
                          [{"binding": "DB", "database_id": db}])
 
-    def test_upload_preserves_preview_domain_and_verifies_unified_site(self):
+    def test_upload_routes_preview_subdomain_and_verifies_unified_site(self):
         result = self.deploy("--stage-dir", self.stage)
         self.assertEqual(result.returncode, 0, result.stderr)
         check = self.upload.with_suffix(".check")
@@ -196,11 +196,11 @@ class DeployTest(unittest.TestCase):
         self.assertEqual(config["name"], "vimmer-testnet")
         self.assertNotIn("main", config)
         art = json.loads(self.upload.with_suffix(".art").read_text())
-        self.assertEqual(art["name"], "vimmers-preview-testnet")
+        self.assertEqual(art["name"], "vimmer-preview-testnet")
         self.assertEqual(art["main"], "worker.mjs")
         self.assertNotIn("assets", art)
         self.assertNotIn("d1_databases", art)
-        self.assertEqual(art["routes"], [{"pattern": "preview.vimmers.dev", "custom_domain": True}])
+        self.assertEqual(art["routes"], [{"pattern": "preview.vimmer.dev", "custom_domain": True}])
         self.assertFalse(config["workers_dev"])
         self.assertFalse(config["preview_urls"])
         self.assertEqual(config["routes"], [{"pattern": "vimmer.dev", "custom_domain": True}])
@@ -298,7 +298,7 @@ class DeployTest(unittest.TestCase):
     def test_gallery_must_be_built_for_the_environment(self):
         other = "0:" + "cd" * 32
         origins = self.root / "origins.json"
-        origins.write_text(json.dumps({"testnet": {"vimmer": "https://vimmer.dev", "preview": "https://preview.vimmers.dev",
+        origins.write_text(json.dumps({"testnet": {"vimmer": "https://vimmer.dev", "preview": "https://preview.vimmer.dev",
                                                    "collection": COLLECTION}}))
         self.write(TON_URL[1:], ton_bundle(network="mainnet"))
         result = self.deploy(origins=origins)
@@ -308,7 +308,7 @@ class DeployTest(unittest.TestCase):
         result = self.deploy(origins=origins)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("is not the pinned collection", result.stderr)
-        origins.write_text(json.dumps({"testnet": {"vimmer": "https://vimmer.dev", "preview": "https://preview.vimmers.dev",
+        origins.write_text(json.dumps({"testnet": {"vimmer": "https://vimmer.dev", "preview": "https://preview.vimmer.dev",
                                                    "collection": "EQabc"}}))
         result = self.deploy(origins=origins)
         self.assertNotEqual(result.returncode, 0)
@@ -317,7 +317,7 @@ class DeployTest(unittest.TestCase):
 
     def test_mainnet_publishes_only_the_pinned_collection(self):
         origins = self.root / "origins.json"
-        origins.write_text(json.dumps({"mainnet": {"vimmer": "https://vimmer.fun", "preview": "https://preview.vimmers.fun",
+        origins.write_text(json.dumps({"mainnet": {"vimmer": "https://vimmer.fun", "preview": "https://preview.vimmer.fun",
                                                    "collection": COLLECTION}}))
         self.write(WALLET, json.dumps({"name": "Vimmer", "url": "https://vimmer.fun"}))
         self.write(TON_URL[1:], ton_bundle(network="mainnet", collection="0:" + "cd" * 32))
@@ -332,8 +332,8 @@ class DeployTest(unittest.TestCase):
         self.assertEqual(config["name"], "vimmer-mainnet")
         self.assertEqual(config["routes"], [{"pattern": "vimmer.fun", "custom_domain": True}])
         art = json.loads(self.upload.with_suffix(".art").read_text())
-        self.assertEqual(art["name"], "vimmers-preview-mainnet")
-        self.assertEqual(art["routes"], [{"pattern": "preview.vimmers.fun", "custom_domain": True}])
+        self.assertEqual(art["name"], "vimmer-preview-mainnet")
+        self.assertEqual(art["routes"], [{"pattern": "preview.vimmer.fun", "custom_domain": True}])
 
     def test_mainnet_requires_the_unpinned_default_origins_to_stay_unused(self):
         self.write(TON_URL[1:], ton_bundle(network="mainnet"))
@@ -349,7 +349,7 @@ class DeployTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("must identify Vimmer at https://vimmer.dev", result.stderr)
         self.write(WALLET, json.dumps({"name": "Vimmer", "url": "https://vimmer.dev"}))
-        self.write("index.html", '<a href="https://vimmers.dev/">Vimmers</a> desktop home')
+        self.write("index.html", '<a href="https://other.example/">Gallery</a> desktop home')
         result = self.deploy("--dry-run")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("does not link to /gallery", result.stderr)

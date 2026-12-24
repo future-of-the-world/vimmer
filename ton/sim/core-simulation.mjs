@@ -225,11 +225,12 @@ export async function deployCore(chain,{admin,treasury,price=toNano('0.2'),codes
     return transactions.reduce((s,t)=>s+t.totalFees.coins,0n);
   };
   const at = (code,data) => contractAddress(0,{code,data});
-  const collection = at(codes.registry,registryData(admin.address,new Address(0,Buffer.alloc(32)),codes.item,codes.initializer,codes.page));
+  const registry = registryData(admin.address,new Address(0,Buffer.alloc(32)),codes.item,codes.initializer,codes.page,'testnet');
+  const collection = at(codes.registry,registry);
   const validator = at(codes.validator,validatorData(release,admin.address));
   const pricing = at(codes.pricing,pricingData(admin.address,treasury.address,price));
   const controller = at(codes.controller,controllerData(collection,admin.address,validator,pricing));
-  let fees = await send(collection,{init:{code:codes.registry,data:registryData(admin.address,new Address(0,Buffer.alloc(32)),codes.item,codes.initializer,codes.page)},value:toNano('0.4')});
+  let fees = await send(collection,{init:{code:codes.registry,data:registry},value:toNano('0.4')});
   fees += await send(validator,{init:{code:codes.validator,data:validatorData(release,admin.address)},value:toNano('0.35')});
   fees += await send(pricing,{init:{code:codes.pricing,data:pricingData(admin.address,treasury.address,price)},value:toNano('0.1')});
   fees += await send(controller,{init:{code:codes.controller,data:controllerData(collection,admin.address,validator,pricing)},value:toNano('0.25')});
