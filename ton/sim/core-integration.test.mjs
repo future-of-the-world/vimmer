@@ -168,8 +168,8 @@ test('unsigned core plans, verified gallery quotes, NFT reads and preview use th
   const large = await prepare(wide,'Wide');
   const args = ['plan-mint',next,'1',replacement.contracts.pricing.address,'1','0.3',...await tariff(replacement.contracts.pricing.address),'Wide',file];
   const single = await plan(args);
-  writeFileSync(file,Buffer.from('564d410100000000','hex'));
-  await assert.rejects(plan(args),/invalid VMA record/);
+  writeFileSync(file,Buffer.from('564d4102e0','hex'));
+  await assert.rejects(plan(args),/not VMA version 1/);
   assert.deepEqual(single.transaction.messages,[large.message]);
   const size = Cell.fromBase64(large.message.payload).toBoc({idx:true}).length;
   assert(size<=maxMintBoc);
