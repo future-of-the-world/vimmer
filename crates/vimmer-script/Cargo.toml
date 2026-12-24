@@ -13,6 +13,7 @@ crate-type = ["rlib", "cdylib"]
 preview-wasm = ["dep:wasm-bindgen"]
 
 [dependencies]
+sha2 = "0.10"
 wasm-bindgen = { version = "=0.2.130", optional = true }
 
 [lints.rust]

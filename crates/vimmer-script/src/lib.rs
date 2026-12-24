@@ -1,5 +1,6 @@
 //! Vimmerscript and VimmerAssembly for empty canvases, without a game or renderer.
 mod decompile;
+mod identity;
 mod picture;
 mod program;
 mod syntax;
@@ -8,6 +9,7 @@ mod vma;
 mod wasm;
 
 pub use decompile::{decompile_vma, write_charge, write_direction, write_vector};
+pub use identity::{drawing_id, geometry_id};
 pub use picture::{
     canonical_strokes, compile_vms, compile_with_budget, normalize_strokes, validate_mint_vma,
 };

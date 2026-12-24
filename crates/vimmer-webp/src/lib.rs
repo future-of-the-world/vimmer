@@ -8,6 +8,13 @@ mod drawing_image;
 mod ink_svg;
 
 #[wasm_bindgen::prelude::wasm_bindgen]
+pub fn drawing_id(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    vimmer_script::drawing_id(bytes)
+        .map(Vec::from)
+        .map_err(str::to_string)
+}
+
+#[wasm_bindgen::prelude::wasm_bindgen]
 pub fn webp(bytes: &[u8]) -> Result<Vec<u8>, String> {
     drawing_image::webp(bytes).map_err(|error| error.to_string())
 }

@@ -9,6 +9,13 @@ pub fn compile_vms(source: &str) -> Result<Vec<u8>, String> {
 }
 
 #[wasm_bindgen]
+pub fn drawing_id(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    crate::drawing_id(bytes)
+        .map(Vec::from)
+        .map_err(str::to_string)
+}
+
+#[wasm_bindgen]
 pub fn validate_draft_vma(bytes: &[u8]) -> Result<(), String> {
     crate::validate_mint_vma(bytes, BROWSER_VMA_BYTES, BROWSER_VMA_STROKES).map_err(str::to_string)
 }
