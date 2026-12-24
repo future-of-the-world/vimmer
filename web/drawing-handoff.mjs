@@ -1,13 +1,9 @@
 // Drawing data stays in a one-shot channel between the opening tab and its new tab.
-// The build replaces the origin tokens with the sibling sites of its environment.
 const channel = 'vimmer-drawing/1';
 const timeoutMs = 15000;
 const maxVmaBytes = 256 * 1024; // Matches the browser drawing limit in vimmer-script.
 const maxScriptLength = 1024 * 1024;
-const local = ['127.0.0.1', 'localhost'].includes(location.hostname);
-
-export const canvasSite = local ? location.origin : '__VIMMER_SITE_ORIGIN__';
-export const galleryPage = new URL(local ? '/vimmers' : '/', local ? location.origin : '__VIMMER_GALLERY_ORIGIN__');
+export const galleryPage = new URL('/gallery', location.origin);
 
 function valid(drawing) {
   switch (drawing?.kind) {

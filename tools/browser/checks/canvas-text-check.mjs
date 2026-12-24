@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 
 const base = process.env.VIMMER_URL || 'http://127.0.0.1:8000';
-const url = new URL('/canvas?from=vimmers', base).href;
+const url = new URL('/canvas?from=gallery', base).href;
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 try {
   const viewport = { width: 960, height: 640 };
@@ -85,7 +85,7 @@ try {
   await input.dispatchEvent('compositionend');
   await page.keyboard.press('Escape');
   await text.waitFor({ state: 'hidden' });
-  assert.equal(page.url(), canvasUrl, 'Escape cancels rather than returning to Vimmers');
+  assert.equal(page.url(), canvasUrl, 'Escape cancels rather than returning to Gallery');
   assert(await canvas.evaluate(el => el === document.activeElement));
 
   const masks = await page.evaluate(async () => {

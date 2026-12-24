@@ -308,13 +308,13 @@ for (const name of names) {
         return fonts.some(font => font.weight === weight && font.status === 'loaded');
       }, weight), `The bundled Fira Mono ${weight} face did not load`);
     }
-    assert.deepEqual(await page.locator('nav a').evaluateAll(links => links.map(link => link.getAttribute('href'))), ['/canvas', '/tour', 'https://vimmers.dev/']);
+    assert.deepEqual(await page.locator('nav a').evaluateAll(links => links.map(link => link.getAttribute('href'))), ['/canvas', '/tour', '/gallery']);
     assert.equal(await page.getByText('A live canvas', { exact: false }).count(), 0);
     assert(await page.getByText('A drawing can start', { exact: false }).isVisible());
     assert.equal(await page.locator('vimmer-preview').count(), 0);
     const gameAssets = ['/vimmer.js', '/vimmer_bg.wasm'];
     const previewAssets = ['/vimmer-preview.mjs', '/vimmer-preview-core.mjs', '/vimmer_preview_engine.js', '/vimmer_preview_engine_bg.wasm'];
-    for (const asset of [...gameAssets, ...previewAssets, '/tour/lesson.mjs']) {
+    for (const asset of [...gameAssets, ...previewAssets, '/tour/lesson.mjs', '/gallery/ton-live.mjs']) {
       assert(!requests.has(asset), `Landing page loaded ${asset}`);
     }
 
@@ -342,14 +342,14 @@ for (const name of names) {
     await page.keyboard.press('l');
     await selected('Interactive tour');
     await page.keyboard.press('l');
-    await selected('Vimmers');
-    await page.route('https://vimmers.dev/', route => route.fulfill({ contentType: 'text/html', body: '<h1>Vimmers</h1>' }));
+    await selected('Gallery');
     await page.keyboard.press('Enter');
-    await page.waitForURL('https://vimmers.dev/');
+    await page.waitForURL(new URL('/gallery', base).href);
+    assert.equal(await page.title(), 'Gallery — Vimmer');
     await page.goBack();
     await page.waitForURL(base.href);
-    await page.getByRole('link', { name: 'Vimmers', exact: true }).focus();
-    await selected('Vimmers');
+    await page.getByRole('link', { name: 'Gallery', exact: true }).focus();
+    await selected('Gallery');
     requests.clear();
     await page.keyboard.press('h');
     await selected('Interactive tour');
@@ -357,7 +357,7 @@ for (const name of names) {
     await page.waitForURL(new URL('/tour', base).href);
     assert.equal(new URL(page.url()).pathname, '/tour');
     assert.equal(await page.locator('h1').textContent(), 'Interactive tour');
-    assert.equal(await page.title(), 'Tour - Vimmer');
+    assert.equal(await page.title(), 'Tour — Vimmer');
     await page.locator('.guide-try').first().waitFor();
     assert.deepEqual(await introStyles('.guide-try'), homeIntro);
     const cards = page.locator('.guide');

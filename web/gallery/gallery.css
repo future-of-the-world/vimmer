@@ -1,22 +1,22 @@
-.vimmers-page { max-width: 76rem; padding-inline: clamp(1rem, 4vw, 2.5rem); }
-.vimmers-page main { margin-top: clamp(1.25rem, 4vw, 2.5rem); }
-.vimmers-header { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: .25rem .75rem; }
-#vimmers-title { margin: 0; font-size: clamp(1.2rem, 5.6vw, 1.65rem); line-height: 1.12; }
-.vimmers-wallet { display: flex; align-items: center; gap: .75rem; }
-#vimmers-name a { text-decoration: none; }
-#desktop-address, [data-wallet-connected] #vimmers-name { display: none; }
-.vimmers-button, .vimmers-filters button {
+.gallery-page { max-width: 76rem; padding-inline: clamp(1rem, 4vw, 2.5rem); }
+.gallery-page main { margin-top: clamp(1.25rem, 4vw, 2.5rem); }
+.gallery-header { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: .25rem .75rem; }
+#gallery-title { margin: 0; font-size: clamp(1.2rem, 5.6vw, 1.65rem); line-height: 1.12; }
+.gallery-wallet { display: flex; align-items: center; gap: .75rem; }
+#gallery-name a { text-decoration: none; }
+#desktop-address, [data-wallet-connected] #gallery-name { display: none; }
+.gallery-button, .gallery-filters button {
   font: inherit; color: #353b34; background: transparent; cursor: pointer; min-height: 2.65rem;
 }
-.vimmers-button { border: 1px solid #757f71; border-radius: .3rem; padding: .35rem .6rem; }
-.vimmers-button.button { color: #f2f3ee; background: #353b34; border-color: #353b34; }
-.vimmers-page button:disabled { opacity: .65; cursor: default; }
-.vimmers-page button:focus-visible, .vimmers-grid li:focus-visible { outline: 2px solid #424940; outline-offset: 3px; }
+.gallery-button { border: 1px solid #757f71; border-radius: .3rem; padding: .35rem .6rem; }
+.gallery-button.button { color: #f2f3ee; background: #353b34; border-color: #353b34; }
+.gallery-page button:disabled { opacity: .65; cursor: default; }
+.gallery-page button:focus-visible, .gallery-grid li:focus-visible { outline: 2px solid #424940; outline-offset: 3px; }
 @media (any-hover: hover) and (any-pointer: fine) {
-  html:not([data-phone]) .vimmers-grid li:focus { outline: 2px solid #424940; outline-offset: 3px; }
+  html:not([data-phone]) .gallery-grid li:focus { outline: 2px solid #424940; outline-offset: 3px; }
   html:not([data-phone]) #find-prompt:focus-within { outline: 2px solid currentColor; }
 }
-.vimmers-button.button { width: 5rem; height: 2.65rem; padding-inline: .35rem; font-size: .82rem; }
+.gallery-button.button { width: 5rem; height: 2.65rem; padding-inline: .35rem; font-size: .82rem; }
 #wallet-note, .shelf-status, #draw-note, #canvas-note, #draft-storage-note, #draft-note:not(:has(dl)) {
   font-size: var(--text-small); line-height: 1.6; color: #50594d; overflow-wrap: anywhere;
 }
@@ -27,17 +27,17 @@
 @media (max-width: 21.5rem) {
   .shelf-status .load-error { letter-spacing: -.05em; }
 }
-.vimmers-shelf { margin-top: .8rem; }
+.gallery-shelf { margin-top: .8rem; }
 .shelf-content { display: flow-root; }
-.vimmers-filters {
+.gallery-filters {
   display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); align-items: center;
   border-bottom: 1px solid #abb0a6;
 }
-.vimmers-filters button { border: 0; border-bottom: 2px solid transparent; padding: .15rem .15rem .25rem; }
-.vimmers-filters button:focus-visible { outline: none; }
-.vimmers-filters [aria-pressed="false"]:focus-visible { text-decoration: underline; }
-.vimmers-filters [aria-pressed="true"] { font-weight: bold; border-color: #353b34; }
-.vimmers-grid {
+.gallery-filters button { border: 0; border-bottom: 2px solid transparent; padding: .15rem .15rem .25rem; }
+.gallery-filters button:focus-visible { outline: none; }
+.gallery-filters [aria-pressed="false"]:focus-visible { text-decoration: underline; }
+.gallery-filters [aria-pressed="true"] { font-weight: bold; border-color: #353b34; }
+.gallery-grid {
   display: grid; grid-template-columns: minmax(0, 1fr); align-items: start;
   gap: .6rem; padding: 0; margin: .65rem 0; list-style: none;
 }
@@ -45,8 +45,8 @@
 #find-name { flex: 1; min-width: 0; font: inherit; color: inherit; background: transparent; border: 0; }
 #find-name:focus { outline: none; }
 #find-prompt:focus-within { border-color: currentColor; }
-.vimmers-grid:empty { margin: 0; }
-.vimmers-grid li { min-width: 0; overflow: hidden; border: 1px solid #a8b0a3; border-radius: .4rem; background: #e1e3dd; }
+.gallery-grid:empty { margin: 0; }
+.gallery-grid li { min-width: 0; overflow: hidden; border: 1px solid #a8b0a3; border-radius: .4rem; background: #e1e3dd; }
 /* Keep the tap target inside the dialog even outside the visible card. */
 #drawing-detail[open] {
   position: fixed; inset: 0; display: grid; place-items: center;
@@ -96,52 +96,52 @@
   background: #edf0e8; border: .0625em solid #757f71; border-radius: .3125em;
 }
 #draft-name-input:read-only:focus { outline: 2px solid #424940; outline-offset: 3px; }
-.vimmers-grid li { cursor: pointer; }
-.vimmers-grid .vimmers-stage { border-bottom: 1px solid #a8b0a3; }
-.vimmers-stage {
+.gallery-grid li { cursor: pointer; }
+.gallery-grid .gallery-stage { border-bottom: 1px solid #a8b0a3; }
+.gallery-stage {
   position: relative; display: grid; place-items: center; box-sizing: content-box; aspect-ratio: 16 / 9;
   background: radial-gradient(circle at 1px 1px, #8e9b8670 .8px, transparent 1px) 0 0 / 1rem 1rem, #edf0e8;
 }
 /* Match the desktop export inset: 10% of the short side on all four edges of the 16:9 stage. */
-.vimmers-stage svg { position: absolute; inset: 0; margin: auto; width: 88.75%; height: 80%; }
+.gallery-stage svg { position: absolute; inset: 0; margin: auto; width: 88.75%; height: 80%; }
 /* Mask the dots with the preview's own solid color, not its background image. */
 .preview-message, .preview-loading {
   position: absolute; inset: 0; margin: auto; width: fit-content; height: fit-content;
   padding: .5em .75em; font-size: var(--text-small); line-height: normal; text-align: center;
   color: #424940; background-color: inherit;
 }
-.vimmers-info { display: flex; align-items: baseline; gap: .5rem; padding: .55rem .6rem; }
+.gallery-info { display: flex; align-items: baseline; gap: .5rem; padding: .55rem .6rem; }
 .drawing-mark {
   flex: none; margin-inline-start: auto; font-size: var(--text-label); font-weight: 500; color: #50594d;
 }
-.vimmers-info h3 { margin: 0; font-size: .95rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gallery-info h3 { margin: 0; font-size: .95rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (min-width: 48rem) {
-  html:not([data-phone]) .vimmers-page { max-width: none; }
-  html:not([data-phone]) #vimmers-title { font-size: clamp(2.35rem, 5vw, 3.3rem); }
-  html:not([data-phone]) [data-wallet-connected] #vimmers-name { display: inline; }
+  html:not([data-phone]) .gallery-page { max-width: none; }
+  html:not([data-phone]) #gallery-title { font-size: clamp(2.35rem, 5vw, 3.3rem); }
+  html:not([data-phone]) [data-wallet-connected] #gallery-name { display: inline; }
   html:not([data-phone]) #mobile-address { display: none; }
   html:not([data-phone]) #desktop-address:not([hidden]) { display: inline; }
-  html:not([data-phone]) .vimmers-header { display: flex; justify-content: space-between; }
-  html:not([data-phone]) .vimmers-shelf {
+  html:not([data-phone]) .gallery-header { display: flex; justify-content: space-between; }
+  html:not([data-phone]) .gallery-shelf {
     display: grid; grid-template-columns: clamp(8rem, 16vw, 12rem) minmax(0, 1fr); gap: 1.35rem;
     margin-top: 1.1rem; border-top: 1px solid #abb0a6;
   }
-  html:not([data-phone]) .vimmers-filters {
+  html:not([data-phone]) .gallery-filters {
     grid-auto-flow: row; grid-auto-columns: auto; align-content: start;
     gap: .2rem; padding: .8rem .8rem 0 0;
     border: 0; border-right: 1px solid #abb0a6;
   }
-  html:not([data-phone]) .vimmers-filters button {
+  html:not([data-phone]) .gallery-filters button {
     text-align: start; border: 0; border-inline-start: 2px solid transparent; padding-inline: .5rem;
   }
-  html:not([data-phone]) .vimmers-filters [aria-pressed="true"] { border-color: #353b34; background: #e1e3dd; }
-  html:not([data-phone]) .vimmers-grid {
+  html:not([data-phone]) .gallery-filters [aria-pressed="true"] { border-color: #353b34; background: #e1e3dd; }
+  html:not([data-phone]) .gallery-grid {
     --column-gap: .85rem;
     /* Keep at most three cards per row, retaining empty tracks on sparse shelves. */
     --column-min: max(12.5rem, calc((100% - 2 * var(--column-gap)) / 3));
     grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--column-min)), 1fr));
     gap: var(--column-gap); margin-top: .85rem;
   }
-  html:not([data-phone]) .vimmers-info { padding: .7rem .8rem; }
+  html:not([data-phone]) .gallery-info { padding: .7rem .8rem; }
 }
-.vimmers-page [hidden] { display: none; }
+.gallery-page [hidden] { display: none; }

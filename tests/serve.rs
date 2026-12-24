@@ -74,7 +74,7 @@ fn embedded_server_negotiates_only_shipped_assets() {
         "/",
         "/canvas",
         "/tour",
-        "/vimmers",
+        "/gallery",
         "/privacy",
         "/terms",
         "/license",
@@ -104,9 +104,7 @@ fn embedded_server_negotiates_only_shipped_assets() {
         assert!(head.contains("content-type: font/ttf"));
         assert_eq!(bytes, font.1);
     }
-    let phone = include_str!("../web/phone-entry.js")
-        .trim_end()
-        .replace("__VIMMER_GALLERY_ORIGIN__", "https://vimmers.dev");
+    let phone = include_str!("../web/phone-entry.js").trim_end();
     let redirect = format!("<script data-phone-redirect>{phone}</script>");
     assert!(home.contains(&redirect));
     let (_, canvas) = request(addr, "GET", "/canvas", "");
@@ -183,10 +181,7 @@ fn embedded_server_negotiates_only_shipped_assets() {
             body.contains(&format!("rel=\"license\" href=\"{license}\"")),
             "{path}"
         );
-        assert!(
-            body.contains("<a href=\"https://vimmer.dev/license\">License</a>"),
-            "{path}"
-        );
+        assert!(body.contains("<a href=\"/license\">License</a>"), "{path}");
         assert!(body.contains(&manifest["legal.css"]), "{path}");
         assert!(body.contains(&manifest["return-home.mjs"]), "{path}");
         assert!(
@@ -208,7 +203,7 @@ fn embedded_server_negotiates_only_shipped_assets() {
             "{paragraph}"
         );
     }
-    for path in ["/", "/tour", "/vimmers", "/404.html"] {
+    for path in ["/", "/tour", "/gallery", "/404.html"] {
         let (_, body) = request(addr, "GET", path, "");
         let body = String::from_utf8(body).unwrap();
         assert!(
@@ -225,20 +220,22 @@ fn embedded_server_negotiates_only_shipped_assets() {
     let canvas = String::from_utf8(canvas).unwrap();
     assert!(canvas.contains(&format!("rel=\"license\" href=\"{license}\"")));
     assert!(!canvas.contains("__VIMMER_") && !canvas.contains("<!-- VIMMER_"));
-    assert!(String::from_utf8_lossy(&html).contains("href=\"https://vimmers.dev/\""));
-    for path in ["/vimmers", "/vimmers/", "/vimmers/index.html"] {
+    assert!(String::from_utf8_lossy(&html).contains("href=\"/gallery\""));
+    assert!(home.contains(">Gallery<span"));
+    for path in ["/gallery", "/gallery/", "/gallery/index.html"] {
         let (head, body) = request(addr, "GET", path, "");
         assert!(head.starts_with("http/1.1 200"), "{path}");
         assert!(head.contains("content-type: text/html"));
         let body = String::from_utf8(body).unwrap();
-        assert!(body.contains(&manifest["vimmers/gallery.mjs"]));
-        assert!(body.contains("href=\"https://vimmer.dev/\""));
+        assert!(body.contains("<title>Gallery — Vimmer</title>"));
+        assert!(body.contains(&manifest["gallery/gallery.mjs"]));
+        assert!(body.contains("href=\"/\""));
         assert!(body.contains(&manifest["drawing-dialog.css"]));
         assert!(body.contains(&format!("<script>{phone}</script>")));
         assert!(!body.contains("<script data-phone-redirect>"));
         assert!(!body.contains(&manifest["return-home.mjs"]));
-        let live = manifest.get("vimmers/ton-live.mjs");
-        let mock = manifest.get("vimmers/ton-mock.mjs");
+        let live = manifest.get("gallery/ton-live.mjs");
+        let mock = manifest.get("gallery/ton-mock.mjs");
         assert!(live.is_none() || mock.is_none());
         let (mode, module) = if let Some(url) = live {
             ("live", url.as_str())
@@ -251,10 +248,11 @@ fn embedded_server_negotiates_only_shipped_assets() {
         assert!(body.contains(&format!("data-ton-module=\"{module}\"")));
     }
     for path in [
+        "/vimmers",
         "/collection",
         "/collection/",
         "/collection/tonconnect-manifest.json",
-        "/vimmers/tonconnect-manifest.json",
+        "/gallery/tonconnect-manifest.json",
     ] {
         let (head, _) = request(addr, "GET", path, "");
         assert!(head.starts_with("http/1.1 404"), "{path}");
@@ -264,11 +262,11 @@ fn embedded_server_negotiates_only_shipped_assets() {
     assert!(head.contains("content-type: application/json"));
     assert!(head.contains("cache-control: no-cache"));
     let wallet: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(wallet["url"], "https://vimmers.dev");
-    assert_eq!(wallet["name"], "Vimmers");
+    assert_eq!(wallet["url"], "https://vimmer.dev");
+    assert_eq!(wallet["name"], "Vimmer");
     assert_eq!(
         wallet["iconUrl"],
-        format!("https://vimmers.dev{}", manifest["assets/vimmy-wallet.png"])
+        format!("https://vimmer.dev{}", manifest["assets/vimmy-wallet.png"])
     );
     let (head, _) = request(addr, "GET", "/canvas/", "");
     assert!(head.starts_with("http/1.1 308"));
@@ -291,7 +289,7 @@ fn embedded_server_negotiates_only_shipped_assets() {
     let (head, handoff) = request(addr, "GET", &manifest["drawing-handoff.mjs"], "");
     assert!(head.starts_with("http/1.1 200"));
     let handoff = String::from_utf8(handoff).unwrap();
-    assert!(handoff.contains("'https://vimmer.dev'") && handoff.contains("'https://vimmers.dev'"));
+    assert!(handoff.contains("new URL('/gallery', location.origin)"));
     assert!(canvas.contains(&manifest["drawing-dialog.css"]));
     assert!(String::from_utf8_lossy(&html).contains(&manifest["site.css"]));
     let (glue_head, glue) = request(addr, "GET", &manifest["vimmer.js"], "");

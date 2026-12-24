@@ -121,7 +121,7 @@
         <button id="download-webp" type="button" title="Download WebP">Download</button>
         <button id="copy-vms" type="button" title="Copy Vimmerscript" aria-live="polite">Copy</button>
       </div>
-      <button id="open-vimmers-draft" type="button" aria-label="Make it yours (opens Vimmers in a new tab)">Make it yours<span class="selection-arrow" aria-hidden="true">→</span></button>
+      <button id="open-gallery-draft" type="button" aria-label="Make it yours (opens Gallery in a new tab)">Make it yours<span class="selection-arrow" aria-hidden="true">→</span></button>
     </footer>
   </dialog>
   <div id="canvas-text" hidden>
@@ -158,7 +158,7 @@
       canvas.parentElement.setAttribute("aria-label", "Vimmer drawing playback");
     }
     const from = params.get("from");
-    const fromGallery = from === "vimmers";
+    const fromGallery = from === "gallery";
     const lesson = lessonNumber(from);
     const incoming = window.opener && fromGallery
       ? receiveDrawing(galleryPage.origin, ["vms", "vma"])
@@ -328,7 +328,7 @@
       const footer = drawingExport.querySelector("footer");
       const copy = footer.querySelector("#copy-vms");
       const download = footer.querySelector("#download-webp");
-      const draftLink = footer.querySelector("#open-vimmers-draft");
+      const draftLink = footer.querySelector("#open-gallery-draft");
       let frame = 0;
       let vma, vms;
       const showError = message => {

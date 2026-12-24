@@ -20,38 +20,25 @@ fn mime(name: &str) -> &'static str {
     }
 }
 
-struct Sites {
-    site: String,
-    gallery: String,
-}
-
-// Each TON network has its own pair of sites. Builds bake their origins into the
-// pages, so a release cannot link its visitors into another environment.
-fn sites(network: &str) -> io::Result<Sites> {
+fn site_origin(network: &str) -> io::Result<String> {
     let origins: serde_json::Value =
         serde_json::from_str(&fs::read_to_string("deploy/origins.json")?)?;
-    let origin = |site: &str| -> io::Result<String> {
-        origins[network][site]
-            .as_str()
-            .filter(|value| value.starts_with("https://"))
-            .map(str::to_owned)
-            .ok_or_else(|| {
-                io::Error::other(format!(
-                    "deploy/origins.json: {network} must define https origins for vimmer and vimmers"
-                ))
-            })
-    };
-    Ok(Sites {
-        site: origin("vimmer")?,
-        gallery: origin("vimmers")?,
-    })
+    origins[network]["vimmer"]
+        .as_str()
+        .filter(|value| value.starts_with("https://"))
+        .map(str::to_owned)
+        .ok_or_else(|| {
+            io::Error::other(format!(
+                "deploy/origins.json: {network} must define an https origin for vimmer"
+            ))
+        })
 }
 
 struct Site<'a> {
     root: &'a Path,
     urls: BTreeMap<&'static str, String>,
     files: Vec<String>,
-    sites: Sites,
+    origin: String,
     repository: Option<String>,
 }
 
@@ -77,16 +64,9 @@ impl Site<'_> {
         for &(token, name) in links {
             replace(&mut text, token, &self.urls[name])?;
         }
-        self.origins(&mut text);
         Ok(text)
     }
 
-    fn origins(&self, text: &mut String) {
-        *text = text.replace("__VIMMER_SITE_ORIGIN__", &self.sites.site);
-        *text = text.replace("__VIMMER_GALLERY_ORIGIN__", &self.sites.gallery);
-    }
-
-    // Legal links are the same on both sites; the pages themselves live on the Vimmer site.
     fn legal(&self, text: &mut String) -> io::Result<()> {
         replace(text, "__VIMMER_LICENSE__", &self.urls["LICENSE.txt"])?;
         // The colophon offers the repository only once the manifest names one. Optional tokens are
@@ -123,9 +103,9 @@ impl Site<'_> {
             ("/canvas", "canvas/index.html"),
             ("/tour", "tour/index.html"),
             ("/tour/", "tour/index.html"),
-            ("/status", "vimmers/status.html"),
-            ("/vimmers", "vimmers/index.html"),
-            ("/vimmers/", "vimmers/index.html"),
+            ("/status", "gallery/status.html"),
+            ("/gallery", "gallery/index.html"),
+            ("/gallery/", "gallery/index.html"),
             ("/privacy", "privacy/index.html"),
             ("/privacy/", "privacy/index.html"),
             ("/terms", "terms/index.html"),
@@ -191,7 +171,7 @@ pub fn prepare(
         root,
         urls: BTreeMap::new(),
         files: Vec::new(),
-        sites: sites(network)?,
+        origin: site_origin(network)?,
         // Cargo exports the manifest's repository to the build script; absent means no Source link yet.
         repository: env::var("CARGO_PKG_REPOSITORY")
             .ok()
@@ -269,18 +249,18 @@ pub fn prepare(
             "vimmer-preview.mjs",
             &[("./vimmer-preview-core.mjs", "vimmer-preview-core.mjs")][..],
         ),
-        ("vimmers/status.css", &[][..]),
-        ("vimmers/status.mjs", &[][..]),
-        ("vimmers/gallery.css", &[][..]),
-        ("vimmers/draft-store.mjs", &[][..]),
+        ("gallery/status.css", &[][..]),
+        ("gallery/status.mjs", &[][..]),
+        ("gallery/gallery.css", &[][..]),
+        ("gallery/draft-store.mjs", &[][..]),
         (
-            "vimmers/gallery.mjs",
+            "gallery/gallery.mjs",
             &[
                 ("../vimmer-preview-core.mjs", "vimmer-preview-core.mjs"),
                 ("../pointer-focus.mjs", "pointer-focus.mjs"),
                 ("../drawing-handoff.mjs", "drawing-handoff.mjs"),
                 ("../drawing-dialog.mjs", "drawing-dialog.mjs"),
-                ("./draft-store.mjs", "vimmers/draft-store.mjs"),
+                ("./draft-store.mjs", "gallery/draft-store.mjs"),
             ][..],
         ),
         (
@@ -297,16 +277,16 @@ pub fn prepare(
         site.asset(name, text.as_bytes())?;
     }
     if ton_mode.is_some() {
-        let name = "vimmers/ton-live.mjs";
+        let name = "gallery/ton-live.mjs";
         site.asset(name, &fs::read(root.join(name))?)?;
     }
     // Wallets fetch this stable URL without the browser's HTML or asset manifest.
     site.write(
         "tonconnect-manifest.json",
         &serde_json::to_vec_pretty(&serde_json::json!({
-            "url": site.sites.gallery,
-            "name": "Vimmers",
-            "iconUrl": format!("{}{}", site.sites.gallery, site.urls["assets/vimmy-wallet.png"]),
+            "url": site.origin,
+            "name": "Vimmer",
+            "iconUrl": format!("{}{}", site.origin, site.urls["assets/vimmy-wallet.png"]),
         }))?,
     )?;
     site.write(
@@ -356,24 +336,24 @@ pub fn prepare(
             ][..],
         ),
         (
-            "vimmers/index.html",
+            "gallery/index.html",
             &[
                 icon,
                 typography,
                 css,
                 ("/drawing-dialog.css", "drawing-dialog.css"),
-                ("/vimmers/gallery.css", "vimmers/gallery.css"),
-                ("/vimmers/gallery.mjs", "vimmers/gallery.mjs"),
+                ("/gallery/gallery.css", "gallery/gallery.css"),
+                ("/gallery/gallery.mjs", "gallery/gallery.mjs"),
             ][..],
         ),
         (
-            "vimmers/status.html",
+            "gallery/status.html",
             &[
                 icon,
                 typography,
                 css,
-                ("/vimmers/status.css", "vimmers/status.css"),
-                ("/vimmers/status.mjs", "vimmers/status.mjs"),
+                ("/gallery/status.css", "gallery/status.css"),
+                ("/gallery/status.mjs", "gallery/status.mjs"),
             ][..],
         ),
         (
@@ -394,14 +374,14 @@ pub fn prepare(
         if text.contains("/* PHONE_ENTRY */") {
             replace(&mut text, "/* PHONE_ENTRY */", phone_entry.trim_end())?;
         }
-        if name == "vimmers/index.html" {
+        if name == "gallery/index.html" {
             replace(
                 &mut text,
                 "__VIMMER_TON_MODE__",
                 ton_mode.unwrap_or("preview"),
             )?;
             let module = ton_mode
-                .and_then(|mode| site.urls.get(format!("vimmers/ton-{mode}.mjs").as_str()))
+                .and_then(|mode| site.urls.get(format!("gallery/ton-{mode}.mjs").as_str()))
                 .map_or("", String::as_str);
             replace(&mut text, "__VIMMER_TON_MODULE__", module)?;
         }
@@ -428,7 +408,7 @@ pub fn prepare(
             replace(
                 &mut text,
                 "<!-- SITE_DOMAIN -->Home",
-                site.sites.site.trim_start_matches("https://"),
+                site.origin.trim_start_matches("https://"),
             )?;
             let doom_url = site.urls.get(DOOM).map(serde_json::to_string).transpose()?;
             replace(
@@ -437,9 +417,6 @@ pub fn prepare(
                 doom_url.as_deref().unwrap_or("null"),
             )?;
         }
-        // Canvas embeds the 404 body, whose colophon carries its own origin tokens, so origins
-        // and legal links are resolved after that embedding.
-        site.origins(&mut text);
         site.legal(&mut text)?;
         site.write(name, text.as_bytes())?;
     }

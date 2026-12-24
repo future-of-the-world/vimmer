@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { domains, gallery, galleryErrors, site, webglScreens } from './catalog.mjs';
+import { domain, gallery, galleryErrors, site, webglScreens } from './catalog.mjs';
 
 const root = resolve(process.env.WEB_BUILD || fileURLToPath(new URL('../../../target/web/', import.meta.url)));
 // Pin HTML to the same manifest even if a new build is published during review.
@@ -16,8 +16,8 @@ const assets = JSON.parse(read('asset-manifest.json'));
 const paths = new Set(Object.values(assets));
 const pages = new Map();
 const preview = assets['vimmer-preview-core.mjs'];
-const galleryJS = assets['vimmers/gallery.mjs'];
-const store = assets['vimmers/draft-store.mjs'];
+const galleryJS = assets['gallery/gallery.mjs'];
+const store = assets['gallery/draft-store.mjs'];
 const tour = read('tour/index.html');
 for (const [i, [,heading]] of [...tour.matchAll(/<h2>(.*?)<\/h2>/g)].entries()) {
   site.tour[`lesson-${i+1}`] = `${i+1} · ${heading}`;
@@ -65,11 +65,11 @@ a:visited b{color:#72537b}a:hover,a:focus{background:#d4d6d1}b{color:#23624d;fon
 [hidden],section:not(:has(a:not([hidden]))),article:not(:has(a:not([hidden]))){display:none}
 @media(max-width:46rem){a{display:block}b{display:block}}
 </style><h1>Vimmer · ${visibleCount} UI states</h1>
-<p>Local snapshots · ${[domains.vimmers,domains.vimmer].map((s,i)=>`<a style="display:inline;padding:0;text-decoration:underline" href="#site${i}">${s}</a>`).join(' / ')}</p>
+<p>Local snapshots · ${['Gallery','Vimmer'].map((s,i)=>`<a style="display:inline;padding:0;text-decoration:underline" href="#site${i}">${s}</a>`).join(' / ')}</p>
 <p><small>Each page shows one state. Use Back to return. Names, amounts and dynamic errors are examples. No live wallet, transactions or external apps.</small></p>
 <input type="search" aria-label="Filter states" placeholder="Filter by route or message…">
 ${[gallery,site].map((groups,i) => `<article id="site${i}">
-  <h2>${i?domains.vimmer:domains.vimmers}</h2>${Object.entries(groups).map(section).join('')}
+  <h2>${i?'Vimmer':'Gallery'}</h2>${Object.entries(groups).map(section).join('')}
 </article>`).join('')}
 <script>
 const search=document.querySelector('input');
@@ -88,7 +88,7 @@ function snapshot(info) {
   const canvas = !info.gallery && !['home','tour'].includes(group);
   const webgl = group==='canvas' && Object.hasOwn(webglScreens,state);
   const standalone = webgl || (state==='missing' && (group==='home' || group==='gallery'));
-  const file = standalone ? '404.html' : info.gallery ? 'vimmers/index.html' : canvas ? 'canvas/index.html' :
+  const file = standalone ? '404.html' : info.gallery ? 'gallery/index.html' : canvas ? 'canvas/index.html' :
     group === 'tour' ? 'tour/index.html' : 'index.html';
   let html = read(file).replace(' data-phone-redirect','');
   if (standalone) {
@@ -105,7 +105,7 @@ function snapshot(info) {
       const art = readFileSync(new URL(`./${state}.svg`,import.meta.url),'utf8');
       html = html.replace(/<svg[\s\S]*?<\/svg>/, art);
     }
-    html = html.replace('<!-- SITE_DOMAIN -->Home', info.gallery?domains.vimmers:domains.vimmer);
+    html = html.replace('<!-- SITE_DOMAIN -->Home', domain);
   } else if (info.gallery) {
     html = html.replace(/data-ton-module="[^"]*"/, 'data-ton-module="/mock/gallery.mjs"')
       .replace(/data-mode="[^"]*"/, `data-mode="${state==='unconfigured'?'preview':'live'}"`);
@@ -135,7 +135,7 @@ function snapshot(info) {
     </script>`).replace('</body>','<script type="module" src="/mock/page.mjs"></script></body>');
 }
 
-for (const name of ['index.html','404.html','vimmers/index.html','canvas/index.html',galleryJS]) read(name);
+for (const name of ['index.html','404.html','gallery/index.html','canvas/index.html',galleryJS]) read(name);
 const types = {'.css':'text/css','.js':'text/javascript','.mjs':'text/javascript','.wasm':'application/wasm',
   '.svg':'image/svg+xml','.png':'image/png','.webp':'image/webp','.ttf':'font/ttf','.woff2':'font/woff2'};
 const scripts = new Set(['gallery','page','canvas']);
@@ -160,14 +160,14 @@ const server = createServer((req,res) => {
       return send(readFileSync(sdk),types['.js']);
     }
     const mock = /^\/mock\/(\w+)\.mjs$/.exec(pathname)?.[1];
-    if (mock==='unavailable') return send('throw Error("Failed to fetch dynamically imported module: /vimmers/ton-live.mjs")',types['.mjs']);
+    if (mock==='unavailable') return send('throw Error("Failed to fetch dynamically imported module: /gallery/ton-live.mjs")',types['.mjs']);
     if (scripts.has(mock)) return send(readFileSync(new URL(`./${mock}.mjs`,import.meta.url)),types['.mjs']);
     if (pathname === galleryJS) {
       let script = read(pathname).replace(store,'/mock/gallery.mjs');
       if (req.url.includes('?loading')) script = script.replace('void preparePreview();', 'void new Promise(() => {});');
       return send(script,types['.mjs']);
     }
-    if (paths.has(pathname) && ![store,assets['vimmers/ton-live.mjs']].includes(pathname)) {
+    if (paths.has(pathname) && ![store,assets['gallery/ton-live.mjs']].includes(pathname)) {
       return send(readFileSync(join(root,pathname)), types[extname(pathname)] || 'text/plain',200,true);
     }
     send('Not found','text/plain',404);

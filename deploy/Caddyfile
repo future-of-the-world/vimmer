@@ -5,7 +5,8 @@
 	respond @legacy 404
 	rewrite /canvas /canvas/index.html
 	rewrite /tour /tour/index.html
-	rewrite /vimmers /vimmers/index.html
+	rewrite /gallery /gallery/index.html
+	rewrite /status /gallery/status.html
 	rewrite /privacy /privacy/index.html
 	rewrite /terms /terms/index.html
 	rewrite /license /license/index.html

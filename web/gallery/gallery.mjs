@@ -1,7 +1,7 @@
 import { renderVmaPreview, renderDraftPreview, validateMintVma } from '../vimmer-preview-core.mjs';
 import { bindPointerFocus } from '../pointer-focus.mjs';
 import { bindBackdropDismiss, drawingSizeLabel } from '../drawing-dialog.mjs';
-import { canvasSite, receiveDrawing, sendDrawing } from '../drawing-handoff.mjs';
+import { receiveDrawing, sendDrawing } from '../drawing-handoff.mjs';
 import { deleteDraft, drawingCache, loadDrafts, renameDraft, reserveRetry, saveDraft, saveMint } from './draft-store.mjs';
 
 // Old mock links carried an optional build marker. Leave other gallery URLs alone.
@@ -64,7 +64,7 @@ function drawingSvg(label) {
   return svg;
 }
 
-function preview(item, stageClass = 'vimmers-stage', ready = () => {}) {
+function preview(item, stageClass = 'gallery-stage', ready = () => {}) {
   const stage = node('div', '', stageClass);
   const picture = drawingSvg(`Preview of ${item.handle}`);
   stage.append(picture);
@@ -153,7 +153,7 @@ bindPreview(detailPicture, drawNote, async () => {
   if (!detailItem || launchToken) return;
   const item = detailItem, token = launchToken = {};
   try {
-    await sendDrawing(new URL('/canvas?from=vimmers', canvasSite), async () => ({
+    await sendDrawing(new URL('/canvas?from=gallery', location.origin), async () => ({
       kind: 'vma', data: item.bytes.slice().buffer,
     }));
     if (launchToken === token && detail.open) detail.close();
@@ -173,7 +173,7 @@ function drawingCard(item, activate = () => openDetail(item)) {
   li.tabIndex = 0;
   li.setAttribute('aria-label', item.handle);
   li.setAttribute('aria-haspopup', 'dialog');
-  const info = node('div', '', 'vimmers-info');
+  const info = node('div', '', 'gallery-info');
   const mark = node('span', '', 'drawing-mark');
   mark.hidden = true;
   const heading = node('h3', item.handle);
@@ -489,7 +489,7 @@ window.addEventListener('keydown', event => {
   }
   if (active?.isContentEditable || active?.closest('input, textarea, select')) return;
   event.preventDefault();
-  location.assign(document.querySelector('#vimmers-name a').href);
+  location.assign(document.querySelector('#gallery-name a').href);
 }, { capture: true });
 
 document.addEventListener('keydown', event => {
@@ -957,7 +957,7 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
     if (launching) return;
     launching = true;
     try {
-      await sendDrawing(new URL('/canvas?from=vimmers', canvasSite), async () => ({
+      await sendDrawing(new URL('/canvas?from=gallery', location.origin), async () => ({
         kind: 'vma', data: bytes.slice().buffer,
       }));
       if (draft.open) dismissDraft();
@@ -1374,7 +1374,7 @@ const restored = loadDrafts().then(async records => {
   draftsLoading = false;
   update();
 });
-void receiveDrawing(canvasSite, ['vma']).then(async drawing => {
+void receiveDrawing(location.origin, ['vma']).then(async drawing => {
   await restored;
   if (drawing) addDraft({ id: crypto.randomUUID(), handle: '', bytes: new Uint8Array(drawing.data) }, true);
 });

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 
 // Snapshots review the testnet build, the default of the web build script.
 const origins = JSON.parse(readFileSync(new URL('../../../deploy/origins.json', import.meta.url), 'utf8')).testnet;
-export const domains = {vimmer:new URL(origins.vimmer).hostname, vimmers:new URL(origins.vimmers).hostname};
+export const domain = new URL(origins.vimmer).hostname;
 
 // Keys are stable review URLs. Labels double as searchable examples of dynamic errors.
 const loadError = 'Could not load drawings — reload page';
@@ -45,7 +45,7 @@ export const gallery = {
     ...Object.fromEntries(Object.keys(galleryErrors).map(key=>[key, loadError])),
     unconfigured: 'TON is not configured in this build',
     unavailable: loadError,
-    noscript: 'Enable JavaScript to view the drawings', missing: `Page not found · Sad Vimmy · ${domains.vimmers} →`,
+    noscript: 'Enable JavaScript to view the drawings', missing: `Page not found · Sad Vimmy · ${domain} →`,
   },
   find: { empty: 'Type or paste a name', loading: 'Searching · no results yet', prefix: 'Prefix matches',
     exact: 'Exact match first', missing: 'No names start with missing',
@@ -73,7 +73,7 @@ export const webglScreens = {
 };
 
 export const site = {
-  home: { canvas: 'Canvas selected', tour: 'Interactive tour selected', gallery: 'Vimmers selected', missing: `Page not found · Sad Vimmy · ${domains.vimmer} →` },
+  home: { canvas: 'Canvas selected', tour: 'Interactive tour selected', gallery: 'Gallery selected', missing: `Page not found · Sad Vimmy · ${domain} →` },
   canvas: { loading: 'Loading…', empty: 'Blank Canvas', drawing: 'Drawing on Canvas', fullmap: 'Fullmap',
     ...webglScreens,
     missing: 'No drawing received',

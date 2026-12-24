@@ -8,7 +8,7 @@ const browser = await chromium.launch({ channel: 'chrome', headless: true });
 try {
   const context = await browser.newContext(devices['iPhone 13']);
   const viewer = await context.newPage();
-  await viewer.goto(new URL('/canvas?from=vimmers', base).href);
+  await viewer.goto(new URL('/canvas?from=gallery', base).href);
   await checkCanvasGestures(viewer);
   console.log(`PASS: mobile Canvas and Fullmap drag and zoom at ${base.origin}, with pinch ignored and no runtime error or page zoom.`);
   if (process.env.VIMMER_GALLERY_URL) {

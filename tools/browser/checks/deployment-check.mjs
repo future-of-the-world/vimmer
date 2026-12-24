@@ -18,7 +18,7 @@ assert.match(encoded.headers.get('content-type'), /^application\/wasm\b/);
 assert.match(encoded.headers.get('cache-control'), /max-age=31536000.*immutable/);
 assert.match(encoded.headers.get('vary'), /Accept-Encoding/i);
 assert.match(encoded.headers.get('content-encoding'), /^(gzip|br)$/);
-for (const path of ['/', '/canvas', '/tour', '/privacy', '/terms', '/license', '/asset-manifest.json']) {
+for (const path of ['/', '/canvas', '/tour', '/gallery', '/status', '/privacy', '/terms', '/license', '/asset-manifest.json']) {
   const response = await fetch(new URL(path, base), { method: 'HEAD' });
   assert.equal(response.status, 200, path);
   assert.match(response.headers.get('cache-control'), /no-cache/);

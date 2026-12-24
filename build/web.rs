@@ -217,11 +217,11 @@ pub fn build(out: &Path) -> io::Result<()> {
         run(
             Command::new("node")
                 .arg("ton/build/build-vimmers.mjs")
-                .arg(bundle.join("vimmers/ton-live.mjs")),
+                .arg(bundle.join("gallery/ton-live.mjs")),
             "install the wallet build dependencies with npm ci --prefix ton",
         )?;
     }
-    // The site environment follows the TON network: testnet publishes the .dev sites, mainnet .fun.
+    // The site environment follows the TON network: testnet publishes the .dev site, mainnet .fun.
     let network = env::var("VIMMER_TON_NETWORK").unwrap_or_else(|_| "testnet".into());
     let assets = assets::prepare(
         &bundle,
@@ -280,17 +280,17 @@ pub fn build(out: &Path) -> io::Result<()> {
     // payloads in new static uploads. Never remove previous immutable URLs.
     // Remove retired route trees, including their compression sidecars.
     // No current or immutable assets live under these paths.
-    for name in ["play", "guides", "collection"] {
+    for name in ["play", "guides", "collection", "vimmers"] {
         let retired = public.join(name);
         if retired.try_exists()? {
             fs::remove_dir_all(retired)?;
         }
     }
-    for name in assets.legacy_paths.into_iter().chain([
-        "docs/index.html",
-        "docs/guides/index.html",
-        "vimmers/tonconnect-manifest.json",
-    ]) {
+    for name in assets
+        .legacy_paths
+        .into_iter()
+        .chain(["docs/index.html", "docs/guides/index.html"])
+    {
         for suffix in ["", ".gz", ".br"] {
             let file = public.join(format!("{name}{suffix}"));
             if file.try_exists()? {

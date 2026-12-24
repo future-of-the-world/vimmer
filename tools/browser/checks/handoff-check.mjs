@@ -4,15 +4,20 @@ import { checkCanvasGestures } from '../lib/canvas-gestures.mjs';
 import { checkMobilePlaybackSpeed } from '../lib/canvas-playback.mjs';
 
 const base = new URL(process.env.VIMMER_URL || 'http://127.0.0.1:8000');
-const desktop = 'https://vimmer.dev';
-const gallery = 'https://vimmers.dev';
+const desktop = base.origin;
+const gallery = desktop + '/gallery';
 const manifestResponse = await fetch(new URL('/asset-manifest.json', base));
 assert(manifestResponse.ok);
 const assets = await manifestResponse.json();
 const handoff = assets['drawing-handoff.mjs'];
 const previewEngine = assets['vimmer_preview_engine.js'];
 const fixtureModule = '/handoff-test-backend.mjs';
-const draftStore = assets['vimmers/draft-store.mjs'];
+const galleryResponse = await fetch(gallery);
+assert(galleryResponse.ok);
+const galleryHtml = (await galleryResponse.text())
+  .replace(/data-mode="[^"]*"/, 'data-mode="live"')
+  .replace(/data-ton-module="[^"]*"/, `data-ton-module="${fixtureModule}"`);
+const draftStore = assets['gallery/draft-store.mjs'];
 assert(handoff && previewEngine && draftStore);
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 async function openContext(options, {holdDraftChecks = false} = {}) {
@@ -22,11 +27,11 @@ async function openContext(options, {holdDraftChecks = false} = {}) {
       if (event.data?.type === 'drawing') window.receivedDrawing = event.data.drawing;
     });
   });
-  // Run on distinct production origins without hitting either public deployment.
+  // Let the browser load the real same-origin assets; only replace the TON backend.
   await context.route('**/*', async route => {
     const url = new URL(route.request().url());
-    if (url.origin !== desktop && url.origin !== gallery) return route.abort();
-    if (url.pathname === '/large-drawing-test' && url.origin === desktop) {
+    if (url.origin !== desktop) return route.abort();
+    if (url.pathname === '/large-drawing-test') {
       return route.fulfill({ contentType: 'text/html', body: `
         <button data-shape="wide">Send large drawing</button>
         <button data-shape="dense">Send dense drawing</button>
@@ -68,7 +73,7 @@ async function openContext(options, {holdDraftChecks = false} = {}) {
         </script>` });
     }
     // Only the browser harness supplies fixture drawings. Release HTML and code use the chain.
-    if (url.origin === gallery && url.pathname === fixtureModule) {
+    if (url.pathname === fixtureModule) {
       return route.fulfill({ contentType: 'text/javascript', body: `
         import init, { compile_vms } from '${previewEngine}';
         await init();
@@ -206,15 +211,10 @@ async function openContext(options, {holdDraftChecks = false} = {}) {
         };
       ` });
     }
-    const pathname = url.origin === gallery && url.pathname === '/' ? '/vimmers' : url.pathname;
-    const response = await route.fetch({ url: new URL(pathname + url.search, base).href });
-    if (url.origin === gallery && url.pathname === '/') {
-      const body = (await response.text())
-        .replace(/data-mode="[^"]*"/, 'data-mode="live"')
-        .replace(/data-ton-module="[^"]*"/, `data-ton-module="${fixtureModule}"`);
-      return route.fulfill({ response, body });
+    if (url.pathname === '/gallery') {
+      return route.fulfill({ contentType: 'text/html', body: galleryHtml });
     }
-    await route.fulfill({ response });
+    await route.continue();
   });
   return context;
 }
@@ -248,12 +248,12 @@ try {
       };
     }
   });
-  await samples.goto(`${gallery}/?offers=demo&v=9b37ccf`);
+  await samples.goto(`${gallery}?offers=demo&v=9b37ccf`);
   await samples.getByRole('listitem', { name: 'vimmy', exact: true }).waitFor();
-  assert.equal(samples.url(), `${gallery}/`);
-  await samples.goto(`${gallery}/?offers=demo&v=9b37ccf&keep=ok&offers=other#anchor`);
+  assert.equal(samples.url(), gallery);
+  await samples.goto(`${gallery}?offers=demo&v=9b37ccf&keep=ok&offers=other#anchor`);
   await samples.getByRole('listitem', { name: 'vimmy', exact: true }).waitFor();
-  assert.equal(samples.url(), `${gallery}/?keep=ok&offers=other#anchor`);
+  assert.equal(samples.url(), `${gallery}?keep=ok&offers=other#anchor`);
   assert.equal(await samples.locator('#drawings li[aria-label="Legacy_local_drawing"]').count(), 0);
   assert.deepEqual(await samples.evaluate(() => window.legacyMintAccess), [], 'never open or delete old local mints');
   const reset = samples.getByRole('button', { name: 'Reset wallet connection' });
@@ -284,7 +284,7 @@ try {
   const [canvas] = await Promise.all([
     samples.waitForEvent('popup'), samples.keyboard.press('Enter'),
   ]);
-  assert.equal(canvas.url(), desktop + '/canvas?from=vimmers');
+  assert.equal(canvas.url(), desktop + '/canvas?from=gallery');
   await canvas.locator('#canvas-loading').waitFor({ state: 'detached', timeout: 60000 });
   assert(await canvas.locator('#error').isHidden());
   assert(await canvas.locator('#canvas-zoom').isHidden(), 'desktop Canvas has no mobile zoom controls');
@@ -319,7 +319,7 @@ try {
   });
   const exportSize = await fittedSize(exportSvg);
   const [vimmyDraft] = await Promise.all([
-    canvas.waitForEvent('popup'), canvas.getByRole('button', { name: 'Make it yours (opens Vimmers in a new tab)' }).click(),
+    canvas.waitForEvent('popup'), canvas.getByRole('button', { name: 'Make it yours (opens Gallery in a new tab)' }).click(),
   ]);
   const vimmyName = vimmyDraft.getByRole('textbox', { name: 'Name' });
   await vimmyName.waitFor();
@@ -339,14 +339,16 @@ try {
   const mobile = await openContext(devices['iPhone 13']);
   async function openMobileSample(name) {
     const mobileGallery = await mobile.newPage();
-    await mobileGallery.goto(gallery);
+    await mobileGallery.goto(desktop);
+    await mobileGallery.waitForURL(gallery);
+    assert.equal(await mobileGallery.title(), 'Gallery — Vimmer');
     await mobileGallery.getByRole('button', { name: 'Find', exact: true }).tap();
     await mobileGallery.getByRole('textbox', { name: 'Find by name' }).fill(name);
     await mobileGallery.getByRole('listitem', { name, exact: true }).tap();
     const [viewer] = await Promise.all([
       mobileGallery.waitForEvent('popup'), mobileGallery.getByRole('button', { name: 'Open in Canvas', exact: true }).tap(),
     ]);
-    assert.equal(viewer.url(), desktop + '/canvas?from=vimmers');
+    assert.equal(viewer.url(), desktop + '/canvas?from=gallery');
     return viewer;
   }
   const speedViewer = await openMobileSample('vimmy');
@@ -375,7 +377,7 @@ try {
   await viewer.touchscreen.tap(420, 190);
   await checkCanvasGestures(viewer);
   for (const key of ['Tab', 'j', 'e', 't', 'Escape']) await viewer.keyboard.press(key);
-  assert.equal(viewer.url(), desktop + '/canvas?from=vimmers');
+  assert.equal(viewer.url(), desktop + '/canvas?from=gallery');
   assert(await viewer.locator('#drawing-export').isHidden());
   assert(await viewer.locator('#canvas-text').isHidden());
   assert(await surface.evaluate(canvas => document.activeElement !== canvas));
@@ -428,7 +430,7 @@ try {
   await target.setViewportSize({ width: 390, height: 640 });
   await checkDrawingSize(draft, 3000, 1);
   await target.setViewportSize(viewport);
-  assert.equal(target.url(), gallery + '/');
+  assert.equal(target.url(), gallery);
   assert.equal(await target.evaluate(() => window.opener), null);
   await sender.waitForFunction(() => Number(document.body.dataset.sent) === 3003);
   assert(await mint.isDisabled());

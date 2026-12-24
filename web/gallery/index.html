@@ -5,27 +5,27 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <script>/* PHONE_ENTRY */</script>
   <meta name="theme-color" content="#d4d6d1">
-  <title>Vimmers</title>
+  <title>Gallery — Vimmer</title>
   <link rel="icon" type="image/svg+xml" href="/assets/vimmy.svg">
   <link rel="license" href="__VIMMER_LICENSE__">
   <link rel="stylesheet" href="/typography.css">
   <link rel="stylesheet" href="/site.css">
   <link rel="stylesheet" href="/drawing-dialog.css">
-  <link rel="stylesheet" href="/vimmers/gallery.css">
-  <script type="module" src="/vimmers/gallery.mjs"></script>
+  <link rel="stylesheet" href="/gallery/gallery.css">
+  <script type="module" src="/gallery/gallery.mjs"></script>
 </head>
-<body class="vimmers-page" data-mode="__VIMMER_TON_MODE__" data-ton-module="__VIMMER_TON_MODULE__">
+<body class="gallery-page" data-mode="__VIMMER_TON_MODE__" data-ton-module="__VIMMER_TON_MODULE__">
   <main>
-    <header class="vimmers-header">
-      <h1 id="vimmers-title"><span id="vimmers-name"><a href="__VIMMER_SITE_ORIGIN__/">Vimmer</a>s</span><span id="mobile-address" hidden></span></h1>
+    <header class="gallery-header">
+      <h1 id="gallery-title"><span id="gallery-name"><a href="/">Vimmer</a> / Gallery</span><span id="mobile-address" hidden></span></h1>
       <p id="wallet-note" role="status"></p>
-      <div class="vimmers-wallet" role="group" aria-label="TON wallet">
+      <div class="gallery-wallet" role="group" aria-label="TON wallet">
         <span id="desktop-address" hidden></span>
-        <button class="vimmers-button button" id="wallet-button" aria-describedby="wallet-note" type="button" disabled>Connect</button>
+        <button class="gallery-button button" id="wallet-button" aria-describedby="wallet-note" type="button" disabled>Connect</button>
       </div>
     </header>
-    <section aria-label="Vimmer drawings" class="vimmers-shelf">
-      <div class="vimmers-filters" role="group" aria-label="Filter drawings">
+    <section aria-label="Vimmer drawings" class="gallery-shelf">
+      <div class="gallery-filters" role="group" aria-label="Filter drawings">
         <button type="button" id="my-items" aria-pressed="true">My</button>
         <button type="button" id="find-items" aria-pressed="false" aria-keyshortcuts="/">Find</button>
       </div>
@@ -33,12 +33,12 @@
         <label id="find-prompt" hidden><span aria-hidden="true">@</span><input id="find-name" aria-label="Find by name" placeholder="Type or paste a name" autocomplete="off" spellcheck="false"></label>
         <p id="shelf-status" class="shelf-status" role="status"></p>
         <noscript><p class="shelf-status">Enable JavaScript to view the drawings</p></noscript>
-        <ul class="vimmers-grid" id="drawings" role="list"></ul>
+        <ul class="gallery-grid" id="drawings" role="list"></ul>
       </div>
     </section>
   </main>
   <footer class="colophon">
-    <a href="__VIMMER_SITE_ORIGIN__/privacy">Privacy</a><span aria-hidden="true">·</span><a href="__VIMMER_SITE_ORIGIN__/terms">Terms</a><span aria-hidden="true">·</span><a href="__VIMMER_SITE_ORIGIN__/license">License</a><!-- VIMMER_SOURCE -->
+    <a href="/privacy">Privacy</a><span aria-hidden="true">·</span><a href="/terms">Terms</a><span aria-hidden="true">·</span><a href="/license">License</a><!-- VIMMER_SOURCE -->
   </footer>
   <dialog id="drawing-detail" aria-labelledby="detail-name" autofocus>
     <div class="drawing-card drawing-dialog">
@@ -54,13 +54,13 @@
     <dialog id="drawing-draft" class="drawing-dialog" aria-label="Drawing draft" autofocus>
       <div id="draft-picture" class="drawing-dialog-preview canvas-preview" role="button" tabindex="0" aria-label="Open in Canvas"></div>
       <p id="canvas-note" role="status"></p>
-      <div id="mint-info" class="vimmers-info" hidden><strong></strong></div>
+      <div id="mint-info" class="gallery-info" hidden><strong></strong></div>
       <form id="draft-mint">
         <input id="draft-name-input" name="drawing-name" type="text" readonly required maxlength="64" autocomplete="off" aria-label="Name" title="1–64 characters: ASCII letters, digits and underscores only" aria-keyshortcuts="Enter I" placeholder="Name">
         <div id="draft-note" role="status"></div>
         <p id="draft-storage-note" role="status"></p>
-        <button class="vimmers-button" id="draft-action" type="button" disabled>Connect</button>
-        <button class="vimmers-button" id="discard-draft" type="button">Discard</button>
+        <button class="gallery-button" id="draft-action" type="button" disabled>Connect</button>
+        <button class="gallery-button" id="discard-draft" type="button">Discard</button>
       </form>
     </dialog>
   </template>

@@ -1,7 +1,7 @@
 // With server.mjs running, check all routes without a live chain or wallet.
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
-import { domains, gallery, galleryErrors, site, webglScreens } from './catalog.mjs';
+import { domain, gallery, galleryErrors, site, webglScreens } from './catalog.mjs';
 
 const origin = `http://127.0.0.1:${Number(process.argv[2] || 4173)}`;
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
@@ -57,7 +57,6 @@ try {
       const webgl = group==='canvas' && Object.hasOwn(webglScreens,state);
       if (path==='/home/missing' || path==='/gallery/missing') {
         assert(await page.getByRole('img',{name:'Sad Vimmy'}).isVisible());
-        const domain = group==='home'?domains.vimmer:domains.vimmers;
         assert.equal(await page.getByRole('link',{name:domain+' →',exact:true}).getAttribute('href'), '/');
         await Promise.all([page.waitForURL(origin+'/'),page.keyboard.press(mobile?'Escape':'Enter')]);
         continue;
@@ -183,7 +182,7 @@ try {
           const name = state==='glance' ? 'Teary Vimmy looking across a broken heart at the WebGL logo' :
             state==='heart' ? 'Crying Vimmy, a broken heart and the WebGL logo' : 'Sad Vimmy';
           assert(await page.getByRole('img',{name}).isVisible());
-          assert.equal(await page.getByRole('link',{name:domains.vimmer+' →',exact:true}).getAttribute('href'), '/');
+          assert.equal(await page.getByRole('link',{name:domain+' →',exact:true}).getAttribute('href'), '/');
           await Promise.all([page.waitForURL(origin+'/'),page.keyboard.press(mobile?'Escape':'Enter')]);
         }
       } else if (group==='export') {
