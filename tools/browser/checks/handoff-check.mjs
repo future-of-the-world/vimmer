@@ -792,6 +792,9 @@ try {
   await delayed.dialog.waitFor({state:'hidden'});
   await delayed.page.locator('#detail-picture[aria-disabled=false]').waitFor();
   assert.deepEqual(await delayed.page.locator('#detail-picture').evaluate(previewLayout), mintLayout);
+  const ton = await delayed.page.locator('#detail-ton').boundingBox();
+  assert(ton.y < mintLayout.name.bottom && ton.y + ton.height > mintLayout.name.top);
+  assert.equal(ton.x + ton.width, mintLayout.picture.right);
   assert(await drawing.evaluate(el => el === document.querySelector('#detail-picture svg')));
   assert(await original.evaluate(el => el.isConnected), 'minting promotes the original card');
   assert.match(await delayed.page.locator('#detail-ton').getAttribute('href'), /testnet\.tonviewer\.com\/test-mint$/);

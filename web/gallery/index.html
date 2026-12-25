@@ -43,8 +43,10 @@
   <dialog id="drawing-detail" class="drawing-dialog" aria-labelledby="detail-name" autofocus>
     <div id="detail-picture" class="canvas-preview" role="button" tabindex="0" aria-label="Open in Canvas"></div>
     <p id="draw-note" role="status"></p>
-    <h2 id="detail-name"><button type="button" id="reveal-name"></button></h2>
-    <div class="detail-links"><a id="detail-ton" target="_blank" rel="noopener">TON ↗</a></div>
+    <footer id="detail-info">
+      <h2 id="detail-name"><button type="button" id="reveal-name"></button></h2>
+      <a id="detail-ton" target="_blank" rel="noopener">TON ↗</a>
+    </footer>
   </dialog>
   <template id="draft-editor">
     <dialog id="drawing-draft" class="drawing-dialog" aria-label="Drawing draft" autofocus>
