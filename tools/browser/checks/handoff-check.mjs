@@ -769,12 +769,30 @@ try {
   await delayed.page.keyboard.press('j');
   assert(await isFocused(delayed.dialog.getByRole('button', {name:'Open in Canvas'})));
   await delayed.page.waitForFunction(() => !!window.releaseConfirmation);
-  const previewSize = el => [el.clientWidth, el.clientHeight, el.querySelector('svg').clientWidth, el.querySelector('svg').clientHeight];
-  const mintSize = await delayed.page.locator('#draft-picture').evaluate(previewSize);
+  const previewLayout = el => {
+    const dialog = el.closest('dialog');
+    const name = dialog.querySelector('#mint-info strong, #reveal-name');
+    const text = document.createRange();
+    text.selectNodeContents(name);
+    return {
+      card: dialog.getBoundingClientRect().toJSON(),
+      backdrop: getComputedStyle(dialog, '::backdrop').backgroundColor,
+      background: getComputedStyle(dialog).backgroundColor,
+      border: getComputedStyle(dialog).border,
+      picture: el.getBoundingClientRect().toJSON(),
+      drawing: el.querySelector('svg').getBoundingClientRect().toJSON(),
+      name: text.getBoundingClientRect().toJSON(),
+      font: getComputedStyle(name).font,
+      focused: document.activeElement === el,
+    };
+  };
+  const mintLayout = await delayed.page.locator('#draft-picture').evaluate(previewLayout);
+  const drawing = await delayed.page.locator('#draft-picture svg').elementHandle();
   await delayed.page.evaluate(() => window.releaseConfirmation());
   await delayed.dialog.waitFor({state:'hidden'});
   await delayed.page.locator('#detail-picture[aria-disabled=false]').waitFor();
-  assert.deepEqual(await delayed.page.locator('#detail-picture').evaluate(previewSize), mintSize);
+  assert.deepEqual(await delayed.page.locator('#detail-picture').evaluate(previewLayout), mintLayout);
+  assert(await drawing.evaluate(el => el === document.querySelector('#detail-picture svg')));
   assert(await original.evaluate(el => el.isConnected), 'minting promotes the original card');
   assert.match(await delayed.page.locator('#detail-ton').getAttribute('href'), /testnet\.tonviewer\.com\/test-mint$/);
   await delayed.page.keyboard.press('Escape');

@@ -40,15 +40,11 @@
   <footer class="colophon">
     <a href="/privacy">Privacy</a><span aria-hidden="true">·</span><a href="/terms">Terms</a><span aria-hidden="true">·</span><a href="/license">License</a><!-- VIMMER_SOURCE -->
   </footer>
-  <dialog id="drawing-detail" aria-labelledby="detail-name" autofocus>
-    <div class="drawing-card drawing-dialog">
-      <div id="detail-picture" class="canvas-preview" role="button" tabindex="0" aria-label="Open in Canvas"></div>
-      <p id="draw-note" role="status"></p>
-      <footer>
-        <h2 id="detail-name"><button type="button" id="reveal-name"></button></h2>
-        <a id="detail-ton" target="_blank" rel="noopener">TON ↗</a>
-      </footer>
-    </div>
+  <dialog id="drawing-detail" class="drawing-dialog" aria-labelledby="detail-name" autofocus>
+    <div id="detail-picture" class="canvas-preview" role="button" tabindex="0" aria-label="Open in Canvas"></div>
+    <p id="draw-note" role="status"></p>
+    <h2 id="detail-name"><button type="button" id="reveal-name"></button></h2>
+    <div class="detail-links"><a id="detail-ton" target="_blank" rel="noopener">TON ↗</a></div>
   </dialog>
   <template id="draft-editor">
     <dialog id="drawing-draft" class="drawing-dialog" aria-label="Drawing draft" autofocus>

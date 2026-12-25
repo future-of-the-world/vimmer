@@ -139,11 +139,11 @@ detail.addEventListener('keydown', event => {
       event.shiftKey || event.metaKey || !['j','k'].includes(event.key)) return;
   const actions = reveal.disabled ? [detailPicture, detailTon] : [detailPicture, reveal, detailTon];
   const index = actions.indexOf(event.target);
-  if (index < 0) return;
+  if (index < 0 && event.target !== detail) return;
   event.preventDefault();
   actions[index + (event.key === 'j' ? 1 : -1)]?.focus();
 });
-bindBackdropDismiss(detail, () => detail.close(), detail.querySelector('.drawing-card'));
+bindBackdropDismiss(detail, () => detail.close());
 detail.addEventListener('close', () => {
   launchToken = detailItem = null;
   detailPicture.replaceChildren();
@@ -187,21 +187,30 @@ function drawingCard(item, activate = () => openDetail(item)) {
   return { element: li, item, mark, heading };
 }
 
-function openDetail(item) {
+function openDetail(item, rendered, focusPicture = true) {
   detailItem = item;
   drawNote.textContent = '';
   detailTon.href = explorer(item.address);
   detailPicture.setAttribute('aria-disabled', 'true');
   reveal.setAttribute('aria-label', item.handle);
-  reveal.removeAttribute('aria-expanded');
-  const stage = preview(item, 'drawing-dialog-preview', dimensions => {
-    if (detailPicture.firstChild !== stage) return;
-    detailPicture.setAttribute('aria-disabled', String(!dimensions));
-  });
-  detailPicture.replaceChildren(stage);
+  if (rendered) {
+    // Keep the draft's SVG and full name in place through confirmation.
+    reveal.setAttribute('aria-expanded', 'true');
+    const stage = node('div', '', 'drawing-dialog-preview');
+    stage.append(...rendered.childNodes);
+    detailPicture.replaceChildren(stage);
+    detailPicture.setAttribute('aria-disabled', 'false');
+  } else {
+    reveal.removeAttribute('aria-expanded');
+    const stage = preview(item, 'drawing-dialog-preview', dimensions => {
+      if (detailPicture.firstChild !== stage) return;
+      detailPicture.setAttribute('aria-disabled', String(!dimensions));
+    });
+    detailPicture.replaceChildren(stage);
+  }
   detail.showModal();
   fitName();
-  detailPicture.focus({ preventScroll: true });
+  if (focusPicture) detailPicture.focus({ preventScroll: true });
 }
 
 function card(item) {
@@ -1364,8 +1373,9 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
   }
   return { show: showDraft, sync, enqueue, activeNote:()=>draft.open ? note : null, confirmed(item,competing) {
     if (!draft.open) return;
+    const focusPicture = document.activeElement === picture;
     closeDraft();
-    if (competing || owns(item) || finding) openDetail(item);
+    if (competing || owns(item) || finding) openDetail(item, previewReady ? picture : null, focusPicture);
     else mine.focus();
   } };
 }
