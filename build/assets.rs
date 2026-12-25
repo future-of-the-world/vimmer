@@ -74,7 +74,7 @@ impl Site<'_> {
         let source = self.repository.as_deref().map_or(String::new(), |repository| {
             format!(
                 "<span aria-hidden=\"true\">·</span>\
-                 <a href=\"{repository}\">GitHub<span class=\"selection-arrow\" aria-hidden=\"true\">→</span></a>"
+                 <a href=\"{repository}\">GitHub</a>"
             )
         });
         *text = text.replace("<!-- VIMMER_SOURCE -->", &source);

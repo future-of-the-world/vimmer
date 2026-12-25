@@ -94,8 +94,6 @@ pre { overflow-x: auto; padding: 1rem; background: #e1e3dd; }
 }
 .colophon a { text-decoration: none; }
 .colophon a:hover, .colophon a:focus-visible { text-decoration: underline; text-underline-offset: .25em; }
-.colophon .selection-arrow { display: none; }
-.colophon a:hover .selection-arrow, .colophon a:focus-visible .selection-arrow { display: inline; }
 .practice { margin-top: 1.1rem; padding-top: .85rem; border-top: 1px solid #abb0a6; }
 .practice p { margin: 0 0 .65rem; }
 .practice-task { font-weight: bold; }

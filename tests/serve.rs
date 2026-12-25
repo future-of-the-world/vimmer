@@ -186,7 +186,7 @@ fn embedded_server_negotiates_only_shipped_assets() {
             body.contains(concat!(
                 "<a href=\"",
                 env!("CARGO_PKG_REPOSITORY"),
-                "\">GitHub<span"
+                "\">GitHub</a>"
             )),
             "{path}"
         );
