@@ -774,8 +774,9 @@ try {
     const name = dialog.querySelector('#mint-info strong, #reveal-name');
     const text = document.createRange();
     text.selectNodeContents(name);
+    const {x, y, width} = dialog.getBoundingClientRect();
     return {
-      card: dialog.getBoundingClientRect().toJSON(),
+      card: {x, y, width},
       backdrop: getComputedStyle(dialog, '::backdrop').backgroundColor,
       background: getComputedStyle(dialog).backgroundColor,
       border: getComputedStyle(dialog).border,
@@ -792,6 +793,12 @@ try {
   await delayed.dialog.waitFor({state:'hidden'});
   await delayed.page.locator('#detail-picture[aria-disabled=false]').waitFor();
   assert.deepEqual(await delayed.page.locator('#detail-picture').evaluate(previewLayout), mintLayout);
+  assert(await delayed.page.locator('#drawing-detail').evaluate(dialog => {
+    const bottom = dialog.querySelector('#detail-name').getBoundingClientRect().bottom;
+    const style = getComputedStyle(dialog);
+    return dialog.getBoundingClientRect().bottom - bottom ===
+      parseFloat(style.paddingBottom) + parseFloat(style.borderBottomWidth);
+  }), 'only normal dialog padding remains below the name');
   const ton = await delayed.page.locator('#detail-ton').boundingBox();
   assert(ton.y < mintLayout.name.bottom && ton.y + ton.height > mintLayout.name.top);
   assert.equal(ton.x + ton.width, mintLayout.picture.right);

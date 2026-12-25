@@ -31,7 +31,7 @@ export const gallery = {
     paused: 'Minting paused — try again later', rpc: 'Mint unavailable — try again',
     changed: 'Mint changed — reload to sync',
     unreachable: 'Reconnect your wallet',
-    confirming: 'Waiting for confirmation',
+    confirming: 'Waiting for confirmation', transition: 'Waiting for confirmation → Minted',
     retry: 'Expired · Mint', 'retry-connect': 'Expired · Connect',
     'wrong-wallet': 'Reconnect the original wallet', 'retry-bill': 'Expired · fresh bill',
     'preview-loading': 'Loading…', 'preview-error': 'Invalid drawing', 'save-error': 'Could not save draft',

@@ -154,6 +154,13 @@ try {
           'rpc','changed','unreachable','confirming'].includes(example)) {
           assert.equal(await page.locator('#draft-note').innerText(), gallery.mint[example], path);
         }
+        if (key==='transition') {
+          assert.equal(await page.locator('#draft-note').innerText(), gallery.mint.confirming);
+          const picture = await page.locator('#draft-picture').boundingBox();
+          await page.locator('#drawing-detail[open] #detail-ton').waitFor();
+          assert.deepEqual(await page.locator('#detail-picture').boundingBox(), picture);
+          assert.deepEqual(errors, [], path);
+        }
         if (key==='preview-error') {
           assert.equal(await page.locator('#draft-picture').innerText(), 'Invalid drawing');
           assert.equal(await page.locator('#draft-note').textContent(), '');

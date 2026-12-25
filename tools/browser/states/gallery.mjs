@@ -5,6 +5,7 @@ const is = name => state === name;
 const mint = group === 'mint';
 const draft = mint || ['draft-error','draft-picker','signing'].includes(state);
 const held = new Promise(() => {});
+const confirmation = Promise.withResolvers();
 const fail = message => { throw new Error(message); };
 const account = {key:'mine',address:'0QAM35dKXt4ZWaQkzVLMgx15ykv_T7o5vYjr2cDKhFeDrQwB',network:'testnet'};
 const other = {key:'other',address:'0QCJSGuvcQgLErFjWBpkwV_RihkJr0Y0tjfuJ9m6LxUEY5aD'};
@@ -56,11 +57,11 @@ export async function loadDrafts() {
   if (!draft) return [];
   const record = {id:'draft',handle:is('blank')?'':is('invalid-name')?'bad name':'string',
     bytes:is('preview-error')?new Uint8Array():diamond};
-  if (['retry','wrong-wallet','retry-connect','retry-bill','changed','uncertain','confirming','approving','signing'].includes(state)) {
+  if (['retry','wrong-wallet','retry-connect','retry-bill','changed','uncertain','confirming','transition','approving','signing'].includes(state)) {
     record.mint = request;
     if (is('wrong-wallet')) request.payer='other';
     if (['uncertain','approving','signing'].includes(state)) request.validUntil=Math.floor(Date.now()/1000)+86400;
-    if (is('confirming')) Object.assign(request,{state:'MINTING',submitted:true});
+    if (is('confirming') || is('transition')) Object.assign(request,{state:'MINTING',submitted:true});
   }
   return [record];
 }
@@ -85,7 +86,13 @@ export const reader = () => ({
     return {items:items.filter(item=>item.handle.toLowerCase().startsWith(prefix)), after:null};
   },
   drawings:async rows=>rows,
-  confirmedMint:()=>held,
+  async confirmedMint(key) {
+    if (!is('transition')) return held;
+    await confirmation.promise;
+    const [,bytes] = await art;
+    return {id:key.toString(16).padStart(64,'0'), handle:'string', bytes,
+      address:'mock', ownerKey:account.key, owner:account.address};
+  },
   async prepareMint() {
     if (is('checking')) return held;
     if (is('rpc')) fail('TON RPC HTTP 429 (claim_status)');
@@ -160,6 +167,10 @@ export async function show({$,wait,input}) {
     const action = $('#draft-action');
     await wait(()=>is('preview-loading') ? $('#draft-picture .preview-loading')
       : $('#draft-picture svg path, #draft-picture .preview-message') || $('#draft-note').textContent);
+    if (is('transition')) {
+      await wait(()=>$('#draft-picture[aria-disabled=false]'));
+      setTimeout(confirmation.resolve, 2500);
+    }
     if (is('discard')) $('#discard-draft').focus();
     if (is('save-error')) input(name,'string');
     if (is('discard-error')) $('#discard-draft').click();

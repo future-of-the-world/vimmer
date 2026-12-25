@@ -187,17 +187,17 @@ function drawingCard(item, activate = () => openDetail(item)) {
   return { element: li, item, mark, heading };
 }
 
-function openDetail(item, rendered, focusPicture = true) {
+function openDetail(item, transition) {
   detailItem = item;
   drawNote.textContent = '';
   detailTon.href = explorer(item.address);
   detailPicture.setAttribute('aria-disabled', 'true');
   reveal.setAttribute('aria-label', item.handle);
-  if (rendered) {
+  if (transition?.picture) {
     // Keep the draft's SVG and full name in place through confirmation.
     reveal.setAttribute('aria-expanded', 'true');
     const stage = node('div', '', 'drawing-dialog-preview');
-    stage.append(...rendered.childNodes);
+    stage.append(...transition.picture.childNodes);
     detailPicture.replaceChildren(stage);
     detailPicture.setAttribute('aria-disabled', 'false');
   } else {
@@ -208,9 +208,15 @@ function openDetail(item, rendered, focusPicture = true) {
     });
     detailPicture.replaceChildren(stage);
   }
+  detail.style.bottom = '';
   detail.showModal();
   fitName();
-  if (focusPicture) detailPicture.focus({ preventScroll: true });
+  if (transition) {
+    // Center in the space above the removed status row, keeping the top edge fixed.
+    const removed = transition.height - detail.getBoundingClientRect().height;
+    if (removed > 0) detail.style.bottom = removed + 'px';
+  }
+  if (!transition || transition.focusPicture) detailPicture.focus({ preventScroll: true });
 }
 
 function card(item) {
@@ -1373,9 +1379,13 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
   }
   return { show: showDraft, sync, enqueue, activeNote:()=>draft.open ? note : null, confirmed(item,competing) {
     if (!draft.open) return;
-    const focusPicture = document.activeElement === picture;
+    const transition = {
+      picture: previewReady ? picture : null,
+      focusPicture: document.activeElement === picture,
+      height: draft.getBoundingClientRect().height,
+    };
     closeDraft();
-    if (competing || owns(item) || finding) openDetail(item, previewReady ? picture : null, focusPicture);
+    if (competing || owns(item) || finding) openDetail(item, transition);
     else mine.focus();
   } };
 }
