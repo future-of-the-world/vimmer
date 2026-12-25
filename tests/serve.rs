@@ -182,6 +182,14 @@ fn embedded_server_negotiates_only_shipped_assets() {
             "{path}"
         );
         assert!(body.contains("<a href=\"/license\">License</a>"), "{path}");
+        assert!(
+            body.contains(concat!(
+                "<a href=\"",
+                env!("CARGO_PKG_REPOSITORY"),
+                "\">GitHub<span"
+            )),
+            "{path}"
+        );
         assert!(body.contains(&manifest["legal.css"]), "{path}");
         assert!(body.contains(&manifest["return-home.mjs"]), "{path}");
         assert!(
