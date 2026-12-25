@@ -94,8 +94,8 @@ pub(super) fn registry() -> Result<Registry> {
     Registry::open(&home.join(".vimmer/collections.json"))
 }
 
-pub(super) fn show(entry: &Collection) {
-    println!("{}", display::fields(&identity(entry)));
+pub(super) fn summary(entry: &Collection) -> String {
+    display::fields(&identity(entry))
 }
 
 fn identity(entry: &Collection) -> Vec<(&'static str, String)> {
@@ -128,7 +128,7 @@ fn selected(registry: &mut Registry, name: &str, args: &[&str]) -> Result<()> {
                     entry.network.name()
                 )
             })?;
-            show(entry);
+            println!("{}", summary(entry));
         }
         ["upgrade"] => {
             return Err(Command::Collection.usage_error("upgrade requires a component: validator"));
@@ -228,7 +228,7 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
             registry
                 .add(&mut Toncenter::default(), entry)
                 .map_err(|e| format!("Cannot add collection {name:?}.\n\nReason:  {e}"))?;
-            show(registry.get(name)?);
+            println!("{}", summary(registry.get(name)?));
         }
         ["rename", name, new] => registry.rename(name, new)?,
         ["remove", name] => registry.remove(name)?,

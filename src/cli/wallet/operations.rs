@@ -197,7 +197,7 @@ fn deploy(path: &Path, name: &str, args: &[&str]) -> Result<()> {
         },
     )?;
     super::sync::after_transaction(&[&source.address]);
-    super::super::collection::show(&result);
+    wallet_output::interactive_section(&super::super::collection::summary(&result));
     Ok(())
 }
 
