@@ -491,6 +491,8 @@ export function createReader(config, { drawingId, fetcher = fetch, wait = ms => 
     return rows.map(({item, bytes}) => ({ ...item, bytes }));
   }
 
+  // Historical NFT contracts only. The current Core gallery has no offers or
+  // sale history. The legacy lastSale getter field is a single key, not a log.
   async function market(item) {
     // An indexed address is a discovery hint, not authority for an offer.
     const canonical = await itemAddress(BigInt('0x' + item.id));
@@ -543,5 +545,7 @@ export function createReader(config, { drawingId, fetcher = fetch, wait = ms => 
   }
   const gallery = { matchesId, page, drawings, prepareMint, confirmedMint, previewBytes, mintedDrawing,
     address:format(vimmersContract), network:config.network };
-  return core ? { ...gallery, search, discoverMints, mintOutcome } : { ...gallery, market, prepareOffer, offerPage, getOffer, prepareOfferAction };
+  if (core) return { ...gallery, search, discoverMints, mintOutcome };
+  // Retain the frozen market contract API for historical collections.
+  return { ...gallery, market, prepareOffer, offerPage, getOffer, prepareOfferAction };
 }

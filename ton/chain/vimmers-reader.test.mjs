@@ -324,7 +324,14 @@ test('rate limits retry the same index page with backoff', async () => {
   assert.deepEqual(delays, [1500, 3000]);
 });
 
-test('recovery and offer reads go straight to the contract without protocol requests', async () => {
+test('the Core gallery does not expose historical market or offer methods', () => {
+  const reader = createReader({...config, controllerCodeHash:'core'});
+  for (const method of ['market','prepareOffer','offerPage','getOffer','prepareOfferAction']) {
+    assert.equal(method in reader, false, method);
+  }
+});
+
+test('historical NFT recovery and offer reads go straight to the contract without protocol requests', async () => {
   const methods = [];
   const reader = createReader(config, { wait:async () => {}, fetcher:async (_url,{body}) => {
     const {method} = JSON.parse(body);
