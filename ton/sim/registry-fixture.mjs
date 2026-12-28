@@ -1,7 +1,7 @@
-import { registryLookup } from '../protocol/core-collection.mjs';
+import { registryLookup } from '../protocol/collection-registry.mjs';
 import { code } from '../cli/testnet.mjs';
 
-export const [initializer,page] = await Promise.all(['core/initializer','core/page'].map(code));
+export const [initializer,page] = await Promise.all(['mint/initializer','mint/page'].map(code));
 
 export function lookup(chain,collection,key,name=false) {
   return registryLookup(async (address,method,args)=>{

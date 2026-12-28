@@ -1,5 +1,5 @@
 import { Address } from '@ton/core';
-import { monitor } from './core-monitor.mjs';
+import { monitor } from './collection-monitor.mjs';
 import { collectionAddress, tonNetwork } from '../protocol/network.mjs';
 
 // Both crons use the same RPC quota. Prefer the tail of each minute, leaving
@@ -17,8 +17,8 @@ export async function capture(config,{MONITOR,TONCENTER_API_KEY},scheduledTime,o
   const scheduled = Math.floor(scheduledTime/1000);
   const snapshot = await monitor(config.network,{...options,apiKey:TONCENTER_API_KEY});
   const {time,seqno,rate} = snapshot.block;
-  const core = await snapshot.core(collection);
-  const {controller,pricing,validator,route,revision,mintFeeNano,paused,draining,health} = core;
+  const report = await snapshot.collectionStatus(collection);
+  const {controller,pricing,validator,route,revision,mintFeeNano,paused,draining,health} = report;
   // Store only infrastructure facts, not wallet identities or raw account data.
   const data = {rate,controller,pricing,validator,route,revision,mintFeeNano,paused,draining,health};
   if (health.validator?.status==='active') {
@@ -32,5 +32,5 @@ export async function capture(config,{MONITOR,TONCENTER_API_KEY},scheduledTime,o
   await MONITOR.prepare(`INSERT INTO snapshots(scope,scheduled,observed,seqno,data)
     VALUES(?,?,?,?,?) ON CONFLICT(scope,scheduled) DO NOTHING`)
     .bind(scope,scheduled,time,seqno,json).run();
-  return {scope,snapshot,core};
+  return {scope,snapshot,report};
 }

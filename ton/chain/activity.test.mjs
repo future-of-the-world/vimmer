@@ -84,7 +84,7 @@ async function fixture() {
     ['pricing',pricing,[[...[controller,addr(9)].map(a=>({in_msg:from(controller,0x514d494e,quote(a)),out_msgs:[to(controller,0x4d464149)]}))]]],
   ]) {
     const account = address.toRawString();
-    const code_hash = (await code('core/'+role)).hash().toString('base64');
+    const code_hash = (await code('mint/'+role)).hash().toString('base64');
     const edge = i=>({account_status:'active',code_hash,data_hash:hash(i)});
     const none = {account_status:null,code_hash:null,data_hash:null};
     const rows = [];
@@ -104,9 +104,9 @@ async function fixture() {
     history.set(account,rows);
     health[role] = {status:'active',lastTransactionLt:String(rows.length),lastHash:hash(rows.length)};
   }
-  const core = {address:collection.toRawString(),controller:controller.toRawString(),pricing:pricing.toRawString(),health};
+  const report = {address:collection.toRawString(),controller:controller.toRawString(),pricing:pricing.toRawString(),health};
   const snapshot = {block:{time},history:async(a,lt)=>({transactions:history.get(a).slice(Number(lt))})};
-  return {scope,core,snapshot,history};
+  return {scope,report,snapshot,history};
 }
 
 test('historical activity has one atomic cursor, ignores replays and keeps exact settlement amounts',async t=>{
@@ -132,7 +132,7 @@ test('historical activity has one atomic cursor, ignores replays and keeps exact
     controller:'4',validator:'6',workers:'8',pricing:'10',drawings:'12',names:'14'});
   assert.deepEqual(JSON.parse(db.prepare('SELECT totals FROM daily WHERE scope=?').bind(scope).first().totals),totals);
   sample.snapshot.block.time++;
-  sample.core.health.controller.lastHash=hash(99);
+  sample.report.health.controller.lastHash=hash(99);
   await assert.rejects(aggregate(db,sample),/head mismatch/);
   assert.equal(read().published.through,time);
 });
@@ -146,7 +146,7 @@ test('status is scope-bound and conditional; discovery is not required to read p
   assert.equal((await get()).status,503);
   assert.equal((await get(scope,{method:'POST'})).status,405);
   await aggregate(MONITOR,sample);
-  MONITOR.prepare('INSERT INTO snapshots VALUES(?,?,?,?,?)').bind(scope,time,time,1,JSON.stringify(sample.core)).run();
+  MONITOR.prepare('INSERT INTO snapshots VALUES(?,?,?,?,?)').bind(scope,time,time,1,JSON.stringify(sample.report)).run();
   const response = await get(),data = await response.json();
   assert.equal(data.activity.days.length,30);
   assert.equal(data.activity.days.at(-2).registered,2);
@@ -155,7 +155,7 @@ test('status is scope-bound and conditional; discovery is not required to read p
   assert(!('streams' in data.activity));
   assert.equal((await get('other')).status,503);
   sample.snapshot.block.time+=900;
-  sample.core.health.pricing.lastTransactionLt='3';
+  sample.report.health.pricing.lastTransactionLt='3';
   await aggregate(MONITOR,sample);
   store.clear();
   const delayed = await (await get()).json();

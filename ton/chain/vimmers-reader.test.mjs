@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { Address, beginCell, Cell, contractAddress } from '@ton/core';
 import { canvasEngine } from '../build/canvas-engine.mjs';
 import { code } from '../cli/testnet.mjs';
-import { artwork, identity } from '../protocol/core-item.mjs';
+import { artwork, identity } from '../protocol/drawing-item.mjs';
 import { createReader as readerWith, readDrawing } from './vimmers-reader.mjs';
 
 const config = { vimmersAddress: `0:${'f'.repeat(64)}`, network: 'testnet', rpc: 'https://rpc.invalid' };
@@ -94,8 +94,8 @@ test('batch uncached state reads by address, verify ItemData, and fall back only
 });
 
 test('Find loads 50 drawings first and 100 per continuation, one account batch each', async () => {
-  const template = await code('core/item'), initializer = await code('core/initializer');
-  const core = {...config, controllerCodeHash:'core', initializer:initializer.toBoc().toString('base64'),
+  const template = await code('mint/item'), initializer = await code('mint/initializer');
+  const registryConfig = {...config, controllerCodeHash:'registryConfig', initializer:initializer.toBoc().toString('base64'),
     mintCode:{item:template.hash().toString('hex'),initializer:initializer.hash().toString('hex')}};
   const calls = [], collection = Address.parse(config.vimmersAddress);
   const rows = Array.from({length:151},(_,i)=>{
@@ -108,7 +108,7 @@ test('Find loads 50 drawings first and 100 per continuation, one account batch e
     return {name,id,data};
   });
   let page;
-  const reader = createReader(core,{wait:async()=>{},fetcher:async url=>{
+  const reader = createReader(registryConfig,{wait:async()=>{},fetcher:async url=>{
     const request = new URL(url,'https://vimmer.dev');
     if (request.pathname==='/api/search') {
       calls.push(request.search);
@@ -130,10 +130,10 @@ test('Find loads 50 drawings first and 100 per continuation, one account batch e
   assert.deepEqual(calls,['?q=cat',50,'?q=cat&after=cat049&limit=100',100,'?q=cat&after=cat149&limit=100',1]);
 });
 
-test('core batches verify code, descriptor, tree and drawing identity before caching', async () => {
-  const template = await code('core/item');
+test('registry batches verify code, descriptor, tree and drawing identity before caching', async () => {
+  const template = await code('mint/item');
   const codeHash = template.hash().toString('base64');
-  const core = {...config, controllerCodeHash:'core', mintCode:{item:template.hash().toString('hex')}};
+  const registryConfig = {...config, controllerCodeHash:'registryConfig', mintCode:{item:template.hash().toString('hex')}};
   const states = new Map(), saved = new Map(), batches = [], methods = [];
   const rows = Array.from({length:100}, (_,i) => {
     const bytes = dots(i);
@@ -147,7 +147,7 @@ test('core batches verify code, descriptor, tree and drawing identity before cac
       code_boc:template.toBoc().toString('base64'),data_boc:data.toBoc().toString('base64')});
     return {...row,address,index:BigInt('0x'+id).toString(),code_hash:codeHash,data_hash:dataHash};
   });
-  const reader = createReader(core,{wait:async()=>{},fetcher:async(url,{body})=>{
+  const reader = createReader(registryConfig,{wait:async()=>{},fetcher:async(url,{body})=>{
     if (body) { methods.push(JSON.parse(body).method); return result(1); }
     const request = new URL(url);
     if (request.pathname.endsWith('/nft/items')) return Response.json({nft_items:rows});
@@ -245,9 +245,9 @@ test('previews require a confirmed claim and hash-verified item bytes', async ()
   await assert.rejects(read(), /on-chain ID/);
 });
 
-test('core preview renders from one indexed state and only falls back to the getters when needed', async () => {
-  const template = await code('core/item'), initializer = await code('core/initializer');
-  const core = {...config, controllerCodeHash:'core', initializer:initializer.toBoc().toString('base64'),
+test('registry preview renders from one indexed state and only falls back to the getters when needed', async () => {
+  const template = await code('mint/item'), initializer = await code('mint/initializer');
+  const registryConfig = {...config, controllerCodeHash:'registryConfig', initializer:initializer.toBoc().toString('base64'),
     mintCode:{item:template.hash().toString('hex'),initializer:initializer.hash().toString('hex')}};
   const bytes = Buffer.concat([Buffer.from('564d4101e0','hex'),Buffer.alloc(7)]);
   const id = BigInt('0x'+idOf(bytes));
@@ -262,7 +262,7 @@ test('core preview renders from one indexed state and only falls back to the get
   const calls = [];
   const cell = builder => ['cell', {bytes:builder.endCell().toBoc().toString('base64')}];
   const account = value => cell(beginCell().storeAddress(Address.parse(value)));
-  const reader = createReader(core, {wait:async () => {}, fetcher:async (url,{body})=>{
+  const reader = createReader(registryConfig, {wait:async () => {}, fetcher:async (url,{body})=>{
     if (!body) {
       calls.push('accountStates');
       if (!available) throw Error('index down');
@@ -324,8 +324,8 @@ test('rate limits retry the same index page with backoff', async () => {
   assert.deepEqual(delays, [1500, 3000]);
 });
 
-test('the Core gallery does not expose historical market or offer methods', () => {
-  const reader = createReader({...config, controllerCodeHash:'core'});
+test('the registry gallery does not expose historical market or offer methods', () => {
+  const reader = createReader({...config, controllerCodeHash:'registryConfig'});
   for (const method of ['market','prepareOffer','offerPage','getOffer','prepareOfferAction']) {
     assert.equal(method in reader, false, method);
   }

@@ -1,7 +1,7 @@
 import { Cell, Dictionary, loadShardAccount } from '@ton/core';
-import { approvedService } from '../protocol/core-release.mjs';
+import { approvedService } from '../protocol/contract-releases.mjs';
 import { tonNetwork } from '../protocol/network.mjs';
-import { readTargets } from '../protocol/core-pricing.mjs';
+import { readTargets } from '../protocol/mint-pricing.mjs';
 
 export function getterValues(stack) {
   return stack.map(([type,v]) => type === 'num'
@@ -167,7 +167,7 @@ export async function monitor(network,{fetcher=fetch,apiKey,wait=ms=>new Promise
     return {...report,slot,retired:retired!==0n,workerReserveNano,workers,active,maxJobs,reservedCells,cellBudget,
       oldestJob:oldest || null,expiresAt:expires ? new Date(Number(expires)*1000).toISOString() : null};
   }
-  async function core(address) {
+  async function collectionStatus(address) {
     const accounts = {collection:await health(address,'collection')};
     const report = {block,address:format(address),health:accounts};
     if (accounts.collection.status!=='active') return report;
@@ -196,5 +196,5 @@ export async function monitor(network,{fetcher=fetch,apiKey,wait=ms=>new Promise
   const history = (account,lt,limit)=>read('transactions',{
     account,start_lt:String(BigInt(lt)+1n),sort:'asc',limit:String(limit),
   });
-  return {block,health,core,capacity,history,getter};
+  return {block,health,collectionStatus,capacity,history,getter};
 }

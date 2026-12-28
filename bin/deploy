@@ -189,7 +189,7 @@ def publish(args, environment, output):
                        check=True)
         if (Path(tmp) / "discovery.mjs").exists():
             if not args.discovery_db or not args.monitoring_db:
-                raise ValueError("Core gallery requires --discovery-db and --monitoring-db")
+                raise ValueError("Registry gallery requires --discovery-db and --monitoring-db")
             assets.update(binding="ASSETS", run_worker_first=["/api/search", "/api/status", "/api/drawings/*"])
             # The reader refuses redirects on RPC reads; that needs this flag.
             site.update(
@@ -204,10 +204,10 @@ def publish(args, environment, output):
                              "simple": {"limit": 30, "period": 60}}],
             )
         elif args.discovery_db or args.monitoring_db:
-            raise ValueError("Discovery and monitoring require a core gallery")
+            raise ValueError("Discovery and monitoring require a registry gallery")
         art = worker_config(f"vimmer-preview-{name}", urlsplit(sites["preview"]).hostname)
         art.update(main="worker.mjs", compatibility_flags=["fetch_redirect_error"])
-        # The preview reads and writes verified drawing bytes in the core gallery's index.
+        # The preview reads and writes verified drawing bytes in the registry gallery's index.
         if args.discovery_db:
             art.update(d1_databases=[{"binding": "DB", "database_id": args.discovery_db}])
         publish_worker(tmp, art)
@@ -229,7 +229,7 @@ def main():
                         help="override the site origin for a dry run only")
     parser.add_argument("--dry-run", action="store_true", help="stage and validate without running Wrangler")
     parser.add_argument("--stage-dir", type=Path, help="keep staged files in this new directory instead of a temporary directory")
-    parser.add_argument("--discovery-db", help="existing D1 database ID for this core gallery; apply ton/chain/discovery.sql first")
+    parser.add_argument("--discovery-db", help="existing D1 database ID for this registry gallery; apply ton/chain/discovery.sql first")
     parser.add_argument("--monitoring-db", help="separate D1 database ID for history; apply ton/chain/monitoring.sql first")
     args = parser.parse_args()
     for name, db in (("discovery", args.discovery_db), ("monitoring", args.monitoring_db)):

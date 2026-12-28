@@ -1,4 +1,4 @@
-use super::super::core::{Target, bundle, cell, validator_data};
+use super::super::contracts::{Target, bundle, cell, validator_data};
 use super::*;
 use crate::transfer::tests::sandbox::funded;
 use crate::upgrade::{RESERVE, Upgrade};
@@ -18,7 +18,7 @@ const SUPPORTED_VERSION: u64 = 19;
 #[ignore = "requires live public TON configuration; required by bin/check"]
 fn matches_live_ton_deployment_rules() -> Result<()> {
     assert!(
-        cfg!(wallet_core),
+        cfg!(wallet_contracts),
         "install TON dependencies with npm ci --prefix ton and rebuild"
     );
     // SAFETY: The native setter accepts a plain log level. This test is run
@@ -155,7 +155,7 @@ fn check_network(network: &str) -> Result<()> {
     .tx_parsed()?;
     assert_eq!(tx.out_msgs_cnt, 1);
     let msg = &tx.msgs.out_msgs[0];
-    let addr = deployment.core.collection().address;
+    let addr = deployment.contracts.collection().address;
     assert_eq!(TonAddress::from_msg_address(msg.dst())?, addr);
     contracts.insert(addr, deliver(&contracts[&addr], msg, 4_000_000)?);
     assert!(deployment.check_states(|addr| state(&contracts[&addr]))? == Stage::Complete);
@@ -163,11 +163,11 @@ fn check_network(network: &str) -> Result<()> {
     // The same wallet then upgrades the Validator: deploy the replacement with its
     // operating reserve, switch the Controller, retire the previous Validator.
     let validator = cell(&bundle()?, "validator")?;
-    let previous = deployment.core.targets[0].address;
+    let previous = deployment.contracts.targets[0].address;
     let upgrade = Upgrade::assemble(
         Collection::new("upgrade", &deployment.collection.address)?,
         admin.clone(),
-        deployment.core.controller().address,
+        deployment.contracts.controller().address,
         1,
         Some(previous),
         Target::new(
@@ -179,7 +179,10 @@ fn check_network(network: &str) -> Result<()> {
         )?,
         *validator.hash()?,
     );
-    let (replacement, controller) = (upgrade.validator(), deployment.core.controller().address);
+    let (replacement, controller) = (
+        upgrade.validator(),
+        deployment.contracts.controller().address,
+    );
     let apply = |state: &ShardAccount, message: &[u8], lt| -> Result<(ShardAccount, Tx)> {
         let result = emulate(state, message.to_vec(), lt)?;
         let tx = result.tx_parsed()?;
@@ -219,7 +222,7 @@ fn check_network(network: &str) -> Result<()> {
     let mut terms = data.parser();
     assert_eq!(
         TonAddress::read(&mut terms)?,
-        deployment.core.collection().address
+        deployment.contracts.collection().address
     );
     let mut terms = terms.read_next_ref()?.parser();
     for _ in 0..2 {

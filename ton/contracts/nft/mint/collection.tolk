@@ -1,6 +1,6 @@
 import "../messages"
 import "../metadata"
-import "types"
+import "drawing"
 import "validation"
 import "issuance"
 import "registry"

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { Address, beginCell, external, internal, storeMessage, toNano } from '@ton/core';
 import { WalletContractV4, WalletContractV5R1 } from '@ton/ton';
-import { maxMintBoc, submission } from './core-validator.mjs';
+import { maxMintBoc, submission } from './drawing-validator.mjs';
 
 const controller = new Address(0,Buffer.alloc(32,1));
 const options = {id:1n,handle:'x'.repeat(64),route:1,revision:1,token:1n,template:2n};

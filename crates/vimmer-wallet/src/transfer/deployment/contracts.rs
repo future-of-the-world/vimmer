@@ -15,7 +15,7 @@ pub(in crate::transfer) struct Bundle {
 pub(in crate::transfer) fn bundle() -> Result<Bundle> {
     Ok(serde_json::from_str(include_str!(concat!(
         env!("OUT_DIR"),
-        "/core.json"
+        "/mint-contracts.json"
     )))?)
 }
 
@@ -91,12 +91,12 @@ impl Target {
     }
 }
 
-pub(super) struct Core {
+pub(super) struct MintContracts {
     pub targets: [Target; 4],
     pub authorized: TonHash,
 }
 
-impl Core {
+impl MintContracts {
     pub fn collection(&self) -> &Target {
         &self.targets[2]
     }

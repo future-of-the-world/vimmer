@@ -20,7 +20,7 @@ pub struct Collection {
 }
 
 impl Collection {
-    // Use the trusted deployment's existing Core config, not release pins
+    // Use the trusted deployment's existing registry configuration, not release pins
     // supplied by the RPC or a second set of hashes maintained in Rust.
     pub fn from_gallery(source: &str) -> Result<Self> {
         #[derive(Deserialize)]
@@ -153,7 +153,7 @@ impl Collection {
 }
 
 // Issued without registration facts is a refusal, not a mint. Item activation
-// alone is not proof of registration (see contracts/nft/core/issuance.tolk).
+// alone is not proof of registration (see contracts/nft/mint/issuance.tolk).
 pub(crate) fn registration(message: &TonCell) -> Result<Option<DrawingId>> {
     let mut body = message.parser();
     if message.data_len_bits() < 32 || body.read_num::<u32>(32)? != 0x444f4e49 {

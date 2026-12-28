@@ -1,4 +1,4 @@
-// Block-level simulation of the deployed core under synthetic load.
+// Block-level simulation of the deployed mint contracts under synthetic load.
 //
 // Messages produced in one block are delivered in the next, as on a single
 // shard. Blocks stop at the network gas soft limit and carry the rest over.
@@ -12,14 +12,14 @@ import { internal as relaxedInternal } from '@ton/core';
 import { WalletContractV5R1 } from '@ton/ton';
 import { getSecureRandomBytes, keyPairFromSeed } from '@ton/crypto';
 import { code } from '../cli/testnet.mjs';
-import { submission, validatorData, validationAllowance, canvasBudget } from '../protocol/core-validator.mjs';
-import { initializer, page, lookup } from './core-registry-fixture.mjs';
-import { registryData, authorize } from '../protocol/core-collection.mjs';
-import { controllerData } from '../protocol/core-controller.mjs';
-import { pricingData, policy, itemStorage } from '../protocol/core-pricing.mjs';
+import { submission, validatorData, validationAllowance, canvasBudget } from '../protocol/drawing-validator.mjs';
+import { initializer, page, lookup } from './registry-fixture.mjs';
+import { registryData, authorize } from '../protocol/collection-registry.mjs';
+import { controllerData } from '../protocol/mint-controller.mjs';
+import { pricingData, policy, itemStorage } from '../protocol/mint-pricing.mjs';
 import { actionAllowance } from '../protocol/client.mjs';
 import { canvasEngine } from '../build/canvas-engine.mjs';
-import { accountStateSize, maxAccountStateBytes, blockTime, economicConfig } from './core-chain-config.mjs';
+import { accountStateSize, maxAccountStateBytes, blockTime, economicConfig } from './network-fees.mjs';
 import { chainConfig } from './chain.mjs';
 
 export const DAY = 86_400, DAY_BLOCKS = DAY/blockTime, HOUR_BLOCKS = 3600/blockTime;
@@ -43,8 +43,8 @@ const afterOp = cell => { const s = cell.beginParse(); s.loadUint(32); return s;
 const isAddress = a => a instanceof Address;
 
 let compiled, enginePromise;
-export async function coreArtifacts() {
-  compiled ??= Promise.all(['core/item','core/collection','core/controller','core/validator','core/pricing','core/initializer','core/page'].map(code))
+export async function mintArtifacts() {
+  compiled ??= Promise.all(['mint/item','mint/collection','mint/controller','mint/validator','mint/pricing','mint/initializer','mint/page'].map(code))
     .then(([item,registry,controller,validator,pricing,initializer,page]) => ({item,registry,controller,validator,pricing,initializer,page}));
   enginePromise ??= Promise.resolve().then(()=>canvasEngine());
   return {codes:await compiled,engine:await enginePromise};
@@ -217,8 +217,8 @@ export class SimChain {
   }
 }
 
-export async function deployCore(chain,{admin,treasury,price=toNano('0.2'),codes,release=42}={}) {
-  codes ??= (await coreArtifacts()).codes;
+export async function deployMintContracts(chain,{admin,treasury,price=toNano('0.2'),codes,release=42}={}) {
+  codes ??= (await mintArtifacts()).codes;
   const send = async (to,{init,value,body}) => {
     const {transactions} = await admin.send({to,init,value,...(body?{body}:{})});
     for (const tx of transactions) assert(!tx.description.aborted,'deploy '+to.toString());
@@ -239,11 +239,11 @@ export async function deployCore(chain,{admin,treasury,price=toNano('0.2'),codes
 }
 
 const arg = value => ({type:'int',value});
-export async function readQuote(chain,core) {
+export async function readQuote(chain,contracts) {
   const read = async (to,method,...args) => (await chain.runGetMethod(to,method,args.map(arg))).stack;
-  const route = (await read(core.controller,'get_config'))[0].value;
-  const quote = await read(core.pricing,'get_quote');
-  const cells = (await read(core.collection,'get_item_cells'))[0].value;
+  const route = (await read(contracts.controller,'get_config'))[0].value;
+  const quote = await read(contracts.pricing,'get_quote');
+  const cells = (await read(contracts.collection,'get_item_cells'))[0].value;
   return {route,revision:quote[0].value,price:quote[2].value,unit:quote[5].value,itemCells:cells};
 }
 
@@ -270,12 +270,12 @@ export async function walletTransfer(wallet,{to,value,body,bounce=true,expireAt}
 // Tracks lifecycle by content, per role gas and the classes of aborted
 // transactions, so a scenario can state exactly which failures it expects.
 export class Tracker {
-  constructor(core) {
-    this.core = core;
+  constructor(contracts) {
+    this.contracts = contracts;
     this.mints = new Map();
     this.bySeq = new Map();
-    this.roles = new Map([[core.controller.toString(),'controller'],[core.pricing.toString(),'pricing'],
-      [core.validator.toString(),'validator'],[core.collection.toString(),'collection']]);
+    this.roles = new Map([[contracts.controller.toString(),'controller'],[contracts.pricing.toString(),'pricing'],
+      [contracts.validator.toString(),'validator'],[contracts.collection.toString(),'collection']]);
     this.items = new Map(); this.pages = new Map(); this.workers = new Map();
     this.gas = {}; this.aborted = {}; this.outcomes = {}; this.codes = {};
     this.roleGas = {}; this.roleTx = {}; this.maxGas = {};
@@ -362,7 +362,7 @@ export class Tracker {
       const m = this.bySeq.get(s.loadUint(64));
       if (m) { m.submitted = sim.block; m.id = s.loadUintBig(256); }
     }
-    if (role==='treasury' && tx.inMessage.info.src?.equals(this.core.controller)) this.treasuryPaid += tx.inMessage.info.value.coins;
+    if (role==='treasury' && tx.inMessage.info.src?.equals(this.contracts.controller)) this.treasuryPaid += tx.inMessage.info.value.coins;
     if (role==='wallet') {
       this.walletFees += tx.totalFees.coins;
       // Wallets send with IGNORE_ERRORS: a balance below the requested value
@@ -401,18 +401,18 @@ export class Tracker {
 
 export async function checkpoint(ctx,{strict=true}={}) {
   ctx.ledger.strict = strict;
-  const {chain,sim,tracker,core,ledger,series} = ctx;
+  const {chain,sim,tracker,contracts,ledger,series} = ctx;
   ledger.fees = sim.stats.fees+ledger.adminFees;
   // Value carried by messages still in flight has left its sender.
   ledger.inflight = sim.pending.reduce((s,item)=>s+(item.message.info.type==='internal'?item.message.info.value.coins:0n),0n);
   const money = await ledger.check();
   const read = async (to,method,...args) => (await chain.runGetMethod(to,method,args.map(arg))).stackReader;
-  const escrow = (await read(core.controller,'get_escrow')).readBigNumber();
+  const escrow = (await read(contracts.controller,'get_escrow')).readBigNumber();
   const expected = tracker.open.filter(m=>m.admitted!=null).reduce((s,m)=>s+(m.price??0n),0n);
   if (strict) assert.equal(escrow,expected,'controller escrow equals the open admitted requests');
-  const pool = await (async () => { const s = await read(core.validator,'get_pool'); return {slot:s.readNumber(),free:s.readNumber(),coins:s.readBigNumber(),funded:s.readNumber()}; })();
+  const pool = await (async () => { const s = await read(contracts.validator,'get_pool'); return {slot:s.readNumber(),free:s.readNumber(),coins:s.readBigNumber(),funded:s.readNumber()}; })();
   const roles = {};
-  for (const [role,address] of Object.entries(core)) {
+  for (const [role,address] of Object.entries(contracts)) {
     if (!isAddress(address)) continue;
     const c = await chain.getContract(address);
     roles[role] = {balance:c.balance,state:c.accountState.type,size:accountStateSize(c),due:c.account?.account?.storage?.due_payment??0n};
@@ -435,13 +435,13 @@ export async function simulate(options) {
     finalMints=0, onEvent=null,
   } = options;
   const t0 = Date.now();
-  const {codes,engine} = await coreArtifacts();
+  const {codes,engine} = await mintArtifacts();
   const econ = economicConfig(config);
   const chain = await Blockchain.create({config});
   chain.now = start;
   const [admin,treasury,funder] = await Promise.all(['admin','treasury','funder'].map(n=>chain.treasury(n)));
-  const core = await deployCore(chain,{admin,treasury,price,codes});
-  const ledger = {strict:options.strictLedger??true,fees:core.fees,inflight:0n,adminFees:core.fees,deposits:0n,
+  const contracts = await deployMintContracts(chain,{admin,treasury,price,codes});
+  const ledger = {strict:options.strictLedger??true,fees:contracts.fees,inflight:0n,adminFees:contracts.fees,deposits:0n,
     async total(){let s=0n;for (const c of chain.storage.knownContracts()) s+=c.balance;return s;},
     async open(){this.constant=await this.total();},
     async topup(address,amount){(await chain.getContract(address)).balance+=amount;this.deposits+=amount;},
@@ -450,10 +450,10 @@ export async function simulate(options) {
     async check(){const total=await this.total();const residual=this.constant+this.deposits-total-this.inflight-this.fees;
       if(this.baseline===undefined) this.baseline=residual;else if(this.strict) assert.equal(residual,this.baseline,'value conservation');
       return {total,inflight:this.inflight,fees:this.fees,deposits:this.deposits,residual};}};
-  const tracker = new Tracker(core);
+  const tracker = new Tracker(contracts);
   tracker.roles.set(treasury.address.toString(),'treasury');
   tracker.sampleEvery = options.sampleEvery??0;
-  tracker.collection = await chain.getContract(core.collection);
+  tracker.collection = await chain.getContract(contracts.collection);
   const sim = new SimChain(chain,{start,gasSoft:BigInt(econ.block.gas.soft),gasHard:BigInt(econ.block.gas.hard)});
   sim.onTx = record=>tracker.tx(record,sim);
   const classes = drawingClasses(engine);
@@ -463,16 +463,16 @@ export async function simulate(options) {
   const walletsList = await fundWallets(chain,wallets,{funder,balance:walletBalance});
   for (const w of walletsList) tracker.roles.set(w.address.toString(),'wallet');
   await ledger.open();
-  let quote = await readQuote(chain,core);
+  let quote = await readQuote(chain,contracts);
   const stale = {...quote};
   const series = [];
-  const ctx = {chain,sim,tracker,core,ledger,series,admin,treasury};
+  const ctx = {chain,sim,tracker,contracts,ledger,series,admin,treasury};
   const events = [];
   const unexpected = [];
   const push = (block,type,payload={}) => events.push({block,type,...payload});
   if (ramp?.plateaus) {
     // Offered load per block in steps, so the knee between "all settle" and
-    // "the core refuses" is visible per step.
+    // "the controller refuses" is visible per step.
     const blocks = Math.round(HOUR_BLOCKS/8);
     ramp.plateaus.forEach((lambda,i)=>push(Math.round(i*blocks),'plateau',{lambda,index:i,until:Math.round((i+1)*blocks)}));
   } else if (ramp) { const {from,to,hours=1} = ramp; for (let b=0;b<hours*HOUR_BLOCKS;b++) push(b,'rate',{lambda:from+(to-from)*(b/(hours*HOUR_BLOCKS))}); }
@@ -537,11 +537,11 @@ export async function simulate(options) {
       drawing.index = i; mintedDrawings.push(drawing);
     }
     const q = kind==='stale' ? stale : quote;
-    const body = submission(drawing.bytes,core.controller,{id:drawing.id,handle:'Art'+i,route:q.route,revision:q.revision,token:token++});
+    const body = submission(drawing.bytes,contracts.controller,{id:drawing.id,handle:'Art'+i,route:q.route,revision:q.revision,token:token++});
     const value = q.price+drawing.allowance+itemStorage(body,q.unit,q.itemCells);
     const record = tracker.track(afterOp(body).loadUintBig(128),{className:drawing.className??'invalid',bytes:drawing.bytes.length,sent:sim.block,wallet:wallet.address,walletObj:wallet,handle:'Art'+i,value,drawing,kind,retries:reuse.retries??0});
     const expireAt = sim.now+60;
-    return walletTransfer(wallet,{to:core.pricing,value,body,expireAt}).then(message=>({message,mint:record,wallet,expireAt}));
+    return walletTransfer(wallet,{to:contracts.pricing,value,body,expireAt}).then(message=>({message,mint:record,wallet,expireAt}));
   };
   // Minters top up from their own funds when a wallet cannot afford the
   // largest class (price, the 5.3 TON validation reserve and storage).
@@ -563,17 +563,17 @@ export async function simulate(options) {
       if (ev.type==='rate'||ev.type==='plateau') lambda = ev.lambda;
       else if (ev.type==='burst') kind = {burst:ev.count};
       else if (ev.type==='policy') {
-        await adminSend(core.pricing,{value:actionAllowance,body:policy(treasury.address,ev.newPrice,false)});
-        quote = await readQuote(chain,core); onEvent?.('policy',now);
+        await adminSend(contracts.pricing,{value:actionAllowance,body:policy(treasury.address,ev.newPrice,false)});
+        quote = await readQuote(chain,contracts); onEvent?.('policy',now);
       } else if (ev.type==='rotate') {
         const init = {code:codes.validator,data:validatorData(ev.release??43,admin.address)};
         const to = contractAddress(0,init);
         await adminSend(to,{init,value:toNano('0.35')});
-        await adminSend(core.controller,{value:actionAllowance,body:beginCell().storeUint(OP.SetValidator,32).storeAddress(to).endCell()});
-        quote = await readQuote(chain,core); onEvent?.('rotate',now);
+        await adminSend(contracts.controller,{value:actionAllowance,body:beginCell().storeUint(OP.SetValidator,32).storeAddress(to).endCell()});
+        quote = await readQuote(chain,contracts); onEvent?.('rotate',now);
       } else if (ev.type==='drain') {
-        await adminSend(core.controller,{value:actionAllowance,body:beginCell().storeUint(OP.Drain,32).storeUint(quote.route,64).storeBit(ev.paused).endCell()});
-        quote = await readQuote(chain,core); onEvent?.('drain',now);
+        await adminSend(contracts.controller,{value:actionAllowance,body:beginCell().storeUint(OP.Drain,32).storeUint(quote.route,64).storeBit(ev.paused).endCell()});
+        quote = await readQuote(chain,contracts); onEvent?.('drain',now);
       } else if (ev.type==='outage') {
         // Messages to the Validator wait for the whole window, including
         // those that arrive during it, as a stuck Validator would make them.
@@ -581,7 +581,7 @@ export async function simulate(options) {
         onEvent?.('outage',now);
       } else if (ev.type==='probe') {
         // A monitor ping is an ordinary transfer from an operator wallet.
-        for (const to of [core.controller,core.pricing,core.validator,core.collection]) await adminSend(to,{value:toNano('0.05')});
+        for (const to of [contracts.controller,contracts.pricing,contracts.validator,contracts.collection]) await adminSend(to,{value:toNano('0.05')});
       }
     }
     let n = random.poisson(lambda);
@@ -595,7 +595,7 @@ export async function simulate(options) {
     }
     originals += n;
     for (const k of kinds) { const {message,mint:record,wallet:w,expireAt} = await mint(k); sim.inject(message,{mint:record,wallet:w,expireAt}); offered++; }
-    if (sim.block<outageUntil) sim.delay(m=>m.info.dest.equals(core.validator),outageUntil-sim.block);
+    if (sim.block<outageUntil) sim.delay(m=>m.info.dest.equals(contracts.validator),outageUntil-sim.block);
     // Users whose wallet message expired in a full block rebuild and resend
     // it, but not after the load horizon.
     for (let i=retries.length-1;i>=0;i--) if (retries[i].block<=sim.block && now<endBlock) {
@@ -621,7 +621,7 @@ export async function simulate(options) {
   const untracked = [], openInController = [];
   let openInfo = null;
   for (let seq=1;seq<=maxSeq+40;seq++) {
-    const {stackReader} = await chain.runGetMethod(core.controller,'get_mint_request',[arg(BigInt(seq))]).catch(()=>({stackReader:null}));
+    const {stackReader} = await chain.runGetMethod(contracts.controller,'get_mint_request',[arg(BigInt(seq))]).catch(()=>({stackReader:null}));
     if (!stackReader) continue;
     openInController.push(seq);
     if (!tracker.bySeq.has(seq)) untracked.push(seq);
@@ -653,7 +653,7 @@ export async function simulate(options) {
 // one expired request per message) or the payer reclaims an unsubmitted
 // request after expiry. Measure how long that takes without new mints.
 export async function settleOpen(ctx) {
-  const {sim,tracker,core,admin} = ctx;
+  const {sim,tracker,contracts,admin} = ctx;
   const rounds = [];
   let pings = 0;
   while (tracker.open.length && pings<40) {
@@ -662,11 +662,11 @@ export async function settleOpen(ctx) {
     sim.block = due;
     ctx.chain.now = sim.now;
     // A monitor ping: an ordinary transfer from the operator wallet.
-    const {transactions} = await admin.send({to:core.controller,value:toNano('0.05')});
+    const {transactions} = await admin.send({to:contracts.controller,value:toNano('0.05')});
     ctx.ledger.adminFees += transactions.reduce((s,t)=>s+t.totalFees.coins,0n);
     // Payers reclaim requests that were never submitted.
     for (const m of tracker.open.filter(x=>x.admitted!=null && x.seq!=null && x.submitted==null && x.walletObj)) {
-      sim.inject(await walletTransfer(m.walletObj,{to:core.controller,value:actionAllowance,body:beginCell().storeUint(OP.Reclaim,32).storeUint(m.seq,64).endCell(),expireAt:sim.now+60}),
+      sim.inject(await walletTransfer(m.walletObj,{to:contracts.controller,value:actionAllowance,body:beginCell().storeUint(OP.Reclaim,32).storeUint(m.seq,64).endCell(),expireAt:sim.now+60}),
         {mint:m,wallet:m.walletObj,expireAt:sim.now+60});
     }
     let guard = 0;
@@ -693,8 +693,8 @@ function byClass(tracker) {
 function gasSummary(tracker,econ) {
   const n = BigInt(Math.max(1,tracker.outcomes.minted??0));
   const perRole = Object.fromEntries(Object.entries(tracker.roleGas).map(([k,v])=>[k,(v/n).toString()]));
-  const core = ['controller','pricing','validator','collection','page','item','worker'];
-  const total = core.reduce((s,r)=>s+(tracker.roleGas[r]??0n),0n)/n;
+  const mintRoles = ['controller','pricing','validator','collection','page','item','worker'];
+  const total = mintRoles.reduce((s,r)=>s+(tracker.roleGas[r]??0n),0n)/n;
   const soft = BigInt(econ.block.gas.soft);
   const depths = Object.entries(tracker.depthHist).map(([d,c])=>[Number(d),c]).sort((a,b)=>a[0]-b[0]);
   const count = depths.reduce((s,[,c])=>s+c,0);
@@ -717,15 +717,15 @@ function gasSummary(tracker,econ) {
 // Verify the terminal state: every minted Item is active and owned by its
 // minter, names and drawings resolve, pages are within the state limit.
 export async function verifyFinal(ctx,{sample=200}={}) {
-  const {chain,tracker,core} = ctx;
+  const {chain,tracker,contracts} = ctx;
   const read = async (to,method,...args) => (await chain.runGetMethod(to,method,args.map(arg))).stackReader;
   const minted = [...tracker.mints.values()].filter(m=>m.outcome==='minted');
   const random = rng(99);
   const chosen = minted.length<=sample ? minted : Array.from({length:sample},()=>minted[random.int(minted.length)]);
-  const itemCells = (await read(core.collection,'get_item_cells')).readBigNumber();
+  const itemCells = (await read(contracts.collection,'get_item_cells')).readBigNumber();
   let minItem = null;
   for (const m of chosen) {
-    const address = (await read(core.collection,'get_nft_address_by_index',m.id)).readAddress();
+    const address = (await read(contracts.collection,'get_nft_address_by_index',m.id)).readAddress();
     const item = await chain.getContract(address);
     assert.equal(item.accountState.type,'active',`item ${m.handle} active`);
     // TEP-62: is_inited, index, collection, owner, content.
@@ -736,14 +736,14 @@ export async function verifyFinal(ctx,{sample=200}={}) {
     minItem = minItem===null?item.balance:(item.balance<minItem?item.balance:minItem);
     if (random.next()<0.2) {
       const name = BigInt('0x'+beginCell().storeStringTail(m.handle.toLowerCase()).endCell().hash().toString('hex'));
-      assert.equal(await lookup(chain,core.collection,name,true),m.id,'name resolves to the drawing');
-      assert.equal(await lookup(chain,core.collection,m.drawing.id),2n,'drawing is settled');
+      assert.equal(await lookup(chain,contracts.collection,name,true),m.id,'name resolves to the drawing');
+      assert.equal(await lookup(chain,contracts.collection,m.drawing.id),2n,'drawing is settled');
     }
   }
   const pages = [];
   for (const key of tracker.pages.keys()) pages.push(accountStateSize(await chain.getContract(Address.parse(key))));
   pages.sort((a,b)=>b.bytes-a.bytes);
-  const collection = accountStateSize(await chain.getContract(core.collection));
+  const collection = accountStateSize(await chain.getContract(contracts.collection));
   const maxPage = pages[0]??{bytes:0,cells:0};
   return {minted:minted.length,verified:chosen.length,minItemBalance:minItem,itemCells,items:tracker.items.size,
     pages:pages.length,maxPage,collection,pageLimit:maxAccountStateBytes,collectionWithinLimit:collection.bytes<=maxAccountStateBytes,
@@ -756,15 +756,15 @@ export async function verifyFinal(ctx,{sample=200}={}) {
 // drawings. Keys are built with the page's own 10-bit prefix; values use the
 // production Receipt (drawings) or a 256-bit drawing id (names).
 export async function probePageCapacity({config=chainConfig('bundled'),start=1_900_000_000,kind='drawings',upTo=PAGE_SIZE,step=250,prefix=0x155}={}) {
-  const {codes} = await coreArtifacts();
+  const {codes} = await mintArtifacts();
   const chain = await Blockchain.create({config});
   chain.now = start;
   const admin = await chain.treasury('admin');
   const treasury = await chain.treasury('treasury');
-  const core = await deployCore(chain,{admin,treasury,codes});
+  const contracts = await deployMintContracts(chain,{admin,treasury,codes});
   const name = kind==='names';
   const path = ((name?3n:2n)<<BigInt(FIRST_BITS))|BigInt(prefix);
-  const init = {code:codes.page,data:beginCell().storeAddress(core.collection).storeUint(path,248).storeUint(0,16).storeDict(null).endCell()};
+  const init = {code:codes.page,data:beginCell().storeAddress(contracts.collection).storeUint(path,248).storeUint(0,16).storeDict(null).endCell()};
   const to = contractAddress(0,init);
   const samples = [];
   let firstGas = null, lastTx = null;
@@ -772,10 +772,10 @@ export async function probePageCapacity({config=chainConfig('bundled'),start=1_9
     const key = (BigInt(prefix)<<(256n-BigInt(FIRST_BITS)))|BigInt(i+1);
     const value = name
       ? beginCell().storeUint(BigInt(i+1)<<200n,256).endCell()
-      : beginCell().storeUint(i%16384,14).storeUint(1_000_000_000,41).storeAddress(core.controller).storeUint(BigInt(i+1),64).storeUint(1n,64).storeUint((3n<<246n)|BigInt(i%1024),248).endCell();
+      : beginCell().storeUint(i%16384,14).storeUint(1_000_000_000,41).storeAddress(contracts.controller).storeUint(BigInt(i+1),64).storeUint(1n,64).storeUint((3n<<246n)|BigInt(i%1024),248).endCell();
     const body = beginCell().storeUint(OP.Access,32).storeUint(key,256).storeUint(BigInt(i+1),64).storeUint(name?3:4,8).storeUint(FIRST_BITS,8)
       .storeAddress(null).storeUint(key,256).storeBit(true).storeBit(true).storeRef(value).endCell();
-    const message = internal({from:core.collection,to,value:toNano('0.3'),body,stateInit:i===0?init:undefined});
+    const message = internal({from:contracts.collection,to,value:toNano('0.3'),body,stateInit:i===0?init:undefined});
     const contract = await chain.getContract(to);
     chain.increaseLt();
     let tx;

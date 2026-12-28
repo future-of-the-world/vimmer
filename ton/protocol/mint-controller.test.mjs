@@ -7,17 +7,17 @@ import { createShardAccount, internal } from '@ton/sandbox';
 import { createChain } from '../sim/chain.mjs';
 import { Address, beginCell, Cell, contractAddress, Dictionary, storeShardAccount, toNano } from '@ton/core';
 import { code, plan as makePlan } from '../cli/testnet.mjs';
-import { canvasBudget, contentTree, expireScan, submission as pack, validatorData, validationAllowance, validationCells } from './core-validator.mjs';
+import { canvasBudget, contentTree, expireScan, submission as pack, validatorData, validationAllowance, validationCells } from './drawing-validator.mjs';
 import { actionAllowance, reclaimBody, setValidatorBody } from './client.mjs';
-import { initializer,page,lookup } from '../sim/core-registry-fixture.mjs';
-import { registryData, authorize, resume } from './core-collection.mjs';
-import { controllerData } from './core-controller.mjs';
-import { acceptQuote, pricingData, policy, itemStorage, defaultFunding, defaultTargets } from './core-pricing.mjs';
+import { initializer,page,lookup } from '../sim/registry-fixture.mjs';
+import { registryData, authorize, resume } from './collection-registry.mjs';
+import { controllerData } from './mint-controller.mjs';
+import { acceptQuote, pricingData, policy, itemStorage, defaultFunding, defaultTargets } from './mint-pricing.mjs';
 import { readDrawing } from '../chain/vimmers-reader.mjs';
 import { canvasEngine } from '../build/canvas-engine.mjs';
-import { accountHealth, monitor } from '../chain/core-monitor.mjs';
+import { accountHealth, monitor } from '../chain/collection-monitor.mjs';
 
-const [item,registry,service,checker,pricer] = await Promise.all(['core/item','core/collection','core/controller','core/validator','core/pricing'].map(code));
+const [item,registry,service,checker,pricer] = await Promise.all(['mint/item','mint/collection','mint/controller','mint/validator','mint/pricing'].map(code));
 const engine = canvasEngine();
 const dot = Buffer.from('564d4101e0','hex');
 const allowance = bytes => validationAllowance(bytes,engine.validate_mint_vma(bytes,canvasBudget.bytes,canvasBudget.strokes));
@@ -130,7 +130,7 @@ test('monitor pins account, price and getter reads; escrow and scan reserves are
   await holdScan(f);
   const fetcher = monitoringRpc(chain);
   const snapshot = await monitor('testnet',{fetcher,wait:async()=>{}});
-  const report = await snapshot.core(collection);
+  const report = await snapshot.collectionStatus(collection);
   assert.equal(report.mintFeeNano,price);
   assert.equal(report.health.controller.escrowNano,price);
   assert.equal(report.health.controller.recoveryNano,toNano('0.05'));
@@ -168,7 +168,7 @@ test('snapshot history keeps distinct service generations, not wallets or partia
   const poll = time=>capture(config,{MONITOR},time*1000,{fetcher,wait:async()=>{}});
   const first = chain.now;
   await poll(first);
-  assert.equal(calls,19); // The core and capacity reports share one primary Validator read.
+  assert.equal(calls,19); // The collection and capacity reports share one primary Validator read.
   assert.equal(rows()[0].scope,'testnet:'+config.vimmersAddress);
   assert.equal(rows()[0].observed,first);
   assert.equal(rows()[0].scheduled,first);
@@ -1448,9 +1448,9 @@ test('work quotes distinguish sparse fans, shared starts and indexed dots',()=>{
   assert(allowance(sparse)<allowance(indexed)/2n);
   // Two nonvertical vectors share a start, one is vertical. The other
   // two share the next start. All need direction or interval checks.
-  const shared = Buffer.from('564d4101fe400008435b63be80','hex');
-  assert.equal(counts(shared)[4],5);
-  assert(allowance(shared)>validationAllowance(shared,[0,5,0,0,0]));
+  const sharedStarts = Buffer.from('564d4101fe400008435b63be80','hex');
+  assert.equal(counts(sharedStarts)[4],5);
+  assert(allowance(sharedStarts)>validationAllowance(sharedStarts,[0,5,0,0,0]));
 });
 
 test('concurrent sparse scans use bounded state across split rows; larger dot sets use the full index',async()=>{

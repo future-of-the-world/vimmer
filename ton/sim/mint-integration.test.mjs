@@ -8,21 +8,21 @@ import { join } from 'node:path';
 import { internal } from '@ton/sandbox';
 import { createChain } from './chain.mjs';
 import { Address, Cell, loadStateInit, toNano } from '@ton/core';
-import { authorize } from '../protocol/core-collection.mjs';
-import { readTargets } from '../protocol/core-pricing.mjs';
+import { authorize } from '../protocol/collection-registry.mjs';
+import { readTargets } from '../protocol/mint-pricing.mjs';
 import { setItemTemplateBody } from '../protocol/client.mjs';
 import { plan as makePlan, deploymentOptions } from '../cli/testnet.mjs';
 import { verifyGallery } from '../cli/testnet-deploy-verify.mjs';
 import { createReader } from '../chain/vimmers-reader.mjs';
 import { canvasEngine } from '../build/canvas-engine.mjs';
-import { canvasBudget, maxMintBoc } from '../protocol/core-validator.mjs';
+import { canvasBudget, maxMintBoc } from '../protocol/drawing-validator.mjs';
 
 async function fixture(t) {
   const chain = await createChain();
   chain.now = 1900000000;
   const [admin,treasury,artist] = await Promise.all(['admin','treasury','artist'].map(n=>chain.treasury(n)));
   const str = x => x.address.toString({testOnly:true});
-  const dir = mkdtempSync(join(tmpdir(),'vimmer-core-'));
+  const dir = mkdtempSync(join(tmpdir(),'vimmer-collection-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
   async function replay(wallet,messages) {
     for (const m of messages) {
@@ -39,7 +39,7 @@ async function fixture(t) {
       .map(x=>x.type==='int' ? x.value : x.cell),
     ...options,
   });
-  const command = ['plan-core',str(treasury),str(admin),'128','0.2'];
+  const command = ['plan-collection',str(treasury),str(admin),'128','0.2'];
   assert.throws(()=>deploymentOptions([...command,'--send']),/unsigned/);
   await assert.rejects(plan(command,{network:'mainnet'}),/testnet-only/);
   const {contracts,transaction} = await plan(command);
@@ -81,7 +81,7 @@ async function fixture(t) {
   return {plan,chain,admin,artist,treasury,str,dir,contracts,collection,controller,prepare,reader,rpc,source,config,transport,replay};
 }
 
-test('unsigned core plans, verified gallery quotes, NFT reads and preview use the same sandbox contracts',async t=>{
+test('unsigned collection plans, verified gallery quotes, NFT reads and preview use the same sandbox contracts',async t=>{
   const {plan,chain,admin,artist,treasury,str,dir,contracts,collection,controller,prepare,reader,rpc,source,config,transport,replay} = await fixture(t);
   await assert.rejects(verifyGallery(source,{...rpc,getMethod:(address,method,args)=>
     method==='get_registry_code' ? [['num','0'],['num','0']] : rpc.getMethod(address,method,args)}),

@@ -1,7 +1,7 @@
 import { beginCell } from '@ton/core';
 import { Buffer } from 'buffer';
 import { nameRule, validName } from './client.mjs';
-import { acceptQuote } from './core-pricing.mjs';
+import { acceptQuote } from './mint-pricing.mjs';
 
 export const canvasBudget = { bytes:256*1024, strokes:32768 };
 // Reserve 512 bytes (more than twice the tested active V4R2/W5 overhead)
@@ -78,7 +78,7 @@ export function validationCells(bytes,work,mint,compact=true) {
 // Refundable allowance, not a fee. Account for folding independently of
 // compression, including on the baseline and column fast paths.
 export function validationAllowance(bytes,work,mint,compact=true,strokes=canvasBudget.strokes) {
-  const [rows,vectors,dots,checks,lineEntries,shared] = work;
+  const [rows,vectors,dots,checks,lineEntries,sharedStarts] = work;
   const plan = scanPlan(bytes,work,compact);
   // Even the largest allowed tree (2560 cells, 64 leaves) fits below
   // this threshold. Avoid walking it twice for ordinary mints.
@@ -99,7 +99,7 @@ export function validationAllowance(bytes,work,mint,compact=true,strokes=canvasB
     + (vectors && indexDots ? 480_000n*BigInt(dots) : 0n)
     + (mixed ? 1_300_000n*BigInt(rows+vectors) : 0n);
   let cost = normal;
-  if (plan.baseline) cost = 550_000n*BigInt(vectors)+1_200_000n*BigInt(shared)+125_000n*BigInt(vectors*plan.probes);
+  if (plan.baseline) cost = 550_000n*BigInt(vectors)+1_200_000n*BigInt(sharedStarts)+125_000n*BigInt(vectors*plan.probes);
   if (plan.columnDots) cost = (1_880_000n+125_000n*BigInt(dots))*BigInt(vectors);
   return base+(cost<normal ? cost : normal);
 }

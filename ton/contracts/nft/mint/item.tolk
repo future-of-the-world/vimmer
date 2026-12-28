@@ -1,5 +1,5 @@
 import "../messages"
-import "types"
+import "drawing"
 import "bytes"
 
 fun onInternalMessage(in: InMessage) {

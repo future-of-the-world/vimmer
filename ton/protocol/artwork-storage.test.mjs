@@ -4,11 +4,11 @@ import { createHash } from 'node:crypto';
 import { beginCell, Cell, contractAddress, Dictionary, toNano } from '@ton/core';
 import { runTolkCompiler } from '@ton/tolk-js';
 import { createChain } from '../sim/chain.mjs';
-import { snake as page } from './core-validator.mjs';
+import { snake as page } from './drawing-validator.mjs';
 const pageSize = 192*127; // historical multipart baseline
 
 // Isolate the storage/transport delta. Use the same tiny contract, payload
-// and wallet for each run. Actual mint fees are measured in core-controller.
+// and wallet for each run. Actual mint fees are measured in mint-controller.
 const store = `
 struct Store { owner:address; data:cell }
 fun onInternalMessage(in: InMessage) {

@@ -6,9 +6,9 @@ import { beginCell, contractAddress, toNano } from '@ton/core';
 import { code } from '../cli/testnet.mjs';
 import { giftBody } from './client.mjs';
 import { readDrawing } from '../chain/vimmers-reader.mjs';
-import { artwork, identity, seal, activate } from './core-item.mjs';
+import { artwork, identity, seal, activate } from './drawing-item.mjs';
 
-const [itemCode,initializer] = await Promise.all(['core/item','core/initializer'].map(code));
+const [itemCode,initializer] = await Promise.all(['mint/item','mint/initializer'].map(code));
 const fixture = async (bytes,width) => {
   const chain = await createChain();
   chain.now = 1900000000; // Do not charge a second of rent during transfer assertions.

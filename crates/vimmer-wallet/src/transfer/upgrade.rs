@@ -1,7 +1,7 @@
-//! Replace a core's Validator with the release embedded in this build and carry
+//! Replace a collection's Validator with the release embedded in this build and carry
 //! the previous Validator's balance over. Three signed W5 messages, each observed
 //! on chain before the next is planned.
-use super::deployment::core::{self, Target};
+use super::deployment::contracts::{self, Target};
 use super::*;
 use crate::collection::{Collection, Inheritance, Registry};
 use crate::explorer::GetResult;
@@ -17,7 +17,7 @@ const FLOOR: u128 = 40_000_000;
 const SEED: u128 = 20_000_000;
 // validator.tolk: a primary keeps PRIMARY_FLOOR and seeds each of its three
 // workers from the balance above it. This is also Pricing's primary target
-// (core-pricing.mjs), so the replacement serves before anything is inherited.
+// (mint-pricing.mjs), so the replacement serves before anything is inherited.
 pub(crate) const RESERVE: Gram = Gram(FLOOR + 3 * SEED);
 // ACTION_ALLOWANCE in messages.tolk: the smallest attachment the Controller and
 // a Validator's retirement accept. Both return the unused part.
@@ -72,7 +72,7 @@ fn argument(number: u8) -> Vec<Value> {
     vec![json!({"type": "num", "value": number.to_string()})]
 }
 
-// An administrative message to a core contract: bounceable, with the unused
+// An administrative message to a mint contract: bounceable, with the unused
 // attachment returned to the wallet.
 fn admin_message(dest: TonAddress, amount: Gram, op: u32, address: TonAddress) -> Result<TonCell> {
     let mut info = CommonMsgInfoInt::new(dest.to_msg_address(), TLBCoins::from_num(&amount.0)?);
@@ -184,7 +184,7 @@ impl Upgrade {
         rpc: &mut Toncenter,
         name: &str,
     ) -> Result<Self> {
-        Self::survey(registry, index, rpc, name, &core::bundle()?)
+        Self::survey(registry, index, rpc, name, &contracts::bundle()?)
     }
 
     fn survey<C: Chain>(
@@ -192,12 +192,12 @@ impl Upgrade {
         index: &[Account],
         chain: &mut C,
         name: &str,
-        bundle: &core::Bundle,
+        bundle: &contracts::Bundle,
     ) -> Result<Self> {
         let collection = registry.get(name)?;
         if collection.network != TESTNET {
             return Err(format!(
-                "Upgrades are testnet-only.\n\nCollection:  {name}\nNetwork:     {}\n\nOnly a testnet core deployed by this CLI can be upgraded.",
+                "Upgrades are testnet-only.\n\nCollection:  {name}\nNetwork:     {}\n\nOnly a testnet collection deployed by this CLI can be upgraded.",
                 collection.network.name()
             )
             .into());
@@ -207,10 +207,11 @@ impl Upgrade {
         let controller = chain.call(root, "get_mint_controller", &[])?.address(0)?;
         let state = chain.account(controller)?;
         if !matches!(state.status, Status::Active)
-            || code_hash(&state)? != *core::cell(bundle, "controller")?.hash()?
+            || code_hash(&state)? != *contracts::cell(bundle, "controller")?.hash()?
         {
             return Err(
-                "Unsupported Controller. Only a core deployed by this CLI can be upgraded.".into(),
+                "Unsupported Controller. Only a collection deployed by this CLI can be upgraded."
+                    .into(),
             );
         }
         let config = chain.call(controller, "get_config", &[])?;
@@ -231,7 +232,7 @@ impl Upgrade {
                     text(admin)
                 )
             })?;
-        let code = core::cell(bundle, "validator")?;
+        let code = contracts::cell(bundle, "validator")?;
         let mut upgrade = Self::assemble(
             collection.clone(),
             account,
@@ -241,7 +242,7 @@ impl Upgrade {
             Target::new(
                 "Validator",
                 code.clone(),
-                core::validator_data(admin, 0)?,
+                contracts::validator_data(admin, 0)?,
                 None,
                 RESERVE.0,
             )?,

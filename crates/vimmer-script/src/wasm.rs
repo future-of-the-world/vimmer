@@ -35,12 +35,12 @@ pub fn validate_mint_vma(
     let mut vectors = 0;
     let mut column = true;
     let mut indexed = 0;
-    let mut shared = 0;
+    let mut shared_starts = 0;
     let mut previous = None;
     for s in strokes.iter().filter(|s| s.delta[1] != 0) {
         vectors += 1;
         column &= s.start[0] == 0;
-        shared += u32::from(previous == Some(s.start));
+        shared_starts += u32::from(previous == Some(s.start));
         if s.delta[0] == 0 {
             indexed += 1;
         } else if previous == Some(s.start) {
@@ -63,7 +63,7 @@ pub fn validate_mint_vma(
         dots as u32,
         checks as u32,
         line_entries as u32,
-        shared,
+        shared_starts,
         a,
         b,
         c,

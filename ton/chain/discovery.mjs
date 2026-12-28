@@ -1,8 +1,8 @@
 import { Address, Cell, contractAddress } from '@ton/core';
 import { Buffer } from 'buffer';
 import { validName } from '../protocol/client.mjs';
-import { identity } from '../protocol/core-item.mjs';
-import { canvasBudget } from '../protocol/core-validator.mjs';
+import { identity } from '../protocol/drawing-item.mjs';
+import { canvasBudget } from '../protocol/drawing-validator.mjs';
 import { collectionAddress, tonNetwork } from '../protocol/network.mjs';
 
 const initialPage = 30;

@@ -12,8 +12,8 @@ pub struct Toncenter {
 impl Toncenter {
     pub fn new(collection: &Collection, key: Option<String>) -> Result<Self> {
         let origin = match collection.network {
-            core::Network::Mainnet => "https://toncenter.com/api/v3",
-            core::Network::Testnet => "https://testnet.toncenter.com/api/v3",
+            collection::Network::Mainnet => "https://toncenter.com/api/v3",
+            collection::Network::Testnet => "https://testnet.toncenter.com/api/v3",
         };
         let agent = ureq::Agent::config_builder()
             .max_redirects(0)
@@ -164,8 +164,8 @@ impl History {
 #[cfg(test)]
 #[test]
 fn v3_history_preserves_full_width_ids_and_stops_before_pending() -> Result<()> {
-    // Synthetic Core Issued message and address produced by @ton/core with
-    // protocol/core-item.mjs identity(), initializer = one byte (0x02).
+    // Synthetic mint Issued message and address produced by @ton/core with
+    // protocol/drawing-item.mjs identity(), initializer = one byte (0x02).
     let address = TonAddress::new(0, [1; 32].into());
     let mut tx = serde_json::json!({
         "account":address.to_hex(), "lt":"1", "hash":TonHash::from([9;32]).to_base64(),
@@ -179,7 +179,7 @@ fn v3_history_preserves_full_width_ids_and_stops_before_pending() -> Result<()> 
     let history: History = serde_json::from_value(serde_json::json!({"transactions":[first,tx]}))?;
     let page = history.decode(address)?;
     assert_eq!(page.len(), 1);
-    let id = core::registration(&page[0].messages[0])?.unwrap();
+    let id = collection::registration(&page[0].messages[0])?.unwrap();
     assert_eq!(id, DrawingId([0xab; 32].into()));
     let mut init = TonCell::builder();
     init.write_num(&2u8, 8)?;

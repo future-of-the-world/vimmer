@@ -1,5 +1,5 @@
 import { Address, Cell } from '@ton/core';
-import { approvedService } from '../protocol/core-release.mjs';
+import { approvedService } from '../protocol/contract-releases.mjs';
 import { transactionHash, verifiedPage } from './discovery.mjs';
 
 const shares = ['treasury','collection','controller','validator','workers','pricing','drawings','names'];
@@ -99,7 +99,7 @@ const dayStart = time=>time-time%86400;
 
 // Replay contiguous account chains to their pinned heads. Keep old service
 // cursors after rotation so delayed settlements still appear on their UTC day.
-export async function aggregate(db,{scope,snapshot,core}) {
+export async function aggregate(db,{scope,snapshot,report}) {
   const {time} = snapshot.block;
   const saved = await db.prepare('SELECT revision,state FROM activity WHERE scope=?').bind(scope).first();
   const revision = saved?.revision ?? 0;
@@ -112,10 +112,10 @@ export async function aggregate(db,{scope,snapshot,core}) {
   }
   const known = new Map();
   for (const role of ['collection','controller','pricing']) {
-    const value = role==='collection' ? core.address : core[role];
-    if (!value || core.health[role]?.status!=='active') throw Error('Inactive monitoring route');
+    const value = role==='collection' ? report.address : report[role];
+    if (!value || report.health[role]?.status!=='active') throw Error('Inactive monitoring route');
     const address = Address.parse(value);
-    known.set(address.toRawString(),core.health[role]);
+    known.set(address.toRawString(),report.health[role]);
     discover(role,address);
   }
   const changes = new Map(),controllers = new Set();
@@ -132,7 +132,7 @@ export async function aggregate(db,{scope,snapshot,core}) {
         controllers.add(stream.address);
         if (!known.has(stream.address) && stream.lt==='0') {
           const terms = await snapshot.getter(account,'get_config');
-          if (!terms[4].beginParse().loadAddress().equals(Address.parse(core.address))) throw Error('Wrong historical Collection');
+          if (!terms[4].beginParse().loadAddress().equals(Address.parse(report.address))) throw Error('Wrong historical Collection');
           discover('pricing',terms[2].beginParse().loadAddress());
         }
       }

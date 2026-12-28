@@ -1,5 +1,5 @@
 import "registry"
-import "types"
+import "drawing"
 
 // The address depends only on the Collection, drawing ID and this fixed
 // initializer. Install the selected Item implementation exactly once;

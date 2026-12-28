@@ -1,19 +1,19 @@
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");
-    compile_core();
+    compile_mint_contracts();
     #[cfg(feature = "sandbox")]
     sandbox::link();
 }
 
 // Keep ordinary wallet builds usable without Node. Deployment needs the TON
 // build dependencies once, not a JS runtime or a checkout on the user's machine.
-fn compile_core() {
+fn compile_mint_contracts() {
     use std::{env, fs, path::Path, process::Command};
-    let out = Path::new(&env::var_os("OUT_DIR").unwrap()).join("core.json");
+    let out = Path::new(&env::var_os("OUT_DIR").unwrap()).join("mint-contracts.json");
     let ton = Path::new("../../ton");
     let compiler = ton.join("node_modules/@ton/tolk-js/package.json");
     println!("cargo::rerun-if-changed={}", compiler.display());
-    println!("cargo::rustc-check-cfg=cfg(wallet_core)");
+    println!("cargo::rustc-check-cfg=cfg(wallet_contracts)");
     if !compiler.exists() {
         println!(
             "cargo::warning=Testnet deployment disabled; run npm ci --prefix ton and rebuild to enable it"
@@ -21,14 +21,14 @@ fn compile_core() {
         fs::write(out, "{}").unwrap();
         return;
     }
-    println!("cargo::rustc-cfg=wallet_core");
+    println!("cargo::rustc-cfg=wallet_contracts");
     for input in [
         "../deploy/origins.json",
-        "build/build-wallet-core.mjs",
+        "build/build-wallet-contracts.mjs",
         "contracts/nft",
-        "protocol/core-release.mjs",
-        "protocol/core-collection.mjs",
-        "protocol/core-pricing.mjs",
+        "protocol/contract-releases.mjs",
+        "protocol/collection-registry.mjs",
+        "protocol/mint-pricing.mjs",
         "cli/testnet.mjs",
         "package-lock.json",
     ] {
@@ -37,7 +37,7 @@ fn compile_core() {
     assert!(
         Command::new("node")
             .current_dir(ton)
-            .arg("build/build-wallet-core.mjs")
+            .arg("build/build-wallet-contracts.mjs")
             .arg(out)
             .status()
             .expect("cannot run TON compiler")

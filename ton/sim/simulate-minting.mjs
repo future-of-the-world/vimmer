@@ -1,6 +1,6 @@
 // Runs one long synthetic-load scenario and writes its report.
 //
-//   node core-simulate.mjs [--days 365] [--rate 100] [--wallets 40]
+//   node simulate-minting.mjs [--days 365] [--rate 100] [--wallets 40]
 //     [--network bundled|mainnet|testnet] [--adversarial 0|1] [--sample 1000]
 //     [--mix default|light] [--out ../../artifacts]
 //
@@ -10,8 +10,8 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { toNano, Cell } from '@ton/core';
-import { simulate, verifyFinal, DAY_BLOCKS } from './core-simulation.mjs';
-import { bundledConfig, liveConfig } from './core-chain-config.mjs';
+import { simulate, verifyFinal, DAY_BLOCKS } from './mint-simulation.mjs';
+import { bundledConfig, liveConfig } from './network-fees.mjs';
 
 const args = Object.fromEntries(process.argv.slice(2).reduce((a,x,i,arr)=>x.startsWith('--')?[...a,[x.slice(2),arr[i+1]?.startsWith('--')?true:arr[i+1]]]:a,[]));
 const days = Number(args.days??365), rate = Number(args.rate??100), wallets = Number(args.wallets??40);

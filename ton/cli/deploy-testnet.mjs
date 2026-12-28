@@ -3,10 +3,10 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Cell, contractAddress, fromNano, loadStateInit, toNano } from '@ton/core';
 import { actionAllowance } from '../protocol/client.mjs';
-import { authorize } from '../protocol/core-collection.mjs';
-import { getterValues } from '../chain/core-monitor.mjs';
-import { deploymentHashes } from '../protocol/core-release.mjs';
-import { checkRoute } from '../protocol/core-verify.mjs';
+import { authorize } from '../protocol/collection-registry.mjs';
+import { getterValues } from '../chain/collection-monitor.mjs';
+import { deploymentHashes } from '../protocol/contract-releases.mjs';
+import { checkRoute } from '../protocol/verify-contracts.mjs';
 import { plan } from './testnet.mjs';
 import { activeSigner, createTestnetRpc, prompt, requireTerminal, showSigner, signedPlan,
   submit, testnetAddress, walletVersion, withLocalKeys } from './testnet-local-sign.mjs';
@@ -32,13 +32,13 @@ export async function prepareDeployment([admin,treasury,price]) {
   testnetAddress(treasury);
   const release = '1';
   if (!/^\d+(\.\d{1,9})?$/.test(price)) throw Error('Expected a mint price in GRAM');
-  const {contracts,transaction} = await plan(['plan-core',treasury,admin,release,price]);
+  const {contracts,transaction} = await plan(['plan-collection',treasury,admin,release,price]);
   const messages = transaction.messages.map(m=>{
     const to = testnetAddress(m.address);
     const name = Object.keys(contracts).find(key=>testnetAddress(contracts[key].address).equals(to));
     const init = loadStateInit(Cell.fromBase64(m.stateInit).beginParse());
     if (!name || m.payload || !contractAddress(0,init).equals(to) || init.code.hash().toString('hex')!==deploymentHashes[name]) {
-      throw Error('Unexpected core deployment target');
+      throw Error('Unexpected collection deployment target');
     }
     return {name,address:to,amount:BigInt(m.amount),init};
   });

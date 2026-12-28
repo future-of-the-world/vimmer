@@ -4,7 +4,7 @@
 // configuration (npm test runs all three; see suite.mjs).
 import { Cell } from '@ton/core';
 import { Blockchain, setGlobalVersion } from '@ton/sandbox';
-import { bundledConfig, liveConfig, liveGlobalVersion } from './core-chain-config.mjs';
+import { bundledConfig, liveConfig, liveGlobalVersion } from './network-fees.mjs';
 
 export const chainConfigs = Object.freeze(['bundled','testnet','mainnet']);
 

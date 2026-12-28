@@ -4,13 +4,13 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { Address, beginCell, contractAddress } from '@ton/core';
 import { discovery, search, store } from './discovery.mjs';
-import { identity } from '../protocol/core-item.mjs';
-import { canvasBudget } from '../protocol/core-validator.mjs';
+import { identity } from '../protocol/drawing-item.mjs';
+import { canvasBudget } from '../protocol/drawing-validator.mjs';
 import { canvasEngine } from '../build/canvas-engine.mjs';
 import { createReader } from './vimmers-reader.mjs';
 import { code } from '../cli/testnet.mjs';
 
-const initializer = await code('core/initializer');
+const initializer = await code('mint/initializer');
 const collection = new Address(0,Buffer.alloc(32,1));
 const config = {network:'testnet',vimmersAddress:collection.toRawString(),
   mintCode:{initializer:initializer.hash().toString('hex')}};

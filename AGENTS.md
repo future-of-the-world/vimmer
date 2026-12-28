@@ -5,6 +5,10 @@
 - Keep responses short. Share only a small amount of information per turn, without long reports or unnecessary explanations.
 - Keep the proposed scope to the user's request. If you mention optional improvements, separate them from the plan and leave them out unless explicitly requested.
 
+## Naming
+
+- Name files, directories, modules and symbols for what they do or represent. Do not use vague catch-all names such as `core`, `utils`, `common`, `helpers`, `domain`, `misc` or `shared`. Split unrelated responsibilities instead of collecting them under a generic label. Keep externally defined names and precise technical terms (for example, a DNS domain).
+
 ## Approval
 
 - Read screenshots the user provides before explaining what you understand they want; no approval is needed to read those screenshots. Then explain your understanding and wait for explicit approval. Do not inspect other files, run commands, or make changes for the request until approved. If the approval also changes the scope, confirm the revised scope before proceeding.
@@ -37,7 +41,7 @@
 
 ## Contract release order
 
-- Approval is by compiled code hash. `ton/protocol/core-release.mjs` is the only place a hash is written; the CLI, the gallery and the JS plans compile or embed it, and each refuses a Validator hash missing there ("Unexpected validator release", "Unexpected validator code hash").
+- Approval is by compiled code hash. `ton/protocol/contract-releases.mjs` is the only place a hash is written; the CLI, the gallery and the JS plans compile or embed it, and each refuses a Validator hash missing there ("Unexpected validator release", "Unexpected validator code hash").
 - After any contract change, recompile affected contracts and compare code hashes. Include changed release pins and compatible implementations in the same change, even if the code may never go on-chain. Never remove earlier approvals automatically. For a changed Validator, append an `implementations` entry with the appropriate compatibility flags and update `deploymentHashes.validator` before building release artifacts.
 - Treat a changed gallery hash or approval list as a web change. Run `npm --prefix ton test` and `./bin/check`. After merge, rebuild and reinstall the affected CLI, then rebuild and publish the unified testnet site and preview Worker, even without a planned on-chain release. Use the collection’s separate discovery and monitoring D1 databases (`--discovery-db` and `--monitoring-db`).
 - Before any testnet deployment or upgrade, verify the live `vimmer.dev/gallery` bundle and Workers accept both the current and proposed implementations. Check the staged hash (for example `validatorCodeHash`), the published approval list and live monitoring. If compatibility is unverified, stop. A stale gallery rejects an upgraded Validator and closes minting, status and monitoring.

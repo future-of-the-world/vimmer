@@ -84,9 +84,9 @@ class DeployTest(unittest.TestCase):
         verifier = self.root / "node"
         verifier.write_text('#!/bin/sh\nset -eu\n'
                             'if [ "$(basename "$1")" = build-preview.mjs ]; then touch "$3/worker.mjs"; '
-                            'if grep -qx core "$2"; then touch "$3/discovery.mjs"; fi; exit 0; fi\n'
+                            'if grep -qx registry "$2"; then touch "$3/discovery.mjs"; fi; exit 0; fi\n'
                             'test "$(basename "$1")" = testnet-deploy-verify.mjs\n'
-                            'printf "%s" "$2" > "$UPLOAD.check"\ngrep -Eqx "wallet bundle|core" "$2"\n')
+                            'printf "%s" "$2" > "$UPLOAD.check"\ngrep -Eqx "wallet bundle|registry" "$2"\n')
         verifier.chmod(0o755)
 
     def write(self, name, text):
@@ -155,10 +155,10 @@ class DeployTest(unittest.TestCase):
         self.assertEqual(len([f for f in self.stage.rglob("*") if f.is_file()]), 23)
         self.assertIn("Access-Control-Allow-Origin: *", (self.stage / "_headers").read_text())
 
-    def test_discovery_is_bound_only_to_the_core_gallery(self):
+    def test_discovery_is_bound_only_to_the_registry_gallery(self):
         db = "12345678-1234-1234-1234-123456789012"
         self.assertNotEqual(self.deploy("--discovery-db", db).returncode, 0)
-        self.write(TON_URL[1:], ton_bundle(body="core"))
+        self.write(TON_URL[1:], ton_bundle(body="registry"))
         self.assertNotEqual(self.deploy("--discovery-db", "invalid").returncode, 0)
         self.assertNotEqual(self.deploy().returncode, 0)
         self.assertFalse(self.upload.exists())

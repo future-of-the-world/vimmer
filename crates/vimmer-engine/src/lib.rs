@@ -1,6 +1,6 @@
-//! Core collection synchronization. Only the single writer owns a provider;
+//! Drawing collection synchronization. Only the single writer owns a provider;
 //! applications read committed data through a separate, provider-free handle.
-mod core;
+mod collection;
 mod sqlite;
 mod toncenter;
 
@@ -11,7 +11,7 @@ use ton_core::{
     types::TonAddress,
 };
 
-pub use core::Collection;
+pub use collection::Collection;
 pub use sqlite::Sqlite;
 pub use toncenter::Toncenter;
 
@@ -175,7 +175,7 @@ impl<P: Provider, S: Storage> Engine<P, S> {
                     "inconsistent collection history"
                 );
                 for message in tx.messages {
-                    if let Some(id) = core::registration(&message)? {
+                    if let Some(id) = collection::registration(&message)? {
                         registrations.insert(id);
                     }
                 }

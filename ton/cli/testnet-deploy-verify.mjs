@@ -1,7 +1,7 @@
 import { Address, Cell } from '@ton/core';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { checkRoute } from '../protocol/core-verify.mjs';
+import { checkRoute } from '../protocol/verify-contracts.mjs';
 import { code } from './testnet.mjs';
 import { createTonRpc, deploymentReview } from './testnet-local-sign.mjs';
 import { networkForChain, publicRpc, tonNetwork } from '../protocol/network.mjs';
@@ -27,7 +27,7 @@ export async function verifyGallery(bundle, rpc) {
   publicRpc(network,config.rpc);
   rpc ??= createTonRpc(network.name,{apiKey:null});
   const collection = Address.parseRaw(config.vimmersAddress);
-  const expected = await code(config.controllerCodeHash ? 'core/collection' : 'collection');
+  const expected = await code(config.controllerCodeHash ? 'mint/collection' : 'collection');
   if (config.collectionCodeHash !== expected.hash().toString('hex')) throw Error('Staged gallery collection code hash mismatch');
   const deadline = Date.now() + 60_000;
   const state = await rpc.getState(collection,deadline);
@@ -36,7 +36,7 @@ export async function verifyGallery(bundle, rpc) {
   }
   if (config.controllerCodeHash) {
     for (const role of ['initializer','page','item','controller','pricing','validator']) {
-      const expected = (await code('core/'+role)).hash().toString('hex');
+      const expected = (await code('mint/'+role)).hash().toString('hex');
       const staged = ['initializer','page','item'].includes(role) ? config.mintCode?.[role] : config[role+'CodeHash'];
       if (staged!==expected) throw Error('Unexpected '+role+' code hash in staged gallery');
     }

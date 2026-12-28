@@ -1,13 +1,13 @@
 import { Address, beginCell, Cell, contractAddress, Dictionary } from '@ton/core';
 import { sha256_sync } from '@ton/crypto';
 import { Buffer } from 'buffer';
-import { identity } from '../protocol/core-item.mjs';
-import { itemStorage } from '../protocol/core-pricing.mjs';
-import { registryLookup } from '../protocol/core-collection.mjs';
-import { supportsReceipts } from '../protocol/core-release.mjs';
-import { checkedCode, checkRoute } from '../protocol/core-verify.mjs';
+import { identity } from '../protocol/drawing-item.mjs';
+import { itemStorage } from '../protocol/mint-pricing.mjs';
+import { registryLookup } from '../protocol/collection-registry.mjs';
+import { supportsReceipts } from '../protocol/contract-releases.mjs';
+import { checkedCode, checkRoute } from '../protocol/verify-contracts.mjs';
 import { walletMints, walletPage } from '../protocol/mint-history.mjs';
-import { canvasBudget, readContentTree, submission, validationAllowance } from '../protocol/core-validator.mjs';
+import { canvasBudget, readContentTree, submission, validationAllowance } from '../protocol/drawing-validator.mjs';
 import { collectionAddress, publicRpc, tonNetwork } from '../protocol/network.mjs';
 import { acceptOfferBody, actionAllowance, cancelOfferBody, nameRule,
   offerAllowance, offerKey, offerStorage, placeOfferBody, validName } from '../protocol/client.mjs';
@@ -73,8 +73,8 @@ function readName(content) {
 export function createReader(config, { drawingId, fetcher = fetch, wait = ms => new Promise(resolve => setTimeout(resolve, ms)), now = Date.now } = {}) {
   const network = tonNetwork(config.network);
   if (typeof drawingId!=='function') throw Error('Missing geometry verifier');
-  const core = Boolean(config.controllerCodeHash);
-  const itemCodeHash = core
+  const usesRegistry = Boolean(config.controllerCodeHash);
+  const itemCodeHash = usesRegistry
     ? config.mintCode?.item && Buffer.from(config.mintCode.item,'hex').toString('base64')
     : legacyItemCodeHash;
   const {testOnly, origin} = network;
@@ -157,7 +157,7 @@ export function createReader(config, { drawingId, fetcher = fetch, wait = ms => 
     if (method==='get_registry') data.push(stackValue(result,2,'address'));
     return data;
   }
-  const claimStatus = async id => core ? registryLookup(registryRead,vimmersContract,id) : stackValue(await get(vimmersContract, 'claim_status', [numberArg(id)]), 0, 'num');
+  const claimStatus = async id => usesRegistry ? registryLookup(registryRead,vimmersContract,id) : stackValue(await get(vimmersContract, 'claim_status', [numberArg(id)]), 0, 'num');
 
   const itemAddress = async id => stackValue(await get(vimmersContract, 'get_nft_address_by_index', [numberArg(id)]), 0, 'address');
   const geometry = bytes => Buffer.from(drawingId(bytes)).toString('hex');
@@ -169,7 +169,7 @@ export function createReader(config, { drawingId, fetcher = fetch, wait = ms => 
 
   // Derive Item addresses locally from the same initializer as the Collection.
   function derivedItem(id) {
-    if (!core) return null;
+    if (!usesRegistry) return null;
     const code = Cell.fromBase64(config.initializer);
     if (code.hash().toString('hex')!==config.mintCode.initializer) throw Error('Unexpected initializer');
     return {id:hexId(id),address:format(contractAddress(0,{code,data:identity(vimmersContract,id)})),derived:true};
@@ -199,7 +199,7 @@ export function createReader(config, { drawingId, fetcher = fetch, wait = ms => 
     }
     const owner = stackValue(data, 3, 'address');
     const art = stackValue(data, 4, 'cell');
-    const bytes = core ? await readBytes(address,id,art,signal) : readDrawing(art);
+    const bytes = usesRegistry ? await readBytes(address,id,art,signal) : readDrawing(art);
     if (!matchesId(bytes, hexId(id))) throw new Error('Drawing does not match its on-chain ID');
     return { owner, art, bytes };
   }
@@ -260,7 +260,7 @@ export function createReader(config, { drawingId, fetcher = fetch, wait = ms => 
     if (!validName(handle)) throw mintError(nameRule, 'INVALID_NAME');
     const id = BigInt('0x'+geometry(bytes));
     if (await claimStatus(id) !== 0n) throw mintError('This drawing already has an on-chain claim.', 'DRAWING_CLAIMED');
-    if (!core) throw mintError('Minting is unavailable for this collection', 'MINT_PAUSED');
+    if (!usesRegistry) throw mintError('Minting is unavailable for this collection', 'MINT_PAUSED');
     const key = BigInt('0x'+beginCell().storeStringTail(handle.toLowerCase()).endCell().hash().toString('hex'));
     const resolved = await registryLookup(registryRead,vimmersContract,key,true);
     if (resolved !== noClaim) throw mintError('This name is already claimed (names are case-insensitive).', 'NAME_CLAIMED');
@@ -401,8 +401,8 @@ export function createReader(config, { drawingId, fetcher = fetch, wait = ms => 
     return { items:await drawings(items,cache,signal,limit), after:more ? cursor : null };
   }
 
-  // Only for the reviewed Drawing and Artwork layouts in core/types.tolk.
-  function decodeCore(item, data) {
+  // Only for the reviewed Drawing and Artwork layouts in mint/drawing.tolk.
+  function decodeDrawingItem(item, data) {
     if (!data.loadAddress().equals(vimmersContract) || hexId(data.loadUintBig(256)) !== item.id) return;
     data.skip(64); // issuance
     const owner = data.loadAddress();
@@ -428,7 +428,7 @@ export function createReader(config, { drawingId, fetcher = fetch, wait = ms => 
     if (root.isExotic || root.hash().toString('base64') !== state.data_hash ||
         Cell.fromBase64(state.code_boc).hash().toString('base64') !== itemCodeHash) return;
     const data = root.beginParse();
-    if (core) return decodeCore(item, data);
+    if (usesRegistry) return decodeDrawingItem(item, data);
     if (hexId(data.loadUintBig(256)) !== item.id || !data.loadAddress().equals(vimmersContract) ||
         data.loadAddress().toRawString() !== item.ownerKey || !data.loadBit()) return;
     data.skip(64); // epoch
@@ -491,7 +491,7 @@ export function createReader(config, { drawingId, fetcher = fetch, wait = ms => 
     return rows.map(({item, bytes}) => ({ ...item, bytes }));
   }
 
-  // Historical NFT contracts only. The current Core gallery has no offers or
+  // Historical NFT contracts only. The current registry gallery has no offers or
   // sale history. The legacy lastSale getter field is a single key, not a log.
   async function market(item) {
     // An indexed address is a discovery hint, not authority for an offer.
@@ -545,7 +545,7 @@ export function createReader(config, { drawingId, fetcher = fetch, wait = ms => 
   }
   const gallery = { matchesId, page, drawings, prepareMint, confirmedMint, previewBytes, mintedDrawing,
     address:format(vimmersContract), network:config.network };
-  if (core) return { ...gallery, search, discoverMints, mintOutcome };
+  if (usesRegistry) return { ...gallery, search, discoverMints, mintOutcome };
   // Retain the frozen market contract API for historical collections.
   return { ...gallery, market, prepareOffer, offerPage, getOffer, prepareOfferAction };
 }

@@ -36,7 +36,7 @@ const worker = {
 };
 
 if (config.controllerCodeHash) {
-  const initializer = await code('core/initializer');
+  const initializer = await code('mint/initializer');
   if (initializer.hash().toString('hex') !== config.mintCode.initializer) throw Error('Wrong staged initializer');
   await build({
     ...worker,

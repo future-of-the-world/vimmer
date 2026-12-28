@@ -1,5 +1,5 @@
 // Economic and capacity parameters of a TON network config that bound the
-// core: per-block gas and bytes, per-transaction gas, storage prices, the
+// mint contracts: per-block gas and bytes, per-transaction gas, storage prices, the
 // global version an emulator must support, and raw gas fields for diffing.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';

@@ -1,25 +1,25 @@
 import { execFileSync } from 'node:child_process';
-import { checkPeer, serviceLayout, geometryValidators, supportsGeometryMint } from '../protocol/core-release.mjs';
-import { checkedCode, checkPool, checkQuote, checkRoute } from '../protocol/core-verify.mjs';
+import { checkPeer, serviceLayout, geometryValidators, supportsGeometryMint } from '../protocol/contract-releases.mjs';
+import { checkedCode, checkPool, checkQuote, checkRoute } from '../protocol/verify-contracts.mjs';
 import { readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Address, beginCell, Cell, contractAddress, storeStateInit, toNano } from '@ton/core';
 import { runTolkCompiler } from '@ton/tolk-js';
 import { tonNetwork } from '../protocol/network.mjs';
-import { monitor, getterValues } from '../chain/core-monitor.mjs';
-import { registryData, registryLookup, authorize, resume, setPreview } from '../protocol/core-collection.mjs';
-import { controllerData, setPricing } from '../protocol/core-controller.mjs';
-import { pricingData, policy, itemStorage } from '../protocol/core-pricing.mjs';
+import { monitor, getterValues } from '../chain/collection-monitor.mjs';
+import { registryData, registryLookup, authorize, resume, setPreview } from '../protocol/collection-registry.mjs';
+import { controllerData, setPricing } from '../protocol/mint-controller.mjs';
+import { pricingData, policy, itemStorage } from '../protocol/mint-pricing.mjs';
 import { canvasEngine } from '../build/canvas-engine.mjs';
-import { canvasBudget, submission, validationAllowance, validatorData, expireScan } from '../protocol/core-validator.mjs';
+import { canvasBudget, submission, validationAllowance, validatorData, expireScan } from '../protocol/drawing-validator.mjs';
 import { acceptAdminBody, acceptOfferBody, actionAllowance, cancelOfferBody, collectionData,
   nominateAdminBody, offerAllowance, placeOfferBody, reclaimBody,
   retryAckBody, setConfigBody, setItemTemplateBody, setValidatorBody, validName, nameRule } from '../protocol/client.mjs';
 import { checkTargets, createTonRpc, adminCommands, validatorRolloutCommand, walletVersions } from './testnet-local-sign.mjs';
 
 const help = `Usage: node ton/testnet.mjs COMMAND [OPTIONS]
-  plan-core TREASURY ADMIN VALIDATOR_RELEASE MINT_TON [FUNDING]
+  plan-collection TREASURY ADMIN VALIDATOR_RELEASE MINT_TON [FUNDING]
   plan-controller COLLECTION ADMIN VALIDATOR TREASURY MINT_TON [FUNDING]
   plan-services COLLECTION ADMIN TREASURY MINT_TON INSTANCE SOURCE [FUNDING]
       Testnet only. Use a fresh nonzero uint32 INSTANCE on every replacement.
@@ -47,16 +47,16 @@ const help = `Usage: node ton/testnet.mjs COMMAND [OPTIONS]
       Attaches 0.05 TON; any depleted cleanup reserve (up to 0.02 TON) and fees come from it.
   plan-preview COLLECTION HTTPS_PREFIX EXTENSION
   plan-mint CONTROLLER ROUTE PRICING REVISION MINT_FEE_TON UNIT_NANO ITEM_CODE_CELLS NAME FILE.vma
-      Use storageUnitNano and itemCodeCells from core-status. Rechecks the live testnet route and quote.
+      Use storageUnitNano and itemCodeCells from collection-status. Rechecks the live testnet route and quote.
       Validate canonical VMA and derive its geometry ID with Wasm; require one wallet message.
   plan-resume COLLECTION DRAWING_ID
   plan-recover CONTROLLER REQUEST_SEQ    Fund an overdue recovery on the original Controller
-  core-status COLLECTION                  Read the current mint route, terms and funding health
+  collection-status COLLECTION                  Read the current mint route, terms and funding health
       Both reports use nanoGRAM. Coverage assumes unchanged rent and account size, without new funding.
-  core-claim COLLECTION DRAWING_ID
-  core-resolve COLLECTION NAME
+  drawing-claim COLLECTION DRAWING_ID
+  resolve-name COLLECTION NAME
   plan-* commands are unsigned testnet plans only. Authorize after deployment.
-  Use the plan-core collection codeHash as VIMMER_TON_COLLECTION_CODE_HASH for a core gallery.
+  Set VIMMER_TON_COLLECTION_CODE_HASH to the collection codeHash returned by plan-collection.
   Legacy collection commands:
   deploy TREASURY ADMIN [VALIDATOR_RELEASE [MINT_TON [PLACEMENT_TON [SALE_BPS]]]] [--only collection]
   deploy-validator RELEASE [ENTRY]        Deploy only a validator; default entry is validator-v1
@@ -146,9 +146,11 @@ async function compileServices(ref,collection) {
     if (!sources.has(path)) sources.set(path,git('cat-file','blob',commit+':ton/'+path));
     return sources.get(path);
   }
+  // Historical service plans must use the source layout at the selected commit.
+  const directory = git('ls-tree','--full-tree','-d','--name-only',commit,'ton/contracts/nft/mint').trim() ? 'mint' : 'core';
   const binaries = {}, hashes = {};
   for (const role of ['validator','pricing','controller']) {
-    binaries[role] = await compile('core/'+role,source);
+    binaries[role] = await compile(directory+'/'+role,source);
     hashes[role] = binaries[role].hash().toString('hex');
   }
   return {...binaries,...serviceLayout(collection,hashes)};
@@ -158,16 +160,17 @@ async function compileServices(ref,collection) {
 let anchors;
 function mintCode() {
   return anchors ??= Promise.all(['initializer','page','item'].map(async role=>
-    [role,(await code('core/'+role)).hash().toString('hex')])).then(Object.fromEntries);
+    [role,(await code('mint/'+role)).hash().toString('hex')])).then(Object.fromEntries);
 }
 
 export async function plan([cmd,...args],{only,network='testnet',read=getter,getState}={}) {
+  if (cmd === 'plan-core') cmd = 'plan-collection'; // Existing deployment scripts.
   const target = tonNetwork(network);
   const str = (address,bounceable=true) => address.toString({testOnly:target.testOnly,bounceable});
   const parse = value => parseAddress(value,target);
   if (only !== undefined && (cmd !== 'deploy' || only !== 'collection')) throw Error('--only collection is supported only for deploy');
-  if (cmd.startsWith('plan-') && !target.testOnly) throw Error('Core plans are testnet-only');
-  const arity = { 'plan-core':[4,12], 'plan-services':[6,14], 'plan-controller':[5,13], 'plan-authorize':[2], 'plan-policy':[4,12,20],
+  if (cmd.startsWith('plan-') && !target.testOnly) throw Error('Deployment plans are testnet-only');
+  const arity = { 'plan-collection':[4,12], 'plan-services':[6,14], 'plan-controller':[5,13], 'plan-authorize':[2], 'plan-policy':[4,12,20],
     'plan-preview':[3], 'plan-mint':[9], 'plan-set-pricing':[2], 'plan-validator':[2], 'plan-set-validator':[2],
     'plan-drain':[3], 'plan-handover':[3], 'plan-retire':[2], 'plan-expire-scan':[2], 'plan-resume':[2], 'plan-recover':[2], deploy:[2,3,4,5,6], config:[7], 'deploy-validator':[1,2], 'set-validator':[2], 'nominate-admin':[2], 'accept-admin':[1],
     'set-item-template':[1,2], 'reclaim-mint':[2], 'retry-ack':[2], offer:[7], accept:[2], cancel:[2] };
@@ -204,9 +207,9 @@ export async function plan([cmd,...args],{only,network='testnet',read=getter,get
   const deployValidator = (validatorCode,release) =>
     deploy('validator',{code:validatorCode,data:beginCell().storeUint(release,32).endCell()}, '0.15');
   switch (cmd) {
-    case 'plan-core': {
+    case 'plan-collection': {
       const [validatorCode,itemCode,registry,controller,pricer,initializer,page] = await Promise.all(
-        ['core/validator','core/item','core/collection','core/controller','core/pricing','core/initializer','core/page'].map(code));
+        ['mint/validator','mint/item','mint/collection','mint/controller','mint/pricing','mint/initializer','mint/page'].map(code));
       const validator = deploy('validator',{code:validatorCode,data:validatorData(uint(c,32),parse(b))},'0.35');
       const pricing = deploy('pricing',{code:pricer,data:pricingData(parse(b),parse(a),coins(d),funding(4))},'0.1');
       // No issuer until the admin explicitly authorizes the deployed controller.
@@ -221,7 +224,7 @@ export async function plan([cmd,...args],{only,network='testnet',read=getter,get
       const instance = uint(e,32);
       if (!instance) throw Error('Use a fresh nonzero deployment instance');
       const policy = funding(6);
-      const expected = (await code('core/collection')).hash().toString('hex');
+      const expected = (await code('mint/collection')).hash().toString('hex');
       const collection = await state(root);
       if (collection.state!=='active' || !collection.code ||
           Cell.fromBase64(collection.code).hash().toString('hex')!==expected) throw Error('Incompatible Collection');
@@ -245,14 +248,14 @@ export async function plan([cmd,...args],{only,network='testnet',read=getter,get
       await verify(a,'collection');
       const checker = await verify(c,'validator');
       if (!supportsGeometryMint(checker)) throw Error('Incompatible Validator identity');
-      checkPeer((await code('core/controller')).hash().toString('hex'),'validator',checker);
+      checkPeer((await code('mint/controller')).hash().toString('hex'),'validator',checker);
       checkPool(await read(c,'get_pool'),await read(c,'get_limits'),checker);
-      const pricing = deploy('pricing',{code:await code('core/pricing'),data:pricingData(parse(b),parse(d),coins(e),funding(5))},'0.1');
-      deploy('controller',{code:await code('core/controller'),
+      const pricing = deploy('pricing',{code:await code('mint/pricing'),data:pricingData(parse(b),parse(d),coins(e),funding(5))},'0.1');
+      deploy('controller',{code:await code('mint/controller'),
         data:controllerData(parse(a),parse(b),parse(c),pricing)},'0.25');
       break;
     }
-    case 'plan-validator': deploy('validator',{code:await code('core/validator'),data:validatorData(uint(a,32),parse(b))},'0.35'); break;
+    case 'plan-validator': deploy('validator',{code:await code('mint/validator'),data:validatorData(uint(a,32),parse(b))},'0.35'); break;
     case 'plan-set-validator': {
       const checker = await verify(b,'validator');
       checkPeer(await verify(a,'controller'),'validator',checker);
@@ -472,7 +475,7 @@ export function deploymentOptions(args) {
       options[key] = value;
     } else options[key] = true;
   }
-  if (command[0]?.startsWith('plan-') && Object.keys(options).length) throw Error('Core plans are unsigned only');
+  if (command[0]?.startsWith('plan-') && Object.keys(options).length) throw Error('Deployment plans are unsigned only');
   const isDeployment = ['deploy','deploy-validator'].includes(command[0]);
   const isRollout = command[0] === validatorRolloutCommand;
   if (isRollout && options.send) throw Error('Use --local-sign to submit a validator rollout; --send is not supported');
@@ -501,11 +504,15 @@ async function registryRead(destination,method,values) {
 
 async function main(args) {
   if (!args.length || args.includes('--help')) { console.log(help); return; }
-  if (['validator-capacity','core-status'].includes(args[0]) && args.length === 2) {
+  // Accept the original read commands in existing monitoring scripts.
+  if (args[0]==='core-status') args[0]='collection-status';
+  if (args[0]==='core-claim') args[0]='drawing-claim';
+  if (args[0]==='core-resolve') args[0]='resolve-name';
+  if (['validator-capacity','collection-status'].includes(args[0]) && args.length === 2) {
     const network = cliNetwork();
     const address = parseAddress(args[1],network);
     const snapshot = await monitor(network.name,{apiKey:process.env.TONCENTER_API_KEY});
-    const report = args[0]==='core-status' ? await snapshot.core(address) : await snapshot.capacity(address);
+    const report = args[0]==='collection-status' ? await snapshot.collectionStatus(address) : await snapshot.capacity(address);
     console.dir(report,{depth:null});
     return;
   }
@@ -521,19 +528,19 @@ async function main(args) {
     console.log({validator:asAddress(active)});
     return;
   }
-  if (['claim','core-claim'].includes(args[0]) && args.length === 3) {
+  if (['claim','drawing-claim'].includes(args[0]) && args.length === 3) {
     const id = uint(args[2],256);
     const stack = [num(id)];
-    const state = args[0]==='core-claim' ? await registryLookup(registryRead,args[1],id)
+    const state = args[0]==='drawing-claim' ? await registryLookup(registryRead,args[1],id)
       : (await getter(args[1],'claim_status',stack))[0];
     const item = state === 0n ? null : asAddress((await getter(args[1],'get_nft_address_by_index',stack))[0]);
     console.log({status:['absent or validating','pending item','minted'][Number(state)],item});
     return;
   }
-  if (['resolve','core-resolve'].includes(args[0]) && args.length === 3) {
+  if (['resolve','resolve-name'].includes(args[0]) && args.length === 3) {
     if (!validName(args[2])) throw Error(nameRule);
     const name = text => beginCell().storeStringTail(text).endCell();
-    const id = args[0] === 'core-resolve'
+    const id = args[0] === 'resolve-name'
       ? await registryLookup(registryRead,args[1],BigInt('0x'+name(args[2].toLowerCase()).hash().toString('hex')),true)
       : (await getter(args[1],'resolve_handle',[['tvm.Cell',boc(name(args[2]))]]))[0];
     console.log({drawingId:id === -1n ? null : hex(id)});

@@ -17,7 +17,7 @@ fn cell(bytes: &[u8]) -> TonCell {
 }
 fn collection() -> Collection {
     Collection {
-        network: core::Network::Testnet,
+        network: collection::Network::Testnet,
         address: address(1),
         initializer: cell(&[2]),
         code: *cell(&[3]).hash().unwrap(),

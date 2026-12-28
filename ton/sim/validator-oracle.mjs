@@ -1,11 +1,11 @@
-// The core Validator is exercised over actual Check messages so hashing,
+// The drawing Validator is exercised over actual Check messages so hashing,
 // checkpoints and the quote are tested too. Frozen historical contracts use
 // explicit fixtures instead (see sandbox.test.mjs).
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { beginCell, contractAddress, toNano } from '@ton/core';
 import { code } from '../cli/testnet.mjs';
-import { canvasBudget, submission, validatorData, validationAllowance } from '../protocol/core-validator.mjs';
+import { canvasBudget, submission, validatorData, validationAllowance } from '../protocol/drawing-validator.mjs';
 
 export const fingerprint = bytes => BigInt('0x'+createHash('sha256').update(bytes).digest('hex'));
 
@@ -33,8 +33,8 @@ function candidate(engine,bytes) {
   return state;
 }
 
-export async function deployCoreValidator(chain,admin) {
-  const init = {code:await code('core/validator'),data:validatorData(1,admin.address)};
+export async function deployDrawingValidator(chain,admin) {
+  const init = {code:await code('mint/validator'),data:validatorData(1,admin.address)};
   const dest = contractAddress(0,init);
   await admin.send({to:dest,value:toNano('0.2'),init});
   return dest;
@@ -65,9 +65,9 @@ const txAt = (receipt,address,op) => receipt.transactions.find(t => t.inMessage?
 // Compares the Wasm reference with the Validator on one drawing: the Decision
 // code, the payer and the issued ID must match the reference's verdict.
 // Resolves to the Decision code.
-export async function coreOracle({chain,snapshot,admin,alice,engine}) {
+export async function validatorOracle({chain,snapshot,admin,alice,engine}) {
   await chain.loadFrom(snapshot);
-  const validator = await deployCoreValidator(chain,admin);
+  const validator = await deployDrawingValidator(chain,admin);
   return async (bytes,label,expected) => {
     let work;
     try { work = engine.validate_mint_vma(bytes,canvasBudget.bytes,canvasBudget.strokes); } catch {}

@@ -1,4 +1,4 @@
-// Synthetic-load scenarios for the core contracts. The default run keeps
+// Synthetic-load scenarios for the mint contracts. The default run keeps
 // every scenario short enough for `npm test` and writes each report under
 // artifacts/; VIMMER_SIM_LONG=1 adds a full simulated year and
 // VIMMER_SIM_SCALE stretches the short scenarios. Scenarios assume mainnet
@@ -9,8 +9,8 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { Cell, toNano } from '@ton/core';
-import { simulate, verifyFinal, probePageCapacity, DAY_BLOCKS, HOUR_BLOCKS } from './core-simulation.mjs';
-import { bundledConfig, economicConfig, liveConfig, liveGlobalVersion, diffConfigs, describeConfig, maxAccountStateBytes } from './core-chain-config.mjs';
+import { simulate, verifyFinal, probePageCapacity, DAY_BLOCKS, HOUR_BLOCKS } from './mint-simulation.mjs';
+import { bundledConfig, economicConfig, liveConfig, liveGlobalVersion, diffConfigs, describeConfig, maxAccountStateBytes } from './network-fees.mjs';
 import { chainConfig } from './chain.mjs';
 
 const LONG = process.env.VIMMER_SIM_LONG==='1';
@@ -147,7 +147,7 @@ test('load steps find the sustained throughput ceiling under mainnet and testnet
     summarize(t,report);
     expectClean(t,run,{allowedAborted:['collection:ReportIssue exit 412','validator:Check exit ','controller:MintPrice exit 41','controller:MintPrice exit 416','pricing:MintQuote exit ','controller:Recover exit ']});
     assert.ok(report.minted>0);
-    if (label==='mainnet') assert.equal(report.sim.unfit.length,0,'every core transaction fits a mainnet block');
+    if (label==='mainnet') assert.equal(report.sim.unfit.length,0,'every mint transaction fits a mainnet block');
     else assert.ok(report.sim.unfit.some(u=>u.op==='Check'),'small drawings cannot be validated in a testnet block');
   }
 });

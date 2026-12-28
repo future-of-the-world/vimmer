@@ -1,4 +1,4 @@
-// Differential check of the Rust reference against the core Validator on random
+// Differential check of the Rust reference against the drawing Validator on random
 // stroke geometry. The Vimmerscript fuzz in sandbox.test.mjs only reaches
 // axis-aligned ink; crates/vimmer-script/examples/geometry.rs generates the rest
 // next to the reference implementation and prints one drawing per line.
@@ -8,8 +8,8 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createChain } from './chain.mjs';
 import { beginCell } from '@ton/core';
-import { canvasBudget, contentTree, validationAllowance } from '../protocol/core-validator.mjs';
-import { checkDrawing, deployCoreValidator, fingerprint, coreOracle } from './core-oracle.mjs';
+import { canvasBudget, contentTree, validationAllowance } from '../protocol/drawing-validator.mjs';
+import { checkDrawing, deployDrawingValidator, fingerprint, validatorOracle } from './validator-oracle.mjs';
 import { canvasEngine } from '../build/canvas-engine.mjs';
 
 const engine = canvasEngine();
@@ -22,7 +22,7 @@ const setup = async () => {
 
 test('geometry ID is independent of tail size, layout and transaction boundaries',async()=>{
   const {chain,admin,alice} = await setup();
-  const validator = await deployCoreValidator(chain,admin);
+  const validator = await deployDrawingValidator(chain,admin);
   const dot = Buffer.from('564d4101e0','hex');
   const dots = n=>Buffer.concat([dot,Buffer.alloc(n-1,16)]);
   for (const count of [...Array.from({length:13},(_,i)=>i+1),1800,32768]) {
@@ -64,7 +64,7 @@ function corpus(seed,cases) {
 test('seeded differential fuzz: WASM reference vs TVM on random stroke geometry', async t => {
   const seed = 0x564d41;
   const {chain,admin,alice,snapshot} = await setup();
-  const oracle = await coreOracle({chain,snapshot,admin,alice,engine});
+  const oracle = await validatorOracle({chain,snapshot,admin,alice,engine});
   let accepted = 0, rejected = 0;
   for (const {ok,family,bytes} of corpus(seed,60)) {
     const label = `seed=${seed} ${family} ${bytes.toString('hex')}`;

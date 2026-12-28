@@ -1,10 +1,10 @@
-//! Two signed W5 transactions: initialize the core, then authorize its controller.
-pub(super) mod core;
+//! Two signed W5 transactions: deploy the mint contracts, then authorize the controller.
+pub(super) mod contracts;
 #[cfg(test)]
 mod tests;
 use super::*;
 use crate::collection::{Collection, Pending, Registry, friendly};
-use core::Core;
+use contracts::MintContracts;
 use std::time::{Duration, Instant};
 
 const CONFIRMATION_TIMEOUT: Duration = Duration::from_secs(120);
@@ -57,7 +57,7 @@ pub struct Deployment {
     admin: Account,
     treasury: Option<Account>,
     collection: Collection,
-    core: Core,
+    contracts: MintContracts,
 }
 
 impl Deployment {
@@ -114,7 +114,7 @@ impl Deployment {
         admin: &Account,
         treasury: Option<Account>,
     ) -> Result<Self> {
-        let core = Core::build(
+        let contracts = MintContracts::build(
             admin.address.parse()?,
             pending.treasury.parse()?,
             pending.price.parse()?,
@@ -123,7 +123,7 @@ impl Deployment {
         )?;
         let collection = Collection::new(
             &pending.name,
-            &core.collection().address.to_base64(false, true, true),
+            &contracts.collection().address.to_base64(false, true, true),
         )?;
         registry.unique(&collection)?;
         Ok(Self {
@@ -131,7 +131,7 @@ impl Deployment {
             admin: admin.clone(),
             treasury,
             collection,
-            core,
+            contracts,
         })
     }
 
@@ -169,7 +169,7 @@ impl Deployment {
             &records,
             &self.admin.address.parse()?,
             &hash.parse::<TonHash>()?,
-            self.core.targets.len() as u32,
+            self.contracts.targets.len() as u32,
         ))
     }
 
@@ -190,7 +190,7 @@ impl Deployment {
             ),
             ("Mint price", format!("{} GRAM", self.pending.price)),
         ];
-        for target in &self.core.targets {
+        for target in &self.contracts.targets {
             rows.push((
                 target.role,
                 format!(
@@ -222,7 +222,7 @@ impl Deployment {
     fn check_states(&self, mut read: impl FnMut(TonAddress) -> Result<State>) -> Result<Stage> {
         let mut active = 0;
         let mut authorized = false;
-        for target in &self.core.targets {
+        for target in &self.contracts.targets {
             let state = read(target.address)?;
             if matches!(state.status, Status::Uninitialized)
                 && !state.suspended
@@ -240,8 +240,8 @@ impl Deployment {
             if code.hash()? != target.init.code.as_ref().unwrap().hash()? {
                 return Err(format!("unexpected {} code", target.role).into());
             }
-            if target.address == self.core.collection().address
-                && data.hash()? == &self.core.authorized
+            if target.address == self.contracts.collection().address
+                && data.hash()? == &self.contracts.authorized
             {
                 authorized = true;
             } else if data.hash()? != target.init.data.as_ref().unwrap().hash()? {
@@ -288,7 +288,9 @@ impl Deployment {
             ("Deploy", hash, Stage::Authorize)
         } else {
             return match inspect(false)? {
-                Stage::Partial => Err("incomplete core deployment; inspect before retrying".into()),
+                Stage::Partial => {
+                    Err("incomplete collection deployment; inspect before retrying".into())
+                }
                 stage => Ok(stage),
             };
         };
@@ -325,23 +327,23 @@ impl Deployment {
         }
         let (messages, amount, reserve) = if stage == Stage::Deploy {
             let messages = self
-                .core
+                .contracts
                 .targets
                 .iter()
                 .map(|t| t.message())
                 .collect::<Result<Vec<_>>>()?;
             let amount = self
-                .core
+                .contracts
                 .targets
                 .iter()
                 .try_fold(Gram(0), |sum, t| sum.plus(t.amount))?;
             (messages, amount, ALLOWANCE.plus(Gram(10_000_000))?)
         } else {
-            (vec![self.core.authorize()?], ALLOWANCE, Gram(0))
+            (vec![self.contracts.authorize()?], ALLOWANCE, Gram(0))
         };
         let recipient = Recipient {
             named: None,
-            address: self.core.collection().address,
+            address: self.contracts.collection().address,
             bounce: true,
             reserve_record: None,
         };

@@ -9,7 +9,7 @@ fn main() -> Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     let [gallery, database] = args.as_slice() else {
         bail!(
-            "Usage: vimmer-engine <trusted Core gallery bundle or config.json> <database.sqlite>\nSynchronize every five seconds. Optional: TONCENTER_API_KEY."
+            "Usage: vimmer-engine <trusted registry gallery bundle or config.json> <database.sqlite>\nSynchronize every five seconds. Optional: TONCENTER_API_KEY."
         );
     };
     let collection = Collection::from_gallery(&fs::read_to_string(gallery)?)?;

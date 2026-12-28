@@ -15,22 +15,22 @@ function liveConfig() {
 }
 
 const config = liveConfig();
-// Existing deployments keep their compiled layout until a core collection
+// Existing deployments keep their compiled layout until a registry collection
 // is explicitly selected by its deployment plan's code hash.
 const legacy = (await code('collection')).hash().toString('hex');
 config.collectionCodeHash = process.env.VIMMER_TON_COLLECTION_CODE_HASH ?? legacy;
 if (config.collectionCodeHash !== legacy) {
-  if (config.collectionCodeHash !== (await code('core/collection')).hash().toString('hex')) {
+  if (config.collectionCodeHash !== (await code('mint/collection')).hash().toString('hex')) {
     throw Error('Unrecognized collection code hash');
   }
   config.mintCode = {};
   for (const component of ['initializer','page','item']) {
-    const compiled = await code('core/'+component);
+    const compiled = await code('mint/'+component);
     config.mintCode[component] = compiled.hash().toString('hex');
     if (component==='initializer') config.initializer = compiled.toBoc().toString('base64');
   }
   for (const component of ['controller','pricing','validator']) {
-    config[component+'CodeHash'] = (await code('core/'+component)).hash().toString('hex');
+    config[component+'CodeHash'] = (await code('mint/'+component)).hash().toString('hex');
   }
 }
 await build({

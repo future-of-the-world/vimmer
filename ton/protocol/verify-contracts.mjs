@@ -1,7 +1,7 @@
 import { Cell } from '@ton/core';
-import { acceptsService, approvedService, bindsTemplate, checkPeer, collectionHash, compactScan, supportsReceipts, supportsGeometryMint, validatorStrokes } from './core-release.mjs';
-import { readTargets } from './core-pricing.mjs';
-import { canvasBudget } from './core-validator.mjs';
+import { acceptsService, approvedService, bindsTemplate, checkPeer, collectionHash, compactScan, supportsReceipts, supportsGeometryMint, validatorStrokes } from './contract-releases.mjs';
+import { readTargets } from './mint-pricing.mjs';
+import { canvasBudget } from './drawing-validator.mjs';
 
 // The gallery, deployment check and unsigned plans must all apply the same
 // trust checks. An ABI-compatible getter or matching cell count is not identity.

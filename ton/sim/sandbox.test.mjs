@@ -3,9 +3,9 @@ import { acceptAdminBody, acceptOfferBody, actionAllowance, cancelOfferBody, col
   placeOfferBody, reclaimBody, retryAckBody, setConfigBody, setItemTemplateBody, setValidatorBody } from '../protocol/client.mjs';
 import { mintAllowance, mintBody, packVma } from './historical-mint-fixture.mjs';
 import { code } from '../cli/testnet.mjs';
-import { submission } from '../protocol/core-validator.mjs';
+import { submission } from '../protocol/drawing-validator.mjs';
 import { canvasEngine } from '../build/canvas-engine.mjs';
-import { coreOracle } from './core-oracle.mjs';
+import { validatorOracle } from './validator-oracle.mjs';
 import test, { before } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -327,8 +327,8 @@ function strokeBytes(strokes) {
   return Uint8Array.from(bytes);
 }
 
-test('core packed vectors, coverage, row predictors and logical work match Canvas',async()=>{
-  const compare = await coreOracle({chain,snapshot:initial,admin,alice,engine});
+test('mint packed vectors, coverage, row predictors and logical work match Canvas',async()=>{
+  const compare = await validatorOracle({chain,snapshot:initial,admin,alice,engine});
   const packed = hex => Buffer.from('564d4101'+hex,'hex');
   for (const tail of [
     'e0','fe1d002010c0', // dot and two touching, non-collinear diagonals
@@ -432,7 +432,7 @@ test('seeded differential fuzz: WASM reference vs TVM, packed records and mutati
     state ^= state << 13; state ^= state >>> 17; state ^= state << 5;
     return (state >>> 0) % n;
   }
-  const oracle = await coreOracle({chain,snapshot:initial,admin,alice,engine});
+  const oracle = await validatorOracle({chain,snapshot:initial,admin,alice,engine});
   async function compare(bytes,label) {
     if ((await oracle(bytes,`seed=${seed} case=${label}`)) === 0) accepted++; else rejected++;
   }

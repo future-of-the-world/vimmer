@@ -4,9 +4,9 @@ import { readFileSync } from 'node:fs';
 import { Address, Cell, beginCell, toNano } from '@ton/core';
 import { WalletContractV5R1 } from '@ton/ton';
 import { createChain } from './chain.mjs';
-import { deploymentHashes } from '../protocol/core-release.mjs';
-import { checkRoute } from '../protocol/core-verify.mjs';
-import { submission } from '../protocol/core-validator.mjs';
+import { deploymentHashes } from '../protocol/contract-releases.mjs';
+import { checkRoute } from '../protocol/verify-contracts.mjs';
+import { submission } from '../protocol/drawing-validator.mjs';
 
 const fixture = JSON.parse(readFileSync(0, 'utf8'));
 const chain = await createChain();
@@ -31,10 +31,10 @@ const send = async boc => {
   return transactions;
 };
 
-// The CLI's Validator upgrade on the core just deployed: deploy the replacement
+// The CLI's Validator upgrade on the collection just deployed: deploy the replacement
 // with its operating reserve, switch the Controller, then retire the previous
 // Validator into it. Contract-level retirement rules are pinned by
-// protocol/core-controller.test.mjs; this only checks the CLI's own sequence.
+// protocol/mint-controller.test.mjs; this only checks the CLI's own sequence.
 async function upgradeValidator(root, {replacement: next, previous, controller, signed}) {
   const [replacement, old, issuer] = [next, previous, controller].map(raw => Address.parse(raw));
   assert.equal((await chain.getContract(replacement)).accountState.type, 'uninit');

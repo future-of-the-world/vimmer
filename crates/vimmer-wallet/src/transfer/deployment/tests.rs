@@ -1,7 +1,7 @@
 #[cfg(feature = "sandbox")]
 mod live;
 
-use super::core::{Target, bundle, cell, validator_data};
+use super::contracts::{Target, bundle, cell, validator_data};
 use super::*;
 use crate::upgrade::{RESERVE, Upgrade};
 use serde_json::json;
@@ -37,10 +37,10 @@ fn restrict_network_and_price() -> Result<()> {
 
 #[test]
 #[cfg_attr(
-    not(wallet_core),
+    not(wallet_contracts),
     ignore = "install TON dependencies with npm ci --prefix ton and rebuild"
 )]
-fn independent_cores_resume_and_execute_on_w5() -> Result<()> {
+fn independent_deployments_resume_and_execute_on_w5() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("collections.json");
     let mut registry = Registry::open(&path)?;
@@ -72,7 +72,7 @@ fn independent_cores_resume_and_execute_on_w5() -> Result<()> {
             .contains(&("Treasury", format!("fund ({treasury})")))
     );
     let two = prepare(&registry, "landscapes")?;
-    for (a, b) in one.core.targets.iter().zip(&two.core.targets) {
+    for (a, b) in one.contracts.targets.iter().zip(&two.contracts.targets) {
         assert_ne!(a.address, b.address);
     }
     let mut pending = one.pending.clone();
@@ -123,25 +123,25 @@ fn independent_cores_resume_and_execute_on_w5() -> Result<()> {
     let mut messages = vec![];
     let bundle = bundle()?;
     let validator = cell(&bundle, "validator")?;
-    for (i, core) in [&one, &two].into_iter().enumerate() {
+    for (i, deployment) in [&one, &two].into_iter().enumerate() {
         let mut signed = vec![];
         for stage in [Stage::Deploy, Stage::Authorize] {
             let state = serde_json::from_value(json!({"balance":"3000000000","status":"active",
                 "code":boc(WalletVersion::get_code(wallet.version)?)?,"data":boc(&data.to_cell()?)?}))?;
-            let (plan, _) = core.build(&state, stage)?;
+            let (plan, _) = deployment.build(&state, stage)?;
             signed.push(plan.signed(&accounts)?.encoded);
             data.seqno += 1;
         }
-        // The same wallet then replaces the Validator of the first core. The
+        // The same wallet then replaces the Validator of the first collection. The
         // replacement address depends only on the release and the admin, so a
         // second collection of the same wallet would reuse it and skip the deploy.
         let mut upgrade = None;
         if i == 0 {
-            let previous = core.core.targets[0].address;
+            let previous = deployment.contracts.targets[0].address;
             let replacement = Upgrade::assemble(
-                Collection::new("upgrade", &core.collection.address)?,
+                Collection::new("upgrade", &deployment.collection.address)?,
                 admin.clone(),
-                core.core.controller().address,
+                deployment.contracts.controller().address,
                 1,
                 Some(previous),
                 Target::new(
@@ -164,15 +164,15 @@ fn independent_cores_resume_and_execute_on_w5() -> Result<()> {
             }
             upgrade = Some(
                 json!({"replacement":replacement.validator().to_hex(),"previous":previous.to_hex(),
-                "controller":core.core.controller().address.to_hex(),"signed":steps}),
+                "controller":deployment.contracts.controller().address.to_hex(),"signed":steps}),
             );
         }
-        messages.push(json!({"signed":signed,"address":core.collection.address,"authorized":core.core.authorized.to_hex(),
-            "targets":core.core.targets.iter().map(|t|t.address.to_hex()).collect::<Vec<_>>(),
+        messages.push(json!({"signed":signed,"address":deployment.collection.address,"authorized":deployment.contracts.authorized.to_hex(),
+            "targets":deployment.contracts.targets.iter().map(|t|t.address.to_hex()).collect::<Vec<_>>(),
             "upgrade":upgrade}));
     }
     let mut child = Command::new("node")
-        .arg("../../ton/sim/wallet-core-sandbox.mjs")
+        .arg("../../ton/sim/wallet-deployment-sandbox.mjs")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()?;
@@ -199,20 +199,21 @@ fn independent_cores_resume_and_execute_on_w5() -> Result<()> {
         assert!(nano("inherited") <= nano("before") - 40_000_000 + 100_000_000 + 50_000_000);
         assert_eq!(upgrade["revision"], "2");
     }
-    for (core, steps) in [&one, &two].into_iter().zip(snapshots.as_chunks::<2>().0) {
+    for (deployment, steps) in [&one, &two].into_iter().zip(snapshots.as_chunks::<2>().0) {
         let check = |snapshot: &serde_json::Value| {
-            core.check_states(|address| {
+            deployment.check_states(|address| {
                 Ok(serde_json::from_value(snapshot[address.to_hex()].clone())?)
             })
         };
         assert!(check(&steps[0])? == Stage::Authorize);
         assert!(check(&steps[1])? == Stage::Complete);
         let mut partial = steps[0].clone();
-        partial[core.core.controller().address.to_hex()] = json!({"balance":"0","status":"uninit"});
+        partial[deployment.contracts.controller().address.to_hex()] =
+            json!({"balance":"0","status":"uninit"});
         assert!(check(&partial)? == Stage::Partial);
         let mut invalid = steps[1].clone();
-        invalid[core.core.controller().address.to_hex()]["data"] =
-            steps[1][core.core.collection().address.to_hex()]["data"].clone();
+        invalid[deployment.contracts.controller().address.to_hex()]["data"] =
+            steps[1][deployment.contracts.collection().address.to_hex()]["data"].clone();
         assert!(check(&invalid).is_err());
     }
     registry.finish(one.collection)?;
@@ -267,7 +268,7 @@ fn only_a_finalized_matching_transaction_with_all_four_sends_skipped_is_failure_
 }
 
 #[test]
-#[cfg_attr(not(wallet_core), ignore = "requires TON build dependencies")]
+#[cfg_attr(not(wallet_contracts), ignore = "requires TON build dependencies")]
 fn legacy_checkpoint_stays_until_replacement_is_signed() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("collections.json");
@@ -287,7 +288,7 @@ fn legacy_checkpoint_stays_until_replacement_is_signed() -> Result<()> {
     assert!(!legacy.pending.data_nonce);
     assert!(
         legacy
-            .core
+            .contracts
             .targets
             .iter()
             .all(|t| !t.init.library.is_empty())

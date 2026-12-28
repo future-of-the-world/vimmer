@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { beginCell, Cell, contractAddress, toNano } from '@ton/core';
 import { runTolkCompiler } from '@ton/tolk-js';
 import { createChain, chainConfig, chainConfigs } from './chain.mjs';
-import { economicConfig, liveGlobalVersion, describeConfig } from './core-chain-config.mjs';
+import { economicConfig, liveGlobalVersion, describeConfig } from './network-fees.mjs';
 
 const source = `
 fun onInternalMessage(in: InMessage) {}

@@ -1,7 +1,7 @@
 import { Address, Cell, loadTransaction } from '@ton/core';
 import { Buffer } from 'buffer';
 import { validName } from './client.mjs';
-import { readContentTree, submission } from './core-validator.mjs';
+import { readContentTree, submission } from './drawing-validator.mjs';
 
 // Read only the wallet's own outgoing quotes and incoming receipts. An
 // identical drawing, a name lookup or current NFT ownership cannot tell us

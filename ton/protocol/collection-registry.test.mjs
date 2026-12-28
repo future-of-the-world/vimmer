@@ -5,12 +5,12 @@ import { internal } from '@ton/sandbox';
 import { createChain } from '../sim/chain.mjs';
 import { beginCell, contractAddress, Dictionary, toNano } from '@ton/core';
 import { code } from '../cli/testnet.mjs';
-import { artwork } from './core-item.mjs';
-import { initializer,page,lookup } from '../sim/core-registry-fixture.mjs';
-import { registryData, authorize, setPreview, resume } from './core-collection.mjs';
+import { artwork } from './drawing-item.mjs';
+import { initializer,page,lookup } from '../sim/registry-fixture.mjs';
+import { registryData, authorize, setPreview, resume } from './collection-registry.mjs';
 import { nominateAdminBody, acceptAdminBody, setItemTemplateBody } from './client.mjs';
 
-const [item,registry] = await Promise.all(['core/item','core/collection'].map(code));
+const [item,registry] = await Promise.all(['mint/item','mint/collection'].map(code));
 const hash = data => BigInt('0x'+createHash('sha256').update(data).digest('hex'));
 const nameKey = name => BigInt('0x'+beginCell().storeStringTail(name.toLowerCase()).endCell().hash().toString('hex'));
 const arg = value => ({type:'int',value});
@@ -132,7 +132,7 @@ test('an unavailable page cannot be treated as an empty namespace',async t=>{
   const address = route.readAddress();
   const account = await chain.getContract(address);
   // This fixture uses a wallet as Controller. Simulate its separate
-  // post-settlement payment; the real split is tested in core-controller.
+  // post-settlement payment; the real split is tested in mint-controller.
   await owner.send({to:address,value:toNano('0.015')});
   const balance = account.balance;
   chain.now+=31536000;

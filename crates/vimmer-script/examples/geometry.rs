@@ -1,5 +1,5 @@
 //! Random stroke geometry for the differential check of the Rust reference
-//! against the core TON Validator. `ton/sim/geometry.test.mjs` runs this
+//! against the drawing Validator. `ton/sim/geometry.test.mjs` runs this
 //! example and submits every line over an actual Check message, so the
 //! Validator's verdict must agree with `validate_mint_vma` on each one.
 //!
@@ -466,7 +466,7 @@ fn slopes(r: &mut Rng) -> Vec<Stroke> {
 
 // Several vectors leave each of a few shared starts. One pair has primitive
 // directions whose order differs from the (dx, dy) order of the vectors.
-fn shared(r: &mut Rng) -> Vec<Stroke> {
+fn shared_starts(r: &mut Rng) -> Vec<Stroke> {
     let mut strokes = vec![];
     for _ in 0..r.range(1, 4) {
         let (px, py) = (r.range(0, 20), r.range(0, 20));
@@ -753,7 +753,7 @@ fn drawing(family: &str, r: &mut Rng) -> Vec<Stroke> {
     match family {
         "axis" => axis(r),
         "slopes" => slopes(r),
-        "shared" => shared(r),
+        "shared" => shared_starts(r),
         "column" => column(r),
         "baseline" => baseline(r),
         "dense" => dense(r),

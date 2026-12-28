@@ -1,5 +1,5 @@
 import { beginCell } from '@ton/core';
-import { contentTree } from './core-validator.mjs';
+import { contentTree } from './drawing-validator.mjs';
 
 export function artwork(bytes,name,width) {
   const content = contentTree(bytes,width);

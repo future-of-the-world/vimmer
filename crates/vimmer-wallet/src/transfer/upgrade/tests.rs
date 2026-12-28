@@ -1,5 +1,5 @@
 use super::*;
-use crate::transfer::deployment::core;
+use crate::transfer::deployment::contracts;
 use serde_json::json;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
@@ -140,9 +140,9 @@ struct World {
 
 // The fixture uses the Item code as a distinct earlier Validator binary.
 // Approve it only in the simulated upgrade path, never in the release bundle.
-fn test_bundle() -> Result<core::Bundle> {
-    let mut bundle = core::bundle()?;
-    let previous = core::cell(&bundle, "item")?.hash()?.to_hex();
+fn test_bundle() -> Result<contracts::Bundle> {
+    let mut bundle = contracts::bundle()?;
+    let previous = contracts::cell(&bundle, "item")?.hash()?.to_hex();
     bundle.geometry_validators.push(previous);
     Ok(bundle)
 }
@@ -152,11 +152,11 @@ impl World {
         let accounts = crate::transfer::tests::accounts()?;
         let admin = accounts.get("test")?.clone();
         let owner: TonAddress = admin.address.parse()?;
-        let bundle = core::bundle()?;
+        let bundle = contracts::bundle()?;
         let codes: HashMap<&'static str, String> =
             ["collection", "controller", "validator", "item"]
                 .into_iter()
-                .map(|key| Ok((key, core::cell(&bundle, key)?.to_boc_base64()?)))
+                .map(|key| Ok((key, contracts::cell(&bundle, key)?.to_boc_base64()?)))
                 .collect::<Result<_>>()?;
         let at = |byte: u8| TonAddress::new(0, [byte; 32].into());
         let (root, controller, pricing, previous, other, worker) =
@@ -164,7 +164,7 @@ impl World {
         let replacement = Target::new(
             "Validator",
             TonCell::from_boc_base64(&codes["validator"])?,
-            core::validator_data(owner, 0)?,
+            contracts::validator_data(owner, 0)?,
             None,
             RESERVE.0,
         )?
@@ -315,7 +315,7 @@ fn refused(world: &mut World, message: &str) {
 }
 
 #[test]
-#[cfg_attr(not(wallet_core), ignore = "requires TON build dependencies")]
+#[cfg_attr(not(wallet_contracts), ignore = "requires TON build dependencies")]
 fn survey_refuses_unsafe_upgrades_before_anything_is_signed() -> Result<()> {
     let mut w = World::new()?;
     w.table
@@ -335,7 +335,7 @@ fn survey_refuses_unsafe_upgrades_before_anything_is_signed() -> Result<()> {
         &w.accounts.index,
         &mut w.table,
         "genesis",
-        &core::bundle()?,
+        &contracts::bundle()?,
     )
     .err()
     .expect("unapproved identity scheme");
@@ -393,7 +393,7 @@ fn survey_refuses_unsafe_upgrades_before_anything_is_signed() -> Result<()> {
         &index,
         &mut w.table,
         "genesis",
-        &core::bundle()?,
+        &contracts::bundle()?,
     )
     .err()
     .expect("expected a refusal")
@@ -414,7 +414,7 @@ fn survey_refuses_unsafe_upgrades_before_anything_is_signed() -> Result<()> {
         &w.accounts.index,
         &mut w.table,
         "main",
-        &core::bundle()?,
+        &contracts::bundle()?,
     )
     .err()
     .expect("expected a refusal")
@@ -425,7 +425,7 @@ fn survey_refuses_unsafe_upgrades_before_anything_is_signed() -> Result<()> {
 }
 
 #[test]
-#[cfg_attr(not(wallet_core), ignore = "requires TON build dependencies")]
+#[cfg_attr(not(wallet_contracts), ignore = "requires TON build dependencies")]
 fn survey_reports_the_first_unfinished_step() -> Result<()> {
     let mut w = World::new()?;
     let upgrade = w.survey()?;
@@ -485,7 +485,7 @@ fn survey_reports_the_first_unfinished_step() -> Result<()> {
 }
 
 #[test]
-#[cfg_attr(not(wallet_core), ignore = "requires TON build dependencies")]
+#[cfg_attr(not(wallet_contracts), ignore = "requires TON build dependencies")]
 fn steps_carry_the_contract_operations() -> Result<()> {
     let w = World::new()?;
     let mut table = w.table.clone();
@@ -502,7 +502,7 @@ fn steps_carry_the_contract_operations() -> Result<()> {
     let target = Target::new(
         "Validator",
         TonCell::from_boc_base64(&w.codes["validator"])?,
-        core::validator_data(w.owner(), 0)?,
+        contracts::validator_data(w.owner(), 0)?,
         None,
         RESERVE.0,
     )?;
@@ -537,7 +537,7 @@ fn steps_carry_the_contract_operations() -> Result<()> {
 }
 
 #[test]
-#[cfg_attr(not(wallet_core), ignore = "requires TON build dependencies")]
+#[cfg_attr(not(wallet_contracts), ignore = "requires TON build dependencies")]
 fn execute_sends_each_step_once_and_finishes_the_inheritance() -> Result<()> {
     let mut w = World::new()?;
     let fee = w.table.fee;
@@ -583,7 +583,7 @@ fn execute_sends_each_step_once_and_finishes_the_inheritance() -> Result<()> {
 }
 
 #[test]
-#[cfg_attr(not(wallet_core), ignore = "requires TON build dependencies")]
+#[cfg_attr(not(wallet_contracts), ignore = "requires TON build dependencies")]
 fn execute_resumes_from_the_first_unfinished_step() -> Result<()> {
     // Interrupted after the deployment was confirmed.
     let mut w = World::new()?;
@@ -625,7 +625,7 @@ fn execute_resumes_from_the_first_unfinished_step() -> Result<()> {
 }
 
 #[test]
-#[cfg_attr(not(wallet_core), ignore = "requires TON build dependencies")]
+#[cfg_attr(not(wallet_contracts), ignore = "requires TON build dependencies")]
 fn execute_keeps_the_record_when_a_step_does_not_complete() -> Result<()> {
     // An unobserved switch is uncertain, never resent within the run.
     let mut w = World::new()?;
@@ -682,7 +682,7 @@ fn execute_keeps_the_record_when_a_step_does_not_complete() -> Result<()> {
 }
 
 #[test]
-#[cfg_attr(not(wallet_core), ignore = "requires TON build dependencies")]
+#[cfg_attr(not(wallet_contracts), ignore = "requires TON build dependencies")]
 fn retirement_waits_for_every_funded_worker() -> Result<()> {
     let mut w = World::new()?;
     w.table.deployed();

@@ -2,13 +2,13 @@
 import { writeFileSync } from 'node:fs';
 import { Address } from '@ton/core';
 import { code } from '../cli/testnet.mjs';
-import { deploymentHashes, geometryValidators } from '../protocol/core-release.mjs';
-import { pricingData } from '../protocol/core-pricing.mjs';
-import { registryData } from '../protocol/core-collection.mjs';
+import { deploymentHashes, geometryValidators } from '../protocol/contract-releases.mjs';
+import { pricingData } from '../protocol/mint-pricing.mjs';
+import { registryData } from '../protocol/collection-registry.mjs';
 
 const cells = {};
 for (const [role, hash] of Object.entries(deploymentHashes)) {
-  const cell = await code('core/' + role);
+  const cell = await code('mint/' + role);
   if (cell.hash().toString('hex') !== hash) throw Error('Unexpected ' + role + ' release');
   cells[role] = cell;
 }
