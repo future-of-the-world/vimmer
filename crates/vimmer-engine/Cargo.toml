@@ -1,0 +1,20 @@
+[package]
+name = "vimmer-engine"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95.0"
+license = "MIT"
+publish = false
+
+[dependencies]
+anyhow = "1"
+serde_json = "1"
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+ton = { version = "0.4.13", default-features = false }
+ton_core = "0.3.12"
+ureq = { version = "3.6", default-features = false, features = ["rustls", "json"] }
+vimmer-script = { path = "../vimmer-script" }
+
+[dev-dependencies]
+tempfile = "3"

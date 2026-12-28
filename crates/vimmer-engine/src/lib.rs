@@ -1,0 +1,210 @@
+//! Core collection synchronization. Only the single writer owns a provider;
+//! applications read committed data through a separate, provider-free handle.
+mod core;
+mod sqlite;
+mod toncenter;
+
+use anyhow::{Result, ensure};
+use std::collections::{BTreeSet, HashMap};
+use ton_core::{
+    cell::{TonCell, TonHash},
+    types::TonAddress,
+};
+
+pub use core::Collection;
+pub use sqlite::Sqlite;
+pub use toncenter::Toncenter;
+
+pub const INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
+// Leave one account slot for the permanent collection, even on a full batch.
+const ITEMS: usize = 49;
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct DrawingId(pub TonHash);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Cursor {
+    pub lt: u64,
+    pub hash: TonHash,
+}
+
+pub struct Account {
+    pub address: TonAddress,
+    pub last: Cursor,
+    pub code: TonCell,
+    pub data: TonCell,
+}
+
+pub struct Transaction {
+    pub previous: Cursor,
+    pub current: Cursor,
+    pub messages: Vec<TonCell>,
+}
+
+pub trait Provider {
+    fn accounts(&mut self, addresses: &[TonAddress]) -> Result<Vec<Account>>;
+    fn history(&mut self, collection: TonAddress, after: Cursor) -> Result<Vec<Transaction>>;
+}
+
+#[derive(Debug)]
+pub struct Drawing {
+    pub id: DrawingId,
+    pub name: String,
+    pub owner: TonAddress,
+    pub bytes: Vec<u8>,
+    pub last: Cursor,
+    pub observed: u64,
+}
+
+#[derive(Debug)]
+pub struct Status {
+    pub synced: Cursor,
+    pub head: Cursor,
+    pub observed: Option<u64>,
+    pub drawings: u64,
+    pub pending: u64,
+    pub stale: u64,
+}
+
+pub enum Lookup {
+    Unknown,
+    Pending,
+    Available { drawing: Drawing, stale: bool },
+}
+
+pub trait Reader {
+    fn status(&self) -> Result<Status>;
+    fn drawing(&self, id: DrawingId) -> Result<Lookup>;
+}
+
+pub struct Plan {
+    pub generation: u64,
+    pub synced: Cursor,
+    pub head: Cursor,
+    pub items: Vec<DrawingId>,
+}
+
+pub struct Batch {
+    pub generation: u64,
+    pub observed: u64,
+    pub synced: Cursor,
+    pub head: Cursor,
+    pub registrations: BTreeSet<DrawingId>,
+    pub results: Vec<(DrawingId, Option<Drawing>)>,
+}
+
+pub trait Storage: Reader {
+    fn hint(&self, id: DrawingId) -> Result<()>;
+    fn plan(&self, limit: usize) -> Result<Plan>;
+    /// Publish results, newly registered work and checkpoint together, only if
+    /// the generation still matches. Never erase the last good drawing on a miss.
+    fn commit(&mut self, batch: Batch) -> Result<()>;
+}
+
+impl Cursor {
+    fn follows(self, earlier: Self) -> bool {
+        self.lt > earlier.lt || self == earlier
+    }
+}
+
+pub struct Engine<P, S> {
+    collection: Collection,
+    provider: P,
+    storage: S,
+}
+
+impl<P: Provider, S: Storage> Engine<P, S> {
+    pub fn new(collection: Collection, provider: P, storage: S) -> Self {
+        Self {
+            collection,
+            provider,
+            storage,
+        }
+    }
+
+    pub fn reader(&self) -> &impl Reader {
+        &self.storage
+    }
+
+    /// Queue a local mint attempt without polling or trusting its outcome.
+    pub fn newly_minted(&self, id: DrawingId) -> Result<()> {
+        self.storage.hint(id)
+    }
+
+    pub fn tick(&mut self, observed: u64) -> Result<()> {
+        let plan = self.storage.plan(ITEMS)?;
+        let root = self.collection.address;
+        let mut requested = HashMap::new();
+        for id in plan.items {
+            requested.insert(self.collection.item_address(id)?, id);
+        }
+        ensure!(
+            requested.len() <= ITEMS && !requested.contains_key(&root),
+            "invalid batch"
+        );
+        let mut addresses = vec![root];
+        addresses.extend(requested.keys().copied());
+        let mut accounts = HashMap::new();
+        for account in self.provider.accounts(&addresses)? {
+            ensure!(
+                addresses.contains(&account.address)
+                    && accounts.insert(account.address, account).is_none(),
+                "unexpected or duplicate account"
+            );
+        }
+        let collection = accounts
+            .remove(&root)
+            .ok_or_else(|| anyhow::anyhow!("missing collection"))?;
+        ensure!(
+            collection.code.hash()? == &self.collection.code,
+            "wrong collection code"
+        );
+        let head = collection.last;
+        ensure!(
+            head.follows(plan.head),
+            "collection head regressed or changed"
+        );
+        let mut synced = plan.synced;
+        let mut registrations = BTreeSet::new();
+        if synced != head {
+            // A history page may already contain transactions newer than the
+            // observed account. Never advance past this batch's anchor.
+            for tx in self.provider.history(root, synced)? {
+                ensure!(
+                    tx.previous == synced && tx.current.lt > synced.lt && head.follows(tx.current),
+                    "inconsistent collection history"
+                );
+                for message in tx.messages {
+                    if let Some(id) = core::registration(&message)? {
+                        registrations.insert(id);
+                    }
+                }
+                synced = tx.current;
+                if synced == head {
+                    break;
+                }
+            }
+        }
+        let mut results = Vec::new();
+        for (address, id) in requested {
+            let drawing = accounts.remove(&address).and_then(|state| {
+                self.collection
+                    .decode(id, state, observed)
+                    .map_err(|e| eprintln!("item {address}: {e}"))
+                    .ok()
+            });
+            results.push((id, drawing));
+        }
+        self.storage.commit(Batch {
+            generation: plan.generation,
+            observed,
+            synced,
+            head,
+            registrations,
+            results,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;

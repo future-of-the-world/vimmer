@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/vimmer-wallet", "crates/vimmer-script", "crates/vimmer-webp"]
+members = ["crates/vimmer-wallet", "crates/vimmer-script", "crates/vimmer-webp", "crates/vimmer-engine"]
 resolver = "3"
 
 [package]
