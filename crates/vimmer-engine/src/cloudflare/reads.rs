@@ -36,6 +36,8 @@ struct Listing {
     name: String,
     address: String,
     owner: String,
+    stale: u8,
+    lt: Option<String>,
 }
 
 impl Page {
@@ -183,7 +185,7 @@ async fn read(io: &Bindings, scope: &str, path: &str, params: &str) -> Result<Va
             };
             let checkpoint = io
                 .query::<Value>(
-                    "SELECT collection FROM collection_sync WHERE singleton=1",
+                    "SELECT collection,covered_since FROM collection_sync LEFT JOIN ownership_sweep USING(singleton) WHERE singleton=1",
                     json!([]),
                 )
                 .await?;
@@ -193,10 +195,10 @@ async fn read(io: &Bindings, scope: &str, path: &str, params: &str) -> Result<Va
                     .is_some_and(|row| row["collection"] == scope),
                 "Collection unavailable"
             );
-            let mut rows=io.query::<Listing>(&format!("SELECT id,name AS handle,lower(name) AS name,address,owner FROM registered_items WHERE owner IS NOT NULL AND {filter}"),args).await?;
+            let mut rows=io.query::<Listing>(&format!("SELECT id,name AS handle,lower(name) AS name,address,owner,stale,lt FROM registered_items WHERE owner IS NOT NULL AND {filter}"),args).await?;
             let more = rows.len() > limit;
             rows.truncate(limit);
-            Ok(json!({"rows":rows,"more":more}))
+            Ok(json!({"rows":rows,"more":more,"ownersCheckedSince":checkpoint[0]["covered_since"]}))
         }
         _ => Ok(json!(404)),
     }

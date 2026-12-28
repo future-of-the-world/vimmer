@@ -69,6 +69,13 @@ struct Checkpoint {
     head_lt: String,
     head_hash: String,
     observed: u64,
+    rotation: Option<String>,
+    started: Option<u64>,
+    covered_since: Option<u64>,
+}
+#[derive(Deserialize)]
+struct StringRow {
+    id: String,
 }
 #[derive(Deserialize)]
 struct Item {
@@ -96,10 +103,23 @@ async fn update(
     let pins = collection.scope()?;
     let scope = collection.identity();
     let checkpoint = io
-        .query::<Checkpoint>("SELECT * FROM collection_sync WHERE singleton=1", json!([]))
+        .query::<Checkpoint>(
+            "SELECT c.*,s.cursor AS rotation,s.started,s.covered_since FROM collection_sync c
+                LEFT JOIN ownership_sweep s USING(singleton) WHERE singleton=1",
+            json!([]),
+        )
         .await?
         .pop();
-    let (synced, head, last) = if let Some(row) = checkpoint {
+    let after = checkpoint
+        .as_ref()
+        .and_then(|row| row.rotation.as_deref())
+        .unwrap_or(after);
+    let mut started = checkpoint
+        .as_ref()
+        .and_then(|row| row.started)
+        .unwrap_or(observed);
+    let mut covered = checkpoint.as_ref().and_then(|row| row.covered_since);
+    let (synced, head, last) = if let Some(row) = &checkpoint {
         ensure!(
             row.collection == scope && row.pins == pins,
             "wrong discovery database"
@@ -115,7 +135,7 @@ async fn update(
     let mut observation = live::Observation::load(io, &collection, observed).await?;
     let limit = ITEMS - observation.additional_accounts();
     // Reserve room for periodic refresh even during sustained mints. The
-    // rotation position is disposable, not a write per item per alarm.
+    // rotation position is committed with the batch, including after eviction.
     let mut previous = BTreeMap::new();
     let mut ids = Vec::new();
     // Give registrations discovered without a local notification priority
@@ -131,13 +151,28 @@ async fn update(
         ids.push(id);
         previous.insert(id, row);
     }
-    for id in serde_json::from_str::<Vec<String>>(hints)?
+    let hints = serde_json::from_str::<Vec<String>>(hints)?
         .into_iter()
         .take(ITEMS / 2)
-    {
-        let id = DrawingId(id.parse()?);
-        if !ids.contains(&id) {
-            ids.push(id);
+        .collect::<Vec<_>>();
+    if !hints.is_empty() {
+        let keys = vec!["?"; hints.len()].join(",");
+        let registered = io
+            .query::<StringRow>(
+                &format!(
+                    "SELECT id FROM registered_items WHERE owner IS NOT NULL AND id IN ({keys})"
+                ),
+                json!(hints),
+            )
+            .await?;
+        for key in hints {
+            if registered.iter().any(|r| r.id == key) {
+                continue;
+            }
+            let id = DrawingId(key.parse()?);
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
         }
     }
     let mut rows = io
@@ -160,6 +195,12 @@ async fn update(
         let id = DrawingId(row.id.parse()?);
         if !ids.contains(&id) {
             ids.push(id);
+        }
+        // A wrap proves the previous pass covered every previously
+        // registered item. Failed observations retain their stale bit.
+        if row.id.as_str() <= after && (next.is_empty() || next.as_str() > after) {
+            covered = Some(started);
+            started = observed;
         }
         next = row.id.clone();
         previous.insert(id, row);
@@ -186,6 +227,12 @@ async fn update(
     };
     let batch = synchronize(&collection, &mut observation, plan, observed).await?;
     let mut writes = Vec::new();
+    if !next.is_empty() {
+        writes.push(json!([
+            "INSERT OR REPLACE INTO ownership_sweep VALUES(1,?,?,?)",
+            [next, started, covered]
+        ]));
+    }
     for (id, lt) in &batch.registrations {
         writes.push(json!([
             "INSERT OR IGNORE INTO registered_items(id,registered_lt) VALUES(?,?)",

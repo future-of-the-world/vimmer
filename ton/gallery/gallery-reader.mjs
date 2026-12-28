@@ -19,12 +19,12 @@ export function galleryReader(config,drawingId,fetcher=fetch) {
     if (!response.ok) throw Error('Gallery HTTP '+response.status);
     return response.json();
   }
-  function metadata({id,handle,owner,address}) {
+  function metadata({id,handle,owner,address,stale,lt}) {
     if (!/^[0-9a-f]{64}$/.test(id) || !validName(handle)) throw Error('Invalid drawing metadata');
     const item = contractAddress(0,{code,data:identity(collection,BigInt('0x'+id))});
     if (!item.equals(Address.parse(address))) throw Error('Unexpected item address');
     const wallet = Address.parse(owner);
-    return {id,handle,address:format(item),owner:format(wallet),ownerKey:wallet.toRawString()};
+    return {id,handle,address:format(item),owner:format(wallet),ownerKey:wallet.toRawString(),stale:!!stale,lt};
   }
   const matches = (bytes,id)=>{
     try {return bytes instanceof Uint8Array && Buffer.from(drawingId(bytes)).toString('hex')===id;}
@@ -71,10 +71,10 @@ export function galleryReader(config,drawingId,fetcher=fetch) {
     async page(offset=0,owner) {
       const params=new URLSearchParams({offset});
       if (owner) params.set('owner',owner);
-      const {rows,more}=await api('gallery?'+params);
+      const {rows,more,ownersCheckedSince}=await api('gallery?'+params);
       const items=rows.map(metadata);
       if (owner && items.some(item=>item.ownerKey!==owner)) throw Error('Unexpected ownership');
-      return {items,offset:offset+items.length,done:!more};
+      return {items,ownersCheckedSince,offset:offset+items.length,done:!more};
     },
     async search(q,after,cache,signal) {
       const params=new URLSearchParams({q,limit:after?100:50});

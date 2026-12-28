@@ -109,7 +109,7 @@ test('real WASM, D1 and gallery: one shared batch, atomic recovery and no provid
   assert.equal(calls.at(-1).searchParams.get('include_boc'),'true');
   calls.length=0;
   await tick(15,[key]);
-  assert.equal(writes,1);
+  assert.equal(writes,2);
   assert.equal(calls.length,1);
   assert.equal(calls[0].searchParams.get('include_boc'),'false');
   const env={DB,SEARCH_LIMIT:{limit:()=>({success:true})}};
@@ -129,7 +129,12 @@ test('real WASM, D1 and gallery: one shared batch, atomic recovery and no provid
   state=item(2);
   await tick(25);
   assert.equal((await reader.page()).items[0].ownerKey,'0:'+'03'.repeat(32));
-  assert.equal(DB.prepare('SELECT stale FROM registered_items').first().stale,1);
+  const page=await (await fetcher('/api/gallery')).json();
+  assert.equal(page.rows[0].stale,1);
+  assert.equal(page.ownersCheckedSince,20);
+  state=item(3);
+  await tick(30);
+  assert.equal(DB.prepare('SELECT stale FROM registered_items').first().stale,0);
   assert.equal(DB.prepare('SELECT count(*) AS n FROM artwork').first().n,1);
 });
 

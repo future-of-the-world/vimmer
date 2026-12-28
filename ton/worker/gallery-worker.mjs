@@ -17,7 +17,6 @@ export class CollectionSync {
     this.env=env;
     this.fetcher=provider(config,env.TONCENTER_API_KEY);
     this.hints=new Map();
-    this.after='';
   }
   async fetch(request) {
     const body=await smallJson(request);
@@ -42,7 +41,7 @@ export class CollectionSync {
     const hints=[...this.hints.keys()].slice(0,24);
     const io=engineBindings(config,this.env,this.fetcher,engine,this.ctx);
     try {
-      this.after=await synchronize_collection(io,JSON.stringify(config),now,this.after,JSON.stringify(hints));
+      await synchronize_collection(io,JSON.stringify(config),now,'',JSON.stringify(hints));
       for (const id of hints) {
         const expiry=this.hints.get(id);
         this.hints.delete(id);

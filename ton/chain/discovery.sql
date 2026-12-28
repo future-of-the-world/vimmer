@@ -21,3 +21,9 @@ CREATE TABLE IF NOT EXISTS live_status (
   observed INTEGER NOT NULL, seqno INTEGER NOT NULL,
   reference INTEGER NOT NULL, data TEXT NOT NULL CHECK(json_valid(data))
 );
+
+-- One cursor per collection, not a timestamp write per unchanged NFT.
+CREATE TABLE IF NOT EXISTS ownership_sweep (
+  singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+  cursor TEXT NOT NULL, started INTEGER NOT NULL, covered_since INTEGER
+) STRICT;
