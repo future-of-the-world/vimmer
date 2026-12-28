@@ -84,35 +84,52 @@ pub(crate) struct Row {
 }
 
 impl Row {
-    pub(crate) fn decode(self) -> Result<Account> {
-        let code = self.code_boc.context("missing code")?;
-        let data = self.data_boc.context("missing data")?;
-        ensure!(
-            code.len() <= 36000 && data.len() <= 500000,
-            "oversized account"
-        );
-        let code = TonCell::from_boc_base64(&code)?;
-        let data = TonCell::from_boc_base64(&data)?;
-        ensure!(
-            code.hash()?.to_base64() == self.code_hash.context("missing code hash")?
-                && data.hash()?.to_base64() == self.data_hash.context("missing data hash")?,
-            "account hash mismatch"
-        );
-        Ok(Account {
+    pub(crate) fn fingerprint(&self) -> Result<Fingerprint> {
+        Ok(Fingerprint {
             address: self.address.parse()?,
-            code,
-            data,
+            code: self
+                .code_hash
+                .as_deref()
+                .context("missing code hash")?
+                .parse()?,
+            data: self
+                .data_hash
+                .as_deref()
+                .context("missing data hash")?
+                .parse()?,
             last: Cursor {
                 lt: self
                     .last_transaction_lt
+                    .as_deref()
                     .context("missing account lt")?
                     .parse()?,
                 hash: self
                     .last_transaction_hash
+                    .as_deref()
                     .context("missing account hash")?
                     .parse()?,
             },
         })
+    }
+
+    pub(crate) fn decode(self) -> Result<Account> {
+        let code = self.code_boc.as_deref().context("missing code")?;
+        let data = self.data_boc.as_deref().context("missing data")?;
+        ensure!(
+            code.len() <= 36000 && data.len() <= 500000,
+            "oversized account"
+        );
+        let code = TonCell::from_boc_base64(code)?;
+        let data = TonCell::from_boc_base64(data)?;
+        let state = self.fingerprint()?;
+        let account = Account {
+            address: state.address,
+            code,
+            data,
+            last: state.last,
+        };
+        ensure!(state.matches(&account)?, "account hash mismatch");
+        Ok(account)
     }
 }
 
@@ -216,6 +233,17 @@ fn v3_history_preserves_full_width_ids_and_stops_before_pending() -> Result<()> 
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Provider for Toncenter {
+    async fn fingerprints(&mut self, addresses: &[TonAddress]) -> Result<Vec<Fingerprint>> {
+        let mut params = vec![("include_boc", "false".to_string())];
+        params.extend(addresses.iter().map(|a| ("address", a.to_hex())));
+        let response: Accounts = self.get("accountStates", params)?;
+        response
+            .accounts
+            .into_iter()
+            .filter(|r| r.status == "active")
+            .map(|row|row.fingerprint())
+            .collect()
+    }
     async fn accounts(&mut self, addresses: &[TonAddress]) -> Result<Vec<Account>> {
         let mut params = vec![("include_boc", "true".to_string())];
         params.extend(

@@ -76,27 +76,28 @@ impl<'a> Observation<'a> {
         self.services.len()
     }
 
-    pub async fn fetch(&mut self, addresses: &[TonAddress]) -> Result<Vec<Account>> {
+    pub async fn fetch(&mut self, addresses: &[TonAddress]) -> Result<Vec<Fingerprint>> {
         let fields = addresses
             .iter()
             .chain(&self.services)
             .map(|a| a.to_hex())
             .collect::<Vec<_>>();
         ensure!(fields.len() <= ITEMS + 1, "oversized account batch");
-        let raw = self.io.call("accounts", json!(fields)).await?;
+        let raw = self.io.call("fingerprints", json!(fields)).await?;
         let response: toncenter::Accounts = serde_json::from_str(&raw)?;
-        let mut drawings = Vec::new();
         let mut active = Vec::new();
         for row in response.accounts {
             let key = row.address.parse()?;
             if key != self.collection.address && !self.services.contains(&key) {
-                drawings.push(row);
+                if row.status == "active" {
+                    active.push(row.fingerprint()?);
+                }
                 continue;
             }
             let mut identity = json!({"status":row.status,"balanceNano":row.balance});
             if row.status == "active" {
-                let state = row.decode()?;
-                identity["hash"] = json!(state.code.hash()?.to_hex());
+                let state = row.fingerprint()?;
+                identity["hash"] = json!(state.code.to_hex());
                 identity["lastTransactionLt"] = json!(state.last.lt.to_string());
                 identity["lastHash"] = json!(state.last.hash.to_hex());
                 if key == self.collection.address {
@@ -108,7 +109,6 @@ impl<'a> Observation<'a> {
                 "duplicate service account"
             );
         }
-        active.extend(toncenter::Accounts { accounts: drawings }.active());
         Ok(active)
     }
 

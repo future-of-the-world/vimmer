@@ -227,6 +227,7 @@ test('live status shares the item batch, rotates services and never publishes pa
   await poll();
   assert.equal(read().observed,chain.now);
   assert.equal(calls[0].searchParams.getAll('address').length,7);
+  assert.equal(calls[0].searchParams.get('include_boc'),'false');
   assert.deepEqual(calls.map(c=>c.pathname),['/api/v3/accountStates']);
   success(await send(admin,policy(treasury.address,toNano('0.4'),true),pricing,actionAllowance));
   chain.now+=5;

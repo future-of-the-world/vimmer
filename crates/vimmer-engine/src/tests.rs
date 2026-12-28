@@ -74,8 +74,25 @@ struct Source {
     history_calls: usize,
 }
 impl Provider for Source {
-    async fn accounts(&mut self, addresses: &[TonAddress]) -> Result<Vec<Account>> {
+    async fn fingerprints(&mut self, addresses: &[TonAddress]) -> Result<Vec<Fingerprint>> {
         self.calls.push(addresses.to_vec());
+        let mut states = vec![Fingerprint {
+            address: collection().address,
+            code: collection().code,
+            data: *cell(&[]).hash()?,
+            last: cursor(self.head),
+        }];
+        for row in &self.items {
+            states.push(Fingerprint {
+                address: row.address,
+                last: row.last,
+                code: *row.code.hash()?,
+                data: *row.data.hash()?,
+            });
+        }
+        Ok(states)
+    }
+    async fn accounts(&mut self, addresses: &[TonAddress]) -> Result<Vec<Account>> {
         let mut rows = std::mem::take(&mut self.items);
         rows.push(Account {
             address: collection().address,
@@ -83,6 +100,7 @@ impl Provider for Source {
             data: cell(&[]),
             last: cursor(self.head),
         });
+        rows.retain(|r| addresses.contains(&r.address));
         Ok(rows)
     }
     async fn history(&mut self, _: TonAddress, _: Cursor) -> Result<Vec<Transaction>> {

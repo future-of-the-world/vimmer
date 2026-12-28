@@ -85,10 +85,12 @@ test('real WASM, D1 and gallery: one shared batch, atomic recovery and no provid
     calls.push(u);
     if (u.pathname.endsWith('/transactions')) return Response.json({transactions:history});
     assert.equal(u.pathname,'/api/v3/accountStates');
-    const accounts=[account(collection,initializer,initializer,2)];
+    const accounts=[];
     const addresses=u.searchParams.getAll('address');
     assert.equal(new Set(addresses).size,addresses.length);
-    if (addresses.includes(address.toRawString())) accounts.push(state);
+    if (addresses.includes(collection.toRawString())) accounts.push(account(collection,initializer,initializer,2));
+    if (addresses.includes(address.toRawString())) accounts.push({...state});
+    if(u.searchParams.get('include_boc')==='false') for(const a of accounts){delete a.code_boc;delete a.data_boc;}
     return Response.json({accounts:accounts.reverse()});
   });
   // A failed supplementary service measurement cannot block discovery.
@@ -104,9 +106,12 @@ test('real WASM, D1 and gallery: one shared batch, atomic recovery and no provid
   history[1].prev_trans_hash=hash(1);
   await tick(10,[key,key]);
   assert.equal(writes,1);
+  assert.equal(calls.at(-1).searchParams.get('include_boc'),'true');
+  calls.length=0;
   await tick(15,[key]);
   assert.equal(writes,1);
-  assert.equal(calls.length,5);
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].searchParams.get('include_boc'),'false');
   const env={DB,SEARCH_LIMIT:{limit:()=>({success:true})}};
   const fetcher=(url,options)=>drawingRequest(new Request('https://vimmer.dev'+url,options),env,scope);
   const reader=galleryReader(config,drawing_id,fetcher);
@@ -116,9 +121,10 @@ test('real WASM, D1 and gallery: one shared batch, atomic recovery and no provid
   assert.equal(items[0].ownerKey,'0:'+'02'.repeat(32));
   assert.deepEqual(Buffer.from((await reader.confirmedMint(id)).bytes),bytes);
   assert.equal((await reader.search('cat_')).items[0].id,key);
-  assert.equal(calls.length,5);
+  assert.equal(calls.length,1);
   state=item(3);
   await tick(20);
+  assert.deepEqual(calls.at(-1).searchParams.getAll('address'),[address.toRawString()]);
   assert.equal((await reader.page(0,items[0].ownerKey)).items.length,0);
   state=item(2);
   await tick(25);

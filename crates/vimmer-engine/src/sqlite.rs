@@ -113,12 +113,24 @@ impl Storage for Sqlite {
             .ok_or_else(|| anyhow::anyhow!("missing checkpoint"))?;
         // New registrations have attempted=0. Missing or invalid rows rejoin
         // the rotation at the back rather than blocking the next page.
-        let mut next = tx.prepare("SELECT id FROM items ORDER BY attempted,id LIMIT ?")?;
+        let mut next =
+            tx.prepare("SELECT id,lt,hash,hint_until FROM items ORDER BY attempted,id LIMIT ?")?;
         let mut items = Vec::new();
-        for id in next.query_map([limit], |row| row.get::<_, String>(0))? {
-            items.push(DrawingId(id?.parse()?));
+        let mut known = BTreeMap::new();
+        let mut pending = std::collections::BTreeSet::new();
+        let mut candidates = next.query([limit])?;
+        while let Some(row) = candidates.next()? {
+            let id = DrawingId(row.get::<_, String>(0)?.parse()?);
+            items.push(id);
+            if row.get::<_, Option<String>>(1)?.is_some() {
+                known.insert(id, cursor(row, 1)?);
+            } else if row.get::<_, Option<i64>>(3)?.is_none() {
+                pending.insert(id);
+            }
         }
         Ok(Plan {
+            known,
+            pending,
             generation: row.get(0)?,
             synced: cursor(row, 1)?,
             head: cursor(row, 3)?,
@@ -145,7 +157,14 @@ impl Storage for Sqlite {
                 "UPDATE items SET attempted=?,stale=(owner IS NOT NULL) WHERE id=?",
                 params![batch.generation + 1, key],
             )?;
-            let Some(d) = drawing else { continue };
+            let d = match drawing {
+                ItemUpdate::Unavailable => continue,
+                ItemUpdate::Current => {
+                    tx.execute("UPDATE items SET stale=0 WHERE id=?", [key])?;
+                    continue;
+                }
+                ItemUpdate::Verified(d) => d,
+            };
             ensure!(d.id == id, "mismatched result");
             // Fixed-width decimal keeps all unsigned 64-bit LTs ordered in SQLite.
             // An older provider response must not reverse a transfer.

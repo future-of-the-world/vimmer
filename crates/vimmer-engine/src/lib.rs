@@ -40,6 +40,23 @@ pub struct Account {
     pub data: TonCell,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Fingerprint {
+    pub address: TonAddress,
+    pub last: Cursor,
+    pub code: TonHash,
+    pub data: TonHash,
+}
+
+impl Fingerprint {
+    fn matches(&self, account: &Account) -> Result<bool> {
+        Ok(self.address == account.address
+            && self.last == account.last
+            && self.code == *account.code.hash()?
+            && self.data == *account.data.hash()?)
+    }
+}
+
 pub struct Transaction {
     pub previous: Cursor,
     pub current: Cursor,
@@ -48,6 +65,7 @@ pub struct Transaction {
 
 #[allow(async_fn_in_trait)]
 pub trait Provider {
+    async fn fingerprints(&mut self, addresses: &[TonAddress]) -> Result<Vec<Fingerprint>>;
     async fn accounts(&mut self, addresses: &[TonAddress]) -> Result<Vec<Account>>;
     async fn history(&mut self, collection: TonAddress, after: Cursor) -> Result<Vec<Transaction>>;
 }
@@ -88,6 +106,14 @@ pub struct Plan {
     pub synced: Cursor,
     pub head: Cursor,
     pub items: Vec<DrawingId>,
+    pub known: BTreeMap<DrawingId, Cursor>,
+    pub pending: std::collections::BTreeSet<DrawingId>,
+}
+
+pub enum ItemUpdate {
+    Current,
+    Verified(Drawing),
+    Unavailable,
 }
 
 pub struct Batch {
@@ -96,7 +122,7 @@ pub struct Batch {
     pub synced: Cursor,
     pub head: Cursor,
     pub registrations: BTreeMap<DrawingId, u64>,
-    pub results: Vec<(DrawingId, Option<Drawing>)>,
+    pub results: Vec<(DrawingId, ItemUpdate)>,
 }
 
 pub trait Storage: Reader {
@@ -168,21 +194,17 @@ async fn synchronize(
     );
     let mut addresses = vec![root];
     addresses.extend(requested.keys().copied());
-    let mut accounts = HashMap::new();
-    for account in provider.accounts(&addresses).await? {
+    let mut states = HashMap::new();
+    for state in provider.fingerprints(&addresses).await? {
         ensure!(
-            addresses.contains(&account.address)
-                && accounts.insert(account.address, account).is_none(),
+            addresses.contains(&state.address) && states.insert(state.address, state).is_none(),
             "unexpected or duplicate account"
         );
     }
-    let root_state = accounts
+    let root_state = states
         .remove(&root)
         .ok_or_else(|| anyhow::anyhow!("missing collection"))?;
-    ensure!(
-        root_state.code.hash()? == &collection.code,
-        "wrong collection code"
-    );
+    ensure!(root_state.code == collection.code, "wrong collection code");
     let head = root_state.last;
     ensure!(
         head.follows(plan.head),
@@ -209,15 +231,63 @@ async fn synchronize(
             }
         }
     }
+    // A transaction cursor names the entire account state. Only a cursor
+    // committed after validating the Item can suppress a full read. Never
+    // mix the owner from one provider observation with another one's cursor.
     let mut results = Vec::new();
+    let mut changed = HashMap::new();
     for (address, id) in requested {
-        let drawing = accounts.remove(&address).and_then(|state| {
-            collection
-                .decode(id, state, observed)
-                .map_err(|e| eprintln!("item {address}: {e}"))
-                .ok()
-        });
-        results.push((id, drawing));
+        let prior = plan.known.get(&id);
+        let Some(state) = states
+            .remove(&address)
+            .filter(|s| s.code == collection.item && prior.is_none_or(|p| s.last.follows(*p)))
+        else {
+            results.push((id, ItemUpdate::Unavailable));
+            continue;
+        };
+        if prior == Some(&state.last) {
+            results.push((id, ItemUpdate::Current));
+        } else if prior.is_some() || registrations.contains_key(&id) || plan.pending.contains(&id) {
+            changed.insert(address, (id, state));
+        } else {
+            results.push((id, ItemUpdate::Unavailable));
+        }
+    }
+    let mut fetch: Vec<_> = changed.keys().copied().collect();
+    // Check the actual collection code on bootstrap and whenever it advances.
+    let mut check_root = plan.head == Cursor::default() || plan.head != head;
+    if check_root {
+        fetch.push(root);
+    }
+    if !fetch.is_empty() {
+        for account in provider.accounts(&fetch).await? {
+            if account.address == root {
+                ensure!(
+                    check_root && root_state.matches(&account)?,
+                    "collection changed during read"
+                );
+                check_root = false;
+                continue;
+            }
+            let (id, state) = changed
+                .remove(&account.address)
+                .ok_or_else(|| anyhow::anyhow!("unexpected or duplicate item"))?;
+            let update = if state.matches(&account)? {
+                collection
+                    .decode(id, account, observed)
+                    .map(ItemUpdate::Verified)
+                    .unwrap_or(ItemUpdate::Unavailable)
+            } else {
+                ItemUpdate::Unavailable
+            };
+            results.push((id, update));
+        }
+        ensure!(!check_root, "missing collection body");
+        results.extend(
+            changed
+                .into_values()
+                .map(|(id, _)| (id, ItemUpdate::Unavailable)),
+        );
     }
     Ok(Batch {
         generation: plan.generation,

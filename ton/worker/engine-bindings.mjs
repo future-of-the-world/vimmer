@@ -50,8 +50,9 @@ export function engineBindings(config,{DB,MONITOR},fetcher,context) {
   return {async invoke(op,raw) {
     const args=JSON.parse(raw);
     switch(op) {
+      case 'fingerprints':
       case 'accounts': {
-        const params=new URLSearchParams({include_boc:'true'});
+        const params=new URLSearchParams({include_boc:String(op==='accounts')});
         for (const address of args) params.append('address',address);
         return index('accountStates',params);
       }

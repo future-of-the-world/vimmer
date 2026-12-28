@@ -39,8 +39,13 @@ impl Bindings {
 }
 
 impl Provider for live::Observation<'_> {
-    async fn accounts(&mut self, addresses: &[TonAddress]) -> Result<Vec<Account>> {
+    async fn fingerprints(&mut self, addresses: &[TonAddress]) -> Result<Vec<Fingerprint>> {
         self.fetch(addresses).await
+    }
+    async fn accounts(&mut self, addresses: &[TonAddress]) -> Result<Vec<Account>> {
+        let fields: Vec<_> = addresses.iter().map(|a| a.to_hex()).collect();
+        let raw = self.io.call("accounts", json!(fields)).await?;
+        Ok(serde_json::from_str::<toncenter::Accounts>(&raw)?.active())
     }
     async fn history(&mut self, root: TonAddress, after: Cursor) -> Result<Vec<Transaction>> {
         let start = after.lt.checked_add(1).context("invalid history cursor")?;
@@ -159,7 +164,18 @@ async fn update(
             break;
         }
     }
+    let mut pending = std::collections::BTreeSet::new();
+    let mut known = BTreeMap::new();
+    for (&id, row) in &previous {
+        if let Some((lt, hash)) = row.lt.as_deref().zip(row.hash.as_deref()) {
+            known.insert(id, cursor(lt, hash)?);
+        } else {
+            pending.insert(id);
+        }
+    }
     let plan = Plan {
+        known,
+        pending,
         generation: 0,
         synced,
         head,
@@ -181,26 +197,31 @@ async fn update(
         if old.is_none() && !batch.registrations.contains_key(&id) {
             continue;
         }
-        let prior = old
-            .and_then(|r| r.lt.as_deref().zip(r.hash.as_deref()))
-            .map(|(lt, h)| cursor(lt, h))
-            .transpose()?;
         let fresh = old.is_some_and(|r| r.stale == 0);
-        let Some(d) = result.filter(|d| prior.is_none_or(|p| d.last.follows(p))) else {
-            if prior.is_some() && fresh {
-                writes.push(json!([
-                    "UPDATE registered_items SET stale=1 WHERE id=?",
-                    [key]
-                ]));
+        let d = match result {
+            ItemUpdate::Current => {
+                if !fresh {
+                    writes.push(json!([
+                        "UPDATE registered_items SET stale=0 WHERE id=?",
+                        [key]
+                    ]));
+                }
+                continue;
             }
-            continue;
+            ItemUpdate::Unavailable => {
+                if fresh && old.is_some_and(|r| r.lt.is_some()) {
+                    writes.push(json!([
+                        "UPDATE registered_items SET stale=1 WHERE id=?",
+                        [key]
+                    ]));
+                }
+                continue;
+            }
+            ItemUpdate::Verified(d) => d,
         };
-        if fresh && prior == Some(d.last) {
-            continue;
-        }
         let lt = format!("{:020}", d.last.lt);
         let hash = d.last.hash.to_hex();
-        if prior.is_none() {
+        if old.is_none_or(|r| r.lt.is_none()) {
             writes.push(json!([
                 "INSERT OR IGNORE INTO artwork(id,encoded) VALUES(?,?)",
                 [key, STANDARD.encode(&d.bytes)]
