@@ -1232,6 +1232,9 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local, i
     const reviewed = quote;
     if (reviewed && local.state === 'DRAFT') {
       working = true;
+      // Do not leave a previous bill looking actionable while the
+      // cross-tab reservation is still being committed.
+      note.replaceChildren();
       controls();
       const attempt = newAttempt(reviewed, payer);
       try {
@@ -1367,6 +1370,7 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local, i
           quote = bill;
           showQuote(bill);
           controls();
+          continueButton.focus({preventScroll:true});
         } else if (draft.open && error?.name !== 'UserRejectsError') {
           note.textContent = 'Reconnect your wallet';
         }
