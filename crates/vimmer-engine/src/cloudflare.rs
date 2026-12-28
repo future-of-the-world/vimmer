@@ -1,6 +1,7 @@
 //! The object owns the writer. Only fetch, D1 bindings and TON protocol
 //! decoding cross the Worker boundary; the scheduler never runs on a read.
 use super::*;
+mod live;
 use anyhow::Context;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::Deserialize;
@@ -37,15 +38,14 @@ impl Bindings {
     }
 }
 
-impl Provider for Bindings {
+impl Provider for live::Observation<'_> {
     async fn accounts(&mut self, addresses: &[TonAddress]) -> Result<Vec<Account>> {
-        let fields = addresses.iter().map(|a| a.to_hex()).collect::<Vec<_>>();
-        let data = self.call("accounts", json!(fields)).await?;
-        Ok(serde_json::from_str::<toncenter::Accounts>(&data)?.active())
+        self.fetch(addresses).await
     }
     async fn history(&mut self, root: TonAddress, after: Cursor) -> Result<Vec<Transaction>> {
         let start = after.lt.checked_add(1).context("invalid history cursor")?;
         let data = self
+            .io
             .call("history", json!([root.to_hex(), start.to_string()]))
             .await?;
         serde_json::from_str::<toncenter::History>(&data)?.decode(root)
@@ -104,6 +104,8 @@ async fn update(
     } else {
         (Cursor::default(), Cursor::default(), 0)
     };
+    let mut observation = live::Observation::load(io, &collection, observed).await?;
+    let limit = ITEMS - observation.additional_accounts();
     // Reserve room for periodic refresh even during sustained mints. The
     // rotation position is disposable, not a write per item per alarm.
     let mut previous = BTreeMap::new();
@@ -133,14 +135,14 @@ async fn update(
     let mut rows = io
         .query::<Item>(
             "SELECT id,lt,hash,stale FROM registered_items WHERE id>? ORDER BY id LIMIT ?",
-            json!([after, ITEMS]),
+            json!([after, limit]),
         )
         .await?;
-    if rows.len() < ITEMS && !after.is_empty() {
+    if rows.len() < limit && !after.is_empty() {
         rows.extend(
             io.query::<Item>(
                 "SELECT id,lt,hash,stale FROM registered_items WHERE id<=? ORDER BY id LIMIT ?",
-                json!([after, ITEMS - rows.len()]),
+                json!([after, limit - rows.len()]),
             )
             .await?,
         );
@@ -153,7 +155,7 @@ async fn update(
         }
         next = row.id.clone();
         previous.insert(id, row);
-        if ids.len() == ITEMS {
+        if ids.len() == limit {
             break;
         }
     }
@@ -163,7 +165,7 @@ async fn update(
         head,
         items: ids,
     };
-    let batch = synchronize(&collection, io, plan, observed).await?;
+    let batch = synchronize(&collection, &mut observation, plan, observed).await?;
     let mut writes = Vec::new();
     for (id, lt) in &batch.registrations {
         writes.push(json!([
@@ -218,6 +220,9 @@ async fn update(
             ]
         ]));
     }
+    // A failed supplementary read must not stop drawing discovery or
+    // attach a new timestamp to the last complete status.
+    let live = observation.prepare().await;
     if !writes.is_empty()
         || synced != batch.synced
         || head != batch.head
@@ -229,7 +234,19 @@ async fn update(
             [scope,pins,batch.synced.lt.to_string(),batch.synced.hash.to_hex(),
              batch.head.lt.to_string(),batch.head.hash.to_hex(),observed]
         ]));
+    }
+    let publish = live.is_ok();
+    match live {
+        Ok(statement) => writes.push(statement),
+        Err(error) => {
+            io.call("warning", json!(error.to_string())).await?;
+        }
+    }
+    if !writes.is_empty() {
         io.call("commit", Value::Array(writes)).await?;
+    }
+    if publish {
+        observation.history().await?;
     }
     Ok(next)
 }
@@ -254,62 +271,4 @@ pub async fn synchronize_collection(
 #[wasm_bindgen]
 pub fn interval_ms() -> u32 {
     INTERVAL.as_millis() as u32
-}
-
-// Snapshot the operational route at a single masterchain block. The protocol
-// codecs also serve the CLI; never persist wallet messages or partial reports.
-async fn monitor(io: &Bindings, scope: &str, now: u32) -> Result<()> {
-    let slot = now - now % 900;
-    let latest = io.call("latest", json!(scope)).await?.parse::<u32>()?;
-    if latest >= slot {
-        return Ok(());
-    }
-    let raw = io.call("sample", Value::Null).await?;
-    let mut report: Value = serde_json::from_str(&raw)?;
-    let block = &report["block"];
-    let time = block["time"].as_u64().context("missing block time")?;
-    let seqno = block["seqno"]
-        .as_u64()
-        .context("missing masterchain seqno")?;
-    ensure!(time.abs_diff(now.into()) < 900, "stale monitoring block");
-    let mut data = json!({"rate":block["rate"]});
-    if report["health"]["validator"]["status"] == "active" {
-        let mut pool: Value = serde_json::from_str(&io.call("capacity", Value::Null).await?)?;
-        for field in ["workers", "maxJobs", "cellBudget", "retired"] {
-            data[field] = pool
-                .get_mut(field)
-                .context("incomplete validator snapshot")?
-                .take();
-        }
-    }
-    for field in [
-        "controller",
-        "pricing",
-        "validator",
-        "route",
-        "revision",
-        "mintFeeNano",
-        "paused",
-        "draining",
-        "health",
-    ] {
-        if let Some(value) = report.get_mut(field) {
-            data[field] = value.take();
-        }
-    }
-    io.call(
-        "publish",
-        json!([scope, slot, time, seqno, data.to_string()]),
-    )
-    .await?;
-    Ok(())
-}
-
-#[wasm_bindgen]
-pub async fn monitor_collection(
-    io: Bindings,
-    scope: String,
-    now: u32,
-) -> std::result::Result<(), JsValue> {
-    monitor(&io, &scope, now).await.map_err(error)
 }

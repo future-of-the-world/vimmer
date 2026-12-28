@@ -137,16 +137,17 @@ test('historical activity has one atomic cursor, ignores replays and keeps exact
   assert.equal(read().published.through,time);
 });
 
-test('status is scope-bound and conditional; discovery is not required to read public history',async t=>{
-  const MONITOR = database(t), sample = await fixture(), store = new Map();
-  const cache = {match:async key=>store.get(key)?.clone(),put:async(key,res)=>store.set(key,res)};
-  const DB = {prepare:()=>({bind:()=>({first:()=>null})})};
-  const get = (key=scope,options)=>status(new Request('https://vimmer.dev/api/status',options),
-    {MONITOR,DB},{waitUntil:()=>{}},key,cache);
+test('status reads live state without a writer, independently of historical publication',async t=>{
+  const MONITOR = database(t), sample = await fixture();
+  let observed=time;
+  const DB = {prepare:sql=>({bind:key=>({first:()=>key===scope && observed?
+    {observed,reference:time,seqno:1,data:JSON.stringify(sample.report),ready:1,registered:2}:null})})};
+  const get = (key=scope,options)=>status(new Request('https://vimmer.dev/api/status',options),{MONITOR,DB},key);
+  observed=0;
   assert.equal((await get()).status,503);
   assert.equal((await get(scope,{method:'POST'})).status,405);
   await aggregate(MONITOR,sample);
-  MONITOR.prepare('INSERT INTO snapshots VALUES(?,?,?,?,?)').bind(scope,time,time,1,JSON.stringify(sample.report)).run();
+  observed=time;
   const response = await get(),data = await response.json();
   assert.equal(data.activity.days.length,30);
   assert.equal(data.activity.days.at(-2).registered,2);
@@ -157,9 +158,11 @@ test('status is scope-bound and conditional; discovery is not required to read p
   sample.snapshot.block.time+=900;
   sample.report.health.pricing.lastTransactionLt='3';
   await aggregate(MONITOR,sample);
-  store.clear();
+  observed+=5;
   const delayed = await (await get()).json();
+  assert.equal(delayed.observed,time+5);
   assert.equal(delayed.activity.complete,false);
+  assert.equal(response.headers.get('Cache-Control'),'no-store');
   assert.equal(delayed.activity.through,time);
   assert.deepEqual(delayed.activity.totals,data.activity.totals);
   assert.deepEqual(delayed.activity.days,data.activity.days);

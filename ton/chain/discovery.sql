@@ -14,3 +14,10 @@ CREATE INDEX IF NOT EXISTS gallery_order ON registered_items(registered_lt DESC,
 CREATE INDEX IF NOT EXISTS wallet_order ON registered_items(owner,registered_lt DESC,id);
 CREATE INDEX IF NOT EXISTS missing_art ON registered_items(id) WHERE owner IS NULL;
 CREATE TABLE IF NOT EXISTS artwork (id TEXT PRIMARY KEY, encoded TEXT NOT NULL);
+
+-- One replaceable live observation. Historical totals stay in MONITOR.
+CREATE TABLE IF NOT EXISTS live_status (
+  singleton INTEGER PRIMARY KEY CHECK(singleton=1), collection TEXT NOT NULL,
+  observed INTEGER NOT NULL, seqno INTEGER NOT NULL,
+  reference INTEGER NOT NULL, data TEXT NOT NULL CHECK(json_valid(data))
+);

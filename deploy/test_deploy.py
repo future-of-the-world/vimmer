@@ -81,6 +81,9 @@ class DeployTest(unittest.TestCase):
         stub = self.root / "npx"
         stub.write_text('#!/bin/sh\nset -eu\nif [ -f worker.mjs ] && grep -q worker.mjs wrangler.json; then cp wrangler.json "$UPLOAD.art"; fi\ncp wrangler.json "$UPLOAD.json"\nprintf "%s\\n" "$@" > "$UPLOAD"\n')
         stub.chmod(0o755)
+        wake = self.root / "curl"
+        wake.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$UPLOAD.wake"\n')
+        wake.chmod(0o755)
         verifier = self.root / "node"
         verifier.write_text('#!/bin/sh\nset -eu\n'
                             'if [ "$(basename "$1")" = build-preview.mjs ]; then touch "$3/worker.mjs"; '
@@ -176,6 +179,8 @@ class DeployTest(unittest.TestCase):
         self.assertEqual(site["d1_databases"], [{"binding": "DB", "database_id": db},
                                                 {"binding": "MONITOR", "database_id": history}])
         self.assertEqual(site["triggers"]["crons"], [])
+        wake = self.upload.with_suffix(".wake").read_text().splitlines()
+        self.assertEqual(wake[-2:], ['{"operation":"wake"}', "https://vimmer.dev/api/mint"])
         self.assertEqual(site["durable_objects"]["bindings"], [{"name": "COLLECTION_SYNC", "class_name": "CollectionSync"}])
         self.assertEqual(site["migrations"][0]["new_sqlite_classes"], ["CollectionSync"])
         self.assertEqual([limit["name"] for limit in site["ratelimits"]], ["SEARCH_LIMIT", "DRAWING_LIMIT"])

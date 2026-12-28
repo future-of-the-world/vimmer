@@ -54,7 +54,7 @@ impl Toncenter {
 
 #[derive(Deserialize)]
 pub(crate) struct Accounts {
-    accounts: Vec<Row>,
+    pub(crate) accounts: Vec<Row>,
 }
 impl Accounts {
     pub(crate) fn active(self) -> Vec<Account> {
@@ -70,9 +70,11 @@ impl Accounts {
     }
 }
 #[derive(Deserialize)]
-struct Row {
-    address: String,
-    status: String,
+pub(crate) struct Row {
+    pub(crate) address: String,
+    pub(crate) status: String,
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) balance: Option<String>,
     last_transaction_hash: Option<String>,
     last_transaction_lt: Option<String>,
     code_boc: Option<String>,
@@ -82,7 +84,7 @@ struct Row {
 }
 
 impl Row {
-    fn decode(self) -> Result<Account> {
+    pub(crate) fn decode(self) -> Result<Account> {
         let code = self.code_boc.context("missing code")?;
         let data = self.data_boc.context("missing data")?;
         ensure!(

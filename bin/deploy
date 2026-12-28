@@ -214,6 +214,13 @@ def publish(args, environment, output):
             art.update(d1_databases=[{"binding": "DB", "database_id": args.discovery_db}])
         publish_worker(tmp, art)
         publish_worker(tmp, site)
+        if args.discovery_db:
+            # Status is a pure database read, including on an empty install.
+            # Arm the permanent collection alarm during rollout instead.
+            subprocess.run(["curl", "--fail", "--silent", "--show-error", "--max-time", "15",
+                            "--retry", "5", "--retry-all-errors", "--retry-delay", "3",
+                            "--header", "Content-Type: application/json", "--data", '{"operation":"wake"}',
+                            sites["vimmer"] + "/api/mint"], check=True)
 
 
 def main():
@@ -251,7 +258,7 @@ def main():
             with TemporaryDirectory(prefix="vimmer-assets-") as tmp:
                 publish(args, environment, Path(tmp) / "site")
     except subprocess.CalledProcessError as error:
-        step = "collection verification" if error.cmd[0] == "node" else "Wrangler"
+        step = {"node": "collection verification", "curl": "collection alarm startup"}.get(error.cmd[0], "Wrangler")
         print(f"deploy: {step} exited with status {error.returncode}", file=sys.stderr)
         return 1
     except (OSError, ValueError) as error:

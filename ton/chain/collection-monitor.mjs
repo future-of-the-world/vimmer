@@ -47,7 +47,7 @@ function storageCost({used,lastPaid,duePayment},schedule,now) {
 
 // Read obligations from the same account cell as the balance. In particular,
 // the Controller can spend a recovery reserve before the request settles.
-function obligations(role,data,net,worker) {
+function obligations(role,data,worker) {
   if (role==='controller') {
     data.loadAddress();
     data.loadRef(); // terms
@@ -59,9 +59,9 @@ function obligations(role,data,net,worker) {
     data.loadMaybeRef(); // permits
     data.skip(32);
     const recoveryNano = data.loadCoins();
-    return {escrowNano,recoveryNano,free:net-escrowNano-recoveryNano};
+    return {escrowNano,recoveryNano};
   }
-  if (role!=='validator') return {free:net};
+  if (role!=='validator') return {};
   data.skip(96); // release, sequence
   const active = data.loadUint(8), reservedCells = data.loadUint(16);
   data.loadMaybeRef(); // jobs
@@ -70,15 +70,26 @@ function obligations(role,data,net,worker) {
   data.skip(8);
   const workerEarmarkNano = data.loadCoins();
   const cleanupNano = BigInt(active)*20000000n;
-  const remaining = net-cleanupNano;
+  return {slot,active,reservedCells,cleanupNano,workerEarmarkNano};
+}
+
+// Unchanged accounts keep their storage counters. Updating the rent estimate
+// needs the price schedule and time, not another account request.
+function withCosts(info,cost) {
+  const net = BigInt(info.balanceNano)-cost.dueNano-cost.accruedNano;
+  const remaining = net-BigInt(info.cleanupNano??0);
+  const workerEarmarkNano = BigInt(info.workerEarmarkNano??0);
   // Match Service.available: the floor is part of primary operating funds,
   // not a second liability. Rent can leave the earmark only partly backed.
   const spare = positive(remaining-40000000n);
   const workerPoolNano = workerEarmarkNano<spare ? workerEarmarkNano : spare;
-  return {slot,active,reservedCells,cleanupNano,workerEarmarkNano,workerPoolNano,free:remaining-workerPoolNano};
+  const free = remaining-workerPoolNano-BigInt(info.escrowNano??0)-BigInt(info.recoveryNano??0);
+  const availableNano = positive(free);
+  const coverageYears = cost.annualRentNano ? Number(availableNano*100n/cost.annualRentNano)/100 : null;
+  return {...info,...cost,...(info.slot!=null?{workerPoolNano}:{}),availableNano,shortfallNano:positive(-free),coverageYears};
 }
 
-export function accountHealth(cell,address,role,schedule,now,worker) {
+export function accountHealth(cell,address,role,schedule,now,worker,details) {
   if (address.workChain!==0 || cell.refs[0]?.isExotic) throw Error('Invalid basechain account');
   const slice = cell.beginParse();
   const {account,lastTransactionLt,lastTransactionHash} = loadShardAccount(slice);
@@ -93,12 +104,10 @@ export function accountHealth(cell,address,role,schedule,now,worker) {
     throw Error('Unexpected '+role+' code hash');
   }
   const cost = storageCost(account.storageStats,schedule,now);
-  const net = balanceNano-cost.dueNano-cost.accruedNano;
-  const {free,...protectedFunds} = obligations(role,state.state.data.beginParse(),net,worker);
-  const availableNano = positive(free);
-  const coverageYears = cost.annualRentNano ? Number(availableNano*100n/cost.annualRentNano)/100 : null;
+  if (details) details.data = state.state.data.toBoc().toString('base64');
   const lastHash = lastTransactionHash.toString(16).padStart(64,'0');
-  return {status:'active',hash,lastTransactionLt,lastHash,balanceNano,...cost,...protectedFunds,availableNano,shortfallNano:positive(-free),coverageYears};
+  return withCosts({status:'active',hash,lastTransactionLt,lastHash,balanceNano,
+    ...obligations(role,state.state.data.beginParse(),worker)},cost);
 }
 
 // Pin all reads, including route discovery, to one masterchain block. This
@@ -136,9 +145,13 @@ export async function monitor(network,{fetcher=fetch,apiKey,wait=ms=>new Promise
   const rate = schedule.findLast(p=>p.since<=time);
   if (!rate) throw Error('Missing active storage price');
   const block = {network,seqno,time,rate};
-  async function health(address,role,worker) {
+  function reprice(info) {
+    return withCosts(info,storageCost({used:{bits:BigInt(info.bits),cells:BigInt(info.cells)},
+      lastPaid:info.lastPaid,duePayment:BigInt(info.dueNano)},schedule,time));
+  }
+  async function health(address,role,worker,details) {
     const {bytes} = await read('getShardAccountCell',{address:address.toRawString(),seqno});
-    return accountHealth(Cell.fromBase64(bytes),address,role,schedule,time,worker);
+    return accountHealth(Cell.fromBase64(bytes),address,role,schedule,time,worker,details);
   }
   async function getter(address,method,stack=[]) {
     const result = await read('runGetMethod',{address:address.toRawString(),method,stack,seqno});
@@ -195,5 +208,5 @@ export async function monitor(network,{fetcher=fetch,apiKey,wait=ms=>new Promise
   const history = (account,lt,limit)=>read('transactions',{
     account,start_lt:String(BigInt(lt)+1n),sort:'asc',limit:String(limit),
   });
-  return {block,health,collectionStatus,capacity,history,getter};
+  return {block,health,collectionStatus,capacity,history,getter,reprice};
 }

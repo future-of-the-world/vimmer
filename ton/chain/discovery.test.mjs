@@ -91,7 +91,12 @@ test('real WASM, D1 and gallery: one shared batch, atomic recovery and no provid
     if (addresses.includes(address.toRawString())) accounts.push(state);
     return Response.json({accounts:accounts.reverse()});
   });
-  const tick=(now,hints=[])=>engine.synchronize_collection(io,JSON.stringify(config),now,'',JSON.stringify(hints));
+  // A failed supplementary service measurement cannot block discovery.
+  const tick=(now,hints=[])=>engine.synchronize_collection({async invoke(op,args) {
+    if (op==='measure') throw Error('unavailable');
+    if (op==='warning') return '';
+    return io.invoke(op,args);
+  }},JSON.stringify(config),now,'',JSON.stringify(hints));
   assert.equal(engine.interval_ms(),5000);
   history[1].prev_trans_hash=hash(7);
   await assert.rejects(tick(5),/inconsistent collection history/);

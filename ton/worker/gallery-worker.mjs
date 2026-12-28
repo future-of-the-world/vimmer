@@ -1,4 +1,4 @@
-import { initSync,interval_ms,synchronize_collection,monitor_collection } from './vimmer_engine.js';
+import { initSync,interval_ms,synchronize_collection } from './vimmer_engine.js';
 import wasm from './vimmer_engine_bg.wasm';
 import { engineBindings,provider } from './engine-bindings.mjs';
 import { drawingKey,drawingRequest,smallJson } from './drawing-store.mjs';
@@ -19,12 +19,13 @@ export class CollectionSync {
     this.fetcher=provider(config,env.TONCENTER_API_KEY);
     this.hints=new Map();
     this.after='';
-    this.nextMonitor=0;
   }
   async fetch(request) {
-    if (await this.ctx.storage.getAlarm()===null) await this.ctx.storage.setAlarm(Date.now()+1);
-    if (request.method==='GET') return new Response(null,{status:204});
     const body=await smallJson(request);
+    // Deployment arms the first alarm. Repeated wake-ups cannot move an
+    // existing alarm, and no read endpoint needs a reference to this object.
+    if (await this.ctx.storage.getAlarm()===null) await this.ctx.storage.setAlarm(Date.now()+1);
+    if (body?.operation==='wake') return new Response(null,{status:204});
     if (body?.operation==='hint' && drawingKey(body.id)) {
       // Hints only accelerate the next read. An eviction cannot lose a mint:
       // successful registrations are recovered from the permanent collection.
@@ -40,7 +41,7 @@ export class CollectionSync {
     await this.ctx.storage.setAlarm(start+interval_ms());
     for (const [id,expiry] of this.hints) if (expiry<=start) this.hints.delete(id);
     const hints=[...this.hints.keys()].slice(0,24);
-    const io=engineBindings(config,this.env,this.fetcher);
+    const io=engineBindings(config,this.env,this.fetcher,this.ctx);
     try {
       this.after=await synchronize_collection(io,JSON.stringify(config),now,this.after,JSON.stringify(hints));
       for (const id of hints) {
@@ -49,11 +50,6 @@ export class CollectionSync {
         this.hints.set(id,expiry);
       }
     } catch (error) {console.error('[collection]',String(error));}
-    if (now>=this.nextMonitor) {
-      this.nextMonitor=now+900-now%900;
-      this.ctx.waitUntil(monitor_collection(engineBindings(config,this.env,this.fetcher),monitoring,now)
-        .catch(error=>{this.nextMonitor=now+60;console.error('[monitor]',String(error));}));
-    }
   }
 }
 
@@ -62,14 +58,7 @@ export default {
     const {pathname}=new URL(request.url);
     const writer=()=>env.COLLECTION_SYNC.get(env.COLLECTION_SYNC.idFromName(scope));
     try {
-      if (pathname==='/api/status') {
-        // Bootstrap on deployment verification and repair a missing alarm.
-        // Status itself always reads D1, never the upstream provider.
-        const response=await status(request,env,context,monitoring,caches.default);
-        if (response.status===503 || (response.ok && (await response.clone().json()).observed<Date.now()/1000-1800))
-          context.waitUntil(writer().fetch('https://engine/wake'));
-        return response;
-      }
+      if (pathname==='/api/status') return await status(request,env,monitoring);
       if (pathname==='/api/mint') {
         if (request.method!=='POST') return new Response(null,{status:405});
         if (!request.headers.get('Content-Type')?.startsWith('application/json')) return new Response(null,{status:400});

@@ -26,7 +26,7 @@ export function provider(config,apiKey,transport=fetch) {
   };
 }
 
-export function engineBindings(config,{DB,MONITOR},fetcher) {
+export function engineBindings(config,{DB,MONITOR},fetcher,context) {
   const {origin}=tonNetwork(config.network);
   const statement=([sql,args])=>args.length?DB.prepare(sql).bind(...args):DB.prepare(sql);
   async function index(path,params) {
@@ -36,7 +36,17 @@ export function engineBindings(config,{DB,MONITOR},fetcher) {
     if (text.length>32*1024*1024) throw Error('Oversized index response');
     return text;
   }
-  let sample;
+  let pinned,primary;
+  // V3 lacks storage counters and worker deployment details. Pin these
+  // supplementary reads to one block only when Rust asks for them.
+  const reference=()=>pinned??=monitor(config.network,{fetcher,wait:async()=>{}});
+  async function archive(slot,data) {
+    const snapshot=await reference();
+    const scope='engine:'+config.network+':'+config.vimmersAddress;
+    await MONITOR.prepare('INSERT OR IGNORE INTO snapshots(scope,scheduled,observed,seqno,data) VALUES(?,?,?,?,?)')
+      .bind(scope,slot,snapshot.block.time,snapshot.block.seqno,encode(data)).run();
+    await aggregate(MONITOR,{scope,snapshot,report:{address:config.vimmersAddress,...data}});
+  }
   return {async invoke(op,raw) {
     const args=JSON.parse(raw);
     switch(op) {
@@ -48,23 +58,22 @@ export function engineBindings(config,{DB,MONITOR},fetcher) {
       case 'history':return index('transactions',new URLSearchParams({account:args[0],start_lt:args[1],sort:'asc',limit:'100'}));
       case 'query':return encode((await statement(args).all()).results);
       case 'commit':await DB.batch(args.map(statement));return '';
-      case 'latest': {
-        const last=await MONITOR.prepare('SELECT scheduled FROM snapshots WHERE scope=? ORDER BY scheduled DESC LIMIT 1').bind(args).first();
-        return String(last?.scheduled??0);
+      case 'measure': {
+        const [role,key,worker]=args;
+        const details={};
+        const binding=worker?{...worker,parent:Address.parse(worker.parent),slot:Number(worker.slot)}:undefined;
+        const health=await (await reference()).health(Address.parse(key),role,binding,details);
+        if (role==='validator' && !binding) primary=health;
+        return encode({health,...details});
       }
-      case 'sample': {
-        const snapshot=await monitor(config.network,{fetcher,wait:async()=>{}});
-        const report=await snapshot.collectionStatus(Address.parse(config.vimmersAddress));
-        sample={snapshot,report};
-        return encode(report);
-      }
-      case 'capacity': {
-        const {snapshot,report}=sample;
-        return encode(await snapshot.capacity(Address.parse(report.validator),report.health.validator));
-      }
-      case 'publish': {
-        await MONITOR.prepare('INSERT OR IGNORE INTO snapshots(scope,scheduled,observed,seqno,data) VALUES(?,?,?,?,?)').bind(...args).run();
-        await aggregate(MONITOR,{scope:args[0],...sample});
+      case 'block':return encode((await reference()).block);
+      case 'reprice':return encode((await reference()).reprice(args[1]));
+      case 'capacity':return encode(await (await reference()).capacity(Address.parse(args),primary));
+      case 'warning':console.error('[status]',args);return '';
+      case 'archive': {
+        const task=archive(...args);
+        if (context) context.waitUntil(task.catch(e=>console.error('[history]',String(e))));
+        else await task;
         return '';
       }
       default:throw Error('Unknown engine operation');

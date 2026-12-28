@@ -151,58 +151,111 @@ test('monitor pins account, price and getter reads; escrow and scan reserves are
   assert.equal(health.annualRentNano,charge);
 });
 
-test('snapshot history keeps distinct service generations, not wallets or partial or duplicate polls',async t=>{
-  const {chain,admin,controller,collection,next,send} = await generations();
-  const config = {network:'testnet',vimmersAddress:collection.toRawString()};
-  const db = new DatabaseSync(':memory:');
+test('live status shares the item batch, rotates services and never publishes partial polls',async t=>{
+  const {chain,admin,controller,collection,pricing,treasury,next,send}=await generations();
+  const config={network:'testnet',vimmersAddress:collection.toRawString(),
+    collectionCodeHash:registry.hash().toString('hex'),initializer:initializer.toBoc().toString('base64'),
+    mintCode:{initializer:initializer.hash().toString('hex'),item:item.hash().toString('hex')}};
+  const db=new DatabaseSync(':memory:');
   t.after(()=>db.close());
-  db.exec(readFileSync(new URL('../chain/monitoring.sql',import.meta.url),'utf8'));
-  const MONITOR = {prepare:sql=>({bind:(...args)=>({run:()=>db.prepare(sql).run(...args)})})};
-  const rows = ()=>db.prepare('SELECT * FROM snapshots ORDER BY scheduled').all();
-  const rpc = monitoringRpc(chain);
-  let fail = false, calls = 0;
-  const fetcher = (url,options)=>{
-    calls++;
-    if (fail && JSON.parse(options.body ?? '{}').method==='get_worker') return new Response(null,{status:503});
+  for (const name of ['discovery','monitoring'])
+    db.exec(readFileSync(new URL('../chain/'+name+'.sql',import.meta.url),'utf8'));
+  const DB={prepare(sql) {
+    const stmt=db.prepare(sql);
+    let params=[];
+    return {bind(...args){params=args;return this;},
+      all:()=>({results:stmt.all(...params)}),run:()=>stmt.run(...params)};
+  },batch(statements){statements.forEach(s=>s.run());}};
+  const rpc=monitoringRpc(chain);
+  const calls=[],warnings=[];
+  let fail=false;
+  const fetcher=async (url,options)=>{
+    const u=new URL(url);
+    calls.push(u);
+    if (u.pathname.endsWith('/accountStates')) {
+      const accounts=[];
+      for(const key of u.searchParams.getAll('address')) {
+        const {account,lastTransactionLt,lastTransactionHash}=(await chain.getContract(Address.parse(key))).account;
+        if(!account) continue;
+        const {state,balance}=account.storage;
+        if (state.type!=='active') {
+          accounts.push({address:key,status:state.type,balance:String(balance.coins)});
+          continue;
+        }
+        const {data,code}=state.state;
+        accounts.push({address:key,status:state.type,balance:String(balance.coins),
+          last_transaction_lt:String(lastTransactionLt),last_transaction_hash:lastTransactionHash.toString(16).padStart(64,'0'),
+          code_hash:code.hash().toString('base64'),data_hash:data.hash().toString('base64'),
+          data_boc:data.toBoc().toString('base64'),code_boc:code.toBoc().toString('base64')});
+      }
+      return Response.json({accounts});
+    }
+    if (u.pathname.endsWith('/transactions')) {
+      const row=db.prepare('SELECT lt,hash FROM collection_sync').get();
+      const head=(await chain.getContract(collection)).account;
+      return Response.json({transactions:[{account:config.vimmersAddress,
+        prev_trans_lt:row?.lt??'0',prev_trans_hash:row?.hash??'0'.repeat(64),
+        lt:String(head.lastTransactionLt),hash:head.lastTransactionHash.toString(16).padStart(64,'0'),out_msgs:[]}]});
+    }
+    if (fail && JSON.parse(options.body??'{}').method==='get_worker') return new Response(null,{status:503});
     return rpc(url,options);
   };
-  const {monitor_collection}=testEngine();
-  const io=engineBindings(config,{MONITOR},fetcher);
-  // Activity aggregation has its own replay fixture. Exercise the real
-  // sampling and Rust publication boundary against the sandbox here.
-  const poll = time=>monitor_collection({async invoke(op,raw) {
-    if (op==='latest') return '0';
-    if (op==='publish') {
-      MONITOR.prepare('INSERT OR IGNORE INTO snapshots VALUES(?,?,?,?,?)').bind(...JSON.parse(raw)).run();
-      return '';
-    }
-    return io.invoke(op,raw);
-  }},'testnet:'+config.vimmersAddress,time);
-  const first = chain.now;
-  await poll(first);
-  assert.equal(calls,19); // The collection and capacity reports share one primary Validator read.
-  assert.equal(rows()[0].scope,'testnet:'+config.vimmersAddress);
-  assert.equal(rows()[0].observed,first);
-  assert.equal(rows()[0].scheduled,first-first%900);
-  assert.equal(rows()[0].seqno,42);
-  const original = JSON.parse(rows()[0].data);
+  const {synchronize_collection}=testEngine();
+  const poll=async()=>{
+    calls.length=0;
+    const io=engineBindings(config,{DB},fetcher);
+    await synchronize_collection({async invoke(op,raw) {
+      if(op==='warning') {warnings.push(raw);return '';}
+      if(op==='archive') {
+        const [slot,data]=JSON.parse(raw);
+        db.prepare('INSERT OR IGNORE INTO snapshots VALUES(?,?,?,?,?)').run(config.vimmersAddress,slot,chain.now,42,JSON.stringify(data));
+        return '';
+      }
+      return io.invoke(op,raw);
+    }},JSON.stringify(config),chain.now,'','[]');
+  };
+  const read=()=>db.prepare('SELECT * FROM live_status').get();
+  const first=chain.now;
+  await poll();
+  assert.deepEqual(warnings,[]);
+  const original=JSON.parse(read().data);
   assert.equal(original.health.controller.balanceNano,String((await chain.getContract(controller)).balance));
   assert.equal(original.mintFeeNano,String(price));
   assert.equal(original.workers.length,3);
   assert(!('admin' in original || 'treasury' in original));
+  chain.now+=5;
+  await poll();
+  assert.equal(read().observed,chain.now);
+  assert.equal(calls[0].searchParams.getAll('address').length,7);
+  assert.deepEqual(calls.map(c=>c.pathname),['/api/v3/accountStates']);
+  success(await send(admin,policy(treasury.address,toNano('0.4'),true),pricing,actionAllowance));
+  chain.now+=5;
+  await poll();
+  const repriced=JSON.parse(read().data);
+  assert.equal(repriced.mintFeeNano,String(toNano('0.4')));
+  assert.equal(repriced.paused,true);
+  assert.deepEqual(calls.filter(u=>u.pathname.endsWith('/getShardAccountCell')).map(u=>u.searchParams.get('address')),
+    [pricing.toRawString()]);
   success(await send(admin,authorize(next.controller),collection));
+  chain.now+=5;
+  fail=true;
+  await poll();
+  assert.match(warnings.pop(),/503/);
+  assert.equal(read().observed,first+10);
+  fail=false;
+  await poll();
+  assert.deepEqual(warnings,[]);
+  assert.equal(read().observed,chain.now);
+  const replacement=JSON.parse(read().data);
+  assert(Address.parse(replacement.controller).equals(next.controller));
+  assert.equal(replacement.mintFeeNano,String(toNano('0.3')));
+  assert.equal(db.prepare('SELECT count(*) n FROM snapshots').get().n,1);
   chain.now+=900;
-  await poll(first+1); // A delayed duplicate must not replace the first observation.
-  fail = true;
-  await assert.rejects(poll(chain.now),/HTTP 503/);
-  assert.equal(rows().length,1);
-  fail = false;
-  await poll(chain.now);
-  const history = rows();
-  assert.equal(history.length,2);
-  assert.deepEqual(JSON.parse(history[0].data),original);
-  assert(Address.parse(original.controller).equals(controller));
-  assert(Address.parse(JSON.parse(history[1].data).controller).equals(next.controller));
+  await poll();
+  assert.deepEqual(warnings,[]);
+  assert.equal(db.prepare('SELECT count(*) n FROM snapshots').get().n,2);
+  assert(!calls.some(u=>u.pathname.endsWith('/getShardAccountCell')));
+  assert.equal(read().observed,chain.now);
 });
 
 test('mint pays treasury once on acknowledgement, refunds duplicates and validation failures',async()=>{
