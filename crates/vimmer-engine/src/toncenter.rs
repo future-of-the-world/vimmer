@@ -241,7 +241,7 @@ impl Provider for Toncenter {
             .accounts
             .into_iter()
             .filter(|r| r.status == "active")
-            .map(|row|row.fingerprint())
+            .map(|row| row.fingerprint())
             .collect()
     }
     async fn accounts(&mut self, addresses: &[TonAddress]) -> Result<Vec<Account>> {

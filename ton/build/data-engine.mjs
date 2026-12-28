@@ -15,10 +15,12 @@ export function buildEngine(directory,target='web') {
     join(cwd,'target',arch,'preview-release/vimmer_engine.wasm')],{stdio:'inherit'});
 }
 
-export function testEngine() {
+let loaded;
+export function nodeEngine() {
+  if (loaded) return loaded;
   const tmp=mkdtempSync(join(tmpdir(),'vimmer-engine-'));
   try {
     buildEngine(tmp,'nodejs');
-    return createRequire(import.meta.url)(join(tmp,'vimmer_engine.js'));
+    return loaded=createRequire(import.meta.url)(join(tmp,'vimmer_engine.js'));
   } finally { rmSync(tmp,{recursive:true,force:true}); }
 }

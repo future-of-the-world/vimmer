@@ -58,6 +58,10 @@ export function bindsTemplate(controller) {
   return implementations.some(entry=>entry.bindsTemplate && entry.controller===controller);
 }
 
+// Generated from the same approvals used by deployment and monitoring.
+export const serviceHashes=Object.fromEntries(['collection','controller','pricing','validator'].map(role=>
+  [role,[...new Set(implementations.filter(entry=>entry.collection===collectionHash).map(entry=>entry[role]))]]));
+
 export function approvedService(role,hash) {
   return implementations.some(entry=>entry.collection===collectionHash && entry[role]===hash);
 }

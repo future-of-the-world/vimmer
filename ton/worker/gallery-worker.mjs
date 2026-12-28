@@ -1,13 +1,12 @@
+import * as engine from './vimmer_engine.js';
 import { initSync,interval_ms,synchronize_collection } from './vimmer_engine.js';
 import wasm from './vimmer_engine_bg.wasm';
 import { engineBindings,provider } from './engine-bindings.mjs';
 import { drawingKey,drawingRequest,smallJson } from './drawing-store.mjs';
 import { mintRequest } from './mint-request.mjs';
-import { status } from '../chain/status.mjs';
 
 const config=VIMMER_TON_CONFIG;
 const scope=config.network+':'+config.vimmersAddress;
-const monitoring='engine:'+scope;
 const unavailable=()=>new Response(null,{status:503,headers:{'Cache-Control':'no-store','Retry-After':'5'}});
 
 let initialized;
@@ -41,7 +40,7 @@ export class CollectionSync {
     await this.ctx.storage.setAlarm(start+interval_ms());
     for (const [id,expiry] of this.hints) if (expiry<=start) this.hints.delete(id);
     const hints=[...this.hints.keys()].slice(0,24);
-    const io=engineBindings(config,this.env,this.fetcher,this.ctx);
+    const io=engineBindings(config,this.env,this.fetcher,engine,this.ctx);
     try {
       this.after=await synchronize_collection(io,JSON.stringify(config),now,this.after,JSON.stringify(hints));
       for (const id of hints) {
@@ -58,7 +57,7 @@ export default {
     const {pathname}=new URL(request.url);
     const writer=()=>env.COLLECTION_SYNC.get(env.COLLECTION_SYNC.idFromName(scope));
     try {
-      if (pathname==='/api/status') return await status(request,env,monitoring);
+      if (!initialized) initialized=initSync({module:wasm});
       if (pathname==='/api/mint') {
         if (request.method!=='POST') return new Response(null,{status:405});
         if (!request.headers.get('Content-Type')?.startsWith('application/json')) return new Response(null,{status:400});
@@ -66,7 +65,7 @@ export default {
         if (!(await env.DRAWING_LIMIT.limit({key})).success) return new Response(null,{status:429});
         return await writer().fetch(request);
       }
-      if (pathname.startsWith('/api/')) return await drawingRequest(request,env,scope);
+      if (pathname.startsWith('/api/')) return await drawingRequest(request,env,scope,engine);
       return env.ASSETS.fetch(request);
     } catch (error) {
       console.error('[engine]',String(error));

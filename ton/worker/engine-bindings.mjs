@@ -1,5 +1,6 @@
 import { Address } from '@ton/core';
 import { monitor } from '../chain/collection-monitor.mjs';
+import { database } from './drawing-store.mjs';
 import { aggregate } from '../chain/activity.mjs';
 import { tonNetwork } from '../protocol/network.mjs';
 
@@ -26,9 +27,9 @@ export function provider(config,apiKey,transport=fetch) {
   };
 }
 
-export function engineBindings(config,{DB,MONITOR},fetcher,context) {
+export function engineBindings(config,{DB,MONITOR},fetcher,engine,context) {
   const {origin}=tonNetwork(config.network);
-  const statement=([sql,args])=>args.length?DB.prepare(sql).bind(...args):DB.prepare(sql);
+  const storage=database(DB);
   async function index(path,params) {
     const response=await fetcher(origin+'/api/v3/'+path+'?'+params);
     if (!response.ok) throw Error(path+' HTTP '+response.status);
@@ -39,13 +40,13 @@ export function engineBindings(config,{DB,MONITOR},fetcher,context) {
   let pinned,primary;
   // V3 lacks storage counters and worker deployment details. Pin these
   // supplementary reads to one block only when Rust asks for them.
-  const reference=()=>pinned??=monitor(config.network,{fetcher,wait:async()=>{}});
+  const reference=()=>pinned??=monitor(config.network,{engine,fetcher,wait:async()=>{}});
   async function archive(slot,data) {
     const snapshot=await reference();
     const scope='engine:'+config.network+':'+config.vimmersAddress;
     await MONITOR.prepare('INSERT OR IGNORE INTO snapshots(scope,scheduled,observed,seqno,data) VALUES(?,?,?,?,?)')
       .bind(scope,slot,snapshot.block.time,snapshot.block.seqno,encode(data)).run();
-    await aggregate(MONITOR,{scope,snapshot,report:{address:config.vimmersAddress,...data}});
+    await aggregate(engine,MONITOR,{scope,snapshot,report:{address:config.vimmersAddress,...data}});
   }
   return {async invoke(op,raw) {
     const args=JSON.parse(raw);
@@ -57,8 +58,8 @@ export function engineBindings(config,{DB,MONITOR},fetcher,context) {
         return index('accountStates',params);
       }
       case 'history':return index('transactions',new URLSearchParams({account:args[0],start_lt:args[1],sort:'asc',limit:'100'}));
-      case 'query':return encode((await statement(args).all()).results);
-      case 'commit':await DB.batch(args.map(statement));return '';
+      case 'query':return storage.query(args);
+      case 'commit':return storage.batch(args);
       case 'measure': {
         const [role,key,worker]=args;
         const details={};

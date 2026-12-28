@@ -4,8 +4,10 @@ import {readFileSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 import {Address,beginCell} from '@ton/core';
 import {code} from '../cli/testnet.mjs';
-import {aggregate} from './activity.mjs';
-import {status} from './status.mjs';
+import {aggregate as replay} from './activity.mjs';
+const aggregate=(db,sample)=>replay(nodeEngine(),db,sample);
+import {drawingRequest} from '../worker/drawing-store.mjs';
+import {nodeEngine} from '../build/data-engine.mjs';
 
 const addr = n=>new Address(0,Buffer.alloc(32,n));
 const collection = addr(1),controller = addr(2),pricing = addr(3);
@@ -139,10 +141,11 @@ test('historical activity has one atomic cursor, ignores replays and keeps exact
 
 test('status reads live state without a writer, independently of historical publication',async t=>{
   const MONITOR = database(t), sample = await fixture();
+  sample.scope="engine:"+scope;
   let observed=time;
-  const DB = {prepare:sql=>({bind:key=>({first:()=>key===scope && observed?
-    {observed,reference:time,seqno:1,data:JSON.stringify(sample.report),ready:1,registered:2}:null})})};
-  const get = (key=scope,options)=>status(new Request('https://vimmer.dev/api/status',options),{MONITOR,DB},key);
+  const DB={prepare:()=>({bind:key=>({all:()=>({results:key===scope && observed?
+    [{observed,reference:time,seqno:1,data:JSON.stringify(sample.report),ready:1,registered:2}]:[]})})})};
+  const get=(key=scope,options)=>drawingRequest(new Request('https://vimmer.dev/api/status',options),{MONITOR,DB},key,nodeEngine());
   observed=0;
   assert.equal((await get()).status,503);
   assert.equal((await get(scope,{method:'POST'})).status,405);

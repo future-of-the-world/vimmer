@@ -36,8 +36,8 @@ const worker = {
   }],
 };
 
+buildEngine(directory);
 if (config.controllerCodeHash) {
-  buildEngine(directory);
   await build({
     ...worker,
     entryPoints: ['worker/gallery-worker.mjs'],

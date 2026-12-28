@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Address, beginCell, Cell, contractAddress, storeStateInit, toNano } from '@ton/core';
 import { runTolkCompiler } from '@ton/tolk-js';
 import { tonNetwork } from '../protocol/network.mjs';
+import { nodeEngine } from '../build/data-engine.mjs';
 import { monitor, getterValues } from '../chain/collection-monitor.mjs';
 import { registryData, registryLookup, authorize, resume, setPreview } from '../protocol/collection-registry.mjs';
 import { controllerData, setPricing } from '../protocol/mint-controller.mjs';
@@ -511,7 +512,7 @@ async function main(args) {
   if (['validator-capacity','collection-status'].includes(args[0]) && args.length === 2) {
     const network = cliNetwork();
     const address = parseAddress(args[1],network);
-    const snapshot = await monitor(network.name,{apiKey:process.env.TONCENTER_API_KEY});
+    const snapshot = await monitor(network.name,{engine:nodeEngine(),apiKey:process.env.TONCENTER_API_KEY});
     const report = args[0]==='collection-status' ? await snapshot.collectionStatus(address) : await snapshot.capacity(address);
     console.dir(report,{depth:null});
     return;

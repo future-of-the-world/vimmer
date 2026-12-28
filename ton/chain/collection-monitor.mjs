@@ -1,4 +1,4 @@
-import { Cell, Dictionary, loadShardAccount } from '@ton/core';
+import { Cell, Dictionary } from '@ton/core';
 import { approvedService } from '../protocol/contract-releases.mjs';
 import { tonNetwork } from '../protocol/network.mjs';
 import { readTargets } from '../protocol/mint-pricing.mjs';
@@ -8,10 +8,6 @@ export function getterValues(stack) {
     ? (v.startsWith('-') ? -BigInt(v.slice(1)) : BigInt(v))
     : Cell.fromBase64(v.bytes));
 }
-
-const year = 31536000n;
-const ceilFee = units => (units+65535n)/65536n;
-const positive = n => n>0n ? n : 0n;
 
 // Config 18 is a direct dictionary of StoragePrices. Only basechain
 // accounts are monitored. Keep the whole schedule for unpaid intervals.
@@ -28,91 +24,20 @@ function prices(cell) {
   return entries.values().sort((a,b)=>a.since-b.since);
 }
 
-// Intersect each price interval with [lastPaid, now). Never move the start
-// backwards to a rate change before lastPaid. Round only once, as TVM does.
-function storageCost({used,lastPaid,duePayment},schedule,now) {
-  if (!lastPaid || lastPaid>now || !schedule.length || schedule[0].since>lastPaid) {
-    throw Error('Incomplete storage history');
-  }
-  let accrued = 0n, rate = 0n;
-  for (let i=0;i<schedule.length && schedule[i].since<=now;i++) {
-    const {since,bit,cell} = schedule[i];
-    rate = used.cells*cell + used.bits*bit;
-    const end = Math.min(now,schedule[i+1]?.since ?? now);
-    accrued += rate*BigInt(Math.max(0,end-Math.max(since,lastPaid)));
-  }
-  return {cells:used.cells,bits:used.bits,lastPaid,dueNano:duePayment ?? 0n,
-    accruedNano:ceilFee(accrued),annualRentNano:ceilFee(rate*year)};
-}
+const estimate=(engine,input)=>JSON.parse(engine.account_health(JSON.stringify(input,(_,v)=>
+  typeof v==='bigint'?String(v):v)),(key,v)=>/Nano$|^(cells|bits|lastTransactionLt)$/.test(key)?BigInt(v):v);
 
-// Read obligations from the same account cell as the balance. In particular,
-// the Controller can spend a recovery reserve before the request settles.
-function obligations(role,data,worker) {
-  if (role==='controller') {
-    data.loadAddress();
-    data.loadRef(); // terms
-    data.skip(64);
-    const escrowNano = data.loadCoins();
-    data.loadMaybeRef(); // requests
-    data.skip(1);
-    data.loadMaybeAddress();
-    data.loadMaybeRef(); // permits
-    data.skip(32);
-    const recoveryNano = data.loadCoins();
-    return {escrowNano,recoveryNano};
-  }
-  if (role!=='validator') return {};
-  data.skip(96); // release, sequence
-  const active = data.loadUint(8), reservedCells = data.loadUint(16);
-  data.loadMaybeRef(); // jobs
-  const authority = data.loadAddress(), slot = data.loadUint(8);
-  if (worker && (slot!==worker.slot || !authority.equals(worker.parent))) throw Error('Unexpected Validator worker');
-  data.skip(8);
-  const workerEarmarkNano = data.loadCoins();
-  const cleanupNano = BigInt(active)*20000000n;
-  return {slot,active,reservedCells,cleanupNano,workerEarmarkNano};
-}
-
-// Unchanged accounts keep their storage counters. Updating the rent estimate
-// needs the price schedule and time, not another account request.
-function withCosts(info,cost) {
-  const net = BigInt(info.balanceNano)-cost.dueNano-cost.accruedNano;
-  const remaining = net-BigInt(info.cleanupNano??0);
-  const workerEarmarkNano = BigInt(info.workerEarmarkNano??0);
-  // Match Service.available: the floor is part of primary operating funds,
-  // not a second liability. Rent can leave the earmark only partly backed.
-  const spare = positive(remaining-40000000n);
-  const workerPoolNano = workerEarmarkNano<spare ? workerEarmarkNano : spare;
-  const free = remaining-workerPoolNano-BigInt(info.escrowNano??0)-BigInt(info.recoveryNano??0);
-  const availableNano = positive(free);
-  const coverageYears = cost.annualRentNano ? Number(availableNano*100n/cost.annualRentNano)/100 : null;
-  return {...info,...cost,...(info.slot!=null?{workerPoolNano}:{}),availableNano,shortfallNano:positive(-free),coverageYears};
-}
-
-export function accountHealth(cell,address,role,schedule,now,worker,details) {
-  if (address.workChain!==0 || cell.refs[0]?.isExotic) throw Error('Invalid basechain account');
-  const slice = cell.beginParse();
-  const {account,lastTransactionLt,lastTransactionHash} = loadShardAccount(slice);
-  slice.endParse();
-  if (!account) return {status:'missing'};
-  if (!account.addr.equals(address)) throw Error('Unexpected monitoring account');
-  const {state,balance} = account.storage;
-  const balanceNano = balance.coins;
-  if (state.type!=='active') return {status:state.type,balanceNano};
-  const hash = state.state.code?.hash().toString('hex');
-  if (!hash || !approvedService(role,hash) || (worker && hash!==worker.hash)) {
-    throw Error('Unexpected '+role+' code hash');
-  }
-  const cost = storageCost(account.storageStats,schedule,now);
-  if (details) details.data = state.state.data.toBoc().toString('base64');
-  const lastHash = lastTransactionHash.toString(16).padStart(64,'0');
-  return withCosts({status:'active',hash,lastTransactionLt,lastHash,balanceNano,
-    ...obligations(role,state.state.data.beginParse(),worker)},cost);
+export function accountHealth(engine,cell,address,role,schedule,now,worker,details) {
+  const result=estimate(engine,{cell:cell.toBoc().toString('base64'),address:address.toRawString(),role,schedule,now,
+    worker:worker && {...worker,parent:worker.parent.toRawString()},details:!!details});
+  if (result.status==='active' && !approvedService(role,result.hash)) throw Error('Unexpected '+role+' code hash');
+  if (details) {details.data=result.data;delete result.data;}
+  return result;
 }
 
 // Pin all reads, including route discovery, to one masterchain block. This
 // is an RPC snapshot, not an independent proof of the returned chain state.
-export async function monitor(network,{fetcher=fetch,apiKey,wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))}={}) {
+export async function monitor(network,{engine,fetcher=fetch,apiKey,wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))}={}) {
   const {origin,testOnly} = tonNetwork(network);
   const format = address=>address.toString({testOnly,bounceable:false});
   let next = 0;
@@ -146,12 +71,11 @@ export async function monitor(network,{fetcher=fetch,apiKey,wait=ms=>new Promise
   if (!rate) throw Error('Missing active storage price');
   const block = {network,seqno,time,rate};
   function reprice(info) {
-    return withCosts(info,storageCost({used:{bits:BigInt(info.bits),cells:BigInt(info.cells)},
-      lastPaid:info.lastPaid,duePayment:BigInt(info.dueNano)},schedule,time));
+    return estimate(engine,{info,schedule,now:time});
   }
   async function health(address,role,worker,details) {
     const {bytes} = await read('getShardAccountCell',{address:address.toRawString(),seqno});
-    return accountHealth(Cell.fromBase64(bytes),address,role,schedule,time,worker,details);
+    return accountHealth(engine,Cell.fromBase64(bytes),address,role,schedule,time,worker,details);
   }
   async function getter(address,method,stack=[]) {
     const result = await read('runGetMethod',{address:address.toRawString(),method,stack,seqno});

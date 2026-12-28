@@ -5,12 +5,12 @@ import { DatabaseSync } from 'node:sqlite';
 import { Address, beginCell, contractAddress } from '@ton/core';
 import { artwork,identity } from '../protocol/drawing-item.mjs';
 import { canvasEngine } from '../build/canvas-engine.mjs';
-import { testEngine } from '../build/data-engine.mjs';
+import { nodeEngine } from '../build/data-engine.mjs';
 import { engineBindings } from '../worker/engine-bindings.mjs';
 import { drawingRequest } from '../worker/drawing-store.mjs';
 import { galleryReader } from '../gallery/gallery-reader.mjs';
 
-const engine=testEngine();
+const engine=nodeEngine();
 const {drawing_id}=canvasEngine();
 const initializer=beginCell().storeUint(42,8).endCell();
 const collection=new Address(0,Buffer.alloc(32,1));
@@ -113,7 +113,7 @@ test('real WASM, D1 and gallery: one shared batch, atomic recovery and no provid
   assert.equal(calls.length,1);
   assert.equal(calls[0].searchParams.get('include_boc'),'false');
   const env={DB,SEARCH_LIMIT:{limit:()=>({success:true})}};
-  const fetcher=(url,options)=>drawingRequest(new Request('https://vimmer.dev'+url,options),env,scope);
+  const fetcher=(url,options)=>drawingRequest(new Request('https://vimmer.dev'+url,options),env,scope,engine);
   const reader=galleryReader(config,drawing_id,fetcher);
   const {items}=await reader.page();
   assert.equal(items.length,1);
@@ -137,14 +137,14 @@ test('literal prefix search is bounded, scope checked and paginated',async t=>{
   const DB=database(t);
   const env={DB,SEARCH_LIMIT:{limit:({key})=>({success:key!=='limited'})}};
   const find=(q,ip='client',target=scope)=>drawingRequest(new Request('https://vimmer.dev/api/search?q='+q,
-    {headers:{'CF-Connecting-IP':ip}}),env,target);
+    {headers:{'CF-Connecting-IP':ip}}),env,target,engine);
   for (const q of ['', 'a'.repeat(65),'cat%25','cat&after=dog','cat&limit=0','cat&limit=101','cat&limit=2&limit=3'])
     assert.equal((await find(q)).status,400);
   assert.equal((await find('cat','limited')).status,429);
   await assert.rejects(find('cat'),/unavailable/);
   DB.prepare("INSERT INTO collection_sync VALUES(1,?,'','0','','0','',0)").bind(scope).run();
   for (const name of ['Cat','Cat_','Cat_1',...Array.from({length:60},(_,i)=>'cat'+i)])
-    DB.prepare("INSERT INTO registered_items(id,name,registered_lt,owner) VALUES(lower(hex(randomblob(32))),?,'1','owner')").bind(name).run();
+    DB.prepare("INSERT INTO registered_items(id,name,registered_lt,owner,address) VALUES(lower(hex(randomblob(32))),?,'1','owner','address')").bind(name).run();
   const first=await (await find('CAT')).json();
   assert(first.more);
   assert.equal(first.rows.length,50);

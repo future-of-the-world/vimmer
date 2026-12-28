@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import { testEngine } from '../build/data-engine.mjs';
+import { nodeEngine } from '../build/data-engine.mjs';
 import { engineBindings } from '../worker/engine-bindings.mjs';
 import assert from 'node:assert/strict';
 import { createShardAccount, internal } from '@ton/sandbox';
@@ -81,14 +81,14 @@ test('monitor counts only elapsed price intervals and distinguishes debt, missin
   account.storageStats = {...account.storageStats,lastPaid:100,used:{cells:2n,bits:4n},duePayment:3n};
   const prices = [{since:0,cell:65536n,bit:0n},{since:50,cell:1n,bit:1n},
     {since:150,cell:2n,bit:1n},{since:250,cell:10000n,bit:0n}];
-  const inspect = ()=>accountHealth(cell(),account.addr,'validator',prices,200);
+  const inspect = ()=>accountHealth(nodeEngine(),cell(),account.addr,'validator',prices,200);
   const report = inspect();
   assert.equal(report.accruedNano,1n); // ceil((50*6+50*8)/65536), not two rounded bills
   assert.equal(report.dueNano,3n);
   assert.equal(report.workerPoolNano,toNano('0.02')-4n);
   assert.equal(report.availableNano,toNano('0.04'));
   assert.equal(report.annualRentNano,3850n);
-  assert.throws(()=>accountHealth(cell(),admin,'validator',prices,200),/Unexpected monitoring account/);
+  assert.throws(()=>accountHealth(nodeEngine(),cell(),admin,'validator',prices,200),/Unexpected monitoring account/);
   account.storage.balance.coins = 1n;
   assert.equal(inspect().availableNano,0n);
   assert.equal(inspect().shortfallNano,3n);
@@ -130,7 +130,7 @@ test('monitor pins account, price and getter reads; escrow and scan reserves are
   const {chain,collection,controller,validator,admin} = f;
   await holdScan(f);
   const fetcher = monitoringRpc(chain);
-  const snapshot = await monitor('testnet',{fetcher,wait:async()=>{}});
+  const snapshot = await monitor('testnet',{engine:nodeEngine(),fetcher,wait:async()=>{}});
   const report = await snapshot.collectionStatus(collection);
   assert.equal(report.mintFeeNano,price);
   assert.equal(report.health.controller.escrowNano,price);
@@ -143,7 +143,7 @@ test('monitor pins account, price and getter reads; escrow and scan reserves are
   assert.deepEqual(pool.workers.map(w=>w.health.status),['uninit','uninit','uninit']);
   await assert.rejects(snapshot.health(validator,'pricing'),/code hash/);
   chain.now+=31536000;
-  const later = await monitor('testnet',{fetcher,wait:async()=>{}});
+  const later = await monitor('testnet',{engine:nodeEngine(),fetcher,wait:async()=>{}});
   const health = await later.health(validator,'validator');
   const {transactions} = await admin.send({to:validator,value:toNano('1'),bounce:false});
   const charge = transactions.find(tx=>tx.inMessage.info.dest.equals(validator)).description.storagePhase.storageFeesCollected;
@@ -200,10 +200,10 @@ test('live status shares the item batch, rotates services and never publishes pa
     if (fail && JSON.parse(options.body??'{}').method==='get_worker') return new Response(null,{status:503});
     return rpc(url,options);
   };
-  const {synchronize_collection}=testEngine();
+  const {synchronize_collection}=nodeEngine();
   const poll=async()=>{
     calls.length=0;
-    const io=engineBindings(config,{DB},fetcher);
+    const io=engineBindings(config,{DB},fetcher,nodeEngine());
     await synchronize_collection({async invoke(op,raw) {
       if(op==='warning') {warnings.push(raw);return '';}
       if(op==='archive') {

@@ -1,7 +1,10 @@
 //! The object owns the writer. Only fetch, D1 bindings and TON protocol
 //! decoding cross the Worker boundary; the scheduler never runs on a read.
 use super::*;
+mod activity;
+mod health;
 mod live;
+mod reads;
 use anyhow::Context;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::Deserialize;
