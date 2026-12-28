@@ -243,14 +243,17 @@ pub fn prepare(
             &[("./pointer-focus.mjs", "pointer-focus.mjs")][..],
         ),
         ("return-home.mjs", &[][..]),
-        ("vimmer-preview-core.d.mts", &[][..]),
+        ("vimmer-preview-renderer.d.mts", &[][..]),
         (
-            "vimmer-preview-core.mjs",
+            "vimmer-preview-renderer.mjs",
             &[("./vimmer_preview_engine.js", "vimmer_preview_engine.js")][..],
         ),
         (
             "vimmer-preview.mjs",
-            &[("./vimmer-preview-core.mjs", "vimmer-preview-core.mjs")][..],
+            &[(
+                "./vimmer-preview-renderer.mjs",
+                "vimmer-preview-renderer.mjs",
+            )][..],
         ),
         ("gallery/status.css", &[][..]),
         ("gallery/status.mjs", &[][..]),
@@ -259,7 +262,10 @@ pub fn prepare(
         (
             "gallery/gallery.mjs",
             &[
-                ("../vimmer-preview-core.mjs", "vimmer-preview-core.mjs"),
+                (
+                    "../vimmer-preview-renderer.mjs",
+                    "vimmer-preview-renderer.mjs",
+                ),
                 ("../pointer-focus.mjs", "pointer-focus.mjs"),
                 ("../drawing-handoff.mjs", "drawing-handoff.mjs"),
                 ("../drawing-dialog.mjs", "drawing-dialog.mjs"),
@@ -269,7 +275,10 @@ pub fn prepare(
         (
             "tour/lesson.mjs",
             &[
-                ("../vimmer-preview-core.mjs", "vimmer-preview-core.mjs"),
+                (
+                    "../vimmer-preview-renderer.mjs",
+                    "vimmer-preview-renderer.mjs",
+                ),
                 ("../pointer-focus.mjs", "pointer-focus.mjs"),
                 ("./scripts.mjs", "tour/scripts.mjs"),
                 ("../vimmer-preview.mjs", "vimmer-preview.mjs"),

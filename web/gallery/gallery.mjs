@@ -1,4 +1,4 @@
-import { renderVmaPreview, renderDraftPreview, drawingIdentity, validateMintVma } from '../vimmer-preview-core.mjs';
+import { renderVmaPreview, renderDraftPreview, drawingIdentity, validateMintVma } from '../vimmer-preview-renderer.mjs';
 import { bindPointerFocus } from '../pointer-focus.mjs';
 import { bindBackdropDismiss, drawingSizeLabel } from '../drawing-dialog.mjs';
 import { receiveDrawing, sendDrawing } from '../drawing-handoff.mjs';

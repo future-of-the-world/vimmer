@@ -6,7 +6,7 @@ import { resolveCheckBrowsers } from '../lib/check-browsers.mjs';
 
 const base = new URL('/', process.env.VIMMER_URL || 'http://127.0.0.1:8000');
 const manifest = await assetManifest(base);
-const previewCore = manifest['vimmer-preview-core.mjs'] || '/vimmer-preview-core.mjs';
+const previewRenderer = manifest['vimmer-preview-renderer.mjs'] || '/vimmer-preview-renderer.mjs';
 const previewElement = manifest['vimmer-preview.mjs'] || '/vimmer-preview.mjs';
 const { names } = resolveCheckBrowsers(process.argv.slice(2), '1', []);
 
@@ -35,8 +35,8 @@ async function checkPlaybackOptions(browser) {
     ` }));
     await page.goto(url.href);
     await page.waitForFunction(() => window.previewClock.pending > 0, null, { polling: 30 });
-    const playback = await page.evaluate(async core => {
-      const { createVmsPreview } = await import(core);
+    const playback = await page.evaluate(async rendererUrl => {
+      const { createVmsPreview } = await import(rendererUrl);
       const preview = document.querySelector('vimmer-preview');
       const canvas = preview.shadowRoot.querySelector('canvas');
       const reference = document.createElement('canvas');
@@ -64,7 +64,7 @@ async function checkPlaybackOptions(browser) {
       preview.setAttribute('static', '');
       const still = matches(Infinity, false) && clock.pending === 0;
       return { halfway, hiddenPen, held, looped, defaults, still };
-    }, previewCore);
+    }, previewRenderer);
     assert.deepEqual(playback, { halfway: true, hiddenPen: true, held: true, looped: true, defaults: true, still: true });
 
     // Drive the real tour with the same frame clock, without waiting through each cycle.
@@ -79,8 +79,8 @@ async function checkPlaybackOptions(browser) {
     });
     assert(hold, 'the first preview holds for 1500 ms before restarting');
     const cards = page.locator('.guide');
-    const timings = await cards.evaluateAll(async (cards, core) => {
-      const { createVmsPreview, createVmsPractice } = await import(core);
+    const timings = await cards.evaluateAll(async (cards, rendererUrl) => {
+      const { createVmsPreview, createVmsPractice } = await import(rendererUrl);
       const canvas = document.createElement('canvas');
       const timings = [];
       for (const card of cards) {
@@ -98,7 +98,7 @@ async function checkPlaybackOptions(browser) {
         timings.push(preview.duration);
       }
       return timings;
-    }, previewCore);
+    }, previewRenderer);
     let now = 3000;
     const advance = async ms => {
       await page.evaluate(([start, end]) => {
@@ -313,7 +313,7 @@ for (const name of names) {
     assert(await page.getByText('A drawing can start', { exact: false }).isVisible());
     assert.equal(await page.locator('vimmer-preview').count(), 0);
     const gameAssets = ['/vimmer.js', '/vimmer_bg.wasm'];
-    const previewAssets = ['/vimmer-preview.mjs', '/vimmer-preview-core.mjs', '/vimmer_preview_engine.js', '/vimmer_preview_engine_bg.wasm'];
+    const previewAssets = ['/vimmer-preview.mjs', '/vimmer-preview-renderer.mjs', '/vimmer_preview_engine.js', '/vimmer_preview_engine_bg.wasm'];
     for (const asset of [...gameAssets, ...previewAssets, '/tour/lesson.mjs', '/gallery/ton-live.mjs']) {
       assert(!requests.has(asset), `Landing page loaded ${asset}`);
     }
@@ -430,8 +430,8 @@ for (const name of names) {
     const initial = await preview.evaluate(canvas => canvas.toDataURL());
     await page.waitForFunction(([canvas, before]) => canvas.toDataURL() !== before,
       [await preview.elementHandle(), initial]);
-    const finished = await preview.evaluate(async (canvas, { script, core }) => {
-      const { compileVmsToVma, createVmaPreview, createVmsPreview } = await import(core);
+    const finished = await preview.evaluate(async (canvas, { script, rendererUrl }) => {
+      const { compileVmsToVma, createVmaPreview, createVmsPreview } = await import(rendererUrl);
       const reference = document.createElement('canvas');
       reference.width = canvas.width;
       reference.height = canvas.height;
@@ -443,7 +443,7 @@ for (const name of names) {
       const ordered = await createVmsPreview(reference, travel);
       const still = await createVmaPreview(reference, await compileVmsToVma(travel));
       return { image, ordered: ordered.inkSize, still: still.inkSize };
-    }, { script: links[0].script, core: previewCore });
+    }, { script: links[0].script, rendererUrl: previewRenderer });
     assert.notEqual(finished.image, initial);
     assert.deepEqual(finished.ordered, finished.still, 'the animated preview and the compiled drawing measure the same ink');
     await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -611,8 +611,8 @@ for (const name of names) {
       await page.waitForFunction(hasInk, await canvas.elementHandle(), { timeout: 30000 });
     }
 
-    const standalone = await page.evaluate(async core => {
-      const { createVmsPreview, createVmaPreview, renderVmaPreview, compileVmsToVma } = await import(core);
+    const standalone = await page.evaluate(async rendererUrl => {
+      const { createVmsPreview, createVmaPreview, renderVmaPreview, compileVmsToVma } = await import(rendererUrl);
       const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
       const encoded = await compileVmsToVma(';fhk;');
       const offAxis = await renderVmaPreview(svg, encoded);
@@ -669,7 +669,7 @@ for (const name of names) {
       for (let i = 3; i < data.length; i += 4) scanlineAlpha = Math.min(scanlineAlpha, data[i]);
       return { sourceDuration: source.duration, drawingDuration, changed, ink, encoded: [...encoded], offAxis, offAxisPath,
         traceColor, penColor, inheritedColor, customPen, shortLineWidth, longLineWidth, doubledLineWidth, scanlineAlpha };
-    }, previewCore);
+    }, previewRenderer);
     assert(standalone.sourceDuration > 0 && standalone.drawingDuration === 0);
     assert(standalone.changed && standalone.ink);
     assert.deepEqual(standalone.encoded, [86, 77, 65, 1, 254, 8, 0, 16, 66, 176]);

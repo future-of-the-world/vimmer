@@ -1,4 +1,4 @@
-import { createVmsPreview, createVmaPreview } from './vimmer-preview-core.mjs';
+import { createVmsPreview, createVmaPreview } from './vimmer-preview-renderer.mjs';
 
 async function loadPicture(element, canvas) {
   const src = element.getAttribute('src');

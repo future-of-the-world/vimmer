@@ -135,8 +135,8 @@ fn embedded_server_negotiates_only_shipped_assets() {
             include_bytes!("../assets/fonts/FiraMono-OFL.txt").as_slice(),
         ),
         (
-            "/vimmer-preview-core.d.mts",
-            include_bytes!("../web/vimmer-preview-core.d.mts").as_slice(),
+            "/vimmer-preview-renderer.d.mts",
+            include_bytes!("../web/vimmer-preview-renderer.d.mts").as_slice(),
         ),
     ] {
         let (head, body) = request(addr, "GET", path, "");
@@ -373,14 +373,14 @@ fn embedded_server_negotiates_only_shipped_assets() {
         "Accept-Encoding: gzip\r\n",
     );
     assert!(glue_head.contains("content-type: text/javascript"));
-    let (_, preview_core) = request(
+    let (_, preview_renderer) = request(
         addr,
         "GET",
-        "/vimmer-preview-core.mjs",
+        "/vimmer-preview-renderer.mjs",
         "Accept-Encoding: gzip\r\n",
     );
     assert!(
-        preview_wasm.len() + preview_glue.len() + preview_core.len() < 50 * 1024,
+        preview_wasm.len() + preview_glue.len() + preview_renderer.len() < 50 * 1024,
         "standalone preview library must stay under 50 KiB gzipped"
     );
 

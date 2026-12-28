@@ -15,7 +15,7 @@ function read(name) {
 const assets = JSON.parse(read('asset-manifest.json'));
 const paths = new Set(Object.values(assets));
 const pages = new Map();
-const preview = assets['vimmer-preview-core.mjs'];
+const preview = assets['vimmer-preview-renderer.mjs'];
 const galleryJS = assets['gallery/gallery.mjs'];
 const store = assets['gallery/draft-store.mjs'];
 const tour = read('tour/index.html');

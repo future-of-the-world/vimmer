@@ -101,7 +101,7 @@ async function openContext(options, {holdDraftChecks = false} = {}) {
             const price = window.newPrice ?? 50_000_000n;
             return {id:BigInt('0x' + window.claimId), price, message:{address:window.controller,amount:String(price + 200_000_000n),payload:handle}};
           },
-          search: window.coreFind ? async (prefix,after,cache,signal) => {
+          search: window.registrySearch ? async (prefix,after,cache,signal) => {
             (window.searches ??= []).push([prefix,after ?? null]);
             if (prefix==='slow') await new Promise((resolve,reject) => signal.addEventListener('abort',()=>{
               window.searchAborted = true;
@@ -606,7 +606,7 @@ try {
   await batches.close();
 
   const search = await slow.newPage();
-  await search.addInitScript(() => { window.coreFind = true; });
+  await search.addInitScript(() => { window.registrySearch = true; });
   await search.goto(gallery);
   await search.locator('#wallet-button:enabled').waitFor();
   await search.getByRole('button',{name:'Find',exact:true}).click();

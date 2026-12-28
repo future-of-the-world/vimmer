@@ -1,4 +1,4 @@
-import { createVmsPractice } from '../vimmer-preview-core.mjs';
+import { createVmsPractice } from '../vimmer-preview-renderer.mjs';
 import { bindPointerFocus } from '../pointer-focus.mjs';
 import { lessonScripts } from './scripts.mjs';
 

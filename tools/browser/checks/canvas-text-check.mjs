@@ -186,7 +186,7 @@ try {
   }), 'export contains both lines of the generated text at the default glyph size');
   assert(await preview.evaluate(async (svg, source) => {
     const manifest = await (await fetch('/asset-manifest.json')).json();
-    const { compileVmsToVma, renderVmaPreview } = await import(manifest['vimmer-preview-core.mjs']);
+    const { compileVmsToVma, renderVmaPreview } = await import(manifest['vimmer-preview-renderer.mjs']);
     const copy = document.createElementNS(svg.namespaceURI, 'svg');
     const ink = await renderVmaPreview(copy, await compileVmsToVma(source));
     const drawn = svg.viewBox.baseVal;
