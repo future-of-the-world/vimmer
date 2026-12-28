@@ -35,7 +35,7 @@ struct Receipt {
     id: Option<String>,
     value: Option<String>,
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 enum Kind {
     Minted,
@@ -47,6 +47,8 @@ struct Saved {
     state: State,
     refund: Option<String>,
     registered: u8,
+    handle: String,
+    receipt: Option<Kind>,
 }
 
 fn check_price(expected: Option<&str>, actual: Option<&str>) -> Result<()> {
@@ -65,9 +67,9 @@ async fn resolve(io: &Bindings, a: Attempt, persist: bool) -> Result<Value> {
     let key = json!([a.payer, a.token, a.id, a.controller, a.pricing]);
     let saved = if persist {
         io.query::<Saved>(
-            "SELECT state,refund,registered FROM mint_attempts
+            "SELECT state,refund,registered,handle,receipt FROM mint_attempts
             WHERE payer=? AND token=? AND id=? AND controller=? AND pricing=?",
-            key.clone(),
+            key,
         )
         .await?
         .pop()
@@ -80,33 +82,59 @@ async fn resolve(io: &Bindings, a: Attempt, persist: bool) -> Result<Value> {
             return Ok(json!({"state":row.state,"item":row.registered==1}));
         }
     }
-    let evidence: Option<Evidence> =
-        serde_json::from_str(&io.call("evidence", Value::Null).await?)?;
-    let Some(evidence) = evidence else {
-        // History may be truncated or temporarily lag behind the last read.
-        return Ok(if saved.is_some() {
-            json!({"state":"submitted"})
-        } else {
-            Value::Null
-        });
+    let (handle, kind) = if let Some(row) = &saved
+        && row.receipt.is_some()
+    {
+        (row.handle.clone(), row.receipt)
+    } else {
+        let evidence: Option<Evidence> =
+            serde_json::from_str(&io.call("evidence", Value::Null).await?)?;
+        let Some(evidence) = evidence else {
+            // History may be truncated or temporarily lag behind the last read.
+            return Ok(if saved.is_some() {
+                json!({"state":"submitted"})
+            } else {
+                Value::Null
+            });
+        };
+        ensure!(reads::valid_name(&evidence.handle), "invalid payment name");
+        let mut refund = None;
+        let mut kind = None;
+        if let Some(receipt) = evidence.outcome {
+            let issuer = if receipt.state == Kind::Declined {
+                &a.pricing
+            } else {
+                &a.controller
+            };
+            ensure!(
+                receipt.token == a.token && receipt.from == *issuer,
+                "Wrong mint receipt"
+            );
+            match receipt.state {
+                Kind::Minted => ensure!(receipt.id.as_ref() == Some(&a.id), "Wrong minted drawing"),
+                Kind::Declined => {}
+                Kind::Refunded => {
+                    let value = receipt.value.context("Missing refund amount")?;
+                    value.parse::<u128>()?;
+                    check_price(a.price.as_deref(), Some(&value))?;
+                    refund = Some(value);
+                }
+            }
+            kind = Some(receipt.state);
+        }
+        // Preserve the receipt before any supplementary read. A provider
+        // outage or a lagging registration must not discard payment evidence.
+        if persist && (saved.is_none() || kind.is_some()) {
+            io.call("commit",json!([["INSERT INTO mint_attempts(payer,token,id,controller,pricing,handle,receipt,refund)
+                VALUES(?,?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET receipt=excluded.receipt,refund=excluded.refund,
+                observed=unixepoch() WHERE mint_attempts.receipt IS NULL AND excluded.receipt IS NOT NULL",
+                [a.payer,a.token,a.id,a.controller,a.pricing,evidence.handle,kind,refund]]])).await?;
+        }
+        (evidence.handle, kind)
     };
     let mut state = State::Submitted;
-    let mut refund = None;
     let mut item = Value::Null;
-    if let Some(receipt) = evidence.outcome {
-        let issuer = if matches!(receipt.state, Kind::Declined) {
-            &a.pricing
-        } else {
-            &a.controller
-        };
-        ensure!(
-            receipt.token == a.token && receipt.from == *issuer,
-            "Wrong mint receipt"
-        );
-        if matches!(receipt.state, Kind::Refunded) {
-            refund = Some(receipt.value.context("Missing refund amount")?);
-            check_price(a.price.as_deref(), refund.as_deref())?;
-        }
+    if let Some(kind) = kind {
         let status = io.call("claim", Value::Null).await?.parse::<u8>()?;
         ensure!(status <= 2, "Invalid claim");
         if status == 2 {
@@ -114,9 +142,8 @@ async fn resolve(io: &Bindings, a: Attempt, persist: bool) -> Result<Value> {
         }
         let registered = status == 2 && !item.is_null() && item != false;
         if status == 0 || registered {
-            state = match receipt.state {
+            state = match kind {
                 Kind::Minted => {
-                    ensure!(receipt.id.as_ref() == Some(&a.id), "Wrong minted drawing");
                     if registered {
                         State::Minted
                     } else {
@@ -126,7 +153,7 @@ async fn resolve(io: &Bindings, a: Attempt, persist: bool) -> Result<Value> {
                 Kind::Declined => State::Declined,
                 Kind::Refunded if registered => State::Drawing,
                 Kind::Refunded => {
-                    let name = io.call("name", json!(evidence.handle)).await?;
+                    let name = io.call("name", json!(handle)).await?;
                     if name == "-1" || name == a.id {
                         State::Refunded
                     } else {
@@ -139,16 +166,11 @@ async fn resolve(io: &Bindings, a: Attempt, persist: bool) -> Result<Value> {
     if state == State::Submitted {
         item = Value::Null;
     }
-    if persist && (saved.is_none() || state != State::Submitted) {
-        let mut args = key;
-        args.as_array_mut().context("missing key")?.extend([
-            json!(state),
-            json!(refund),
-            json!(u8::from(!item.is_null() && item != false)),
-        ]);
-        io.call("commit",json!([["INSERT INTO mint_attempts(payer,token,id,controller,pricing,state,refund,registered)
-            VALUES(?,?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET state=excluded.state,refund=excluded.refund,
-            registered=excluded.registered WHERE mint_attempts.state='submitted'",args]])).await?;
+    if persist && state != State::Submitted {
+        let registered = u8::from(!item.is_null() && item != false);
+        io.call("commit",json!([["UPDATE mint_attempts SET state=?,registered=?,observed=unixepoch()
+            WHERE payer=? AND token=? AND id=? AND controller=? AND pricing=? AND state='submitted' AND receipt=?",
+            [state,registered,a.payer,a.token,a.id,a.controller,a.pricing,kind]]])).await?;
     }
     Ok(json!({"state":state,"item":item}))
 }

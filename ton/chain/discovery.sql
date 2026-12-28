@@ -33,7 +33,11 @@ CREATE TABLE IF NOT EXISTS ownership_sweep (
 CREATE TABLE IF NOT EXISTS mint_attempts (
   payer TEXT NOT NULL, token TEXT NOT NULL, id TEXT NOT NULL,
   controller TEXT NOT NULL, pricing TEXT NOT NULL,
-  state TEXT NOT NULL CHECK(state IN ('submitted','minted','declined','drawing','name','refunded')),
-  refund TEXT, registered INTEGER NOT NULL CHECK(registered IN (0,1)),
+  handle TEXT NOT NULL, observed INTEGER NOT NULL DEFAULT (unixepoch()),
+  receipt TEXT CHECK(receipt IN ('minted','refunded','declined')),
+  state TEXT NOT NULL DEFAULT 'submitted' CHECK(state IN ('submitted','minted','declined','drawing','name','refunded')),
+  refund TEXT, registered INTEGER NOT NULL DEFAULT 0 CHECK(registered IN (0,1)),
+  CHECK((receipt IS 'refunded') = (refund IS NOT NULL)),
+  CHECK(state='submitted' OR receipt IS NOT NULL),
   PRIMARY KEY(payer,token,id,controller,pricing)
 ) STRICT, WITHOUT ROWID;

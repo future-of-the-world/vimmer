@@ -178,9 +178,9 @@ test('settlement survives eviction, lag, missing registration and competing refu
   evidence={handle:'Cat',outcome:{state:'refunded',from:'controller',token:'aa',value:attempt.price}};
   claim=2;
   assert.equal((await resolve()).state,'submitted');
+  evidence=undefined; // The stored receipt now suffices, even after history ages out.
   item=true;
   assert.equal((await resolve()).state,'drawing');
-  evidence=undefined;
   assert.equal((await resolve()).state,'drawing');
   await assert.rejects(resolve({...attempt,price:'1'}),/refund amount/);
   await assert.rejects(resolve({...attempt,token:'bb'}),/offline/);
