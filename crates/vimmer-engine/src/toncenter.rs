@@ -3,12 +3,14 @@ use anyhow::Context;
 use serde::Deserialize;
 use ton_core::traits::tlb::TLB;
 
+#[cfg(not(target_arch = "wasm32"))]
 pub struct Toncenter {
     origin: &'static str,
     agent: ureq::Agent,
     key: Option<ureq::http::HeaderValue>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Toncenter {
     pub fn new(collection: &Collection, key: Option<String>) -> Result<Self> {
         let origin = match collection.network {
@@ -51,8 +53,21 @@ impl Toncenter {
 }
 
 #[derive(Deserialize)]
-struct Accounts {
+pub(crate) struct Accounts {
     accounts: Vec<Row>,
+}
+impl Accounts {
+    pub(crate) fn active(self) -> Vec<Account> {
+        self.accounts
+            .into_iter()
+            .filter(|row| row.status == "active")
+            .filter_map(|row| {
+                row.decode()
+                    .map_err(|error| eprintln!("invalid account: {error}"))
+                    .ok()
+            })
+            .collect()
+    }
 }
 #[derive(Deserialize)]
 struct Row {
@@ -100,7 +115,7 @@ impl Row {
 }
 
 #[derive(Deserialize)]
-struct History {
+pub(crate) struct History {
     transactions: Vec<Tx>,
 }
 #[derive(Deserialize)]
@@ -125,7 +140,7 @@ struct Content {
 }
 
 impl History {
-    fn decode(self, collection: TonAddress) -> Result<Vec<Transaction>> {
+    pub(crate) fn decode(self, collection: TonAddress) -> Result<Vec<Transaction>> {
         let mut page = Vec::new();
         for tx in self.transactions {
             // V3 omits finality on older history. Never consume a pending tail.
@@ -189,8 +204,7 @@ fn v3_history_preserves_full_width_ids_and_stops_before_pending() -> Result<()> 
         "initializer":init.to_boc_base64()?,
         "mintCode":{"initializer":init.hash()?.to_hex(),"item":TonHash::ZERO.to_hex()}
     });
-    let collection =
-        Collection::from_gallery(&format!("const VIMMER_TON_CONFIG = {config};\n// bundle"))?;
+    let collection = Collection::from_config(&config.to_string())?;
     assert_eq!(
         collection.item_address(id)?,
         "0:5271b000d7f2fcdbd33bc0482b1e0b9e95c88cf14e480cd16df1af579e197edb".parse()?
@@ -198,8 +212,9 @@ fn v3_history_preserves_full_width_ids_and_stops_before_pending() -> Result<()> 
     Ok(())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Provider for Toncenter {
-    fn accounts(&mut self, addresses: &[TonAddress]) -> Result<Vec<Account>> {
+    async fn accounts(&mut self, addresses: &[TonAddress]) -> Result<Vec<Account>> {
         let mut params = vec![("include_boc", "true".to_string())];
         params.extend(
             addresses
@@ -207,19 +222,10 @@ impl Provider for Toncenter {
                 .map(|address| ("address", address.to_hex())),
         );
         let response: Accounts = self.get("accountStates", params)?;
-        Ok(response
-            .accounts
-            .into_iter()
-            .filter(|row| row.status == "active")
-            .filter_map(|row| {
-                row.decode()
-                    .map_err(|error| eprintln!("invalid account: {error}"))
-                    .ok()
-            })
-            .collect())
+        Ok(response.active())
     }
 
-    fn history(&mut self, collection: TonAddress, after: Cursor) -> Result<Vec<Transaction>> {
+    async fn history(&mut self, collection: TonAddress, after: Cursor) -> Result<Vec<Transaction>> {
         let start = after.lt.checked_add(1).context("invalid lt")?;
         let history: History = self.get(
             "transactions",

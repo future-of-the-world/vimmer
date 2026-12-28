@@ -22,7 +22,7 @@ pub struct Collection {
 impl Collection {
     // Use the trusted deployment's existing registry configuration, not release pins
     // supplied by the RPC or a second set of hashes maintained in Rust.
-    pub fn from_gallery(source: &str) -> Result<Self> {
+    pub fn from_config(json: &str) -> Result<Self> {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct Config {
@@ -37,11 +37,6 @@ impl Collection {
             initializer: String,
             item: String,
         }
-        let banner = source.lines().next().unwrap_or_default();
-        let json = banner
-            .strip_prefix("const VIMMER_TON_CONFIG = ")
-            .and_then(|line| line.strip_suffix(';'))
-            .unwrap_or(source);
         let config: Config = serde_json::from_str(json)?;
         let initializer = TonCell::from_boc_base64(&config.initializer)?;
         ensure!(
@@ -57,14 +52,18 @@ impl Collection {
         })
     }
 
-    pub(crate) fn scope(&self) -> Result<String> {
+    pub(crate) fn identity(&self) -> String {
         let network = match self.network {
             Network::Mainnet => "mainnet",
             Network::Testnet => "testnet",
         };
+        format!("{network}:{}", self.address.to_hex())
+    }
+
+    pub(crate) fn scope(&self) -> Result<String> {
         Ok(format!(
-            "{network}:{}:{}:{}:{}",
-            self.address.to_hex(),
+            "{}:{}:{}:{}",
+            self.identity(),
             self.code,
             self.initializer.hash()?,
             self.item

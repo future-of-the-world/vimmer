@@ -74,7 +74,7 @@ struct Source {
     history_calls: usize,
 }
 impl Provider for Source {
-    fn accounts(&mut self, addresses: &[TonAddress]) -> Result<Vec<Account>> {
+    async fn accounts(&mut self, addresses: &[TonAddress]) -> Result<Vec<Account>> {
         self.calls.push(addresses.to_vec());
         let mut rows = std::mem::take(&mut self.items);
         rows.push(Account {
@@ -85,7 +85,7 @@ impl Provider for Source {
         });
         Ok(rows)
     }
-    fn history(&mut self, _: TonAddress, _: Cursor) -> Result<Vec<Transaction>> {
+    async fn history(&mut self, _: TonAddress, _: Cursor) -> Result<Vec<Transaction>> {
         self.history_calls += 1;
         Ok(std::mem::take(&mut self.page))
     }

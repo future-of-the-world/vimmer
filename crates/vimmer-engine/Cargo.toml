@@ -6,15 +6,30 @@ rust-version = "1.95.0"
 license = "MIT"
 publish = false
 
+[lib]
+crate-type = ["cdylib", "rlib"]
+
 [dependencies]
 anyhow = "1"
 serde_json = "1"
-rusqlite = { version = "0.37", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 ton = { version = "0.4.13", default-features = false }
 ton_core = "0.3.12"
-ureq = { version = "3.6", default-features = false, features = ["rustls", "json"] }
 vimmer-script = { path = "../vimmer-script" }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "0.4"
+base64 = "0.22"
+getrandom02 = { package = "getrandom", version = "0.2", features = ["js"] }
+getrandom03 = { package = "getrandom", version = "0.3", features = ["wasm_js"] }
+uuid = { version = "1", features = ["js"] }
+tokio = { version = "1", features = ["sync", "time"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rusqlite = { version = "0.37", features = ["bundled"] }
+futures-lite = "2"
+ureq = { version = "3.6", default-features = false, features = ["rustls", "json"] }
 
 [dev-dependencies]
 tempfile = "3"

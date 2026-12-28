@@ -12,7 +12,14 @@ fn main() -> Result<()> {
             "Usage: vimmer-engine <trusted registry gallery bundle or config.json> <database.sqlite>\nSynchronize every five seconds. Optional: TONCENTER_API_KEY."
         );
     };
-    let collection = Collection::from_gallery(&fs::read_to_string(gallery)?)?;
+    let source = fs::read_to_string(gallery)?;
+    let config = source
+        .lines()
+        .next()
+        .and_then(|line| line.strip_prefix("const VIMMER_TON_CONFIG = "))
+        .and_then(|line| line.strip_suffix(';'))
+        .unwrap_or(&source);
+    let collection = Collection::from_config(config)?;
     let db = Sqlite::open(database, &collection)?;
     let provider = Toncenter::new(&collection, env::var("TONCENTER_API_KEY").ok())?;
     let mut engine = Engine::new(collection, provider, db);

@@ -133,7 +133,7 @@ impl Storage for Sqlite {
             params![batch.observed,batch.synced.lt.to_string(),batch.synced.hash.to_hex(),
                     batch.head.lt.to_string(),batch.head.hash.to_hex(),batch.generation])?;
         ensure!(updated == 1, "concurrent checkpoint change");
-        for id in batch.registrations {
+        for id in batch.registrations.into_keys() {
             tx.execute(
                 "INSERT INTO items(id) VALUES(?) ON CONFLICT(id) DO UPDATE SET hint_until=NULL",
                 [id.0.to_hex()],

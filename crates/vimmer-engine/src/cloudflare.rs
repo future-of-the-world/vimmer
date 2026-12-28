@@ -1,0 +1,315 @@
+//! The object owns the writer. Only fetch, D1 bindings and TON protocol
+//! decoding cross the Worker boundary; the scheduler never runs on a read.
+use super::*;
+use anyhow::Context;
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use wasm_bindgen::prelude::*;
+
+#[wasm_bindgen]
+extern "C" {
+    pub type Bindings;
+    #[wasm_bindgen(method, catch)]
+    async fn invoke(
+        this: &Bindings,
+        operation: &str,
+        arguments: String,
+    ) -> std::result::Result<JsValue, JsValue>;
+}
+
+impl Bindings {
+    async fn call(&self, operation: &str, args: Value) -> Result<String> {
+        self.invoke(operation, args.to_string())
+            .await
+            .map_err(|e| anyhow::anyhow!("{operation}: {e:?}"))?
+            .as_string()
+            .context("invalid Worker response")
+    }
+    async fn query<T: serde::de::DeserializeOwned>(
+        &self,
+        sql: &str,
+        params: Value,
+    ) -> Result<Vec<T>> {
+        Ok(serde_json::from_str(
+            &self.call("query", json!([sql, params])).await?,
+        )?)
+    }
+}
+
+impl Provider for Bindings {
+    async fn accounts(&mut self, addresses: &[TonAddress]) -> Result<Vec<Account>> {
+        let fields = addresses.iter().map(|a| a.to_hex()).collect::<Vec<_>>();
+        let data = self.call("accounts", json!(fields)).await?;
+        Ok(serde_json::from_str::<toncenter::Accounts>(&data)?.active())
+    }
+    async fn history(&mut self, root: TonAddress, after: Cursor) -> Result<Vec<Transaction>> {
+        let start = after.lt.checked_add(1).context("invalid history cursor")?;
+        let data = self
+            .call("history", json!([root.to_hex(), start.to_string()]))
+            .await?;
+        serde_json::from_str::<toncenter::History>(&data)?.decode(root)
+    }
+}
+
+#[derive(Deserialize)]
+struct Checkpoint {
+    collection: String,
+    pins: String,
+    lt: String,
+    hash: String,
+    head_lt: String,
+    head_hash: String,
+    observed: u64,
+}
+#[derive(Deserialize)]
+struct Item {
+    id: String,
+    lt: Option<String>,
+    hash: Option<String>,
+    stale: u8,
+}
+
+fn cursor(lt: &str, hash: &str) -> Result<Cursor> {
+    Ok(Cursor {
+        lt: lt.parse()?,
+        hash: hash.parse()?,
+    })
+}
+
+async fn update(
+    io: &mut Bindings,
+    config: &str,
+    observed: u64,
+    after: &str,
+    hints: &str,
+) -> Result<String> {
+    let collection = Collection::from_config(config)?;
+    let pins = collection.scope()?;
+    let scope = collection.identity();
+    let checkpoint = io
+        .query::<Checkpoint>("SELECT * FROM collection_sync WHERE singleton=1", json!([]))
+        .await?
+        .pop();
+    let (synced, head, last) = if let Some(row) = checkpoint {
+        ensure!(
+            row.collection == scope && row.pins == pins,
+            "wrong discovery database"
+        );
+        (
+            cursor(&row.lt, &row.hash)?,
+            cursor(&row.head_lt, &row.head_hash)?,
+            row.observed,
+        )
+    } else {
+        (Cursor::default(), Cursor::default(), 0)
+    };
+    // Reserve room for periodic refresh even during sustained mints. The
+    // rotation position is disposable, not a write per item per alarm.
+    let mut previous = BTreeMap::new();
+    let mut ids = Vec::new();
+    // Give registrations discovered without a local notification priority
+    // over older ownership refreshes, even if they sort behind the cursor.
+    for row in io
+        .query::<Item>(
+            "SELECT id,lt,hash,stale FROM registered_items WHERE owner IS NULL ORDER BY id LIMIT ?",
+            json!([ITEMS / 4]),
+        )
+        .await?
+    {
+        let id = DrawingId(row.id.parse()?);
+        ids.push(id);
+        previous.insert(id, row);
+    }
+    for id in serde_json::from_str::<Vec<String>>(hints)?
+        .into_iter()
+        .take(ITEMS / 2)
+    {
+        let id = DrawingId(id.parse()?);
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    let mut rows = io
+        .query::<Item>(
+            "SELECT id,lt,hash,stale FROM registered_items WHERE id>? ORDER BY id LIMIT ?",
+            json!([after, ITEMS]),
+        )
+        .await?;
+    if rows.len() < ITEMS && !after.is_empty() {
+        rows.extend(
+            io.query::<Item>(
+                "SELECT id,lt,hash,stale FROM registered_items WHERE id<=? ORDER BY id LIMIT ?",
+                json!([after, ITEMS - rows.len()]),
+            )
+            .await?,
+        );
+    }
+    let mut next = String::new();
+    for row in rows {
+        let id = DrawingId(row.id.parse()?);
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+        next = row.id.clone();
+        previous.insert(id, row);
+        if ids.len() == ITEMS {
+            break;
+        }
+    }
+    let plan = Plan {
+        generation: 0,
+        synced,
+        head,
+        items: ids,
+    };
+    let batch = synchronize(&collection, io, plan, observed).await?;
+    let mut writes = Vec::new();
+    for (id, lt) in &batch.registrations {
+        writes.push(json!([
+            "INSERT OR IGNORE INTO registered_items(id,registered_lt) VALUES(?,?)",
+            [id.0.to_hex(), format!("{lt:020}")]
+        ]));
+    }
+    for (id, result) in batch.results {
+        let key = id.0.to_hex();
+        let old = previous.get(&id);
+        // Hints never authorize publication. Only contiguous, anchored
+        // Collection transactions can create a registered_items row.
+        if old.is_none() && !batch.registrations.contains_key(&id) {
+            continue;
+        }
+        let prior = old
+            .and_then(|r| r.lt.as_deref().zip(r.hash.as_deref()))
+            .map(|(lt, h)| cursor(lt, h))
+            .transpose()?;
+        let fresh = old.is_some_and(|r| r.stale == 0);
+        let Some(d) = result.filter(|d| prior.is_none_or(|p| d.last.follows(p))) else {
+            if prior.is_some() && fresh {
+                writes.push(json!([
+                    "UPDATE registered_items SET stale=1 WHERE id=?",
+                    [key]
+                ]));
+            }
+            continue;
+        };
+        if fresh && prior == Some(d.last) {
+            continue;
+        }
+        let lt = format!("{:020}", d.last.lt);
+        let hash = d.last.hash.to_hex();
+        if prior.is_none() {
+            writes.push(json!([
+                "INSERT OR IGNORE INTO artwork(id,encoded) VALUES(?,?)",
+                [key, STANDARD.encode(&d.bytes)]
+            ]));
+        }
+        writes.push(json!([
+            "UPDATE registered_items SET name=?,owner=?,address=?,lt=?,hash=?,stale=0
+             WHERE id=? AND (lt IS NULL OR lt<=?)",
+            [
+                d.name,
+                d.owner.to_hex(),
+                collection.item_address(id)?.to_hex(),
+                lt,
+                hash,
+                key,
+                lt
+            ]
+        ]));
+    }
+    if !writes.is_empty()
+        || synced != batch.synced
+        || head != batch.head
+        || observed.saturating_sub(last) >= 60
+    {
+        writes.push(json!([
+            "INSERT OR REPLACE INTO collection_sync(singleton,collection,pins,lt,hash,head_lt,head_hash,observed)
+             VALUES(1,?,?,?,?,?,?,?)",
+            [scope,pins,batch.synced.lt.to_string(),batch.synced.hash.to_hex(),
+             batch.head.lt.to_string(),batch.head.hash.to_hex(),observed]
+        ]));
+        io.call("commit", Value::Array(writes)).await?;
+    }
+    Ok(next)
+}
+
+fn error(e: anyhow::Error) -> JsValue {
+    JsValue::from_str(&format!("{e:#}"))
+}
+
+#[wasm_bindgen]
+pub async fn synchronize_collection(
+    mut io: Bindings,
+    config: String,
+    now: u32,
+    after: String,
+    hints: String,
+) -> std::result::Result<String, JsValue> {
+    update(&mut io, &config, now.into(), &after, &hints)
+        .await
+        .map_err(error)
+}
+
+#[wasm_bindgen]
+pub fn interval_ms() -> u32 {
+    INTERVAL.as_millis() as u32
+}
+
+// Snapshot the operational route at a single masterchain block. The protocol
+// codecs also serve the CLI; never persist wallet messages or partial reports.
+async fn monitor(io: &Bindings, scope: &str, now: u32) -> Result<()> {
+    let slot = now - now % 900;
+    let latest = io.call("latest", json!(scope)).await?.parse::<u32>()?;
+    if latest >= slot {
+        return Ok(());
+    }
+    let raw = io.call("sample", Value::Null).await?;
+    let mut report: Value = serde_json::from_str(&raw)?;
+    let block = &report["block"];
+    let time = block["time"].as_u64().context("missing block time")?;
+    let seqno = block["seqno"]
+        .as_u64()
+        .context("missing masterchain seqno")?;
+    ensure!(time.abs_diff(now.into()) < 900, "stale monitoring block");
+    let mut data = json!({"rate":block["rate"]});
+    if report["health"]["validator"]["status"] == "active" {
+        let mut pool: Value = serde_json::from_str(&io.call("capacity", Value::Null).await?)?;
+        for field in ["workers", "maxJobs", "cellBudget", "retired"] {
+            data[field] = pool
+                .get_mut(field)
+                .context("incomplete validator snapshot")?
+                .take();
+        }
+    }
+    for field in [
+        "controller",
+        "pricing",
+        "validator",
+        "route",
+        "revision",
+        "mintFeeNano",
+        "paused",
+        "draining",
+        "health",
+    ] {
+        if let Some(value) = report.get_mut(field) {
+            data[field] = value.take();
+        }
+    }
+    io.call(
+        "publish",
+        json!([scope, slot, time, seqno, data.to_string()]),
+    )
+    .await?;
+    Ok(())
+}
+
+#[wasm_bindgen]
+pub async fn monitor_collection(
+    io: Bindings,
+    scope: String,
+    now: u32,
+) -> std::result::Result<(), JsValue> {
+    monitor(&io, &scope, now).await.map_err(error)
+}
