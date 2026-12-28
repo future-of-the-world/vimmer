@@ -77,7 +77,7 @@ export async function validatorOracle({chain,snapshot,admin,alice,engine}) {
     if (ok) assert.equal(BigInt('0x'+Buffer.from(engine.drawing_id(bytes)).toString('hex')),id,label);
     else assert.throws(()=>engine.drawing_id(bytes),label);
     const draft = submission(bytes,alice.address,{id,handle:'Check',revision:1,route:1}).beginParse().loadRef();
-    const {code,issue} = await checkDrawing(alice,validator,draft,ok ? validationAllowance(bytes,work) : toNano('5'));
+    const {code,issue} = await checkDrawing(alice,validator,draft,ok ? validationAllowance(engine.validator_plan,bytes,work) : toNano('5'));
     assert.equal(code===0,ok,label);
     assert.equal(Boolean(issue),ok);
     if (ok) assert.equal(issue.beginParse().skip(96).loadUintBig(256),id);

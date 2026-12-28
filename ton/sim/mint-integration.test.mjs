@@ -69,7 +69,7 @@ async function fixture(t) {
     },
   };
   assert.equal(await verifyGallery(source,rpc),'testnet');
-  const transport = { drawingId:canvasEngine().drawing_id, wait:async()=>{}, fetcher:async (url,{body})=>{
+  const transport = { validatorPlan:canvasEngine().validator_plan, drawingId:canvasEngine().drawing_id, wait:async()=>{}, fetcher:async (url,{body})=>{
     if (!body) return Response.json({ok:true,result:await rpc.getState(Address.parse(new URL(url).searchParams.get('address')))});
     const {address,method,stack} = JSON.parse(body);
     return Response.json({ok:true,result:{exit_code:0,stack:await rpc.getMethod(Address.parse(address),method,stack)}});

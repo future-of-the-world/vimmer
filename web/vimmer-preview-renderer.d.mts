@@ -1,4 +1,5 @@
 export function drawingIdentity(): Promise<(bytes: Uint8Array) => Uint8Array>;
+export function validatorPlan(): Promise<(bytes: Uint8Array, work: Uint32Array, compact: boolean) => BigUint64Array>;
 export function validateMintVma(bytes: Uint8Array, budget: { bytes: number; strokes: number }): Promise<Uint32Array>;
 export function compileVmsToVma(source: string): Promise<Uint8Array>;
 export function renderVmaPreview(svg: SVGSVGElement, bytes: Uint8Array): Promise<VmaInkSize>;

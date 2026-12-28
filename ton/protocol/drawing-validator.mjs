@@ -19,43 +19,6 @@ export function validatorData(release,admin,pool=250_000_000n) {
 }
 export const expireScan = job => beginCell().storeUint(0x45585052,32).storeUint(job,64).endCell();
 
-// Mirror scan.tolk's reservation, not the current occupancy of a particular
-// worker. All geometry facts come from the canonical Wasm check. No hint
-// or client-side decision is trusted by the Validator.
-function scanPlan(bytes,work,compact) {
-  const [rows,vectors,dots,,,,a,b,c,d,tail,left] = work;
-  if (!vectors) return {cells:0};
-  const axes = bytes[5]&1, separate = bytes[5]&8;
-  const choices = axes ? 3 : 2**(c+d);
-  const inspected = dots && left!==undefined && rows<=(compact ? 16 : 8) && tail<=64;
-  const afterColumn = inspected && a===0 && left>0;
-  let probes = dots;
-  if (compact && inspected) {
-    // When all possible directions fit the minimum work budget, points
-    // outside the largest possible endpoint box cost no coverage probes.
-    const bounded = axes || Math.min(16,tail)*choices<=4*vectors;
-    const maxX = vectors*(2**a-1)+(axes ? 2**d : 2**c-1);
-    const maxY = 2**b-1+2**d;
-    let small = afterColumn && dots<=8;
-    for (let i=12;i<work.length;i+=2) {
-      const x = work[i], y = work[i+1];
-      if (bounded && (x>maxX || y>maxY)) probes--;
-      if (x>=32768 || y>=65536) small = false;
-    }
-    if (small && probes>4) return {cells:2*(Math.min(vectors,choices)+1+tail),columnDots:true};
-  }
-  if (dots && (!inspected || probes>4)) {
-    const starts = afterColumn ? 1 : vectors;
-    const positions = Math.min(canvasBudget.strokes,starts+tail);
-    return {cells:axes ? 2*vectors : 2*(vectors+Math.ceil(vectors/8)+positions)};
-  }
-  if (!compact) return {cells:separate && (!dots || a) ? 0 : 2*(vectors+1)};
-  const period = 1+(axes ? 0 : c)+Math.max(b,d);
-  const cells = separate ? 0 : !c ? 2 : !a || !b ? 2*(1+Math.min(vectors,choices))
-    : 2*Math.min(vectors,choices*2**period);
-  return {cells,baseline:b===0 && a!==0 && !separate,probes};
-}
-
 // Physical cells are shared, but every logical leaf needs a dictionary
 // entry. Include exactly the same ticket overhead as Validator admission.
 const jobOverhead = 12+1; // ticket and one geometry checkpoint
@@ -71,37 +34,18 @@ function framingCells(mint) {
   return seen.size+2*leaves+jobOverhead;
 }
 
-export function validationCells(bytes,work,mint,compact=true) {
-  return scanPlan(bytes,work,compact).cells+framingCells(mint);
+export function validationCells(calculate,bytes,work,mint,compact=true) {
+  return Number(calculate(bytes,work,compact)[0])+framingCells(mint);
 }
 
-// Refundable allowance, not a fee. Account for folding independently of
-// compression, including on the baseline and column fast paths.
-export function validationAllowance(bytes,work,mint,compact=true,strokes=canvasBudget.strokes) {
-  const [rows,vectors,dots,checks,lineEntries,sharedStarts] = work;
-  const plan = scanPlan(bytes,work,compact);
-  // Even the largest allowed tree (2560 cells, 64 leaves) fits below
-  // this threshold. Avoid walking it twice for ordinary mints.
-  if (rows+vectors>strokes || (mint && plan.cells+2560+128+jobOverhead>60000 && plan.cells+framingCells(mint)>60000)) {
+export function validationAllowance(calculate,bytes,work,mint,compact=true,strokes=canvasBudget.strokes) {
+  const [reservation,allowance]=calculate(bytes,work,compact);
+  const cells=Number(reservation);
+  // Only count framing when the worst-case tree could cross the limit.
+  if (work[0]+work[1]>strokes || (mint && cells+2560+128+jobOverhead>60000 && cells+framingCells(mint)>60000)) {
     throw Object.assign(Error('Drawing exceeds Validator capacity'),{mintCode:'VALIDATOR_CAPACITY'});
   }
-  const axes = vectors && (bytes[5]&1);
-  const separate = vectors && (bytes[5]&8);
-  const direct = vectors && dots && rows<=4;
-  const indexDots = dots && !direct;
-  const indexed = indexDots ? vectors : separate ? 0 : lineEntries;
-  const mixed = vectors && indexDots && !axes;
-  const base = 340_000_000n + 60_000n*BigInt(bytes.length) + 1_000_000n*BigInt(Math.ceil(bytes.length/127))
-    + 245_000n*BigInt(rows) + 100_000n*BigInt(rows+vectors);
-  const normal = 490_000n*BigInt(vectors)
-    + (axes ? 460_000n : 900_000n)*BigInt(indexed)
-    + (direct ? 125_000n*BigInt(vectors*dots) : 400_000n*BigInt(checks))
-    + (vectors && indexDots ? 480_000n*BigInt(dots) : 0n)
-    + (mixed ? 1_300_000n*BigInt(rows+vectors) : 0n);
-  let cost = normal;
-  if (plan.baseline) cost = 550_000n*BigInt(vectors)+1_200_000n*BigInt(sharedStarts)+125_000n*BigInt(vectors*plan.probes);
-  if (plan.columnDots) cost = (1_880_000n+125_000n*BigInt(dots))*BigInt(vectors);
-  return base+(cost<normal ? cost : normal);
+  return allowance;
 }
 
 export function snake(bytes) {

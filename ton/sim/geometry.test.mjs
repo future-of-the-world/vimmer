@@ -34,7 +34,7 @@ test('geometry ID is independent of tail size, layout and transaction boundaries
       const tree = contentTree(bytes,width);
       const check = key => checkDrawing(alice,validator,beginCell()
         .storeRef(beginCell().storeStringTail('Probe'))
-        .storeRef(beginCell().storeUint(key,256).storeRef(tree)).endCell(),validationAllowance(bytes,work));
+        .storeRef(beginCell().storeUint(key,256).storeRef(tree)).endCell(),validationAllowance(engine.validator_plan,bytes,work));
       const {code,issue} = await check(id);
       assert.equal(code,0);
       const result = issue.beginParse().skip(96);

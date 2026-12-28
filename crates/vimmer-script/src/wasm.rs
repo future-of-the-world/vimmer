@@ -1,3 +1,5 @@
+mod validator;
+
 use crate::{
     BROWSER_VMA_BYTES, BROWSER_VMA_STROKES, Point, decode_vma, program::trace_with_offsets,
 };

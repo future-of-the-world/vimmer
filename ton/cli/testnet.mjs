@@ -400,7 +400,7 @@ export async function plan([cmd,...args],{only,network='testnet',read=getter,get
       contracts.drawingId = '0x'+Buffer.from(canvasEngine().drawing_id(bytes)).toString('hex');
       const mint = submission(bytes,active.controller,{id:BigInt(contracts.drawingId),route:active.route,revision:active.revision,
         handle:args[7],template:active.template});
-      messages.push({address:str(parse(c)),amount:String(coins(e)+validationAllowance(bytes,work,mint,active.compact,active.strokes)+itemStorage(mint,uint(f,120),uint(g,16))),payload:boc(mint)});
+      messages.push({address:str(parse(c)),amount:String(coins(e)+validationAllowance(canvasEngine().validator_plan,bytes,work,mint,active.compact,active.strokes)+itemStorage(mint,uint(f,120),uint(g,16))),payload:boc(mint)});
       break;
     }
     case 'reclaim-mint': send(reclaimBody(uint(b,64))); break;

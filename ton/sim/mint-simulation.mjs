@@ -103,7 +103,7 @@ export function drawingClasses(engine) {
         const key = BigInt('0x'+Buffer.from(engine.drawing_id(b)).toString('hex'));
         if (seen.has(key)) continue;
         seen.add(key);
-        found = c.cache.get(key)??{id:key,bytes:b,work,allowance:validationAllowance(b,work),className:name,size:b.length};
+        found = c.cache.get(key)??{id:key,bytes:b,work,allowance:validationAllowance(engine.validator_plan,b,work),className:name,size:b.length};
         c.cache.set(key,found);
       }
       assert(found,`${name} has no fresh valid drawing near ${i}: ${failure}`);

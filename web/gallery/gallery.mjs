@@ -1,4 +1,4 @@
-import { renderVmaPreview, renderDraftPreview, drawingIdentity, validateMintVma } from '../vimmer-preview-renderer.mjs';
+import { renderVmaPreview, renderDraftPreview, drawingIdentity, validateMintVma, validatorPlan } from '../vimmer-preview-renderer.mjs';
 import { bindPointerFocus } from '../pointer-focus.mjs';
 import { bindBackdropDismiss, drawingSizeLabel } from '../drawing-dialog.mjs';
 import { receiveDrawing, sendDrawing } from '../drawing-handoff.mjs';
@@ -704,7 +704,7 @@ async function start() {
   }
   try {
     const live = await import(moduleUrl);
-    collection = live.reader(await drawingIdentity());
+    collection = live.reader(await drawingIdentity(), await validatorPlan());
     for (const local of localDrawings.values()) local.restore();
     reader = collection;
     mintBudget = live.mintBudget;

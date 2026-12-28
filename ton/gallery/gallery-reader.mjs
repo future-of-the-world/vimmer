@@ -8,7 +8,7 @@ const post = body => ({method:'POST',headers:{'Content-Type':'application/json'}
 
 // No browser RPC fallback. The wallet still signs a locally built message,
 // after checking the exact responses used by the engine's payment review.
-export function galleryReader(config,drawingId,fetcher=fetch) {
+export function galleryReader(config,drawingId,fetcher=fetch,validatorPlan) {
   const format = a=>a.toString({testOnly:config.network==='testnet',bounceable:false});
   const collection = Address.parse(config.vimmersAddress), address = format(collection);
   const code = Cell.fromBase64(config.initializer);
@@ -64,7 +64,7 @@ export function galleryReader(config,drawingId,fetcher=fetch) {
       if (!row || row.url!==url || row.body!==options.body) throw Error('Mismatched mint review');
       return Response.json(row.value);
     };
-    return createReader(config,{drawingId,fetcher:replay,wait:async()=>{}}).prepareMint(bytes,handle,work,attempt);
+    return createReader(config,{drawingId,validatorPlan,fetcher:replay,wait:async()=>{}}).prepareMint(bytes,handle,work,attempt);
   }
   return {
     address,network:config.network,drawings,confirmedMint,prepareMint,

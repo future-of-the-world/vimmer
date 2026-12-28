@@ -21,7 +21,7 @@ import { accountHealth, monitor } from '../chain/collection-monitor.mjs';
 const [item,registry,service,checker,pricer] = await Promise.all(['mint/item','mint/collection','mint/controller','mint/validator','mint/pricing'].map(code));
 const engine = canvasEngine();
 const dot = Buffer.from('564d4101e0','hex');
-const allowance = bytes => validationAllowance(bytes,engine.validate_mint_vma(bytes,canvasBudget.bytes,canvasBudget.strokes));
+const allowance = bytes => validationAllowance(engine.validator_plan,bytes,engine.validate_mint_vma(bytes,canvasBudget.bytes,canvasBudget.strokes));
 function hash(bytes) {
   try { return BigInt('0x'+Buffer.from(engine.drawing_id(bytes)).toString('hex')); }
   catch { return 0n; } // malformed inputs still need a candidate ID to reach the Validator
@@ -1475,8 +1475,8 @@ test('single-message capacity preflight distinguishes a complete lookahead from 
       Buffer.of(255,4,0),Buffer.alloc(dots-1)]);
     const work = engine.validate_mint_vma(bytes,canvasBudget.bytes,canvasBudget.strokes);
     const mint = submission(bytes,controller,{handle:'Probe',route:1,revision:1});
-    const quote = ()=>validationAllowance(bytes,work,mint);
-    assert.throws(()=>validationAllowance(bytes,work,mint,false),{mintCode:'VALIDATOR_CAPACITY'});
+    const quote = ()=>validationAllowance(engine.validator_plan,bytes,work,mint);
+    assert.throws(()=>validationAllowance(engine.validator_plan,bytes,work,mint,false),{mintCode:'VALIDATOR_CAPACITY'});
     if (dots===16) assert(quote()>0n);
     else assert.throws(quote,{mintCode:'VALIDATOR_CAPACITY'});
   }
@@ -1489,9 +1489,9 @@ test('baseline fan reserves only possible slopes and quotes the active Validator
   const f = await setup();
   const work = engine.validate_mint_vma(bytes,canvasBudget.bytes,canvasBudget.strokes);
   const mint = submission(bytes,f.controller,{handle:'Dot',route:1,revision:1});
-  const estimate = validationCells(bytes,work,mint);
-  assert(estimate<100 && validationCells(bytes,work,mint,false)>30000);
-  assert(validationAllowance(bytes,work,mint)*3n<validationAllowance(bytes,work,mint,false));
+  const estimate = validationCells(engine.validator_plan,bytes,work,mint);
+  assert(estimate<100 && validationCells(engine.validator_plan,bytes,work,mint,false)>30000);
+  assert(validationAllowance(engine.validator_plan,bytes,work,mint)*3n<validationAllowance(engine.validator_plan,bytes,work,mint,false));
   const stream = await holdScan(f,bytes);
   assert.equal((await capacity(f))[2],estimate);
   await finishStream(stream);
@@ -1509,7 +1509,9 @@ test('work quotes distinguish sparse fans, shared starts and indexed dots',()=>{
   // two share the next start. All need direction or interval checks.
   const sharedStarts = Buffer.from('564d4101fe400008435b63be80','hex');
   assert.equal(counts(sharedStarts)[4],5);
-  assert(allowance(sharedStarts)>validationAllowance(sharedStarts,[0,5,0,0,0]));
+  const withoutIndex = Uint32Array.from(counts(sharedStarts));
+  withoutIndex[4] = 0;
+  assert(allowance(sharedStarts)>validationAllowance(engine.validator_plan,sharedStarts,withoutIndex));
 });
 
 test('concurrent sparse scans use bounded state across split rows; larger dot sets use the full index',async()=>{

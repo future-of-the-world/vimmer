@@ -70,7 +70,7 @@ function readName(content) {
   return handle;
 }
 
-export function createReader(config, { drawingId, fetcher = fetch, wait = ms => new Promise(resolve => setTimeout(resolve, ms)), now = Date.now, lookup, engine, ledger } = {}) {
+export function createReader(config, { drawingId, fetcher = fetch, wait = ms => new Promise(resolve => setTimeout(resolve, ms)), now = Date.now, lookup, engine, ledger, validatorPlan } = {}) {
   const network = tonNetwork(config.network);
   if (typeof drawingId!=='function') throw Error('Missing geometry verifier');
   const usesRegistry = Boolean(config.controllerCodeHash);
@@ -276,7 +276,7 @@ export function createReader(config, { drawingId, fetcher = fetch, wait = ms => 
     const mint = submission(bytes,controller,{id,handle,route,revision,token,template});
     const storage = itemStorage(mint,unit,codeCells);
     const tracking = token ? {token:token.toString(16),controller:controller.toRawString(),pricing:pricing.toRawString()} : null;
-    return {id,price,storage,tracking,message:message(pricing,price+validationAllowance(bytes,work,mint,compact,strokes)+storage,mint)};
+    return {id,price,storage,tracking,message:message(pricing,price+validationAllowance(validatorPlan,bytes,work,mint,compact,strokes)+storage,mint)};
   }
 
   const confirmedMint = async id => await claimStatus(id) === 2n ? mintedDrawing(id) : null;
