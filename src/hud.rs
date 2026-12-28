@@ -96,7 +96,7 @@ impl Group {
         match self {
             Self::HubReturn => mode.holds_to_hub(),
             Self::ClearInk | Self::Pen | Self::Link => mode == Mode::Canvas,
-            Self::Export | Self::Text => scene::UtilityLayout::HAS_EXPORT && mode == Mode::Canvas,
+            Self::Export | Self::Text => scene::FooterLayout::HAS_EXPORT && mode == Mode::Canvas,
             Self::Cycle => motion.recording(),
             Self::EndCycle => motion.recording() && motion.has_nested_cycle(),
             _ => true,
@@ -111,7 +111,7 @@ impl Group {
     }
 
     /// Maximum safe row bounds; the painted background hugs actual content.
-    fn slot(self, size: Vec2, mode: Mode, utility: &scene::UtilityLayout) -> Rect {
+    fn slot(self, size: Vec2, mode: Mode, footer: &scene::FooterLayout) -> Rect {
         let scale = scene::ui_scale(size);
         let width = size.x / scale;
         let (a, b) = match self {
@@ -148,23 +148,23 @@ impl Group {
             | Self::Export
             | Self::Text => {
                 let point = match self {
-                    Self::Pen => utility.pen(),
-                    Self::Link => utility.link(),
-                    Self::Export => utility.export(),
-                    Self::Text => utility.text(),
-                    Self::ClearInk => utility.clear(),
-                    Self::Hold => utility.row(2),
-                    Self::Cycle => utility.row(4),
-                    Self::EndCycle => utility.row(3),
-                    Self::Controls => utility.row(0),
-                    Self::Sound => utility.row(1),
-                    Self::HubReturn => utility.row(-1),
+                    Self::Pen => footer.pen(),
+                    Self::Link => footer.link(),
+                    Self::Export => footer.export(),
+                    Self::Text => footer.text(),
+                    Self::ClearInk => footer.clear(),
+                    Self::Hold => footer.row(2),
+                    Self::Cycle => footer.row(4),
+                    Self::EndCycle => footer.row(3),
+                    Self::Controls => footer.row(0),
+                    Self::Sound => footer.row(1),
+                    Self::HubReturn => footer.row(-1),
                     _ => unreachable!(),
                 };
                 let half_height = if mode == Mode::Canvas {
-                    (utility.row(0).y - utility.row(-1).y) * 0.5 / scale - 0.1
+                    (footer.row(0).y - footer.row(-1).y) * 0.5 / scale - 0.1
                 } else {
-                    10.0 * utility.text_scale
+                    10.0 * footer.text_scale
                 };
                 (
                     point - Vec2::new(4.0, half_height) * scale,
@@ -218,7 +218,7 @@ pub fn spawn(
             Visibility::Inherited,
         ));
     for group in Group::ALL {
-        if matches!(group, Group::Export | Group::Text) && !scene::UtilityLayout::HAS_EXPORT {
+        if matches!(group, Group::Export | Group::Text) && !scene::FooterLayout::HAS_EXPORT {
             continue;
         }
         commands.spawn((
@@ -443,7 +443,7 @@ fn paint(
     let size = Vec2::new(window.width(), window.height());
     let scale = scene::ui_scale(size);
     let mode = game.as_ref().map_or(Mode::Hub, |game| game.mode);
-    let utility_layout = scene::UtilityLayout::for_game(size, game.as_deref());
+    let footer_layout = scene::FooterLayout::for_game(size, game.as_deref());
     let camera =
         crate::map_view::display_pose(map.as_deref(), motion.pose(prefs.motion.reduced())).camera;
     let padding = PADDING * scale;
@@ -454,7 +454,7 @@ fn paint(
         .map(|(node, world, layout, anchor, _, transform)| {
             let slot = text_group(node, world)
                 .unwrap()
-                .slot(size, mode, &utility_layout);
+                .slot(size, mode, &footer_layout);
             fitting_scale(
                 Rect::from_corners(slot.min + padding, slot.max - padding),
                 transform.translation.truncate() - camera,
@@ -482,9 +482,9 @@ fn paint(
         {
             continue; // No text bounds means no paper island either.
         }
-        let slot = group.slot(size, mode, &utility_layout);
+        let slot = group.slot(size, mode, &footer_layout);
         let position = transform.translation.truncate() - camera;
-        let utility = matches!(
+        let in_footer = matches!(
             group,
             Group::Cycle
                 | Group::EndCycle
@@ -498,8 +498,8 @@ fn paint(
                 | Group::Export
                 | Group::Text
         );
-        let padding = if utility && mode == Mode::Canvas {
-            Vec2::new(PADDING.x, scene::UtilityLayout::CANVAS_ROW_SCALE) * scale
+        let padding = if in_footer && mode == Mode::Canvas {
+            Vec2::new(PADDING.x, scene::FooterLayout::CANVAS_ROW_SCALE) * scale
         } else {
             padding
         };
@@ -509,8 +509,8 @@ fn paint(
             padding
         };
         let base_scale = scale
-            * if utility {
-                utility_layout.text_scale
+            * if in_footer {
+                footer_layout.text_scale
             } else {
                 1.0
             };
@@ -622,7 +622,7 @@ mod tests {
             ]
             .map(|mode| (size, mode))
         }) {
-            let utility = scene::UtilityLayout::new(size, mode, can_return_to_hub);
+            let footer = scene::FooterLayout::new(size, mode, can_return_to_hub);
             let slots: Vec<_> = Group::ALL
                 .into_iter()
                 .filter(|group| {
@@ -636,7 +636,7 @@ mod tests {
                                 | Group::Text
                         ) || mode == Mode::Canvas)
                 })
-                .map(|group| group.slot(size, mode, &utility))
+                .map(|group| group.slot(size, mode, &footer))
                 .collect();
             for (index, slot) in slots.iter().enumerate() {
                 assert!(slot.min.cmpgt(-size * 0.5).all());

@@ -292,16 +292,15 @@ fn canvas_notes_stay_below_tab_with_aligned_slashes_and_matching_hold_progress()
                 assert_eq!(pair[0].2.scale, pair[1].2.scale);
                 assert!((pair[0].3 - pair[1].3).abs() < 0.001);
             }
-            let utility =
-                scene::UtilityLayout::for_game(size, Some(app.world().resource::<Game>()));
+            let footer = scene::FooterLayout::for_game(size, Some(app.world().resource::<Game>()));
             let cursor = |point: Vec2| Vec2::new(point.x + size.x * 0.5, size.y * 0.5 - point.y);
             assert_eq!(
-                crate::hit_at_layout(cursor(utility.row(0) + Vec2::X * 30.0), size, &utility),
+                crate::hit_at_layout(cursor(footer.row(0) + Vec2::X * 30.0), size, &footer),
                 Some(crate::Hit::Controls)
             );
-            for point in [utility.row(-1), utility.clear()] {
+            for point in [footer.row(-1), footer.clear()] {
                 assert_eq!(
-                    crate::hit_at_layout(cursor(point + Vec2::X * 30.0), size, &utility),
+                    crate::hit_at_layout(cursor(point + Vec2::X * 30.0), size, &footer),
                     None,
                     "hold notes are keyboard-only, not instant mouse actions"
                 );
@@ -344,8 +343,7 @@ fn levels_show_hub_return_note_without_a_doorway_and_map_exit_does_not_arm_it() 
             let mut texts = app
                 .world_mut()
                 .query::<(&SceneNode, &Text2d, &Transform, &Visibility)>();
-            let utility =
-                scene::UtilityLayout::for_game(size, Some(app.world().resource::<Game>()));
+            let footer = scene::FooterLayout::for_game(size, Some(app.world().resource::<Game>()));
             let camera = app.world().resource::<Motion>().pose(false).camera;
             for (node, text, transform, visibility) in texts.iter(app.world()) {
                 match node {
@@ -359,7 +357,7 @@ fn levels_show_hub_return_note_without_a_doorway_and_map_exit_does_not_arm_it() 
                             }
                         );
                         assert_eq!(*visibility, Visibility::Inherited);
-                        assert_eq!(transform.translation.truncate(), camera + utility.row(-1));
+                        assert_eq!(transform.translation.truncate(), camera + footer.row(-1));
                     }
                     SceneNode::ClearInkLabel => assert_eq!(*visibility, Visibility::Hidden),
                     _ => {}
@@ -384,7 +382,7 @@ fn levels_show_hub_return_note_without_a_doorway_and_map_exit_does_not_arm_it() 
             let cursor = |p: Vec2| Vec2::new(p.x + size.x * 0.5, size.y * 0.5 - p.y);
             for (row, hit) in [(0, crate::Hit::Controls), (1, crate::Hit::Sound)] {
                 assert_eq!(
-                    crate::hit_at_layout(cursor(utility.row(row) + Vec2::X * 30.0), size, &utility),
+                    crate::hit_at_layout(cursor(footer.row(row) + Vec2::X * 30.0), size, &footer),
                     Some(hit)
                 );
             }
@@ -893,7 +891,7 @@ fn counter_ink_indicator_keeps_its_gap_and_only_hides_the_dot_when_ink_is_off() 
                 .resource_mut::<Preferences>()
                 .controls_hidden = false;
             advance(&mut app, 0.0);
-            let layout = scene::UtilityLayout::for_game(size, Some(app.world().resource::<Game>()));
+            let layout = scene::FooterLayout::for_game(size, Some(app.world().resource::<Game>()));
             let pen_transform = *app.world().get::<Transform>(pen).unwrap();
             let camera = app.world().resource::<Motion>().pose(false).camera;
             assert!(

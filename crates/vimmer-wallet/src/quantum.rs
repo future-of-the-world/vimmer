@@ -40,9 +40,9 @@ impl Accounts {
         // TEP-911 §1.2 also permits BIP-39 publications without account separation.
         let recovery = self.recovery(name)?;
         if recovery.scheme == Scheme::Multichain {
-            let shared = QuantumBackup::derive(&backup.account, recovery, "")?;
-            if let Some(tx) = shared.publication(rpc)? {
-                return Ok((shared, tx));
+            let unscoped_backup = QuantumBackup::derive(&backup.account, recovery, "")?;
+            if let Some(tx) = unscoped_backup.publication(rpc)? {
+                return Ok((unscoped_backup, tx));
             }
         }
         Err("no finalized publication matching both local reserve keys was found".into())

@@ -2212,7 +2212,7 @@ mod tests {
         for i in -1..=3 {
             let rectangle = panel(Vec2::new(960.0, 640.0), i, Mode::Canvas).unwrap();
             let side = grid_reference_side(rectangle);
-            // The nested-cycle utility footer leaves 380px for the largest panel
+            // The nested-cycle footer leaves 380px for the largest panel
             // at this window size; resizing still preserves every sampled cell.
             assert_eq!(side, (300.0 + f32::from(i) * 40.0).min(380.0));
             assert_eq!(MapGrid::new(view, side).view, view);

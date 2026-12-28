@@ -143,7 +143,7 @@ Output:
   Amount          Net GRAM message value before fees
   --json          Print matching records as JSON";
 
-fn utility_usage(cmd: &str) -> Option<&'static str> {
+fn command_usage(cmd: &str) -> Option<&'static str> {
     Some(match cmd {
         "init" => {
             "init
@@ -319,7 +319,7 @@ Signing:
         account_usage(operations)?
     } else if first == "verify" && matches!(rest, ["quantum"] | ["quantum", _]) {
         QUANTUM_HELP
-    } else if let Some(usage) = utility_usage(first) {
+    } else if let Some(usage) = command_usage(first) {
         usage
     } else {
         validate_name(first)?;
@@ -480,7 +480,7 @@ fn parse<'a>(args: &[&'a str]) -> Result<Action<'a>> {
         }
         _ => {
             if let Some(op) = args.first()
-                && let Some(syntax) = utility_usage(op).and_then(|u| u.lines().next())
+                && let Some(syntax) = command_usage(op).and_then(|u| u.lines().next())
             {
                 return Err(format!("Invalid arguments for {op}.\n\nUsage:\n  vimmer wallet {syntax}\n\nTry `vimmer wallet {op} --help` for details.").into());
             }
@@ -492,7 +492,7 @@ fn parse<'a>(args: &[&'a str]) -> Result<Action<'a>> {
 }
 
 fn account_operand(name: &str) -> std::borrow::Cow<'_, str> {
-    if utility_usage(name).is_some() {
+    if command_usage(name).is_some() {
         format!("--name {name}").into()
     } else {
         name.into()
@@ -526,7 +526,7 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
         return account_operation(name, operations);
     }
     if let Some((&first, rest)) = args.split_first()
-        && utility_usage(first).is_none()
+        && command_usage(first).is_none()
     {
         validate_name(first)?;
         return account_operation(first, rest);

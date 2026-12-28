@@ -339,14 +339,14 @@ pub(crate) fn hold_progress_label(label: &str, percent: f64) -> String {
 
 /// The cycle notes and the G, M, and Tab controls share a footer column.
 /// The nesting note moves up to make room for the depth; persistent rows never shift.
-pub fn utility_text_scale(size: Vec2) -> f32 {
-    // Utility rows must still leave room for Vimmy at the 320px minimum height.
+pub fn footer_text_scale(size: Vec2) -> f32 {
+    // Footer rows must still leave room for Vimmy at the 320px minimum height.
     if size.y < 360.0 { 0.8 } else { 1.0 }
 }
 
 /// Esc and Del occupy footer rows only in modes that support them. Canvas
 /// inserts the pen row above Tab and, on web, export and text above sound.
-pub struct UtilityLayout {
+pub struct FooterLayout {
     origin: Vec2,
     step: f32,
     tab_row: i32,
@@ -354,7 +354,7 @@ pub struct UtilityLayout {
     pub text_scale: f32,
 }
 
-impl UtilityLayout {
+impl FooterLayout {
     pub fn for_game(size: Vec2, game: Option<&Game>) -> Self {
         Self::new(
             size,
@@ -367,7 +367,7 @@ impl UtilityLayout {
         let text_scale = if mode.holds_to_hub() {
             if size.y < 360.0 { 0.7 } else { 0.85 }
         } else {
-            utility_text_scale(size)
+            footer_text_scale(size)
         };
         // Keep the taller web stack inside the same footer, including its paper rows.
         let spacing_scale = if mode == Mode::Canvas {
@@ -427,18 +427,18 @@ impl UtilityLayout {
 }
 
 #[cfg(test)]
-fn utility_step(size: Vec2) -> f32 {
-    20.0 * ui_scale(size) * utility_text_scale(size)
+fn footer_step(size: Vec2) -> f32 {
+    20.0 * ui_scale(size) * footer_text_scale(size)
 }
 
 #[cfg(test)]
 pub fn cycle_start_position(size: Vec2, nested: bool) -> Vec2 {
-    cycle_position(size) + Vec2::Y * if nested { utility_step(size) } else { 0.0 }
+    cycle_position(size) + Vec2::Y * if nested { footer_step(size) } else { 0.0 }
 }
 
 #[cfg(test)]
 pub fn cycle_position(size: Vec2) -> Vec2 {
-    controls_position(size) + Vec2::Y * utility_step(size) * 3.0
+    controls_position(size) + Vec2::Y * footer_step(size) * 3.0
 }
 
 /// The persistent half-distance control sits beside the A/S/D charging row.
@@ -448,7 +448,7 @@ pub fn minus_half_position(size: Vec2) -> Vec2 {
 
 #[cfg(test)]
 pub fn hold_position(size: Vec2) -> Vec2 {
-    cycle_position(size) - Vec2::Y * utility_step(size)
+    cycle_position(size) - Vec2::Y * footer_step(size)
 }
 
 #[cfg(test)]
@@ -458,7 +458,7 @@ pub fn controls_position(size: Vec2) -> Vec2 {
 
 #[cfg(test)]
 pub fn sound_position(size: Vec2) -> Vec2 {
-    controls_position(size) + Vec2::Y * utility_step(size)
+    controls_position(size) + Vec2::Y * footer_step(size)
 }
 
 fn clock_position(size: Vec2) -> Vec2 {
@@ -894,7 +894,7 @@ mod tests {
     }
 
     #[test]
-    fn utility_rows_share_a_scaled_column_and_half_sits_beside_charging() {
+    fn footer_rows_share_a_scaled_column_and_half_sits_beside_charging() {
         for size in [
             Vec2::new(440.0, 320.0),
             Vec2::new(960.0, 640.0),

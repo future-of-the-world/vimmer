@@ -444,7 +444,7 @@ fn verify_pixels(
     (mode, return_visible): (Mode, bool),
     ink_dot: Option<(Vec2, bool)>,
 ) {
-    let utility = scene::UtilityLayout::new(size, mode, return_visible);
+    let footer = scene::FooterLayout::new(size, mode, return_visible);
     let pixel = |point| sample(image, size, point);
     assert_eq!(pixel(Vec2::ZERO)[3], 255, "blank/incomplete GPU readback");
     let near = |a: [u8; 4], b: [u8; 4]| (0..3).all(|i| a[i].abs_diff(b[i]) <= 3);
@@ -467,14 +467,14 @@ fn verify_pixels(
     }
     if hidden {
         // Paper is exclusive to controls, so any surviving keycap/backing in a
-        // reserved HUD slot is a failure. Check every row, not only utility text.
+        // reserved HUD slot is a failure. Check every row, not only footer text.
         let scale = scene::ui_scale(size);
         for group in Group::ALL
             .into_iter()
             .filter(|g| !matches!(g, Group::ClearInk | Group::Pen))
             .filter(|g| *g != Group::HubReturn || return_visible)
         {
-            let slot = group.slot(size, mode, &utility);
+            let slot = group.slot(size, mode, &footer);
             let mut y = slot.min.y + 2.0 * scale;
             while y < slot.max.y - 2.0 * scale {
                 let mut x = slot.min.x + 2.0 * scale;
@@ -496,11 +496,11 @@ fn verify_pixels(
     }
     let end_visible = rows.iter().any(|(group, _)| *group == Group::EndCycle);
     let unused = if !cycle_visible {
-        vec![utility.row(4), utility.row(3)]
+        vec![footer.row(4), footer.row(3)]
     } else if !end_visible {
         // The nesting note returns to the lower row after closing the last
         // nested cycle; its old backing and text must disappear.
-        vec![utility.row(4)]
+        vec![footer.row(4)]
     } else {
         Vec::new()
     };

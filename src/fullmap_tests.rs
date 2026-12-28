@@ -305,16 +305,16 @@ fn escape_exit_rejects_hidden_mouse_targets_until_a_new_normal_view_click() {
     ] {
         let mut app = app(true);
         app.world_mut().resource_mut::<Preferences>().motion = MotionMode::None;
-        let utility = scene::UtilityLayout::for_game(size, Some(app.world().resource::<Game>()));
+        let footer = scene::FooterLayout::for_game(size, Some(app.world().resource::<Game>()));
         let point = match hit {
             Hit::Key(direction) => key_position(direction, size),
             Hit::Speed(index) => speed_key_position(index, size),
             Hit::MinusHalf => scene::minus_half_position(size),
-            Hit::Sound => utility.row(1) + Vec2::X,
-            Hit::Controls => utility.row(0) + Vec2::X,
+            Hit::Sound => footer.row(1) + Vec2::X,
+            Hit::Controls => footer.row(0) + Vec2::X,
         };
         let cursor = Vec2::new(point.x + size.x * 0.5, size.y * 0.5 - point.y);
-        assert_eq!(hit_at_layout(cursor, size, &utility), Some(hit));
+        assert_eq!(hit_at_layout(cursor, size, &footer), Some(hit));
         tests::window_mut(&mut app).set_cursor_position(Some(cursor));
         app.world_mut()
             .resource_mut::<ButtonInput<MouseButton>>()

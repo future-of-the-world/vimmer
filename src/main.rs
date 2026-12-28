@@ -851,7 +851,7 @@ fn speed_key_position(index: usize, size: Vec2) -> Vec2 {
 
 fn key_position(direction: Direction, size: Vec2) -> Vec2 {
     let (left, spacing, row) = if scene::compact_footer(size) {
-        // Pack directions above the charging column, beside the utility rows.
+        // Pack directions above the charging column, beside the footer rows.
         (34.0, 52.0, 89.0)
     } else {
         (
@@ -875,10 +875,10 @@ enum Hit {
 /// Hit testing uses the same logical-pixel layout as rendering, independent of DPI.
 #[cfg(test)]
 fn hit_at(cursor: Vec2, size: Vec2) -> Option<Hit> {
-    hit_at_layout(cursor, size, &scene::UtilityLayout::for_game(size, None))
+    hit_at_layout(cursor, size, &scene::FooterLayout::for_game(size, None))
 }
 
-fn hit_at_layout(cursor: Vec2, size: Vec2, utility: &scene::UtilityLayout) -> Option<Hit> {
+fn hit_at_layout(cursor: Vec2, size: Vec2, footer: &scene::FooterLayout) -> Option<Hit> {
     let p = Vec2::new(cursor.x - size.x * 0.5, size.y * 0.5 - cursor.y);
     let scale = scene::ui_scale(size);
     for d in Direction::ALL {
@@ -903,12 +903,9 @@ fn hit_at_layout(cursor: Vec2, size: Vec2, utility: &scene::UtilityLayout) -> Op
     if (-12.0..44.0).contains(&half_delta.x) && half_delta.y.abs() < 12.0 {
         return Some(Hit::MinusHalf);
     }
-    for (position, hit) in [
-        (utility.row(1), Hit::Sound),
-        (utility.row(0), Hit::Controls),
-    ] {
+    for (position, hit) in [(footer.row(1), Hit::Sound), (footer.row(0), Hit::Controls)] {
         let delta = (p - position) / scale;
-        if (0.0..152.0).contains(&delta.x) && delta.y.abs() < 10.0 * utility.text_scale {
+        if (0.0..152.0).contains(&delta.x) && delta.y.abs() < 10.0 * footer.text_scale {
             return Some(hit);
         }
     }
@@ -1049,7 +1046,7 @@ fn drive(
                 hit_at_layout(
                     p,
                     size,
-                    &scene::UtilityLayout::for_game(size, game.as_deref()),
+                    &scene::FooterLayout::for_game(size, game.as_deref()),
                 )
             })
         {
@@ -1377,7 +1374,7 @@ fn paint(
     let _span = profile::span(profile::Stage::MainPaint);
     let size = Vec2::new(window.width(), window.height());
     let fullmap = map.as_ref().is_some_and(|m| m.active);
-    let utility = scene::UtilityLayout::for_game(size, game.as_deref());
+    let footer = scene::FooterLayout::for_game(size, game.as_deref());
     let pose = crate::map_view::display_pose(map.as_deref(), motion.pose(prefs.motion.reduced()));
     // The fullmap paper is already projected in screen coordinates relative
     // to the followed pose. Leave the mobile Canvas camera parked underneath.
@@ -1495,9 +1492,9 @@ fn paint(
                         text.0 = label;
                     }
                 }
-                utility.row(2)
+                footer.row(2)
             }
-            SceneNode::CycleLabel => utility.row(if motion.has_nested_cycle() { 4 } else { 3 }),
+            SceneNode::CycleLabel => footer.row(if motion.has_nested_cycle() { 4 } else { 3 }),
             SceneNode::EndCycleLabel => {
                 if let Some(mut text) = text {
                     let nested = motion.nested_cycle_depth();
@@ -1506,20 +1503,20 @@ fn paint(
                         text.0 = label;
                     }
                 }
-                utility.row(3)
+                footer.row(3)
             }
             SceneNode::MinusHalfLabel => {
                 scene::minus_half_position(size)
                     + Vec2::X * SPEED_AMOUNT_OFFSET * scene::ui_scale(size)
             }
             SceneNode::MinusHalfKeyLabel => scene::minus_half_position(size),
-            SceneNode::ControlsLabel => utility.row(0),
-            SceneNode::PenLabel => utility.pen(),
-            SceneNode::LinkLabel => utility.link(),
+            SceneNode::ControlsLabel => footer.row(0),
+            SceneNode::PenLabel => footer.pen(),
+            SceneNode::LinkLabel => footer.link(),
             #[cfg(any(test, target_arch = "wasm32"))]
-            SceneNode::ExportLabel => utility.export(),
+            SceneNode::ExportLabel => footer.export(),
             #[cfg(any(test, target_arch = "wasm32"))]
-            SceneNode::TextLabel => utility.text(),
+            SceneNode::TextLabel => footer.text(),
             SceneNode::HubReturnLabel | SceneNode::ClearInkLabel => {
                 let action = if matches!(node, SceneNode::HubReturnLabel) {
                     game::HeldAction::Hub
@@ -1535,9 +1532,9 @@ fn paint(
                     }
                 }
                 if action == game::HeldAction::Hub {
-                    utility.row(-1)
+                    footer.row(-1)
                 } else {
-                    utility.clear()
+                    footer.clear()
                 }
             }
             SceneNode::SpeedKey(_) | SceneNode::MinusHalfKey => {
@@ -1562,7 +1559,7 @@ fn paint(
                         text.0 = label;
                     }
                 }
-                utility.row(1)
+                footer.row(1)
             }
             SceneNode::Key(d) => {
                 let held = motion.focused
@@ -3930,7 +3927,7 @@ mod tests {
     }
 
     #[test]
-    fn ecs_utility_labels_are_clickable() {
+    fn ecs_footer_labels_are_clickable() {
         let mut app = input_app();
         let size = Vec2::new(960.0, 640.0);
         let p = scene::sound_position(size) + Vec2::X * 60.0;
