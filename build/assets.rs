@@ -71,12 +71,15 @@ impl Site<'_> {
         replace(text, "__VIMMER_LICENSE__", &self.urls["LICENSE.txt"])?;
         // The colophon offers the repository only once the manifest names one. Optional tokens are
         // removed where they have nothing to show: Canvas has no colophon, Doom may be disabled.
-        let source = self.repository.as_deref().map_or(String::new(), |repository| {
-            format!(
-                "<span aria-hidden=\"true\">·</span>\
+        let source = self
+            .repository
+            .as_deref()
+            .map_or(String::new(), |repository| {
+                format!(
+                    "<span aria-hidden=\"true\">·</span>\
                  <a href=\"{repository}\">GitHub</a>"
-            )
-        });
+                )
+            });
         *text = text.replace("<!-- VIMMER_SOURCE -->", &source);
         *text = text.replace(
             "__VIMMER_FONT_LICENSE__",

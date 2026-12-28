@@ -39,7 +39,7 @@ jobs:
           version=$(sed -n '/^name = "wasm-bindgen"$/,/^$/p' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')
           cargo install wasm-bindgen-cli --version "$version" --locked
       # brotli makes build.rs publish .br sidecars; ALSA is linked by bevy_audio on Linux.
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends brotli libasound2-dev
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends brotli libasound2-dev libfontconfig1-dev
       - run: npm ci --prefix ton
       - run: npm ci --prefix tools/browser
       - run: ./bin/check
