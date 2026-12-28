@@ -4,10 +4,10 @@ async function report({MONITOR,DB},scope) {
   if (!snapshot) return;
   const {observed,seqno} = snapshot;
   const data = JSON.parse(snapshot.data);
-  const [network,...address] = scope.split(':');
+  const [network,...address] = scope.replace(/^engine:/,'').split(':');
   const result = {network,collection:address.join(':'),observed,seqno,snapshot:data,discovery:'unavailable'};
   try {
-    const index = await DB.prepare('SELECT ready,lt FROM checkpoint WHERE singleton=1 AND collection=?').bind(scope).first();
+    const index = await DB.prepare('SELECT lt=head_lt AND hash=head_hash AND NOT EXISTS(SELECT 1 FROM registered_items WHERE owner IS NULL) AS ready,lt FROM collection_sync WHERE singleton=1 AND collection=?').bind(network+':'+address.join(':')).first();
     const head = data.health.collection.lastTransactionLt;
     if (head!=null) result.discovery = index?.ready && BigInt(index.lt)>=BigInt(head) ? 'caught up at snapshot' : 'catching up';
   } catch (error) {

@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import { capture, monitoringWindow } from '../chain/monitoring.mjs';
+import { testEngine } from '../build/data-engine.mjs';
+import { engineBindings } from '../worker/engine-bindings.mjs';
 import assert from 'node:assert/strict';
 import { createShardAccount, internal } from '@ton/sandbox';
 import { createChain } from '../sim/chain.mjs';
@@ -165,13 +166,24 @@ test('snapshot history keeps distinct service generations, not wallets or partia
     if (fail && JSON.parse(options.body ?? '{}').method==='get_worker') return new Response(null,{status:503});
     return rpc(url,options);
   };
-  const poll = time=>capture(config,{MONITOR},time*1000,{fetcher,wait:async()=>{}});
+  const {monitor_collection}=testEngine();
+  const io=engineBindings(config,{MONITOR},fetcher);
+  // Activity aggregation has its own replay fixture. Exercise the real
+  // sampling and Rust publication boundary against the sandbox here.
+  const poll = time=>monitor_collection({async invoke(op,raw) {
+    if (op==='latest') return '0';
+    if (op==='publish') {
+      MONITOR.prepare('INSERT OR IGNORE INTO snapshots VALUES(?,?,?,?,?)').bind(...JSON.parse(raw)).run();
+      return '';
+    }
+    return io.invoke(op,raw);
+  }},'testnet:'+config.vimmersAddress,time);
   const first = chain.now;
   await poll(first);
   assert.equal(calls,19); // The collection and capacity reports share one primary Validator read.
   assert.equal(rows()[0].scope,'testnet:'+config.vimmersAddress);
   assert.equal(rows()[0].observed,first);
-  assert.equal(rows()[0].scheduled,first);
+  assert.equal(rows()[0].scheduled,first-first%900);
   assert.equal(rows()[0].seqno,42);
   const original = JSON.parse(rows()[0].data);
   assert.equal(original.health.controller.balanceNano,String((await chain.getContract(controller)).balance));
@@ -180,7 +192,7 @@ test('snapshot history keeps distinct service generations, not wallets or partia
   assert(!('admin' in original || 'treasury' in original));
   success(await send(admin,authorize(next.controller),collection));
   chain.now+=900;
-  await poll(first); // A delayed duplicate must not replace the first observation.
+  await poll(first+1); // A delayed duplicate must not replace the first observation.
   fail = true;
   await assert.rejects(poll(chain.now),/HTTP 503/);
   assert.equal(rows().length,1);
@@ -191,13 +203,6 @@ test('snapshot history keeps distinct service generations, not wallets or partia
   assert.deepEqual(JSON.parse(history[0].data),original);
   assert(Address.parse(original.controller).equals(controller));
   assert(Address.parse(JSON.parse(history[1].data).controller).equals(next.controller));
-});
-
-test('monitoring yields the discovery RPC window on every minute boundary',()=>{
-  assert.equal(monitoringWindow(0,45000),46100);
-  assert.equal(monitoringWindow(50000,45000),50000);
-  assert.equal(monitoringWindow(59000,45000),106100);
-  assert.equal(monitoringWindow(62000,45000),106100);
 });
 
 test('mint pays treasury once on acknowledgement, refunds duplicates and validation failures',async()=>{

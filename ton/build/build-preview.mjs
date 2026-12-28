@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { code } from '../cli/testnet.mjs';
+import { buildEngine } from './data-engine.mjs';
 
 // Use the exact public configuration of the verified gallery, not the deploy shell.
 const [bundle, directory] = process.argv.slice(2);
@@ -26,24 +26,23 @@ const worker = {
   absWorkingDir: join(cwd, 'ton'),
   bundle: true, minify: true, format: 'esm', target: 'es2022',
   inject: ['./protocol/vimmers-buffer.mjs'],
-  external: ['./vimmer_webp_bg.wasm'],
+  external: ['./vimmer_webp_bg.wasm','./vimmer_engine_bg.wasm'],
   plugins: [{
-    name: 'renderer',
+    name: 'wasm-bindings',
     setup(build) {
+      build.onResolve({ filter: /^\.\/vimmer_engine\.js$/ }, () => ({ path: resolve(directory, 'vimmer_engine.js') }));
       build.onResolve({ filter: /^\.\/vimmer_webp\.js$/ }, () => ({ path: resolve(directory, 'vimmer_webp.js') }));
     },
   }],
 };
 
 if (config.controllerCodeHash) {
-  const initializer = await code('mint/initializer');
-  if (initializer.hash().toString('hex') !== config.mintCode.initializer) throw Error('Wrong staged initializer');
+  buildEngine(directory);
   await build({
     ...worker,
     entryPoints: ['worker/gallery-worker.mjs'],
     outfile: resolve(directory,'discovery.mjs'),
-    define:{VIMMER_TON_CONFIG:JSON.stringify(config),
-      VIMMER_INITIALIZER:JSON.stringify(initializer.toBoc().toString('base64'))},
+    define:{VIMMER_TON_CONFIG:JSON.stringify(config)},
   });
 }
 

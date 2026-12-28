@@ -70,7 +70,7 @@ function readName(content) {
   return handle;
 }
 
-export function createReader(config, { drawingId, fetcher = fetch, wait = ms => new Promise(resolve => setTimeout(resolve, ms)), now = Date.now } = {}) {
+export function createReader(config, { drawingId, fetcher = fetch, wait = ms => new Promise(resolve => setTimeout(resolve, ms)), now = Date.now, lookup } = {}) {
   const network = tonNetwork(config.network);
   if (typeof drawingId!=='function') throw Error('Missing geometry verifier');
   const usesRegistry = Boolean(config.controllerCodeHash);
@@ -256,15 +256,20 @@ export function createReader(config, { drawingId, fetcher = fetch, wait = ms => 
     return Object.assign(new Error(message), { mintCode });
   }
 
-  async function prepareMint(bytes, handle, work, attempt) {
+  async function reviewMint(id, handle) {
     if (!validName(handle)) throw mintError(nameRule, 'INVALID_NAME');
-    const id = BigInt('0x'+geometry(bytes));
     if (await claimStatus(id) !== 0n) throw mintError('This drawing already has an on-chain claim.', 'DRAWING_CLAIMED');
     if (!usesRegistry) throw mintError('Minting is unavailable for this collection', 'MINT_PAUSED');
     const key = BigInt('0x'+beginCell().storeStringTail(handle.toLowerCase()).endCell().hash().toString('hex'));
     const resolved = await registryLookup(registryRead,vimmersContract,key,true);
     if (resolved !== noClaim) throw mintError('This name is already claimed (names are case-insensitive).', 'NAME_CLAIMED');
-    const {controller,pricing,route,revision,mintFee:price,mintPaused,codeCells,unit,receipts,template,compact,strokes,geometryMint} = await controllerTerms();
+    return controllerTerms();
+  }
+
+  async function prepareMint(bytes, handle, work, attempt) {
+    if (!validName(handle)) throw mintError(nameRule, 'INVALID_NAME');
+    const id = BigInt('0x'+geometry(bytes));
+    const {controller,pricing,route,revision,mintFee:price,mintPaused,codeCells,unit,receipts,template,compact,strokes,geometryMint} = await reviewMint(id,handle);
     if (!geometryMint) throw Error('Validator does not support VMA 1 geometry identity');
     if (mintPaused) throw mintError('Minting is paused on the contract.', 'MINT_PAUSED');
     const token = receipts && attempt ? BigInt('0x'+attempt.replaceAll('-','')) : undefined;
@@ -342,7 +347,8 @@ export function createReader(config, { drawingId, fetcher = fetch, wait = ms => 
     }
     const status = await claimStatus(id);
     if (status===1n || (outcome.state==='minted' && status!==2n)) return {state:'submitted'};
-    const item = status===2n ? await mintedDrawing(id) : null;
+    const item = status===2n ? await (lookup ?? mintedDrawing)(id) : null;
+    if (status===2n && !item) return {state:'submitted'};
     if (outcome.state==='minted') return {state:'minted',item};
     if (outcome.state==='declined') return {state:'declined',item};
     if (item) return {state:'drawing',item};
@@ -545,7 +551,7 @@ export function createReader(config, { drawingId, fetcher = fetch, wait = ms => 
   }
   const gallery = { matchesId, page, drawings, prepareMint, confirmedMint, previewBytes, mintedDrawing,
     address:format(vimmersContract), network:config.network };
-  if (usesRegistry) return { ...gallery, search, discoverMints, mintOutcome };
+  if (usesRegistry) return { ...gallery, search, discoverMints, mintOutcome, reviewMint };
   // Retain the frozen market contract API for historical collections.
   return { ...gallery, market, prepareOffer, offerPage, getOffer, prepareOfferAction };
 }

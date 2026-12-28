@@ -190,14 +190,16 @@ def publish(args, environment, output):
         if (Path(tmp) / "discovery.mjs").exists():
             if not args.discovery_db or not args.monitoring_db:
                 raise ValueError("Registry gallery requires --discovery-db and --monitoring-db")
-            assets.update(binding="ASSETS", run_worker_first=["/api/search", "/api/status", "/api/drawings/*"])
+            assets.update(binding="ASSETS", run_worker_first=["/api/*"])
             # The reader refuses redirects on RPC reads; that needs this flag.
             site.update(
                 main="discovery.mjs",
                 compatibility_flags=["fetch_redirect_error"],
                 d1_databases=[{"binding": "DB", "database_id": args.discovery_db},
                               {"binding": "MONITOR", "database_id": args.monitoring_db}],
-                triggers={"crons": ["* * * * *", "*/15 * * * *"]},
+                triggers={"crons": []},
+                durable_objects={"bindings": [{"name": "COLLECTION_SYNC", "class_name": "CollectionSync"}]},
+                migrations=[{"tag": "collection-sync-v1", "new_sqlite_classes": ["CollectionSync"]}],
                 ratelimits=[{"name": "SEARCH_LIMIT", "namespace_id": "67",
                              "simple": {"limit": 30, "period": 60}},
                             {"name": "DRAWING_LIMIT", "namespace_id": "68",
@@ -207,7 +209,7 @@ def publish(args, environment, output):
             raise ValueError("Discovery and monitoring require a registry gallery")
         art = worker_config(f"vimmer-preview-{name}", urlsplit(sites["preview"]).hostname)
         art.update(main="worker.mjs", compatibility_flags=["fetch_redirect_error"])
-        # The preview reads and writes verified drawing bytes in the registry gallery's index.
+        # Preview reads the same committed artwork as the gallery.
         if args.discovery_db:
             art.update(d1_databases=[{"binding": "DB", "database_id": args.discovery_db}])
         publish_worker(tmp, art)

@@ -1,6 +1,6 @@
 import { Address, Cell } from '@ton/core';
 import { approvedService } from '../protocol/contract-releases.mjs';
-import { transactionHash, verifiedPage } from './discovery.mjs';
+import { transactionHash, verifiedPage } from './history-page.mjs';
 
 const shares = ['treasury','collection','controller','validator','workers','pricing','drawings','names'];
 const amounts = ['revenue','refunds',...shares];

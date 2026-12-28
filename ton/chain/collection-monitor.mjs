@@ -103,15 +103,14 @@ export function accountHealth(cell,address,role,schedule,now,worker) {
 
 // Pin all reads, including route discovery, to one masterchain block. This
 // is an RPC snapshot, not an independent proof of the returned chain state.
-export async function monitor(network,{fetcher=fetch,apiKey,wait=ms=>new Promise(resolve=>setTimeout(resolve,ms)),
-  nextWindow=time=>time}={}) {
+export async function monitor(network,{fetcher=fetch,apiKey,wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))}={}) {
   const {origin,testOnly} = tonNetwork(network);
   const format = address=>address.toString({testOnly,bounceable:false});
   let next = 0;
   async function read(path,params={}) {
     const post = path==='runGetMethod';
     const now = Date.now();
-    const delay = nextWindow(Math.max(now,next))-now;
+    const delay = next-now;
     if (delay>0) await wait(delay);
     next = Date.now()+(apiKey ? 110 : 1100);
     const url = new URL((path==='transactions' ? '/api/v3/' : '/api/v2/')+path,origin);

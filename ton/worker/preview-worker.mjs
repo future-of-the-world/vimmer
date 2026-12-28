@@ -1,25 +1,20 @@
 import { createReader } from '../chain/vimmers-reader.mjs';
 import { preview } from './preview.mjs';
 import { drawingId, render } from './art-engine.mjs';
-
-const key = value => Buffer.from(value.toString(16).padStart(64,'0'),'hex');
+import { artwork } from './drawing-store.mjs';
 
 export default {
-  fetch(request, env, context) {
-    const { DB } = env;
-    const reader = createReader(VIMMER_TON_CONFIG,{drawingId});
-    return preview(request, context, {
-      cache: caches.default,
-      namespace: VIMMER_TON_CONFIG.network + ':' + VIMMER_TON_CONFIG.vimmersAddress,
-      // Stored bytes entered through a verified chain read; the preview checks their geometry again.
-      load: async value => {
-        const row = await DB.prepare('SELECT bytes FROM drawing_bytes WHERE id=?').bind(key(value)).first();
-        return row ? new Uint8Array(row.bytes) : null;
-      },
-      save: (value, bytes) => DB.prepare('INSERT OR IGNORE INTO drawing_bytes VALUES(?,?)').bind(key(value),Buffer.from(bytes)).run(),
-      read: reader.previewBytes,
-      matchesId: reader.matchesId,
-      render,
+  fetch(request,env,context) {
+    const config=VIMMER_TON_CONFIG;
+    const namespace=config.network+':'+config.vimmersAddress;
+    const read=config.controllerCodeHash ? async value=>{
+      const id=value.toString(16).padStart(64,'0');
+      const data=await artwork(env.DB,namespace,[id]);
+      return data[id] ? Uint8Array.from(Buffer.from(data[id],'base64')) : null;
+    } : createReader(config,{drawingId}).previewBytes;
+    return preview(request,context,{
+      cache:caches.default,namespace,read,render,
+      matchesId:(bytes,id)=>Buffer.from(drawingId(bytes)).toString('hex')===id,
     });
   },
 };

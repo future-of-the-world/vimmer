@@ -1,6 +1,4 @@
-// `load` reads bytes stored by PUT /api/drawings/<id> or an earlier render;
-// `save` stores what `read` returned from the chain. Both are optional.
-export async function preview(request, context, { cache, read, render, namespace, load, save, matchesId }) {
+export async function preview(request, context, { cache, read, render, namespace, matchesId }) {
   const url = new URL(request.url);
   const match = /^\/([0-9a-f]{64})\.webp$/.exec(url.pathname);
   const error = (status, headers) => new Response(null, {
@@ -16,14 +14,8 @@ export async function preview(request, context, { cache, read, render, namespace
   try {
     let response = await cache.match(key);
     if (!response) {
-      // Stored bytes are verified again before use; a missing or damaged
-      // row falls back to the chain, which is the only other source.
-      const stored = load ? await load(value).catch(() => null) : null;
-      let bytes = stored?.length && matchesId(stored,id) ? stored : null;
-      if (!bytes) {
-        bytes = await read(value);
-        if (bytes && save) context.waitUntil(Promise.resolve(save(value, bytes)).catch(() => {}));
-      }
+      const bytes = await read(value);
+      if (bytes && matchesId && !matchesId(bytes,id)) throw Error('Invalid stored drawing');
       if (!bytes) return error(404);
       response = new Response(render(bytes), { headers: {
         'Content-Type': 'image/webp',

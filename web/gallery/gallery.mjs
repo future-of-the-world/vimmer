@@ -385,7 +385,7 @@ async function loadMatches(view, owner) {
             view.rows.delete(row.id);
           }
         }
-        // Publish each batch before waiting on another public RPC request.
+        // Publish each batch before loading the next artwork batch.
         const batchSize = 50;
         for (let i = 0; i < remote.length; i += batchSize) {
           if (i && finding && query.value.trim().toLowerCase() !== prefix) break;
@@ -777,7 +777,7 @@ async function addDraft(record, fresh = false, recovered = false) {
     return;
   }
   let editor, entry, item, reading, polling;
-  const local = { open, confirm, check, restore, resume, state: 'DRAFT', setState, offered: false,
+  const local = { open, confirm, check, restore, resume, state: 'DRAFT', setState,
     stale: owner => item?.cached && item.ownerKey === owner,
     recover(mint) {
       if (!item && local.state==='DRAFT' && !record.mint) setState('MINTING',mint);
@@ -796,7 +796,7 @@ async function addDraft(record, fresh = false, recovered = false) {
 
   function open() {
     if (item) return openDetail(item);
-    (editor ??= createDraftEditor(record, fresh, shelve, unshelve, local)).show();
+    (editor ??= createDraftEditor(record, fresh, shelve, unshelve, local, id)).show();
   }
   function markDraft() {
     markCard(entry, local.state === 'MINTING' ? 'MINTING' : 'DRAFT');
@@ -857,14 +857,6 @@ async function addDraft(record, fresh = false, recovered = false) {
     } else {
       Object.assign(item, next);
       item.cached = false;
-    }
-    if (!local.offered) {
-      // Offer the bytes once the chain shows the mint: the gallery Worker
-      // verifies them against the Item and stores them for Find and previews.
-      local.offered = true;
-      const bytes = next.bytes ?? record.bytes;
-      void fetch('/api/drawings/' + id, { method: 'PUT', body: bytes, keepalive: bytes.length < 65536 })
-        .catch(() => { /* Indexer and preview fall back to their own chain reads. */ });
     }
     const { handle, ownerKey, address } = item;
     if (record.mint?.ownerKey !== ownerKey || record.mint?.address !== address ||
@@ -958,7 +950,7 @@ async function addDraft(record, fresh = false, recovered = false) {
   else if (!item) shelve();
 }
 
-function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
+function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local, id) {
   const draft = document.getElementById('draft-editor').content.firstElementChild.cloneNode(true);
   const picture = draft.querySelector('#draft-picture');
   const note = draft.querySelector('#draft-note');
@@ -1335,6 +1327,8 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local) {
       await response;
       if (!current()) return;
       local.setState('MINTING', { ...attempt, submitted: true });
+      // A failed scheduling hint cannot undo wallet submission.
+      void Promise.resolve().then(()=>reader.notifyMint?.(id)).catch(()=>{});
     } catch (error) {
       if (!current()) return;
       if (error?.name !== 'UserRejectsError') {
