@@ -1,39 +1,5 @@
 //! Opt-in real-window HUD regression: resize, render, and read back each island.
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use bevy::{
-        asset::RenderAssetUsages,
-        render::render_resource::{Extent3d, TextureDimension, TextureFormat},
-    };
-
-    #[test]
-    #[should_panic(expected = "blank/incomplete GPU readback")]
-    fn hidden_controls_checks_reject_transparent_captures() {
-        let image = Image::new_fill(
-            Extent3d {
-                width: 4,
-                height: 4,
-                depth_or_array_layers: 1,
-            },
-            TextureDimension::D2,
-            &[0, 0, 0, 0],
-            TextureFormat::Rgba8UnormSrgb,
-            RenderAssetUsages::default(),
-        );
-        verify_pixels(
-            &image,
-            Vec2::splat(4.0),
-            &[],
-            false,
-            true,
-            (Mode::Hub, false),
-            None,
-        );
-    }
-}
-
 use super::{CounterInkIndicator, Group, INK_DOT_RADIUS, INK_INDICATOR_RADIUS, Island, PAPER};
 use crate::{
     Preferences,
@@ -599,5 +565,39 @@ fn verify_pixels(
             y += 0.5;
         }
         assert!(ink > 5, "{group:?}: text/icons did not render on the card");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::{
+        asset::RenderAssetUsages,
+        render::render_resource::{Extent3d, TextureDimension, TextureFormat},
+    };
+
+    #[test]
+    #[should_panic(expected = "blank/incomplete GPU readback")]
+    fn hidden_controls_checks_reject_transparent_captures() {
+        let image = Image::new_fill(
+            Extent3d {
+                width: 4,
+                height: 4,
+                depth_or_array_layers: 1,
+            },
+            TextureDimension::D2,
+            &[0, 0, 0, 0],
+            TextureFormat::Rgba8UnormSrgb,
+            RenderAssetUsages::default(),
+        );
+        verify_pixels(
+            &image,
+            Vec2::splat(4.0),
+            &[],
+            false,
+            true,
+            (Mode::Hub, false),
+            None,
+        );
     }
 }
