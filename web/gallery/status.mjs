@@ -1,7 +1,10 @@
 const byId = id => document.getElementById(id);
-const text = (id,value) => { byId(id).textContent = value; };
+const text = (id,value) => {
+  const element=byId(id);
+  if (element.textContent!==value) element.textContent=value;
+};
 const notice = (message,warning) => { byId('notice').classList.toggle('warning',warning); text('notice',message); };
-const stamp = seconds => new Date(seconds*1000).toISOString().slice(0,16).replace('T',' ')+' UTC';
+const stamp = (seconds,precision=16) => new Date(seconds*1000).toISOString().slice(0,precision).replace('T',' ')+' UTC';
 const count = n => Number(n).toLocaleString('en-US');
 function grams(n) {
   const value = BigInt(n);
@@ -95,9 +98,14 @@ function history(series) {
   select(follow || index<0 ? days.length-1 : index);
 }
 
-function render({network,collection,observed,snapshot,activity,discovery}) {
+let rendered;
+function render({network,collection,observed,snapshot,activity,discovery,registered}) {
   text('network',network==='testnet'?'Testnet':'Mainnet');
-  text('updated','Snapshot '+stamp(observed)+' · Discovery '+discovery);
+  text('updated','Snapshot '+stamp(observed,19)+' · Discovery '+discovery);
+  // A heartbeat normally changes just the time. Leave the user's selected
+  // day, focus and account elements alone when the values haven't changed.
+  const values=JSON.stringify([snapshot,activity,registered,discovery]);
+  if (values===rendered) return;
   const {mintFeeNano,paused,draining,health,workers=[]} = snapshot;
   text('mint',mintFeeNano==null?'Mint price unavailable':
     'Mint price '+grams(mintFeeNano)+' GRAM'+(paused||draining?' · Paused':''));
@@ -106,7 +114,7 @@ function render({network,collection,observed,snapshot,activity,discovery}) {
   byId('activity').hidden = !activity?.through;
   if (activity?.through) {
     const {totals,days} = activity;
-    metrics(byId('counts'),[['Registered NFTs',count(totals.registered)],['Accepted requests',count(totals.admitted)],
+    metrics(byId('counts'),[['Registered NFTs',count(discovery==='caught up at snapshot'?registered:totals.registered)],['Accepted requests',count(totals.admitted)],
       ['Settled',count(totals.settled)],['Refunded',count(totals.refunded)],['Reported declines',count(totals.declined)]]);
     history(days);
     metrics(byId('revenue'),[['Mint revenue',grams(totals.revenue)+' GRAM'],['Treasury',grams(totals.treasury)+' GRAM'],
@@ -123,6 +131,7 @@ function render({network,collection,observed,snapshot,activity,discovery}) {
   for (const element of [...accounts.children]) if (!visible.includes(element)) element.remove();
   for (const [i,element] of visible.entries()) if (accounts.children[i]!==element) accounts.insertBefore(element,accounts.children[i]??null);
   byId('report').hidden = false;
+  rendered=values;
 }
 
 let timer, pending, etag, observed;
@@ -143,7 +152,7 @@ async function refresh() {
       etag = response.headers.get('etag');
     }
     if (!request.signal.aborted) {
-      const stale = Date.now()/1000-observed>1800;
+      const stale = Date.now()/1000-observed>30;
       notice(stale?'Showing an older snapshot':'',stale);
     }
   } catch (error) {
@@ -151,7 +160,7 @@ async function refresh() {
     console.warn('[status]',error);
     notice(observed?'Could not refresh — showing last update':'Status unavailable — retrying…',true);
   } finally {
-    if (!request.signal.aborted && !document.hidden) timer = setTimeout(refresh,60000);
+    if (!request.signal.aborted && !document.hidden) timer = setTimeout(refresh,5000);
   }
 }
 document.addEventListener('visibilitychange',refresh);
