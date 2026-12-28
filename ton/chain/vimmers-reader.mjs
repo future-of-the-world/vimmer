@@ -6,7 +6,7 @@ import { itemStorage } from '../protocol/mint-pricing.mjs';
 import { registryLookup } from '../protocol/collection-registry.mjs';
 import { supportsReceipts } from '../protocol/contract-releases.mjs';
 import { checkedCode, checkRoute } from '../protocol/verify-contracts.mjs';
-import { walletMints, walletPage } from '../protocol/mint-history.mjs';
+import { walletMints } from '../protocol/mint-history.mjs';
 import { canvasBudget, readContentTree, submission, validationAllowance } from '../protocol/drawing-validator.mjs';
 import { collectionAddress, publicRpc, tonNetwork } from '../protocol/network.mjs';
 import { acceptOfferBody, actionAllowance, cancelOfferBody, nameRule,
@@ -297,20 +297,20 @@ export function createReader(config, { drawingId, fetcher = fetch, wait = ms => 
         url.searchParams.set('address',payer);
         url.searchParams.set('limit','32');
         if (cursor) {
-          url.searchParams.set('lt',String(cursor.prevTransactionLt));
-          url.searchParams.set('hash',hexId(cursor.prevTransactionHash));
+          url.searchParams.set('lt',cursor.previous);
+          url.searchParams.set('hash',cursor.previousHash);
           url.searchParams.set('archival','true');
         }
         pages.set(i,request(url.href,{method:'GET'},'getTransactions').then(({ok,result})=>{
           if (!ok || !Array.isArray(result) || result.length>32) throw Error('Wallet history unavailable');
-          return walletPage(payer,result);
+          return JSON.parse(engine.wallet_page(payer,JSON.stringify(result)));
         }));
       }
       const page = await pages.get(i);
-      if (cursor && page[0]?.lt!==cursor.prevTransactionLt) throw Error('Incomplete wallet history');
+      if (cursor && (page[0]?.lt!==cursor.previous || page[0]?.hash!==cursor.previousHash)) throw Error('Incomplete wallet history');
       transactions.push(...page);
-      const attempts = walletMints(payer,transactions,matchesId);
-      if (!token || attempts.some(a=>a.token===token) || page.length<32 || !page.at(-1).prevTransactionLt) return attempts;
+      const attempts = walletMints(engine,transactions);
+      if (!token || attempts.some(a=>a.token===token) || page.length<32 || page.at(-1).previous==='0') return attempts;
     }
     return [];
   }

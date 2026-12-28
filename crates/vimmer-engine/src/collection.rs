@@ -115,25 +115,7 @@ impl Collection {
             name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_'),
             "invalid name"
         );
-        let mut bytes = Vec::with_capacity(size);
-        let mut stack = vec![(&tree, 0)];
-        let mut visits = 0;
-        while let Some((cell, depth)) = stack.pop() {
-            visits += 1;
-            let bits = cell.data_len_bits();
-            ensure!(
-                visits <= 8300
-                    && depth <= 132
-                    && !cell.cell_type().is_exotic()
-                    && bits.is_multiple_of(8)
-                    && bytes.len() + bits / 8 <= size,
-                "invalid content tree"
-            );
-            if bits != 0 {
-                bytes.extend(cell.parser().read_bits(bits)?);
-            }
-            stack.extend(cell.refs().iter().rev().map(|child| (child, depth + 1)));
-        }
+        let bytes = content(&tree, size)?;
         ensure!(
             bytes.len() == size
                 && vimmer_script::drawing_id(&bytes).map_err(anyhow::Error::msg)?
@@ -149,6 +131,32 @@ impl Collection {
             observed,
         })
     }
+}
+
+// Expand logical occurrences, not only unique cells. Apply the same
+// bounds to artwork obtained from an Item and from wallet history.
+pub(crate) fn content(tree: &TonCell, size: usize) -> Result<Vec<u8>> {
+    let mut bytes = Vec::with_capacity(size.min(4096));
+    let mut stack = vec![(tree, 0)];
+    let mut visits = 0;
+    while let Some((cell, depth)) = stack.pop() {
+        visits += 1;
+        let bits = cell.data_len_bits();
+        ensure!(
+            visits <= 8300
+                && depth <= 132
+                && !cell.cell_type().is_exotic()
+                && bits.is_multiple_of(8)
+                && bytes.len() + bits / 8 <= size,
+            "invalid content tree"
+        );
+        if bits != 0 {
+            bytes.extend(cell.parser().read_bits(bits)?);
+        }
+        stack.extend(cell.refs().iter().rev().map(|child| (child, depth + 1)));
+    }
+
+    Ok(bytes)
 }
 
 // Issued without registration facts is a refusal, not a mint. Item activation

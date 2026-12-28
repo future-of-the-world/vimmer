@@ -303,10 +303,16 @@ test('wallet history identifies the submitted attempt, refund and actual winner 
   const win = await prepare(bytes,'First');
   await replay(competitor,[win.message]);
   await replay(artist,[drawing.message,name.message]);
-  const payments = (await chain.getTransactions(artist.address,{limit:32}))
-    .filter(tx=>tx.outMessages.size).map(tx=>({data:tx.raw.toBoc().toString('base64')}));
+  // Stop at the second quote: the first receipt has already arrived.
+  // Omitting arbitrary intervening transactions would leave a gap.
+  const history=await chain.getTransactions(artist.address,{limit:32});
+  const payment=history.find(tx=>tx.outMessages.values().some(m=>
+    m.body.bits.length>=32 && m.body.beginParse().preloadUint(32)===0x514d494e));
+  const payments=history.filter(tx=>tx.lt<=payment.lt).map(tx=>({data:tx.raw.toBoc().toString('base64')}));
+  await assert.rejects(freshReader([payments[0],payments[0]]).discoverMints(payer),/Incomplete wallet history/);
   const pending = freshReader(payments);
-  assert.equal((await pending.mintOutcome(drawing.id,tracked(drawing))).state,'submitted');
+  assert.equal((await pending.mintOutcome(name.id,tracked(name))).state,'submitted');
+  assert.equal((await pending.mintOutcome(drawing.id,tracked(drawing))).state,'drawing');
   assert.equal((await pending.discoverMints(payer)).length,2);
   const recovered = freshReader();
   const attempts = await recovered.discoverMints(payer);

@@ -4,6 +4,7 @@ use super::*;
 mod activity;
 mod health;
 mod live;
+mod payments;
 mod reads;
 mod settlement;
 use anyhow::Context;
