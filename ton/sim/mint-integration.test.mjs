@@ -14,6 +14,7 @@ import { setItemTemplateBody } from '../protocol/client.mjs';
 import { plan as makePlan, deploymentOptions } from '../cli/testnet.mjs';
 import { verifyGallery } from '../cli/testnet-deploy-verify.mjs';
 import { createReader } from '../chain/vimmers-reader.mjs';
+import { nodeEngine } from '../build/data-engine.mjs';
 import { canvasEngine } from '../build/canvas-engine.mjs';
 import { canvasBudget, maxMintBoc } from '../protocol/drawing-validator.mjs';
 
@@ -282,7 +283,7 @@ test('wallet history identifies the submitted attempt, refund and actual winner 
   const payer = artist.address.toRawString();
   const bytes = Buffer.from('564d4101e0','hex'), other = Buffer.from('564d4101e2','hex');
   const competitor = await chain.treasury('competitor');
-  const freshReader = (records)=>createReader(config,{...transport,fetcher:async(url,options)=>{
+  const freshReader = (records)=>createReader(config,{...transport,engine:nodeEngine(),fetcher:async(url,options)=>{
     if (!url.includes('/getTransactions')) return transport.fetcher(url,options);
     const wallet = Address.parse(new URL(url).searchParams.get('address'));
     assert(wallet.equals(artist.address));

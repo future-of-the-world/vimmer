@@ -7,7 +7,7 @@ import { artwork,identity } from '../protocol/drawing-item.mjs';
 import { canvasEngine } from '../build/canvas-engine.mjs';
 import { nodeEngine } from '../build/data-engine.mjs';
 import { engineBindings } from '../worker/engine-bindings.mjs';
-import { drawingRequest } from '../worker/drawing-store.mjs';
+import { database as bindings,drawingRequest } from '../worker/drawing-store.mjs';
 import { galleryReader } from '../gallery/gallery-reader.mjs';
 
 const engine=nodeEngine();
@@ -158,4 +158,30 @@ test('literal prefix search is bounded, scope checked and paginated',async t=>{
   assert.equal(new Set([...first.rows,...next.rows].map(r=>r.name)).size,63);
   assert.deepEqual((await (await find('cat_')).json()).rows.map(r=>r.name),['cat_','cat_1']);
   await assert.rejects(find('cat','client','other'),/unavailable/);
+});
+
+test('settlement survives eviction, lag, missing registration and competing refunds',async t=>{
+  const storage=bindings(database(t));
+  const attempt={payer:'wallet',controller:'controller',pricing:'pricing',id:'drawing',token:'aa',price:'9007199254740993'};
+  let evidence=null,claim=0,item=false;
+  const resolve=(input=attempt)=>engine.mint_outcome({async invoke(op,raw) {
+    if (op==='query') return storage.query(JSON.parse(raw));
+    if (op==='commit') return storage.batch(JSON.parse(raw));
+    if (op==='evidence' && evidence===undefined) throw Error('provider offline');
+    return JSON.stringify({claim,item,evidence}[op]);
+  }},JSON.stringify(input),true).then(JSON.parse);
+  assert.equal(await resolve(),null);
+  evidence={handle:'Cat',outcome:null};
+  assert.equal((await resolve()).state,'submitted');
+  evidence=null;
+  assert.equal((await resolve()).state,'submitted');
+  evidence={handle:'Cat',outcome:{state:'refunded',from:'controller',token:'aa',value:attempt.price}};
+  claim=2;
+  assert.equal((await resolve()).state,'submitted');
+  item=true;
+  assert.equal((await resolve()).state,'drawing');
+  evidence=undefined;
+  assert.equal((await resolve()).state,'drawing');
+  await assert.rejects(resolve({...attempt,price:'1'}),/refund amount/);
+  await assert.rejects(resolve({...attempt,token:'bb'}),/offline/);
 });

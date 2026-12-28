@@ -30,7 +30,7 @@ export class CollectionSync {
       if (this.hints.size<100 && !this.hints.has(body.id)) this.hints.set(body.id,Date.now()+60000);
       return Response.json(null);
     }
-    return mintRequest(config,this.env,this.fetcher,body);
+    return mintRequest(config,this.env,this.fetcher,body,engine);
   }
   async alarm() {
     const start=Date.now();

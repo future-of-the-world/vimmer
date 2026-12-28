@@ -830,8 +830,9 @@ async function addDraft(record, fresh = false, recovered = false) {
     update();
   }
   function remember(mint) {
+    const previous = record.mint;
     record.mint = mint;
-    const write = () => saveMint(record.id, mint);
+    const write = () => saveMint(record.id, mint, previous);
     if (editor) editor.enqueue(write);
     else void write().catch(() => { /* Keep the in-memory state when storage is disabled. */ });
   }
@@ -1230,7 +1231,29 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local, i
     const current = () => draft.open && epoch === draftEpoch && walletKey() === payer && record.mint === previous;
     const reviewed = quote;
     if (reviewed && local.state === 'DRAFT') {
-      await requestMint(reviewed.message, newAttempt(reviewed, payer));
+      working = true;
+      controls();
+      const attempt = newAttempt(reviewed, payer);
+      try {
+        await saving;
+        if (!current() || quote !== reviewed) return;
+        if (!await reserveRetry(record.id, null, attempt)) {
+          note.textContent = 'Mint changed — reload to sync';
+          return;
+        }
+        if (!current() || quote !== reviewed) {
+          await saveMint(record.id, null, attempt);
+          return;
+        }
+      } catch (error) {
+        console.warn('[mint] save draft', error);
+        storageNote.textContent = 'Could not save draft';
+        return;
+      } finally {
+        working = false;
+        controls();
+      }
+      await requestMint(reviewed.message, attempt);
       return;
     }
     let retry;
@@ -1281,7 +1304,10 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local, i
         }
         return;
       }
-      if (!current()) return;
+      if (!current()) {
+        await saveMint(record.id, previous, attempt);
+        return;
+      }
       retry = attempt;
       quote = prepared;
     } catch (error) {

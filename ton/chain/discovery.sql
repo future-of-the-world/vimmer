@@ -27,3 +27,13 @@ CREATE TABLE IF NOT EXISTS ownership_sweep (
   singleton INTEGER PRIMARY KEY CHECK(singleton=1),
   cursor TEXT NOT NULL, started INTEGER NOT NULL, covered_since INTEGER
 ) STRICT;
+
+-- Only verified outgoing wallet messages enter this per-collection ledger.
+-- Neither draft bytes nor signing requests are uploaded.
+CREATE TABLE IF NOT EXISTS mint_attempts (
+  payer TEXT NOT NULL, token TEXT NOT NULL, id TEXT NOT NULL,
+  controller TEXT NOT NULL, pricing TEXT NOT NULL,
+  state TEXT NOT NULL CHECK(state IN ('submitted','minted','declined','drawing','name','refunded')),
+  refund TEXT, registered INTEGER NOT NULL CHECK(registered IN (0,1)),
+  PRIMARY KEY(payer,token,id,controller,pricing)
+) STRICT, WITHOUT ROWID;

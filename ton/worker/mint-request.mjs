@@ -1,6 +1,6 @@
 import { createReader } from '../chain/vimmers-reader.mjs';
 import { validName } from '../protocol/client.mjs';
-import { drawingKey } from './drawing-store.mjs';
+import { database,drawingKey } from './drawing-store.mjs';
 import { drawingId } from './art-engine.mjs';
 
 const reply=value=>new Response(JSON.stringify(value,(_,v)=>typeof v==='bigint'?String(v):v),
@@ -10,10 +10,10 @@ const account=value=>typeof value==='string' && /^-?\d:[a-f0-9]{64}$/.test(value
 
 // No general proxy: only the protocol reader can choose a getter, account
 // route or history cursor. The browser independently replays the mint checks.
-export async function mintRequest(config,env,fetcher,body) {
+export async function mintRequest(config,env,fetcher,body,engine) {
   const {operation,id,handle,payer,token,controller,pricing,price}=body??{};
   const responses=[];
-  const reader=createReader(config,{drawingId,wait:async()=>{},
+  const reader=createReader(config,{drawingId,engine,ledger:database(env.DB),wait:async()=>{},
     lookup:async key=>!!await env.DB.prepare('SELECT 1 FROM registered_items WHERE id=? AND owner IS NOT NULL')
       .bind(key.toString(16).padStart(64,'0')).first(),
     fetcher:async(url,options)=>{

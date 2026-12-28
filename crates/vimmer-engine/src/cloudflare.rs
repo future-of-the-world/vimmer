@@ -5,6 +5,7 @@ mod activity;
 mod health;
 mod live;
 mod reads;
+mod settlement;
 use anyhow::Context;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::Deserialize;

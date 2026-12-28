@@ -70,7 +70,7 @@ function readName(content) {
   return handle;
 }
 
-export function createReader(config, { drawingId, fetcher = fetch, wait = ms => new Promise(resolve => setTimeout(resolve, ms)), now = Date.now, lookup } = {}) {
+export function createReader(config, { drawingId, fetcher = fetch, wait = ms => new Promise(resolve => setTimeout(resolve, ms)), now = Date.now, lookup, engine, ledger } = {}) {
   const network = tonNetwork(config.network);
   if (typeof drawingId!=='function') throw Error('Missing geometry verifier');
   const usesRegistry = Boolean(config.controllerCodeHash);
@@ -315,6 +315,14 @@ export function createReader(config, { drawingId, fetcher = fetch, wait = ms => 
     return [];
   }
 
+  async function verifiedRoute({controller,pricing}) {
+    const issuer=Address.parse(controller);
+    const code=checkedCode(await state(issuer),'controller',config);
+    const tariff=checkedCode(await state(Address.parse(pricing)),'pricing',config);
+    return supportsReceipts(code,tariff) &&
+      stackValue(await get(issuer,'get_config'),4,'address').equals(vimmersContract);
+  }
+
   async function discoverMints(payer) {
     const found = [], seen = new Set(), verified = new Set();
     for (const attempt of await history(payer)) {
@@ -322,11 +330,7 @@ export function createReader(config, { drawingId, fetcher = fetch, wait = ms => 
       if (seen.has(id)) continue;
       const key = controller+':'+pricing;
       if (!verified.has(key)) {
-        const issuer = Address.parse(controller);
-        const code = checkedCode(await state(issuer),'controller',config);
-        const tariff = checkedCode(await state(Address.parse(pricing)),'pricing',config);
-        if (!supportsReceipts(code,tariff) ||
-            !stackValue(await get(issuer,'get_config'),4,'address').equals(vimmersContract)) continue;
+        if (!await verifiedRoute(attempt)) continue;
         verified.add(key);
       }
       seen.add(id);
@@ -337,24 +341,30 @@ export function createReader(config, { drawingId, fetcher = fetch, wait = ms => 
   }
 
   async function mintOutcome(id,mint) {
-    const attempt = (await history(mint.payer,mint.token)).find(a=>a.id===hexId(id) && a.token===mint.token &&
-      a.controller===mint.controller && a.pricing===mint.pricing);
-    if (!attempt) return null;
-    const {outcome,handle} = attempt;
-    if (!outcome) return {state:'submitted'};
-    if (outcome.state==='refunded' && mint.price!=null && outcome.value!==BigInt(mint.price)) {
-      throw Error('Unexpected mint refund amount');
-    }
-    const status = await claimStatus(id);
-    if (status===1n || (outcome.state==='minted' && status!==2n)) return {state:'submitted'};
-    const item = status===2n ? await (lookup ?? mintedDrawing)(id) : null;
-    if (status===2n && !item) return {state:'submitted'};
-    if (outcome.state==='minted') return {state:'minted',item};
-    if (outcome.state==='declined') return {state:'declined',item};
-    if (item) return {state:'drawing',item};
-    const key = BigInt('0x'+beginCell().storeStringTail(handle.toLowerCase()).endCell().hash().toString('hex'));
-    const name = await registryLookup(registryRead,vimmersContract,key,true);
-    return {state:name!==noClaim && name!==id ? 'name' : 'refunded'};
+    const encode=value=>JSON.stringify(value,(_,v)=>typeof v==='bigint'?String(v):v);
+    const io={async invoke(op,raw) {
+      switch (op) {
+        case 'query':return ledger.query(JSON.parse(raw));
+        case 'commit':return ledger.batch(JSON.parse(raw));
+        case 'evidence': {
+          const attempt=(await history(mint.payer,mint.token)).find(a=>a.id===hexId(id) && a.token===mint.token &&
+            a.controller===mint.controller && a.pricing===mint.pricing);
+          if (!attempt) return 'null';
+          if (!await verifiedRoute(attempt)) throw Error('Wrong mint route');
+          return encode({handle:attempt.handle,outcome:attempt.outcome});
+        }
+        case 'claim':return String(await claimStatus(id));
+        case 'item':return encode(await (lookup ?? mintedDrawing)(id));
+        case 'name': {
+          const key=BigInt('0x'+beginCell().storeStringTail(JSON.parse(raw).toLowerCase()).endCell().hash().toString('hex'));
+          const name=await registryLookup(registryRead,vimmersContract,key,true);
+          return name===noClaim?'-1':hexId(name);
+        }
+        default:throw Error('Unknown settlement read');
+      }
+    }};
+    try {return JSON.parse(await engine.mint_outcome(io,encode({...mint,id:hexId(id)}),!!ledger));}
+    catch (error) {throw Error(String(error));}
   }
 
   async function page(offset = 0, ownerKey) {
