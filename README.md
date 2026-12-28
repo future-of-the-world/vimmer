@@ -1,4 +1,4 @@
-[![License: MIT](https://img.shields.io/badge/License-MIT-353b34?labelColor=565e54)](LICENSE) ![Rust 1.95+](https://img.shields.io/badge/Rust-1.95%2B-353b34?labelColor=565e54) [![Website](https://img.shields.io/badge/Website-vimmer.fun-353b34?labelColor=565e54)](https://vimmer.fun)
+[![License: MIT](https://img.shields.io/badge/License-MIT-238636?labelColor=565e54)](LICENSE) ![Rust 1.95+](https://img.shields.io/badge/Rust-1.95%2B-c75200?labelColor=565e54) [![Website](https://img.shields.io/badge/Website-vimmer.fun-0969da?labelColor=565e54)](https://vimmer.fun) [![Testnet: vimmer.dev](https://img.shields.io/badge/Testnet-vimmer.dev-8250df?labelColor=565e54)](https://vimmer.dev)
 
 # Vimmer
 
