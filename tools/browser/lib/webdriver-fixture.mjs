@@ -7,15 +7,24 @@ import { pipeline } from 'node:stream/promises';
 export async function startFixture(html, upstream) {
   const server = createServer(async (req, res) => {
     const path = req.url.split('?')[0];
-    if (!['GET', 'HEAD'].includes(req.method)) { res.writeHead(405).end(); return; }
+    if (!['GET', 'HEAD'].includes(req.method)) {
+      res.writeHead(405).end();
+      return;
+    }
     if (path === '/' || path === '/index.html') {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
       res.end(req.method === 'HEAD' ? undefined : html);
       return;
     }
-    const fingerprinted = /^\/_immutable\/[a-f0-9]{32}\/(?:vimmer\.js|vimmer_bg\.wasm|assets\/vimmy\.svg|assets\/doom\/freedoom1\.wad\.zlib)$/.test(path);
+    const fingerprinted =
+      /^\/_immutable\/[a-f0-9]{32}\/(?:vimmer\.js|vimmer_bg\.wasm|assets\/vimmy\.svg|assets\/doom\/freedoom1\.wad\.zlib)$/.test(
+        path,
+      );
     const fixed = ['/asset-manifest.json', '/vimmer.js', '/vimmer_bg.wasm', '/assets/vimmy.svg'].includes(path);
-    if (!fingerprinted && !fixed) { res.writeHead(404).end(); return; }
+    if (!fingerprinted && !fixed) {
+      res.writeHead(404).end();
+      return;
+    }
     const abort = new AbortController();
     res.on('close', () => abort.abort());
     try {
@@ -40,8 +49,16 @@ export async function startFixture(html, upstream) {
       res.end();
     }
   });
-  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
-  return { url: `http://127.0.0.1:${server.address().port}/`, close: () => new Promise(resolve => {
-    server.close(resolve); server.closeAllConnections();
-  }) };
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  return {
+    url: `http://127.0.0.1:${server.address().port}/`,
+    close: () =>
+      new Promise(resolve => {
+        server.close(resolve);
+        server.closeAllConnections();
+      }),
+  };
 }

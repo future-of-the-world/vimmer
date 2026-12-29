@@ -1,18 +1,31 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { checkPageErrors, validateAnchorOverlap, validatePhase, validateView, verifyCopy } from '../lib/perf-admission.mjs';
+import {
+  checkPageErrors,
+  validateAnchorOverlap,
+  validatePhase,
+  validateView,
+  verifyCopy,
+} from '../lib/perf-admission.mjs';
 
 function fixture(mode = 'canvas', fullmap = true) {
   const state = { mode, fullmap, cell: ['0', '0'], half: [0, 0], replaying: true };
   const view = { origin: ['0', '0'], center: [0, 0], settled_segments: 20000 };
   const before = { public: structuredClone(state), map_view: structuredClone(view) };
-  const raw = { rust: { public: state, map_view: view, map_framing: 'follow' },
-    runtimeErrors: [], visibility: 'visible', focused: true, admission: { blur: 0, hidden: 0 }, droppedFrames: 0 };
+  const raw = {
+    rust: { public: state, map_view: view, map_framing: 'follow' },
+    runtimeErrors: [],
+    visibility: 'visible',
+    focused: true,
+    admission: { blur: 0, hidden: 0 },
+    droppedFrames: 0,
+  };
   return { before, raw };
 }
 
 test('diagnostic absence cannot pass performance admission', () => {
-  const { raw } = fixture(); raw.rust = null;
+  const { raw } = fixture();
+  raw.rust = null;
   assert.throws(() => validatePhase('canvas-idle', null, raw, true), /diagnostic admission/);
   assert.equal(validatePhase('canvas-idle', null, raw, false), false);
 });
@@ -25,8 +38,7 @@ test('Canvas startup observations reject the old hub scene', () => {
 });
 
 test('requested DPR and actual logical/backing dimensions are checked', () => {
-  const view = { css: [960, 640], backing: [1920, 1280],
-    rust: { logical: [960, 640], physical: [1920, 1280] } };
+  const view = { css: [960, 640], backing: [1920, 1280], rust: { logical: [960, 640], physical: [1920, 1280] } };
   validateView(view, 2, '2');
   assert.throws(() => validateView(view, 1, '2'), /DPR/);
   view.rust.logical[0] = 480;
@@ -51,13 +63,29 @@ test('an empty dense scene and ended playback fail admission', () => {
 
 test('paired overlap admission checks toggles, sampler calls, and anchor partitions', () => {
   const counts = (requests = 0, overlap_anchors = 0, new_anchors = 0) => ({ requests, overlap_anchors, new_anchors });
-  const anchor_overlap = { eligible_equal_key: counts(), eligible_changed_key: counts(),
-    cold_or_post_inactivity: counts(), generation_changed: counts(), ink_revision_changed: counts() };
-  const census = { anchor_overlap, totals: { requests: 1, invariant_failures: 0,
-    matching_key_opportunities: 0, requested_window_anchors_q: { sum: 10 } },
-    actual_retained_sample_bytes: 0, persistent_metadata_bytes_including_stage_totals: 800 };
-  const after = { map_builder: 'split_lean', stages: [{ name: 'fullmap_sample', calls: 1 }],
-    settled_sample_shadow_census: census };
+  const anchor_overlap = {
+    eligible_equal_key: counts(),
+    eligible_changed_key: counts(),
+    cold_or_post_inactivity: counts(),
+    generation_changed: counts(),
+    ink_revision_changed: counts(),
+  };
+  const census = {
+    anchor_overlap,
+    totals: {
+      requests: 1,
+      invariant_failures: 0,
+      matching_key_opportunities: 0,
+      requested_window_anchors_q: { sum: 10 },
+    },
+    actual_retained_sample_bytes: 0,
+    persistent_metadata_bytes_including_stage_totals: 800,
+  };
+  const after = {
+    map_builder: 'split_lean',
+    stages: [{ name: 'fullmap_sample', calls: 1 }],
+    settled_sample_shadow_census: census,
+  };
   const before = structuredClone(after);
   const follow = 'dense-fullmap-active-follow';
   anchor_overlap.eligible_changed_key = counts(1, 9, 1);
@@ -87,8 +115,10 @@ test('runtime errors and transient foreground loss reject a recovered phase', ()
 
 test('page errors are retained before a navigation can discard their probe', async () => {
   const report = { errors: [] };
-  await assert.rejects(checkPageErrors({ evaluate: async () => ['failure before navigation'] }, report),
-    /must not be discarded/);
+  await assert.rejects(
+    checkPageErrors({ evaluate: async () => ['failure before navigation'] }, report),
+    /must not be discarded/,
+  );
   assert.deepEqual(report.errors, ['failure before navigation']);
   await checkPageErrors({ evaluate: async () => [] }, report);
 });
@@ -98,9 +128,27 @@ test('copy checks cannot pass on the value that paste left in the stub', async (
   globalThis.window = { __vimmerClipboard: 'gdlkg' };
   const page = { evaluate: async fn => fn() };
   try {
-    await assert.rejects(verifyCopy(page, async () => {}, 'gdlkg'), /sentinel/);
-    await verifyCopy(page, async () => { window.__vimmerClipboard = 'gdlkg'; }, 'gdlkg');
-    await assert.rejects(verifyCopy(page, async () => { window.__vimmerClipboard = 'old-command'; }, 'gdlkg'), /sentinel/);
+    await assert.rejects(
+      verifyCopy(page, async () => {}, 'gdlkg'),
+      /sentinel/,
+    );
+    await verifyCopy(
+      page,
+      async () => {
+        window.__vimmerClipboard = 'gdlkg';
+      },
+      'gdlkg',
+    );
+    await assert.rejects(
+      verifyCopy(
+        page,
+        async () => {
+          window.__vimmerClipboard = 'old-command';
+        },
+        'gdlkg',
+      ),
+      /sentinel/,
+    );
   } finally {
     if (previous === undefined) delete globalThis.window;
     else globalThis.window = previous;

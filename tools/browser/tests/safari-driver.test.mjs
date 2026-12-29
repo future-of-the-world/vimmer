@@ -15,10 +15,14 @@ async function withDriver(run, stock = false) {
     for await (const chunk of req) text += chunk;
     requests.push({ method: req.method, url: req.url, body: text ? JSON.parse(text) : null });
     const body = requests.at(-1).body;
-    const value = req.url === '/session' ? { sessionId: 'fixture', capabilities: { browserVersion: 'mock' } }
-      : req.url.endsWith('/execute/async') ? body.script.includes('intentional-script-error')
-        ? { ok: false, error: 'intentional-script-error' }
-        : { ok: true, value: { innerWidth: 960, innerHeight: 640, outerWidth: 960, outerHeight: 640 } } : null;
+    const value =
+      req.url === '/session'
+        ? { sessionId: 'fixture', capabilities: { browserVersion: 'mock' } }
+        : req.url.endsWith('/execute/async')
+          ? body.script.includes('intentional-script-error')
+            ? { ok: false, error: 'intentional-script-error' }
+            : { ok: true, value: { innerWidth: 960, innerHeight: 640, outerWidth: 960, outerHeight: 640 } }
+          : null;
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ value }));
   });
@@ -50,10 +54,23 @@ test('ordinary Safari presses batch down/pause/up, releasing chords in reverse o
     await page.keyboard.press('Delete');
     const actions = requests.filter(r => r.url.endsWith('/actions')).map(r => r.body.actions[0].actions);
     assert.deepEqual(actions, [
-      [{ type: 'keyDown', value: 'h' }, { type: 'pause', duration: 80 }, { type: 'keyUp', value: 'h' }],
-      [{ type: 'keyDown', value: '\uE009' }, { type: 'keyDown', value: 'v' }, { type: 'pause', duration: 40 },
-        { type: 'keyUp', value: 'v' }, { type: 'keyUp', value: '\uE009' }],
-      [{ type: 'keyDown', value: '\uE017' }, { type: 'pause', duration: 0 }, { type: 'keyUp', value: '\uE017' }],
+      [
+        { type: 'keyDown', value: 'h' },
+        { type: 'pause', duration: 80 },
+        { type: 'keyUp', value: 'h' },
+      ],
+      [
+        { type: 'keyDown', value: '\uE009' },
+        { type: 'keyDown', value: 'v' },
+        { type: 'pause', duration: 40 },
+        { type: 'keyUp', value: 'v' },
+        { type: 'keyUp', value: '\uE009' },
+      ],
+      [
+        { type: 'keyDown', value: '\uE017' },
+        { type: 'pause', duration: 0 },
+        { type: 'keyUp', value: '\uE017' },
+      ],
     ]);
   });
 });
@@ -72,8 +89,10 @@ test('stock Firefox selects its explicit binary and preserves separate hold edge
     assert.equal(browser.provenance.transport, 'W3C WebDriver');
     const capabilities = requests[0].body.capabilities.alwaysMatch;
     assert.equal(capabilities.browserName, 'firefox');
-    assert.equal(capabilities['moz:firefoxOptions'].binary,
-      process.env.VIMMER_FIREFOX_BINARY || '/Applications/Firefox.app/Contents/MacOS/firefox');
+    assert.equal(
+      capabilities['moz:firefoxOptions'].binary,
+      process.env.VIMMER_FIREFOX_BINARY || '/Applications/Firefox.app/Contents/MacOS/firefox',
+    );
     await page.keyboard.down('i');
     await page.keyboard.up('i');
     const actions = requests.filter(r => r.url.endsWith('/actions')).map(r => r.body.actions[0].actions);
@@ -81,12 +100,13 @@ test('stock Firefox selects its explicit binary and preserves separate hold edge
   }, true);
 });
 
-test('macOS stock Firefox refuses app-wide focus when WebDriver supplies no PID',
-  { skip: process.platform !== 'darwin' }, async () => {
-    await withDriver(async page => {
-      await assert.rejects(page.bringToFront(), /needs a valid WebDriver moz:processID/);
-    }, true);
-  });
+test('macOS stock Firefox refuses app-wide focus when WebDriver supplies no PID', {
+  skip: process.platform !== 'darwin',
+}, async () => {
+  await withDriver(async page => {
+    await assert.rejects(page.bringToFront(), /needs a valid WebDriver moz:processID/);
+  }, true);
+});
 
 test('a failed WebDriver constructor deletes the session before losing its handle', async () => {
   const requests = [];
@@ -94,8 +114,15 @@ test('a failed WebDriver constructor deletes the session before losing its handl
     requests.push(req.url);
     const failed = req.url.endsWith('/timeouts');
     res.writeHead(failed ? 500 : 200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ value: failed ? { error: 'unknown error', message: 'setup failed' }
-      : req.url === '/session' ? { sessionId: 'fixture', capabilities: {} } : null }));
+    res.end(
+      JSON.stringify({
+        value: failed
+          ? { error: 'unknown error', message: 'setup failed' }
+          : req.url === '/session'
+            ? { sessionId: 'fixture', capabilities: {} }
+            : null,
+      }),
+    );
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const previous = process.env.VIMMER_FIREFOX_DRIVER;
@@ -121,8 +148,12 @@ test('closing a stock session cancels waits and is idempotent during interruptio
 
 test('script errors are not confused with WebDriver protocol errors', async () => {
   await withDriver(async page => {
-    await assert.rejects(page.evaluate(() => { throw new Error('intentional-script-error'); }),
-      { message: 'intentional-script-error' });
+    await assert.rejects(
+      page.evaluate(() => {
+        throw new Error('intentional-script-error');
+      }),
+      { message: 'intentional-script-error' },
+    );
   }, true);
 });
 
@@ -135,8 +166,7 @@ test('WebDriver instruments only the HTML and relays assets from the selected bu
     else if (req.url === '/build/vimmer_bg.wasm' && req.headers['accept-encoding']?.includes('gzip')) {
       res.writeHead(200, { 'content-encoding': 'gzip', 'content-type': 'application/wasm' });
       res.end(gzipSync(Buffer.from([0, 97, 115, 109])));
-    }
-    else res.writeHead(404).end();
+    } else res.writeHead(404).end();
   });
   await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
   const previous = process.env.VIMMER_URL;
@@ -144,7 +174,12 @@ test('WebDriver instruments only the HTML and relays assets from the selected bu
   let origin;
   try {
     await withDriver(async (_page, _requests, { context, output }) => {
-      await context.addInitScript(function probe(options) { window.options = options; }, { gpuTimers: true });
+      await context.addInitScript(
+        function probe(options) {
+          window.options = options;
+        },
+        { gpuTimers: true },
+      );
       origin = context.fixtureUrl();
       const html = await (await fetch(origin)).text();
       assert(html.includes(')({"gpuTimers":true});</script>'));

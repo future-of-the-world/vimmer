@@ -18,7 +18,17 @@ assert.match(encoded.headers.get('content-type'), /^application\/wasm\b/);
 assert.match(encoded.headers.get('cache-control'), /max-age=31536000.*immutable/);
 assert.match(encoded.headers.get('vary'), /Accept-Encoding/i);
 assert.match(encoded.headers.get('content-encoding'), /^(gzip|br)$/);
-for (const path of ['/', '/canvas', '/tour', '/gallery', '/status', '/privacy', '/terms', '/license', '/asset-manifest.json']) {
+for (const path of [
+  '/',
+  '/canvas',
+  '/tour',
+  '/gallery',
+  '/status',
+  '/privacy',
+  '/terms',
+  '/license',
+  '/asset-manifest.json',
+]) {
   const response = await fetch(new URL(path, base), { method: 'HEAD' });
   assert.equal(response.status, 200, path);
   assert.match(response.headers.get('cache-control'), /no-cache/);
@@ -33,7 +43,9 @@ const profile = await mkdtemp(join(tmpdir(), 'vimmer-cache-'));
 let browser;
 try {
   browser = await chromium.launchPersistentContext(profile, {
-    channel: 'chrome', headless: true, viewport: { width: 960, height: 640 },
+    channel: 'chrome',
+    headless: true,
+    viewport: { width: 960, height: 640 },
     args: ['--disk-cache-size=134217728'],
   });
   const [page] = browser.pages();
@@ -52,12 +64,17 @@ try {
       const attempt = { aborted: false, complete: false };
       window.__doomFetches.push(attempt);
       if (window.__doomOutcome === 'fail') return Promise.reject(new Error('test failed download'));
-      if (window.__doomOutcome === 'wait') return new Promise((_resolve, reject) => {
-        options.signal.addEventListener('abort', () => {
-          attempt.aborted = true;
-          reject(new DOMException('test canceled download', 'AbortError'));
-        }, { once: true });
-      });
+      if (window.__doomOutcome === 'wait')
+        return new Promise((_resolve, reject) => {
+          options.signal.addEventListener(
+            'abort',
+            () => {
+              attempt.aborted = true;
+              reject(new DOMException('test canceled download', 'AbortError'));
+            },
+            { once: true },
+          );
+        });
       return get(input, options).then(response => {
         attempt.complete = response.ok;
         return response;
@@ -73,8 +90,15 @@ try {
     }
   }, wad ?? null);
   const memory = () => page.evaluate(() => window.__vimmerProbe.memories.reduce((n, m) => n + m.buffer.byteLength, 0));
-  const bytesSent = name => page.evaluate(name => performance.getEntriesByName(new URL(name, location.href).href)
-    .filter(entry => entry.entryType === 'resource').at(-1)?.transferSize, name);
+  const bytesSent = name =>
+    page.evaluate(
+      name =>
+        performance
+          .getEntriesByName(new URL(name, location.href).href)
+          .filter(entry => entry.entryType === 'resource')
+          .at(-1)?.transferSize,
+      name,
+    );
   const canvas = async (path = '/canvas') => {
     await page.goto(new URL(path, base).href);
     await page.waitForFunction(() => window.__vimmerProbe.firstDrawMs != null, null, { timeout: 90000 });
@@ -82,9 +106,14 @@ try {
     await page.locator('canvas').focus();
     assert.deepEqual(await page.evaluate(() => window.__nameSections), [0]);
   };
-  const tap = async key => { await page.keyboard.press(key, { delay: 80 }); await page.waitForTimeout(140); };
+  const tap = async key => {
+    await page.keyboard.press(key, { delay: 80 });
+    await page.waitForTimeout(140);
+  };
   const paste = async () => {
-    await page.evaluate(() => { window.__vimmerClipboard = 'doom'; });
+    await page.evaluate(() => {
+      window.__vimmerClipboard = 'doom';
+    });
     await tap('Control+v');
   };
   const status = page.locator('#doom-status');
@@ -96,7 +125,10 @@ try {
       tap('l'),
     ]);
   };
-  const outcome = value => page.evaluate(value => { window.__doomOutcome = value; }, value);
+  const outcome = value =>
+    page.evaluate(value => {
+      window.__doomOutcome = value;
+    }, value);
 
   await canvas();
   const coldWasm = await bytesSent(wasm);
@@ -135,8 +167,11 @@ try {
     await outcome('download');
     await tap('r');
     await waitForFetches(3);
-    await page.waitForFunction(before => window.__vimmerProbe.memories[0].buffer.byteLength > before + 24_000_000, before);
-    assert(await bytesSent(wad) >= 10_225_680);
+    await page.waitForFunction(
+      before => window.__vimmerProbe.memories[0].buffer.byteLength > before + 24_000_000,
+      before,
+    );
+    assert((await bytesSent(wad)) >= 10_225_680);
     await verifySession();
     assert(await status.isHidden());
     const active = await memory();
@@ -154,7 +189,9 @@ try {
     console.log('Wasm linear-memory bytes (not total browser memory):', { before, active, exit, reopened });
   }
   assert.deepEqual(await page.evaluate(() => window.__vimmerProbe.runtimeErrors), []);
-  console.log(`PASS: stripped Wasm, ${encoded.headers.get('content-encoding')} serving, immutable warm load${wad ? ', Doom admission, cancellation, retry and cache reuse' : ''}`);
+  console.log(
+    `PASS: stripped Wasm, ${encoded.headers.get('content-encoding')} serving, immutable warm load${wad ? ', Doom admission, cancellation, retry and cache reuse' : ''}`,
+  );
 } finally {
   await browser?.close();
   await rm(profile, { recursive: true, force: true });

@@ -10,9 +10,12 @@ import { mnemonicToPrivateKey, mnemonicValidate } from '@ton/crypto';
 import { testnetWalletAddress } from '../protocol/wallet-v4r2.mjs';
 
 const command = fileURLToPath(new URL('../../bin/ton-testnet-wallets', import.meta.url));
-const run = (home, ...args) => spawnSync(command, args, {
-  cwd: tmpdir(), env: { ...process.env, HOME: home }, encoding: 'utf8',
-});
+const run = (home, ...args) =>
+  spawnSync(command, args, {
+    cwd: tmpdir(),
+    env: { ...process.env, HOME: home },
+    encoding: 'utf8',
+  });
 
 test('derives the canonical V4R2 address (official @ton/ton fixture)', () => {
   assert.equal(testnetWalletAddress(Buffer.alloc(32)), '0QDwxMHGmoIn936giNrdit8UYQyN42F3lBHFxDxFqic35tmF');
@@ -26,8 +29,13 @@ test('setup and user write separate private wallets without printing their phras
   assert.deepEqual(readdirSync(home), []);
   assert.equal(run(fileURLToPath(new URL('../', import.meta.url)), 'user').status, 1);
 
-  const paths = new Set(), addresses = new Set();
-  for (const [mode, roles] of [['setup', ['Admin', 'Treasury']], ['user', ['User']], ['user', ['User']]]) {
+  const paths = new Set(),
+    addresses = new Set();
+  for (const [mode, roles] of [
+    ['setup', ['Admin', 'Treasury']],
+    ['user', ['User']],
+    ['user', ['User']],
+  ]) {
     const result = run(home, mode);
     assert.equal(result.status, 0, result.stderr);
     const dir = result.stderr.trim().match(/^Private recovery phrase files: (.+)$/)?.[1];

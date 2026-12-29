@@ -1,73 +1,77 @@
 import * as engine from './vimmer_engine.js';
-import { initSync,interval_ms,synchronize_collection } from './vimmer_engine.js';
+import { initSync, interval_ms, synchronize_collection } from './vimmer_engine.js';
 import wasm from './vimmer_engine_bg.wasm';
-import { engineBindings,provider } from './engine-bindings.mjs';
-import { drawingKey,drawingRequest,smallJson } from './drawing-store.mjs';
+import { engineBindings, provider } from './engine-bindings.mjs';
+import { drawingKey, drawingRequest, smallJson } from './drawing-store.mjs';
 import { mintRequest } from './mint-request.mjs';
 
-const config=VIMMER_TON_CONFIG;
-const scope=config.network+':'+config.vimmersAddress;
-const unavailable=()=>new Response(null,{status:503,headers:{'Cache-Control':'no-store','Retry-After':'5'}});
+const config = VIMMER_TON_CONFIG;
+const scope = config.network + ':' + config.vimmersAddress;
+const unavailable = () =>
+  new Response(null, { status: 503, headers: { 'Cache-Control': 'no-store', 'Retry-After': '5' } });
 
 let initialized;
 export class CollectionSync {
-  constructor(ctx,env) {
-    if (!initialized) initialized=initSync({module:wasm});
-    this.ctx=ctx;
-    this.env=env;
-    this.fetcher=provider(config,env.TONCENTER_API_KEY);
-    this.hints=new Map();
+  constructor(ctx, env) {
+    if (!initialized) initialized = initSync({ module: wasm });
+    this.ctx = ctx;
+    this.env = env;
+    this.fetcher = provider(config, env.TONCENTER_API_KEY);
+    this.hints = new Map();
   }
   async fetch(request) {
-    const body=await smallJson(request);
+    const body = await smallJson(request);
     // Deployment arms the first alarm. Repeated wake-ups cannot move an
     // existing alarm, and no read endpoint needs a reference to this object.
-    if (await this.ctx.storage.getAlarm()===null) await this.ctx.storage.setAlarm(Date.now()+1);
-    if (body?.operation==='wake') return new Response(null,{status:204});
-    if (body?.operation==='hint' && drawingKey(body.id)) {
+    if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + 1);
+    if (body?.operation === 'wake') return new Response(null, { status: 204 });
+    if (body?.operation === 'hint' && drawingKey(body.id)) {
       // Hints only accelerate the next read. An eviction cannot lose a mint:
       // successful registrations are recovered from the permanent collection.
-      if (this.hints.size<100 && !this.hints.has(body.id)) this.hints.set(body.id,Date.now()+60000);
+      if (this.hints.size < 100 && !this.hints.has(body.id)) this.hints.set(body.id, Date.now() + 60000);
       return Response.json(null);
     }
-    return mintRequest(config,this.env,this.fetcher,body,engine);
+    return mintRequest(config, this.env, this.fetcher, body, engine);
   }
   async alarm() {
-    const start=Date.now();
-    const now=Math.floor(start/1000);
+    const start = Date.now();
+    const now = Math.floor(start / 1000);
     // Arm before network work so provider errors cannot terminate the loop.
-    await this.ctx.storage.setAlarm(start+interval_ms());
-    for (const [id,expiry] of this.hints) if (expiry<=start) this.hints.delete(id);
-    const hints=[...this.hints.keys()].slice(0,24);
-    const io=engineBindings(config,this.env,this.fetcher,engine,this.ctx);
+    await this.ctx.storage.setAlarm(start + interval_ms());
+    for (const [id, expiry] of this.hints) if (expiry <= start) this.hints.delete(id);
+    const hints = [...this.hints.keys()].slice(0, 24);
+    const io = engineBindings(config, this.env, this.fetcher, engine, this.ctx);
     try {
-      await synchronize_collection(io,JSON.stringify(config),now,'',JSON.stringify(hints));
+      await synchronize_collection(io, JSON.stringify(config), now, '', JSON.stringify(hints));
       for (const id of hints) {
-        const expiry=this.hints.get(id);
+        const expiry = this.hints.get(id);
         this.hints.delete(id);
-        this.hints.set(id,expiry);
+        this.hints.set(id, expiry);
       }
-    } catch (error) {console.error('[collection]',String(error));}
+    } catch (error) {
+      console.error('[collection]', String(error));
+    }
   }
 }
 
 export default {
-  async fetch(request,env,context) {
-    const {pathname}=new URL(request.url);
-    const writer=()=>env.COLLECTION_SYNC.get(env.COLLECTION_SYNC.idFromName(scope));
+  async fetch(request, env, _context) {
+    const { pathname } = new URL(request.url);
+    const writer = () => env.COLLECTION_SYNC.get(env.COLLECTION_SYNC.idFromName(scope));
     try {
-      if (!initialized) initialized=initSync({module:wasm});
-      if (pathname==='/api/mint') {
-        if (request.method!=='POST') return new Response(null,{status:405});
-        if (!request.headers.get('Content-Type')?.startsWith('application/json')) return new Response(null,{status:400});
-        const key=request.headers.get('CF-Connecting-IP')||'unknown';
-        if (!(await env.DRAWING_LIMIT.limit({key})).success) return new Response(null,{status:429});
+      if (!initialized) initialized = initSync({ module: wasm });
+      if (pathname === '/api/mint') {
+        if (request.method !== 'POST') return new Response(null, { status: 405 });
+        if (!request.headers.get('Content-Type')?.startsWith('application/json'))
+          return new Response(null, { status: 400 });
+        const key = request.headers.get('CF-Connecting-IP') || 'unknown';
+        if (!(await env.DRAWING_LIMIT.limit({ key })).success) return new Response(null, { status: 429 });
         return await writer().fetch(request);
       }
-      if (pathname.startsWith('/api/')) return await drawingRequest(request,env,scope,engine);
+      if (pathname.startsWith('/api/')) return await drawingRequest(request, env, scope, engine);
       return env.ASSETS.fetch(request);
     } catch (error) {
-      console.error('[engine]',String(error));
+      console.error('[engine]', String(error));
       return unavailable();
     }
   },

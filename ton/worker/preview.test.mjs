@@ -12,7 +12,11 @@ test('WebP responses share a cache across query strings and HEAD, but not collec
   let reads = 0;
   const services = {
     namespace: 'testnet:a',
-    read(value) { reads++; assert.equal(value, 10n); return Uint8Array.of(1); },
+    read(value) {
+      reads++;
+      assert.equal(value, 10n);
+      return Uint8Array.of(1);
+    },
     render: bytes => bytes,
     cache: {
       match: key => entries.get(key.url)?.clone(),
@@ -34,9 +38,18 @@ test('WebP responses share a cache across query strings and HEAD, but not collec
 
 test('invalid requests avoid RPC; unminted drawings are not cached', async () => {
   let reads = 0;
-  const services = { cache: { match: () => undefined }, read() { reads++; return null; } };
+  const services = {
+    cache: { match: () => undefined },
+    read() {
+      reads++;
+      return null;
+    },
+  };
   for (const [url, method, status] of [
-    ['/a.webp', 'GET', 404], ['/preview' + path, 'GET', 404], [path + '/extra', 'GET', 404], [path, 'POST', 405],
+    ['/a.webp', 'GET', 404],
+    ['/preview' + path, 'GET', 404],
+    [path + '/extra', 'GET', 404],
+    [path, 'POST', 405],
     [path, 'GET', 404],
   ]) {
     const response = await preview(request(url, method), {}, services);
@@ -46,9 +59,14 @@ test('invalid requests avoid RPC; unminted drawings are not cached', async () =>
   assert.equal(reads, 1);
 });
 
-test('corrupted engine bytes are never rendered or cached',async()=>{
-  const services = {cache:{match:()=>null},read:async()=>Uint8Array.of(9),matchesId:()=>false,render:()=>assert.fail()};
-  const response = await preview(request(path),{},services);
-  assert.equal(response.status,503);
-  assert.equal(response.headers.get('Cache-Control'),'no-store');
+test('corrupted engine bytes are never rendered or cached', async () => {
+  const services = {
+    cache: { match: () => null },
+    read: async () => Uint8Array.of(9),
+    matchesId: () => false,
+    render: () => assert.fail(),
+  };
+  const response = await preview(request(path), {}, services);
+  assert.equal(response.status, 503);
+  assert.equal(response.headers.get('Cache-Control'), 'no-store');
 });

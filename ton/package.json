@@ -4,9 +4,12 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
+    "check:js": "cd .. && biome check --error-on-warnings .",
+    "format:js": "cd .. && biome format --write .",
     "test": "node suite.mjs"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.12",
     "@ton/core": "0.63.1",
     "@ton/crypto": "3.3.0",
     "@ton/sandbox": "0.45.0",

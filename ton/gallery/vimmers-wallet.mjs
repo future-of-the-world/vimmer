@@ -30,7 +30,7 @@ export function walletAccount(account, network) {
 }
 
 export async function connectWallet(onAccount, onError, network, loadUi = () => import('@tonconnect/ui')) {
-  const {chain} = tonNetwork(network);
+  const { chain } = tonNetwork(network);
   const { TonConnectUI } = await loadUi();
   const ui = new TonConnectUI({
     manifestUrl: new URL('/tonconnect-manifest.json', location.origin).href,
@@ -40,10 +40,13 @@ export async function connectWallet(onAccount, onError, network, loadUi = () => 
   ui.setConnectionNetwork(chain);
   const sync = account => onAccount(walletAccount(account, network));
   let restorationFailed = false;
-  ui.onStatusChange(wallet => sync(wallet?.account), error => {
-    restorationFailed = true;
-    onError(error);
-  });
+  ui.onStatusChange(
+    wallet => sync(wallet?.account),
+    error => {
+      restorationFailed = true;
+      onError(error);
+    },
+  );
   await ui.connectionRestored;
   // Don't replace a network rejection with an ordinary disconnected notice.
   if (ui.account || !restorationFailed) sync(ui.account);
@@ -52,9 +55,15 @@ export async function connectWallet(onAccount, onError, network, loadUi = () => 
     if (ui.connected === false || current?.network !== network || current.key !== expectedKey) {
       throw new Error(`The active ${network} wallet changed. Review the transaction again.`);
     }
-    return ui.sendTransaction({
-      network: chain, from: current.key, validUntil, messages: [message],
-    }, { onRequestSent });
+    return ui.sendTransaction(
+      {
+        network: chain,
+        from: current.key,
+        validUntil,
+        messages: [message],
+      },
+      { onRequestSent },
+    );
   }
   return { open: () => ui.openModal(), disconnect: () => ui.disconnect(), send };
 }

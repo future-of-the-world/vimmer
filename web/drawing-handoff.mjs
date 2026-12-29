@@ -7,9 +7,14 @@ export const galleryPage = new URL('/gallery', location.origin);
 
 function valid(drawing) {
   switch (drawing?.kind) {
-    case 'vms': return typeof drawing.data === 'string' && drawing.data.length > 0 && drawing.data.length <= maxScriptLength;
-    case 'vma': return drawing.data instanceof ArrayBuffer && drawing.data.byteLength > 0 && drawing.data.byteLength <= maxVmaBytes;
-    default: return false;
+    case 'vms':
+      return typeof drawing.data === 'string' && drawing.data.length > 0 && drawing.data.length <= maxScriptLength;
+    case 'vma':
+      return (
+        drawing.data instanceof ArrayBuffer && drawing.data.byteLength > 0 && drawing.data.byteLength <= maxVmaBytes
+      );
+    default:
+      return false;
   }
 }
 
@@ -19,7 +24,9 @@ export async function sendDrawing(url, prepare) {
   if (!target) throw new Error('Allow pop-ups to open this drawing.');
   try {
     await new Promise((resolve, reject) => {
-      let preparing = false, sent = false, stopped = false;
+      let preparing = false,
+        sent = false,
+        stopped = false;
       const finish = error => {
         stopped = true;
         clearTimeout(timer);
@@ -27,7 +34,10 @@ export async function sendDrawing(url, prepare) {
         if (error) reject(error);
         else resolve();
       };
-      const timer = setTimeout(() => finish(new Error('The drawing handoff timed out. Try opening it again.')), timeoutMs);
+      const timer = setTimeout(
+        () => finish(new Error('The drawing handoff timed out. Try opening it again.')),
+        timeoutMs,
+      );
       async function onMessage({ source, origin, data }) {
         if (source !== target || origin !== url.origin || data?.channel !== channel) return;
         if (data.type === 'received' && sent) return finish();
@@ -39,8 +49,11 @@ export async function sendDrawing(url, prepare) {
           if (!valid(drawing)) throw new Error('The drawing is empty or too large to open.');
           // Transfer a copy; the sender still owns its export or gallery item.
           const payload = drawing.kind === 'vma' ? drawing.data.slice(0) : drawing.data;
-          target.postMessage({ channel, type: 'drawing', drawing: { kind: drawing.kind, data: payload } },
-            origin, drawing.kind === 'vma' ? [payload] : []);
+          target.postMessage(
+            { channel, type: 'drawing', drawing: { kind: drawing.kind, data: payload } },
+            origin,
+            drawing.kind === 'vma' ? [payload] : [],
+          );
           sent = true;
         } catch (error) {
           finish(error);

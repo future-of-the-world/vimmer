@@ -10,7 +10,9 @@ export async function assetManifest(url) {
 async function assetHash(url, name, manifest) {
   const response = await fetch(new URL(manifest[name] || name, url));
   assert(response.ok, `Cannot identify served ${name}`);
-  return createHash('sha256').update(Buffer.from(await response.arrayBuffer())).digest('hex');
+  return createHash('sha256')
+    .update(Buffer.from(await response.arrayBuffer()))
+    .digest('hex');
 }
 export async function servedBuild(url) {
   return assetHash(url, 'vimmer_bg.wasm', await assetManifest(url));
@@ -18,7 +20,8 @@ export async function servedBuild(url) {
 export async function servedAssets(url) {
   const manifest = await assetManifest(url);
   const [wasmSha256, jsSha256] = await Promise.all([
-    assetHash(url, 'vimmer_bg.wasm', manifest), assetHash(url, 'vimmer.js', manifest),
+    assetHash(url, 'vimmer_bg.wasm', manifest),
+    assetHash(url, 'vimmer.js', manifest),
   ]);
   return { wasmSha256, jsSha256 };
 }

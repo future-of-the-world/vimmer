@@ -1,8 +1,22 @@
-import { renderVmaPreview, renderDraftPreview, drawingIdentity, validateMintVma, validatorPlan } from '../vimmer-preview-renderer.mjs';
+import {
+  renderVmaPreview,
+  renderDraftPreview,
+  drawingIdentity,
+  validateMintVma,
+  validatorPlan,
+} from '../vimmer-preview-renderer.mjs';
 import { bindPointerFocus } from '../pointer-focus.mjs';
 import { bindBackdropDismiss, drawingSizeLabel } from '../drawing-dialog.mjs';
 import { receiveDrawing, sendDrawing } from '../drawing-handoff.mjs';
-import { deleteDraft, drawingCache, loadDrafts, renameDraft, reserveRetry, saveDraft, saveMint } from './draft-store.mjs';
+import {
+  deleteDraft,
+  drawingCache,
+  loadDrafts,
+  renameDraft,
+  reserveRetry,
+  saveDraft,
+  saveMint,
+} from './draft-store.mjs';
 
 // Old mock links carried an optional build marker. Leave other gallery URLs alone.
 const galleryUrl = new URL(location.href);
@@ -12,8 +26,11 @@ if (galleryUrl.searchParams.has('offers', 'demo')) {
   history.replaceState(history.state, '', galleryUrl);
 }
 
-const ui = Object.fromEntries(['mobile-address', 'desktop-address', 'wallet-button', 'wallet-note', 'my-items',
-  'shelf-status', 'drawings'].map(id => [id, document.getElementById(id)]));
+const ui = Object.fromEntries(
+  ['mobile-address', 'desktop-address', 'wallet-button', 'wallet-note', 'my-items', 'shelf-status', 'drawings'].map(
+    id => [id, document.getElementById(id)],
+  ),
+);
 const walletButton = ui['wallet-button'];
 const walletNote = ui['wallet-note'];
 let draftWalletNote = '';
@@ -22,7 +39,8 @@ const mine = ui['my-items'];
 const find = document.getElementById('find-items');
 const prompt = document.getElementById('find-prompt');
 const query = document.getElementById('find-name');
-let finding = false, returnFocus;
+let finding = false,
+  returnFocus;
 const status = ui['shelf-status'];
 function showLoadError() {
   status.replaceChildren(node('span', 'Could not load drawings — reload page', 'load-error'));
@@ -33,15 +51,23 @@ const canHoverFocus = () => hoverFocus.matches && !document.documentElement.hasA
 const cards = [];
 const draftCards = new Set();
 let draftsLoading = true;
-let reader, mintBudget, wallet, account, walletReady = false, openingWallet = false, archiveFailed = false;
-let accountEpoch = 0, syncDraft = () => {};
+let reader,
+  mintBudget,
+  wallet,
+  account,
+  walletReady = false,
+  openingWallet = false,
+  archiveFailed = false;
+let accountEpoch = 0,
+  syncDraft = () => {};
 const localDrawings = new Map();
 let collection;
 const collectionKey = () => collection && collection.network + ':' + collection.address;
 let archive;
 const indexes = new Map();
-const networkName = network => network === 'testnet' ? 'Testnet' : 'Mainnet';
-const explorer = address => `https://${collection.network === 'testnet' ? 'testnet.' : ''}tonviewer.com/${encodeURIComponent(address)}`;
+const networkName = network => (network === 'testnet' ? 'Testnet' : 'Mainnet');
+const explorer = address =>
+  `https://${collection.network === 'testnet' ? 'testnet.' : ''}tonviewer.com/${encodeURIComponent(address)}`;
 const shortWallet = address => `${address.slice(0, 4)}...${address.slice(-4)}`;
 const walletKey = () => account?.key;
 const tonNumber = nano => {
@@ -107,7 +133,7 @@ function fitName() {
     return;
   }
   reveal.setAttribute('aria-expanded', 'false');
-  const count = Math.max(2, Math.floor((width - 1) * full.length / natural) - 1);
+  const count = Math.max(2, Math.floor(((width - 1) * full.length) / natural) - 1);
   reveal.textContent = full.slice(0, Math.ceil(count / 2)) + '…' + full.slice(-Math.floor(count / 2));
 }
 reveal.addEventListener('click', () => {
@@ -119,12 +145,21 @@ document.fonts.addEventListener('loadingdone', fitName);
 
 function bindPreview(picture, warning, launch) {
   const dialog = picture.closest('dialog');
-  const clearWarning = () => { warning.textContent = ''; };
+  const clearWarning = () => {
+    warning.textContent = '';
+  };
   dialog.addEventListener('focusin', clearWarning);
   dialog.addEventListener('close', clearWarning);
   picture.addEventListener('keydown', event => {
-    if (!['Enter', ' '].includes(event.key) || event.isComposing ||
-        event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return;
+    if (
+      !['Enter', ' '].includes(event.key) ||
+      event.isComposing ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.shiftKey ||
+      event.metaKey
+    )
+      return;
     event.preventDefault();
     if (!event.repeat) picture.click();
   });
@@ -135,8 +170,16 @@ function bindPreview(picture, warning, launch) {
 
 bindPointerFocus(detail, '.canvas-preview, #detail-ton', canHoverFocus);
 detail.addEventListener('keydown', event => {
-  if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.altKey ||
-      event.shiftKey || event.metaKey || !['j','k'].includes(event.key)) return;
+  if (
+    event.defaultPrevented ||
+    event.isComposing ||
+    event.ctrlKey ||
+    event.altKey ||
+    event.shiftKey ||
+    event.metaKey ||
+    !['j', 'k'].includes(event.key)
+  )
+    return;
   const actions = reveal.disabled ? [detailPicture, detailTon] : [detailPicture, reveal, detailTon];
   const index = actions.indexOf(event.target);
   if (index < 0 && event.target !== detail) return;
@@ -151,15 +194,16 @@ detail.addEventListener('close', () => {
 
 bindPreview(detailPicture, drawNote, async () => {
   if (!detailItem || launchToken) return;
-  const item = detailItem, token = launchToken = {};
+  const item = detailItem,
+    token = (launchToken = {});
   try {
     await sendDrawing(new URL('/canvas?from=gallery', location.origin), async () => ({
-      kind: 'vma', data: item.bytes.slice().buffer,
+      kind: 'vma',
+      data: item.bytes.slice().buffer,
     }));
     if (launchToken === token && detail.open) detail.close();
   } catch {
-    if (launchToken === token) drawNote.textContent =
-      'Allow pop-ups to open Canvas';
+    if (launchToken === token) drawNote.textContent = 'Allow pop-ups to open Canvas';
   } finally {
     if (launchToken === token) launchToken = null;
   }
@@ -293,21 +337,23 @@ function renderShelf() {
 const searched = new Map();
 function findByName(prefix) {
   const controller = new AbortController();
-  const view = archive = { controller };
+  const view = (archive = { controller });
   const { signal } = controller;
   const now = Date.now();
-  for (const [name,until] of searched) if (now >= until) searched.delete(name);
-  view.complete = !/^[a-z0-9_]{1,64}$/.test(prefix) ||
-    [...searched.keys()].some(name => prefix.startsWith(name));
+  for (const [name, until] of searched) if (now >= until) searched.delete(name);
+  view.complete = !/^[a-z0-9_]{1,64}$/.test(prefix) || [...searched.keys()].some(name => prefix.startsWith(name));
   update();
   if (view.complete) return;
 
   let after;
-  const observer = new IntersectionObserver(entries => {
-    if (signal.aborted || !entries.some(entry => entry.isIntersecting)) return;
-    observer.disconnect();
-    void load();
-  }, { rootMargin: '400px' });
+  const observer = new IntersectionObserver(
+    entries => {
+      if (signal.aborted || !entries.some(entry => entry.isIntersecting)) return;
+      observer.disconnect();
+      void load();
+    },
+    { rootMargin: '400px' },
+  );
   async function load() {
     try {
       await restored;
@@ -329,19 +375,23 @@ function findByName(prefix) {
       if (!after) return;
       const last = ui.drawings.querySelectorAll('li:not([hidden])');
       if (!last.length) return load();
-      observer.observe(last[last.length-1]);
+      observer.observe(last[last.length - 1]);
     } catch (error) {
       if (signal.aborted) return;
-      console.warn('[gallery] search',error);
+      console.warn('[gallery] search', error);
       view.error = true;
       update();
     }
   }
-  const timer = setTimeout(load,300);
-  signal.addEventListener('abort', () => {
-    clearTimeout(timer);
-    observer.disconnect();
-  }, { once:true });
+  const timer = setTimeout(load, 300);
+  signal.addEventListener(
+    'abort',
+    () => {
+      clearTimeout(timer);
+      observer.disconnect();
+    },
+    { once: true },
+  );
 }
 
 function scan() {
@@ -371,8 +421,8 @@ async function loadMatches(view, owner) {
     await restored;
     while (archive === view) {
       const prefix = finding ? query.value.trim().toLowerCase() : '';
-      const matches = !finding || prefix ? [...view.rows.values()].filter(item =>
-        item.handle.toLowerCase().startsWith(prefix)) : [];
+      const matches =
+        !finding || prefix ? [...view.rows.values()].filter(item => item.handle.toLowerCase().startsWith(prefix)) : [];
       if (matches.length) {
         const remote = [];
         for (const row of matches) {
@@ -437,13 +487,20 @@ find.addEventListener('focus', event => enterFind(event.relatedTarget ?? find, f
 find.addEventListener('click', () => enterFind(find, true));
 query.addEventListener('input', scan);
 query.addEventListener('keydown', event => {
-  if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
-      !['Enter', 'ArrowDown'].includes(event.key)) return;
+  if (
+    event.isComposing ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.shiftKey ||
+    !['Enter', 'ArrowDown'].includes(event.key)
+  )
+    return;
   event.preventDefault();
   if (!event.repeat) ui.drawings.querySelector('li:not([hidden])')?.focus();
 });
 
-const activeFilter = () => finding ? find : mine;
+const activeFilter = () => (finding ? find : mine);
 function navigateDrawings(key, active) {
   const visible = [...ui.drawings.children].filter(card => !card.hidden);
   const index = visible.indexOf(active);
@@ -460,17 +517,27 @@ function navigateDrawings(key, active) {
   const column = index % columns;
   let next;
   switch (key) {
-    case 'h': next = column ? visible[index - 1] : filter; break;
-    case 'l': if (column + 1 < columns) next = visible[index + 1]; break;
-    case 'j': next = visible[index + columns]; break;
-    case 'k': next = finding && index < columns ? query : visible[index - columns]; break;
+    case 'h':
+      next = column ? visible[index - 1] : filter;
+      break;
+    case 'l':
+      if (column + 1 < columns) next = visible[index + 1];
+      break;
+    case 'j':
+      next = visible[index + columns];
+      break;
+    case 'k':
+      next = finding && index < columns ? query : visible[index - columns];
+      break;
   }
   next?.focus();
   return true;
 }
 
-const modalOpen = () => [...document.querySelectorAll('dialog[open], [aria-modal="true"]')]
-  .some(dialog => dialog.getClientRects().length > 0);
+const modalOpen = () =>
+  [...document.querySelectorAll('dialog[open], [aria-modal="true"]')].some(
+    dialog => dialog.getClientRects().length > 0,
+  );
 
 function showMine() {
   if (!finding) return;
@@ -481,35 +548,57 @@ function showMine() {
 }
 
 // Check before the wallet's Escape handler can dismiss its modal.
-window.addEventListener('keydown', event => {
-  if (event.key !== 'Escape' || event.defaultPrevented || event.repeat || event.isComposing ||
-      event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || modalOpen()) return;
-  const active = document.activeElement;
-  if (finding && active === query) {
+window.addEventListener(
+  'keydown',
+  event => {
+    if (
+      event.key !== 'Escape' ||
+      event.defaultPrevented ||
+      event.repeat ||
+      event.isComposing ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey ||
+      modalOpen()
+    )
+      return;
+    const active = document.activeElement;
+    if (finding && active === query) {
+      event.preventDefault();
+      (ui.drawings.querySelector('li:not([hidden])') ?? find).focus();
+      return;
+    }
+    if (active?.parentElement === ui.drawings) {
+      event.preventDefault();
+      activeFilter().focus();
+      return;
+    }
+    if (finding && !active?.closest('input, textarea, select')) {
+      event.preventDefault();
+      showMine();
+      const previous = returnFocus?.isConnected && !returnFocus.hidden && !returnFocus.disabled ? returnFocus : mine;
+      previous.focus();
+      return;
+    }
+    if (active?.isContentEditable || active?.closest('input, textarea, select')) return;
     event.preventDefault();
-    (ui.drawings.querySelector('li:not([hidden])') ?? find).focus();
-    return;
-  }
-  if (active?.parentElement === ui.drawings) {
-    event.preventDefault();
-    activeFilter().focus();
-    return;
-  }
-  if (finding && !active?.closest('input, textarea, select')) {
-    event.preventDefault();
-    showMine();
-    const previous = returnFocus?.isConnected && !returnFocus.hidden && !returnFocus.disabled ? returnFocus : mine;
-    previous.focus();
-    return;
-  }
-  if (active?.isContentEditable || active?.closest('input, textarea, select')) return;
-  event.preventDefault();
-  location.assign(document.querySelector('#gallery-name a').href);
-}, { capture: true });
+    location.assign(document.querySelector('#gallery-name a').href);
+  },
+  { capture: true },
+);
 
 document.addEventListener('keydown', event => {
-  if (event.defaultPrevented || event.repeat || event.isComposing ||
-      event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  if (
+    event.defaultPrevented ||
+    event.repeat ||
+    event.isComposing ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.shiftKey
+  )
+    return;
 
   const active = document.activeElement;
   if (active?.isContentEditable || active?.closest('input, textarea, select')) return;
@@ -520,8 +609,7 @@ document.addEventListener('keydown', event => {
     enterFind(active, true);
     return;
   }
-  if ((event.key === 'j' && (active === mine || active === document.body)) ||
-      (event.key === 'k' && active === find)) {
+  if ((event.key === 'j' && (active === mine || active === document.body)) || (event.key === 'k' && active === find)) {
     event.preventDefault();
     (event.key === 'j' ? find : mine).focus();
     return;
@@ -584,10 +672,16 @@ function setAccount(next, network) {
     element.hidden = !address;
   }
   updateWalletButton(network);
-  draftWalletNote = account?.wrongNetwork ? wrongNetwork(network)
-    : account?.invalid ? 'Wallet details unavailable' : '';
-  walletNote.textContent = account?.wrongNetwork ? wrongNetwork(network)
-    : account?.invalid ? 'Wallet address or network unavailable' : '';
+  draftWalletNote = account?.wrongNetwork
+    ? wrongNetwork(network)
+    : account?.invalid
+      ? 'Wallet details unavailable'
+      : '';
+  walletNote.textContent = account?.wrongNetwork
+    ? wrongNetwork(network)
+    : account?.invalid
+      ? 'Wallet address or network unavailable'
+      : '';
   syncDraft();
   if (changed) {
     indexes.clear();
@@ -598,45 +692,60 @@ function setAccount(next, network) {
       cards.splice(i, 1);
     }
     scan();
-    if (walletKey() && reader?.discoverMints) void recoverWallet(walletKey(),accountEpoch);
+    if (walletKey() && reader?.discoverMints) void recoverWallet(walletKey(), accountEpoch);
   } else update();
 }
 
 // A discarded or edited refund must not be re-imported at every reconnect.
 // This local acknowledgement is never used as evidence of payment.
-function handled(token,write=false) {
+function handled(token, write = false) {
   try {
-    const key = 'vimmers:handled:'+collectionKey();
+    const key = 'vimmers:handled:' + collectionKey();
     const seen = JSON.parse(localStorage.getItem(key) || '[]');
     if (seen.includes(token)) return true;
-    if (write) localStorage.setItem(key,JSON.stringify([token,...seen.slice(0,63)]));
-  } catch { /* Local storage is optional. */ }
+    if (write) localStorage.setItem(key, JSON.stringify([token, ...seen.slice(0, 63)]));
+  } catch {
+    /* Local storage is optional. */
+  }
   return false;
 }
 
-async function recoverWallet(payer,epoch) {
+async function recoverWallet(payer, epoch) {
   try {
     await restored;
     const attempts = await reader.discoverMints(payer);
-    for (const {id,bytes,handle,outcome,...attempt} of attempts) {
-      if (epoch!==accountEpoch) return;
+    for (const { id, bytes, handle, outcome, ...attempt } of attempts) {
+      if (epoch !== accountEpoch) return;
       if (handled(attempt.token)) continue;
-      const mint = {...attempt,collection:collectionKey(),attempt:attempt.token,state:'MINTING',submitted:true};
+      const mint = {
+        ...attempt,
+        collection: collectionKey(),
+        attempt: attempt.token,
+        state: 'MINTING',
+        submitted: true,
+      };
       const known = localDrawings.get(id);
-      if (known) { known.recover(mint); continue; }
-      const record = {id:crypto.randomUUID(),bytes:new Uint8Array(bytes),handle,mint};
-      await addDraft(record,false,true);
+      if (known) {
+        known.recover(mint);
+        continue;
+      }
+      const record = { id: crypto.randomUUID(), bytes: new Uint8Array(bytes), handle, mint };
+      await addDraft(record, false, true);
     }
   } catch (error) {
-    console.warn('[mint] wallet history',error);
+    console.warn('[mint] wallet history', error);
   }
 }
 
 async function enableWallet(backend, network) {
   setAccount(null, network);
   const failed = error => {
-    draftWalletNote = error?.name === 'WalletWrongNetworkError' ? wrongNetwork(network)
-      : error?.name === 'UserRejectsError' ? 'Connection canceled' : 'Could not connect wallet';
+    draftWalletNote =
+      error?.name === 'WalletWrongNetworkError'
+        ? wrongNetwork(network)
+        : error?.name === 'UserRejectsError'
+          ? 'Connection canceled'
+          : 'Could not connect wallet';
     switch (error?.name) {
       case 'WalletWrongNetworkError':
         walletNote.textContent = wrongNetwork(network);
@@ -661,8 +770,11 @@ async function enableWallet(backend, network) {
   };
   // Only start TON Connect on entry when it has a saved connection to restore.
   if (backend.hasWalletSession()) {
-    try { await initialize(); }
-    catch (error) { failed(error); }
+    try {
+      await initialize();
+    } catch (error) {
+      failed(error);
+    }
   }
   walletButton.addEventListener('click', async () => {
     if (walletButton.disabled) return;
@@ -724,22 +836,28 @@ document.addEventListener('visibilitychange', () => {
   if (!document.hidden) for (const local of localDrawings.values()) local.resume();
 });
 
-function mintNotice(message,id,editor) {
-  const target = editor?.activeNote() ?? (detail.open && detailItem?.id===id ? drawNote : walletNote);
-  const text = node('span',message,'mint-notice');
+function mintNotice(message, id, editor) {
+  const target = editor?.activeNote() ?? (detail.open && detailItem?.id === id ? drawNote : walletNote);
+  const text = node('span', message, 'mint-notice');
   target.replaceChildren(text);
-  setTimeout(()=>text.remove(),5500);
+  setTimeout(() => text.remove(), 5500);
 }
 
 function mintFeedback(error) {
   switch (error?.mintCode) {
-    case 'INVALID_NAME': return node('span', 'Letters, numbers and underscores only', 'long-hint');
-    case 'NAME_CLAIMED': return 'Name already taken';
-    case 'DRAWING_CLAIMED': return 'Drawing already claimed';
+    case 'INVALID_NAME':
+      return node('span', 'Letters, numbers and underscores only', 'long-hint');
+    case 'NAME_CLAIMED':
+      return 'Name already taken';
+    case 'DRAWING_CLAIMED':
+      return 'Drawing already claimed';
     case 'VALIDATOR_CAPACITY':
-    case 'MESSAGE_TOO_LARGE': return 'Drawing too complex';
-    case 'MINT_PAUSED': return node('span', 'Minting paused — try again later', 'long-hint');
-    default: return 'Mint unavailable — try again';
+    case 'MESSAGE_TOO_LARGE':
+      return 'Drawing too complex';
+    case 'MINT_PAUSED':
+      return node('span', 'Minting paused — try again later', 'long-hint');
+    default:
+      return 'Mint unavailable — try again';
   }
 }
 
@@ -748,15 +866,21 @@ function drawingTooComplex(error) {
   switch (error?.message ?? error) {
     case 'mint VMA too large':
     case 'too many strokes':
-    case 'mint VMA dot work exceeds limit': return true;
-    default: return false;
+    case 'mint VMA dot work exceeds limit':
+      return true;
+    default:
+      return false;
   }
 }
 
 const walletExpiry = () => Math.floor(Date.now() / 1000) + 300;
 const expired = mint => Date.now() >= mint.validUntil * 1000;
-const preflightErrors = new Set(['WalletNotConnectedError', 'WalletNotInjectedError',
-  'WalletWrongNetworkError', 'WalletNotSupportFeatureError']);
+const preflightErrors = new Set([
+  'WalletNotConnectedError',
+  'WalletNotInjectedError',
+  'WalletWrongNetworkError',
+  'WalletNotSupportFeatureError',
+]);
 
 async function drawingId(bytes) {
   const digest = (await drawingIdentity())(bytes);
@@ -769,18 +893,28 @@ async function addDraft(record, fresh = false, recovered = false) {
   // A damaged or unsupported local draft stays editable/discardable but
   // must never be restored as an NFT or queried under a made-up ID.
   let id;
-  try { id = await drawingId(record.bytes); }
-  catch { id = 'draft:' + record.id; }
+  try {
+    id = await drawingId(record.bytes);
+  } catch {
+    id = 'draft:' + record.id;
+  }
   const known = localDrawings.get(id);
   if (known) {
     if (fresh) known.open();
     return;
   }
   let editor, entry, item, reading, polling;
-  const local = { open, confirm, check, restore, resume, state: 'DRAFT', setState,
+  const local = {
+    open,
+    confirm,
+    check,
+    restore,
+    resume,
+    state: 'DRAFT',
+    setState,
     stale: owner => item?.cached && item.ownerKey === owner,
     recover(mint) {
-      if (!item && local.state==='DRAFT' && !record.mint) setState('MINTING',mint);
+      if (!item && local.state === 'DRAFT' && !record.mint) setState('MINTING', mint);
     },
     match(row) {
       // Restored geometry was verified above. Refresh only ownership for a known mint.
@@ -790,8 +924,11 @@ async function addDraft(record, fresh = false, recovered = false) {
   };
   localDrawings.set(id, local);
   if (recovered) {
-    try { await saveDraft(record); }
-    catch (error) { console.warn('[mint] recovered draft',error); }
+    try {
+      await saveDraft(record);
+    } catch (error) {
+      console.warn('[mint] recovered draft', error);
+    }
   }
 
   function open() {
@@ -834,7 +971,10 @@ async function addDraft(record, fresh = false, recovered = false) {
     record.mint = mint;
     const write = () => saveMint(record.id, mint, previous);
     if (editor) editor.enqueue(write);
-    else void write().catch(() => { /* Keep the in-memory state when storage is disabled. */ });
+    else
+      void write().catch(() => {
+        /* Keep the in-memory state when storage is disabled. */
+      });
   }
   function setState(state, attempt = record.mint) {
     if (item || localDrawings.get(id) !== local) return;
@@ -846,7 +986,7 @@ async function addDraft(record, fresh = false, recovered = false) {
     editor?.sync();
     resume();
   }
-  function confirm(next, competing=false) {
+  function confirm(next, competing = false) {
     if (next.id !== id || localDrawings.get(id) !== local) return;
     if (!item) {
       if (!entry) shelve();
@@ -860,51 +1000,56 @@ async function addDraft(record, fresh = false, recovered = false) {
       item.cached = false;
     }
     const { handle, ownerKey, address } = item;
-    if (record.mint?.ownerKey !== ownerKey || record.mint?.address !== address ||
-        record.mint?.collection !== collectionKey()) {
+    if (
+      record.mint?.ownerKey !== ownerKey ||
+      record.mint?.address !== address ||
+      record.mint?.collection !== collectionKey()
+    ) {
       remember({ collection: collectionKey(), handle, ownerKey, address });
     }
     clearTimeout(polling);
     polling = undefined;
-    editor?.confirmed(item,competing);
+    editor?.confirmed(item, competing);
   }
   async function readClaim() {
     const attempt = record.mint;
-    const key = BigInt('0x'+id);
+    const key = BigInt('0x' + id);
     try {
       if (attempt?.token && reader.mintOutcome) {
-        const result = await reader.mintOutcome(key,attempt);
-        if (!result || item || record.mint!==attempt || localDrawings.get(id)!==local) return;
-        if (result.state==='submitted') {
-          if (!attempt.submitted) setState('MINTING',{...attempt,submitted:true});
+        const result = await reader.mintOutcome(key, attempt);
+        if (!result || item || record.mint !== attempt || localDrawings.get(id) !== local) return;
+        if (result.state === 'submitted') {
+          if (!attempt.submitted) setState('MINTING', { ...attempt, submitted: true });
           return;
         }
         const notice = {
-          drawing:'Drawing already minted — mint price refunded',
-          name:'Name already taken — mint price refunded',
-          refunded:'Mint failed — mint price refunded',
-          declined:'Mint failed — funds returned',
+          drawing: 'Drawing already minted — mint price refunded',
+          name: 'Name already taken — mint price refunded',
+          refunded: 'Mint failed — mint price refunded',
+          declined: 'Mint failed — funds returned',
         }[result.state];
         if (!notice && !result.item) return;
-        handled(attempt.token,true);
-        if (result.item) confirm(result.item,!!notice);
+        handled(attempt.token, true);
+        if (result.item) confirm(result.item, !!notice);
         else setState('DRAFT');
         update();
-        if (notice) mintNotice(notice,id,editor);
+        if (notice) mintNotice(notice, id, editor);
         return;
       }
       const result = await reader.confirmedMint(key);
-      if (result && !record.mint?.token && localDrawings.get(id)===local) {
+      if (result && !record.mint?.token && localDrawings.get(id) === local) {
         confirm(result);
         update();
       }
     } catch (error) {
       // Neither missing history nor an RPC outage proves a refund.
-      console.warn('[mint] confirmation',error);
-    } finally { reading = null; }
+      console.warn('[mint] confirmation', error);
+    } finally {
+      reading = null;
+    }
   }
   function check() {
-    if (reader) return reading ??= readClaim();
+    if (reader) return (reading ??= readClaim());
   }
   async function resume() {
     if (!reader || item || local.state === 'DRAFT' || local.state === 'APPROVING' || document.hidden) return;
@@ -971,7 +1116,8 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local, i
     launching = true;
     try {
       await sendDrawing(new URL('/canvas?from=gallery', location.origin), async () => ({
-        kind: 'vma', data: bytes.slice().buffer,
+        kind: 'vma',
+        data: bytes.slice().buffer,
       }));
       if (draft.open) dismissDraft();
     } catch (error) {
@@ -987,7 +1133,9 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local, i
   picture.replaceChildren(loading, svg);
   input.value = record.handle;
 
-  let saved = !fresh, saving = Promise.resolve(), discarding = false;
+  let saved = !fresh,
+    saving = Promise.resolve(),
+    discarding = false;
   function enqueue(write) {
     saving = saving.then(write).catch(error => {
       console.warn('[mint] save draft', error);
@@ -1014,7 +1162,12 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local, i
     sync();
     // The wallet picker must be inside the native dialog's top layer to be interactive.
     draft.append(walletWidget);
-    walletObserver.observe(walletWidget, { childList: true, subtree: true, attributes: true, attributeFilter: ['inert'] });
+    walletObserver.observe(walletWidget, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['inert'],
+    });
     draft.showModal();
     scheduleExpiry();
     local.resume();
@@ -1040,7 +1193,9 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local, i
     closeDraft();
     shelveDraft(true);
   }
-  bindBackdropDismiss(draft, () => { if (!walletPicker()) dismissDraft(); });
+  bindBackdropDismiss(draft, () => {
+    if (!walletPicker()) dismissDraft();
+  });
   draft.addEventListener('cancel', event => {
     event.preventDefault();
     if (!walletPicker()) dismissDraft();
@@ -1060,8 +1215,15 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local, i
   function restoreActionFocus() {
     if (!draft.open || walletPicker() || form.inert) return;
     const active = document.activeElement;
-    if (active !== document.body && active !== draft && draft.contains(active) &&
-        !active.hidden && !active.disabled && !walletWidget.contains(active)) return;
+    if (
+      active !== document.body &&
+      active !== draft &&
+      draft.contains(active) &&
+      !active.hidden &&
+      !active.disabled &&
+      !walletWidget.contains(active)
+    )
+      return;
     const action = continueButton.disabled ? null : continueButton;
     (action ?? (input.disabled || working || openingWallet ? draft : input)).focus({ preventScroll: true });
   }
@@ -1083,7 +1245,9 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local, i
   }
   bindPointerFocus(draft, '.canvas-preview, #draft-mint button, #draft-name-input', canHoverFocus);
   input.addEventListener('blur', finishName);
-  input.addEventListener('click', () => { if (input.readOnly) editName(); });
+  input.addEventListener('click', () => {
+    if (input.readOnly) editName();
+  });
   draft.addEventListener('click', event => {
     const button = event.target.closest('button');
     if (button && form.contains(button) && !button.disabled) button.focus();
@@ -1095,8 +1259,8 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local, i
       return;
     }
     if (event.key === 'Escape' && event.repeat) event.preventDefault();
-    if (event.defaultPrevented || event.isComposing || event.shiftKey ||
-        event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.defaultPrevented || event.isComposing || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey)
+      return;
     const active = document.activeElement;
     if (event.key === 'Escape' && active === input) {
       event.preventDefault();
@@ -1127,15 +1291,20 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local, i
     if (!previous && !next) return;
     event.preventDefault();
     if (event.repeat) return;
-    const actions = [picture, input, continueButton, discardButton].filter(control => !control.disabled && !control.hidden);
+    const actions = [picture, input, continueButton, discardButton].filter(
+      control => !control.disabled && !control.hidden,
+    );
     const index = actions.indexOf(active);
     if (index >= 0) actions[index + (previous ? -1 : 1)]?.focus();
     else if (active === draft) actions[0]?.focus();
   });
 
-  let previewStarted = false, previewReady = false, previewFailed = false;
+  let previewStarted = false,
+    previewReady = false,
+    previewFailed = false;
   let working = false;
-  let quote, draftEpoch = 0;
+  let quote,
+    draftEpoch = 0;
   function scheduleExpiry() {
     clearTimeout(expiryTimer);
     const mint = record.mint;
@@ -1155,9 +1324,19 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local, i
     scheduleExpiry();
     info.hidden = !locked;
     info.querySelector('strong').textContent = record.handle;
-    continueButton.disabled = continueButton.hidden || discarding || !walletReady || openingWallet || working || previewFailed ||
-      (connected && (!previewReady || archiveFailed || !reader || !input.value.trim() ||
-        (retry && !!mint.payer && mint.payer !== walletKey())));
+    continueButton.disabled =
+      continueButton.hidden ||
+      discarding ||
+      !walletReady ||
+      openingWallet ||
+      working ||
+      previewFailed ||
+      (connected &&
+        (!previewReady ||
+          archiveFailed ||
+          !reader ||
+          !input.value.trim() ||
+          (retry && !!mint.payer && mint.payer !== walletKey())));
     discardButton.disabled = input.disabled = discarding || locked;
     restoreActionFocus();
   };
@@ -1168,10 +1347,13 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local, i
     }
     if (working) return;
     const mint = record.mint;
-    note.textContent = previewFailed ? ''
-      : !walletKey() ? draftWalletNote
-      : local.state === 'PENDING' && expired(mint) && mint.payer && mint.payer !== walletKey()
-        ? 'Reconnect the original wallet' : '';
+    note.textContent = previewFailed
+      ? ''
+      : !walletKey()
+        ? draftWalletNote
+        : local.state === 'PENDING' && expired(mint) && mint.payer && mint.payer !== walletKey()
+          ? 'Reconnect the original wallet'
+          : '';
   };
   function sync() {
     draftEpoch++;
@@ -1227,7 +1409,9 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local, i
     event.preventDefault();
     if (continueButton.disabled || continueButton.type !== 'submit' || !wallet || !reader) return;
     const previous = record.mint;
-    const payer = walletKey(), epoch = draftEpoch, handle = input.value;
+    const payer = walletKey(),
+      epoch = draftEpoch,
+      handle = input.value;
     const current = () => draft.open && epoch === draftEpoch && walletKey() === payer && record.mint === previous;
     const reviewed = quote;
     if (reviewed && local.state === 'DRAFT') {
@@ -1240,7 +1424,7 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local, i
       try {
         await saving;
         if (!current() || quote !== reviewed) return;
-        if (!await reserveRetry(record.id, null, attempt)) {
+        if (!(await reserveRetry(record.id, null, attempt))) {
           note.textContent = 'Mint changed — reload to sync';
           return;
         }
@@ -1266,10 +1450,11 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local, i
     note.textContent = 'Checking…';
     try {
       let work;
-      try { work = await validateMintVma(bytes, mintBudget); }
-      catch (error) {
+      try {
+        work = await validateMintVma(bytes, mintBudget);
+      } catch (error) {
         if (current()) {
-          console.warn('[mint] validation', error, {bytes:bytes.length, limits:mintBudget});
+          console.warn('[mint] validation', error, { bytes: bytes.length, limits: mintBudget });
           if (drawingTooComplex(error)) note.textContent = 'Drawing too complex';
           else {
             showInvalidDrawing();
@@ -1282,17 +1467,25 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local, i
       // A late wallet response may have reached the chain while this tab
       // was offline. Don't offer another payment when the first is visible.
       if (previous?.token && reader.mintOutcome) {
-        const outcome = await reader.mintOutcome(BigInt('0x'+await drawingId(bytes)),previous);
+        const outcome = await reader.mintOutcome(BigInt('0x' + (await drawingId(bytes))), previous);
         if (!current()) return;
-        if (outcome) { await local.check(); return; }
+        if (outcome) {
+          await local.check();
+          return;
+        }
       }
       // prepareMint rejects both pending and confirmed claims, unlike confirmedMint.
       const attemptId = reviewed?.attemptId ?? crypto.randomUUID();
-      const prepared = { ...await reader.prepareMint(bytes, handle, work, attemptId), attemptId };
+      const prepared = { ...(await reader.prepareMint(bytes, handle, work, attemptId)), attemptId };
       if (!current()) return;
       // Rotation can change the recipient or policy revision without changing the price.
-      if (!reviewed || reviewed.price !== prepared.price || reviewed.message.amount !== prepared.message.amount ||
-          reviewed.message.address !== prepared.message.address || reviewed.message.payload !== prepared.message.payload) {
+      if (
+        !reviewed ||
+        reviewed.price !== prepared.price ||
+        reviewed.message.amount !== prepared.message.amount ||
+        reviewed.message.address !== prepared.message.address ||
+        reviewed.message.payload !== prepared.message.payload
+      ) {
         quote = prepared;
         showQuote(prepared);
         return;
@@ -1300,7 +1493,7 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local, i
       const attempt = newAttempt(prepared, payer);
       await saving;
       if (!current()) return;
-      if (!await reserveRetry(record.id, previous, attempt)) {
+      if (!(await reserveRetry(record.id, previous, attempt))) {
         if (current()) {
           console.warn('[mint] RETRY_CONFLICT');
           note.textContent = 'Mint changed — reload to sync';
@@ -1317,7 +1510,7 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local, i
       if (current()) {
         console.warn('[mint]', error?.mintCode ?? 'PREFLIGHT_FAILED', error);
         note.replaceChildren(mintFeedback(error));
-        if (previous || error?.mintCode==='DRAWING_CLAIMED') void local.check();
+        if (previous || error?.mintCode === 'DRAWING_CLAIMED') void local.check();
       }
     } finally {
       working = false;
@@ -1330,34 +1523,50 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local, i
   });
 
   function newAttempt(prepared, payer) {
-    return { collection: collectionKey(), attempt: prepared.attemptId, ...prepared.tracking, state: 'APPROVING',
-      payer, validUntil: walletExpiry(), price: prepared.price, amount: prepared.message.amount };
+    return {
+      collection: collectionKey(),
+      attempt: prepared.attemptId,
+      ...prepared.tracking,
+      state: 'APPROVING',
+      payer,
+      validUntil: walletExpiry(),
+      price: prepared.price,
+      amount: prepared.message.amount,
+    };
   }
 
   async function requestMint(message, attempt) {
     const bill = quote;
     quote = undefined;
-    let requested = false, sent = false;
+    let requested = false,
+      sent = false;
     const epoch = accountEpoch;
     // Keep TON Connect inside the active dialog while the wallet handles the request.
     shelveDraft();
     local.setState('APPROVING', attempt);
     const current = () => record.mint?.attempt === attempt.attempt && !record.mint.submitted;
-    const timeout = setTimeout(() => {
-      if (!current()) return;
-      local.setState('PENDING');
-    }, attempt.validUntil * 1000 - Date.now());
+    const timeout = setTimeout(
+      () => {
+        if (!current()) return;
+        local.setState('PENDING');
+      },
+      attempt.validUntil * 1000 - Date.now(),
+    );
     try {
       const response = wallet.send(message, attempt.payer, {
         validUntil: attempt.validUntil,
-        onRequestSent: () => { sent = true; },
+        onRequestSent: () => {
+          sent = true;
+        },
       });
       requested = true;
       await response;
       if (!current()) return;
       local.setState('MINTING', { ...attempt, submitted: true });
       // A failed scheduling hint cannot undo wallet submission.
-      void Promise.resolve().then(()=>reader.notifyMint?.(id)).catch(()=>{});
+      void Promise.resolve()
+        .then(() => reader.notifyMint?.(id))
+        .catch(() => {});
     } catch (error) {
       if (!current()) return;
       if (error?.name !== 'UserRejectsError') {
@@ -1370,7 +1579,7 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local, i
           quote = bill;
           showQuote(bill);
           controls();
-          continueButton.focus({preventScroll:true});
+          continueButton.focus({ preventScroll: true });
         } else if (draft.open && error?.name !== 'UserRejectsError') {
           note.textContent = 'Reconnect your wallet';
         }
@@ -1401,28 +1610,41 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local, i
     }
     sync();
   }
-  return { show: showDraft, sync, enqueue, activeNote:()=>draft.open ? note : null, confirmed(item,competing) {
-    if (!draft.open) return;
-    const transition = {
-      picture: previewReady ? picture : null,
-      focusPicture: document.activeElement === picture,
-      height: draft.getBoundingClientRect().height,
-    };
-    closeDraft();
-    if (competing || owns(item) || finding) openDetail(item, transition);
-    else mine.focus();
-  } };
+  return {
+    show: showDraft,
+    sync,
+    enqueue,
+    activeNote: () => (draft.open ? note : null),
+    confirmed(item, competing) {
+      if (!draft.open) return;
+      const transition = {
+        picture: previewReady ? picture : null,
+        focusPicture: document.activeElement === picture,
+        height: draft.getBoundingClientRect().height,
+      };
+      closeDraft();
+      if (competing || owns(item) || finding) openDetail(item, transition);
+      else mine.focus();
+    },
+  };
 }
 
 // A stored draft is a My card, not a received handoff that opens an editor.
-const restored = loadDrafts().then(async records => {
-  // Prefer a saved claim over an older duplicate with the same geometry.
-  records.sort((a, b) => Number(!!b.mint) - Number(!!a.mint));
-  for (const record of records) await addDraft(record);
-}, () => { /* Storage can be disabled; fresh handoffs still work in memory. */ }).finally(() => {
-  draftsLoading = false;
-  update();
-});
+const restored = loadDrafts()
+  .then(
+    async records => {
+      // Prefer a saved claim over an older duplicate with the same geometry.
+      records.sort((a, b) => Number(!!b.mint) - Number(!!a.mint));
+      for (const record of records) await addDraft(record);
+    },
+    () => {
+      /* Storage can be disabled; fresh handoffs still work in memory. */
+    },
+  )
+  .finally(() => {
+    draftsLoading = false;
+    update();
+  });
 void receiveDrawing(location.origin, ['vma']).then(async drawing => {
   await restored;
   if (drawing) addDraft({ id: crypto.randomUUID(), handle: '', bytes: new Uint8Array(drawing.data) }, true);

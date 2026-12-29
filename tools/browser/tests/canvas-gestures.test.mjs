@@ -3,17 +3,33 @@ import test from 'node:test';
 import { bindCanvasGestures } from '../../../web/canvas-gestures.mjs';
 
 function fixture(moveMap) {
-  const handlers = new Map(), captures = [], updates = [];
+  const handlers = new Map(),
+    captures = [],
+    updates = [];
   const button = () => ({
-    setAttribute(name, value) { this[name] = value; },
-    getAttribute(name) { return this[name]; },
-    addEventListener(type, handler) { this[type] = handler; },
+    setAttribute(name, value) {
+      this[name] = value;
+    },
+    getAttribute(name) {
+      return this[name];
+    },
+    addEventListener(type, handler) {
+      this[type] = handler;
+    },
   });
-  const zoomOut = button(), zoomIn = button();
-  const gestures = bindCanvasGestures({
-    addEventListener: (type, handler) => handlers.set(type, handler),
-    setPointerCapture: id => captures.push(id),
-  }, zoomOut, zoomIn, (...view) => updates.push(view), moveMap, [1, 2, 3, 5, 10, 20, 30]);
+  const zoomOut = button(),
+    zoomIn = button();
+  const gestures = bindCanvasGestures(
+    {
+      addEventListener: (type, handler) => handlers.set(type, handler),
+      setPointerCapture: id => captures.push(id),
+    },
+    zoomOut,
+    zoomIn,
+    (...view) => updates.push(view),
+    moveMap,
+    [1, 2, 3, 5, 10, 20, 30],
+  );
   const emit = (type, pointerId, clientX, clientY, isPrimary = true, pointerType = 'touch') =>
     handlers.get(type)({ pointerId, clientX, clientY, pointerType, isPrimary });
   return { emit, captures, updates, zoomOut, zoomIn, gestures };
@@ -68,7 +84,10 @@ test('Fullmap gets touch deltas and zoom requests without changing the saved Can
   emit('pointermove', 1, 150, 70);
   emit('pointerup', 1, 150, 70);
   zoomIn.click();
-  assert.deepEqual(mapUpdates, [[-30, 10, 0], [0, 0, 1]]);
+  assert.deepEqual(mapUpdates, [
+    [-30, 10, 0],
+    [0, 0, 1],
+  ]);
   assert.deepEqual(updates, [saved]);
   gestures.setFullmap(false, false, false);
   assert.equal(zoomOut['aria-disabled'], 'false');
@@ -91,16 +110,42 @@ test('zoom buttons change the scale around the current center and stop at both l
   assert.equal(zoomOut['aria-disabled'], 'true');
   let cancelled = 0;
   for (let tap = 0; tap < 2; tap++) {
-    zoomOut.touchstart({ cancelable: true, preventDefault() { cancelled++; } });
+    zoomOut.touchstart({
+      cancelable: true,
+      preventDefault() {
+        cancelled++;
+      },
+    });
     zoomOut.click();
   }
   assert.equal(cancelled, 2, 'extra taps at the widest stop cannot trigger a browser gesture');
-  zoomOut.touchstart({ cancelable: false, preventDefault() { assert.fail('cannot cancel this touchstart'); } });
-  zoomOut.touchend({ cancelable: true, preventDefault() { cancelled++; } });
+  zoomOut.touchstart({
+    cancelable: false,
+    preventDefault() {
+      assert.fail('cannot cancel this touchstart');
+    },
+  });
+  zoomOut.touchend({
+    cancelable: true,
+    preventDefault() {
+      cancelled++;
+    },
+  });
   assert.equal(cancelled, 3, 'a cancelable end still suppresses a tap with an uncancelable start');
-  zoomIn.touchstart({ cancelable: true, preventDefault() { assert.fail('an available control must still tap normally'); } });
-  assert.deepEqual(updates.map(view => view[2]), stops);
-  assert(updates.every(([x, y]) => x === -20 && y === 0), 'zoom preserves the center');
+  zoomIn.touchstart({
+    cancelable: true,
+    preventDefault() {
+      assert.fail('an available control must still tap normally');
+    },
+  });
+  assert.deepEqual(
+    updates.map(view => view[2]),
+    stops,
+  );
+  assert(
+    updates.every(([x, y]) => x === -20 && y === 0),
+    'zoom preserves the center',
+  );
   emit('pointerdown', 2, 50, 50);
   emit('pointermove', 2, 65, 50);
   emit('pointerup', 2, 65, 50);
@@ -108,6 +153,9 @@ test('zoom buttons change the scale around the current center and stop at both l
   for (const _ of stops) zoomIn.click();
   assert.equal(zoomOut['aria-disabled'], 'false');
   assert.equal(zoomIn['aria-disabled'], 'true');
-  assert.deepEqual(updates.slice(8).map(view => view[2]), stops.slice(0, -1).reverse());
+  assert.deepEqual(
+    updates.slice(8).map(view => view[2]),
+    stops.slice(0, -1).reverse(),
+  );
   assert.deepEqual(updates.at(-1), [-470, 0, 1]);
 });

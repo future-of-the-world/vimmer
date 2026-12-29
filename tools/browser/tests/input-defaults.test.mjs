@@ -7,7 +7,9 @@ import { lessonNumber } from '../../../web/tour/scripts.mjs';
 const html = await readFile(new URL('../../../web/canvas/index.html', import.meta.url), 'utf8');
 const install = html.match(/^    function installInputDefaults\([^\n]*\) \{[\s\S]*?^    \}/m)?.[0];
 assert(install, 'Canvas default policy missing from the shipped bootstrap');
-const installVisibility = html.match(/^    function installPlaybackVisibility\(setPlaybackVisibility\) \{[\s\S]*?^    \}/m)?.[0];
+const installVisibility = html.match(
+  /^    function installPlaybackVisibility\(setPlaybackVisibility\) \{[\s\S]*?^    \}/m,
+)?.[0];
 assert(installVisibility, 'Playback visibility handoff missing from the shipped bootstrap');
 
 function target(props = {}) {
@@ -15,13 +17,22 @@ function target(props = {}) {
   return {
     ...props,
     listeners,
-    addEventListener(type, handle, options) { listeners.set(type, { handle, options }); },
+    addEventListener(type, handle, options) {
+      listeners.set(type, { handle, options });
+    },
     emit(type, fields = {}) {
       const event = {
-        type, defaultPrevented: false,
-        preventDefault() { this.defaultPrevented = true; },
-        stopPropagation() { assert.fail('Physical input must keep propagating'); },
-        stopImmediatePropagation() { assert.fail('Backend listeners must still run'); },
+        type,
+        defaultPrevented: false,
+        preventDefault() {
+          this.defaultPrevented = true;
+        },
+        stopPropagation() {
+          assert.fail('Physical input must keep propagating');
+        },
+        stopImmediatePropagation() {
+          assert.fail('Backend listeners must still run');
+        },
         ...fields,
       };
       listeners.get(type)?.handle(event);
@@ -33,8 +44,12 @@ function target(props = {}) {
 function fixture(search = '') {
   const window = target();
   const canvas = target({
-    focus() { document.activeElement = canvas; },
-    getBoundingClientRect() { return { left: 14.5, top: 20.25, width: 480, height: 320 }; },
+    focus() {
+      document.activeElement = canvas;
+    },
+    getBoundingClientRect() {
+      return { left: 14.5, top: 20.25, width: 480, height: 320 };
+    },
   });
   const document = target({ activeElement: canvas, hasFocus: () => true, visibilityState: 'visible' });
   const calls = [];
@@ -47,10 +62,21 @@ function fixture(search = '') {
   const params = new URLSearchParams(search);
   const lesson = lessonNumber(params.get('from'));
   vm.runInNewContext(`(${install})`, { canvas, document, window, location, params, lesson, lessonNumber })(
-    (...args) => { calls.push(args); return state.accept; },
-    () => { state.clear++; },
-    text => { pastes.push(text); return !text.startsWith('https:'); },
-    size => { imageReads.push(size); return state.imageTicket; },
+    (...args) => {
+      calls.push(args);
+      return state.accept;
+    },
+    () => {
+      state.clear++;
+    },
+    text => {
+      pastes.push(text);
+      return !text.startsWith('https:');
+    },
+    size => {
+      imageReads.push(size);
+      return state.imageTicket;
+    },
     (ticket, bytes) => images.push([ticket, Array.from(bytes)]),
     () => state.scope,
   );
@@ -84,29 +110,69 @@ test('browser shortcuts and unused keys pass through in canvas, full map, and Do
   for (const scope of [4, 2 | 4, 1 | 2 | 4]) {
     state.scope = scope;
     for (const event of [
-      { code: 'KeyT', metaKey: true }, { code: 'KeyT', ctrlKey: true },
-      { code: 'KeyT', metaKey: true, shiftKey: true }, { code: 'KeyT', ctrlKey: true, shiftKey: true },
-      { code: 'Tab', ctrlKey: true }, { code: 'Tab', ctrlKey: true, shiftKey: true },
-      { code: 'Tab', metaKey: true }, { code: 'Tab', shiftKey: true },
-      { code: 'ArrowLeft', altKey: true }, { code: 'ArrowRight', metaKey: true, altKey: true },
-      { code: 'BracketLeft', metaKey: true, shiftKey: true }, { code: 'BracketRight', metaKey: true, shiftKey: true },
-      { code: 'PageUp', ctrlKey: true }, { code: 'PageDown', ctrlKey: true },
-      { code: 'KeyR', metaKey: true }, { code: 'KeyL', ctrlKey: true },
-      { code: 'KeyC', metaKey: true, shiftKey: true }, { code: 'KeyC', ctrlKey: true, altKey: true },
-      { code: 'KeyC', metaKey: true, ctrlKey: true }, { code: 'Escape', metaKey: true },
-      { code: 'KeyV', metaKey: true }, { code: 'KeyV', ctrlKey: true },
-      { code: 'Digit1', ctrlKey: true }, { code: 'Numpad1', metaKey: true },
+      { code: 'KeyT', metaKey: true },
+      { code: 'KeyT', ctrlKey: true },
+      { code: 'KeyT', metaKey: true, shiftKey: true },
+      { code: 'KeyT', ctrlKey: true, shiftKey: true },
+      { code: 'Tab', ctrlKey: true },
+      { code: 'Tab', ctrlKey: true, shiftKey: true },
+      { code: 'Tab', metaKey: true },
+      { code: 'Tab', shiftKey: true },
+      { code: 'ArrowLeft', altKey: true },
+      { code: 'ArrowRight', metaKey: true, altKey: true },
+      { code: 'BracketLeft', metaKey: true, shiftKey: true },
+      { code: 'BracketRight', metaKey: true, shiftKey: true },
+      { code: 'PageUp', ctrlKey: true },
+      { code: 'PageDown', ctrlKey: true },
+      { code: 'KeyR', metaKey: true },
+      { code: 'KeyL', ctrlKey: true },
+      { code: 'KeyC', metaKey: true, shiftKey: true },
+      { code: 'KeyC', ctrlKey: true, altKey: true },
+      { code: 'KeyC', metaKey: true, ctrlKey: true },
+      { code: 'Escape', metaKey: true },
+      { code: 'KeyV', metaKey: true },
+      { code: 'KeyV', ctrlKey: true },
+      { code: 'Digit1', ctrlKey: true },
+      { code: 'Numpad1', metaKey: true },
       ...Array.from({ length: 9 }, (_, i) => ({ code: `Digit${i + 1}`, metaKey: true })),
-      { code: 'KeyT' }, { code: 'F10', shiftKey: true }, { code: 'ContextMenu' }, { code: 'ShiftLeft' },
-    ]) shortcut(canvas, event, false);
+      { code: 'KeyT' },
+      { code: 'F10', shiftKey: true },
+      { code: 'ContextMenu' },
+      { code: 'ShiftLeft' },
+    ])
+      shortcut(canvas, event, false);
   }
 });
 
 test('only bindings for the active Vimmer mode are claimed', () => {
   const { canvas, state } = fixture();
-  const expect = (codes, owned) => { for (const code of codes) shortcut(canvas, { code }, owned); };
-  expect(['Tab', 'KeyH', 'KeyJ', 'KeyK', 'KeyL', 'KeyA', 'KeyS', 'KeyD', 'KeyF', 'KeyG', 'KeyM', 'KeyC',
-    'Quote', 'Equal', 'Minus', 'NumpadAdd', 'NumpadSubtract', 'Backspace', 'Delete'], true);
+  const expect = (codes, owned) => {
+    for (const code of codes) shortcut(canvas, { code }, owned);
+  };
+  expect(
+    [
+      'Tab',
+      'KeyH',
+      'KeyJ',
+      'KeyK',
+      'KeyL',
+      'KeyA',
+      'KeyS',
+      'KeyD',
+      'KeyF',
+      'KeyG',
+      'KeyM',
+      'KeyC',
+      'Quote',
+      'Equal',
+      'Minus',
+      'NumpadAdd',
+      'NumpadSubtract',
+      'Backspace',
+      'Delete',
+    ],
+    true,
+  );
   expect(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Backslash', 'KeyI', 'KeyO'], true);
   shortcut(canvas, { code: 'KeyO', metaKey: true }, false);
   shortcut(canvas, { code: 'KeyI', ctrlKey: true }, false);
@@ -119,8 +185,28 @@ test('only bindings for the active Vimmer mode are claimed', () => {
   expect(['Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Backslash'], true);
   shortcut(canvas, { code: 'Escape', shiftKey: true }, false);
   state.scope = 1 | 2 | 4;
-  expect(['Tab', 'Escape', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyE', 'KeyL', 'KeyM', 'KeyR', 'Space',
-    'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Digit1', 'Digit8'], true);
+  expect(
+    [
+      'Tab',
+      'Escape',
+      'KeyW',
+      'KeyA',
+      'KeyS',
+      'KeyD',
+      'KeyE',
+      'KeyL',
+      'KeyM',
+      'KeyR',
+      'Space',
+      'ArrowUp',
+      'ArrowDown',
+      'ArrowLeft',
+      'ArrowRight',
+      'Digit1',
+      'Digit8',
+    ],
+    true,
+  );
   expect(['Digit9', 'Equal', 'KeyH', 'Backslash', 'Delete'], false);
   shortcut(canvas, { code: 'Escape', shiftKey: true }, true);
   shortcut(canvas, { code: 'KeyC', metaKey: true }, false);
@@ -160,8 +246,14 @@ test('only a fresh unmodified Escape in normal Canvas returns to the site', () =
     assert(canvas.emit('keydown', { code: 'Escape' })); // An in-game owner.
   }
   state.scope = 4 | 16;
-  for (const fields of [{ shiftKey: true }, { ctrlKey: true }, { metaKey: true }, { altKey: true },
-    { repeat: true }, { isComposing: true }]) {
+  for (const fields of [
+    { shiftKey: true },
+    { ctrlKey: true },
+    { metaKey: true },
+    { altKey: true },
+    { repeat: true },
+    { isComposing: true },
+  ]) {
     assert(!canvas.emit('keydown', { code: 'Escape', ...fields }));
   }
   document.activeElement = null;
@@ -177,7 +269,9 @@ test('Canvas site exit accepts only tour lesson numbers', () => {
     const { canvas, navigation, state } = fixture(`?from=lesson-${encodeURIComponent(lesson)}`);
     state.scope = 16;
     assert(canvas.emit('keydown', { code: 'Escape' }));
-    assert.deepEqual(navigation, [['1', '8', '10', '11'].includes(lesson) ? `/tour?lesson=${lesson}` : '/?from=canvas']);
+    assert.deepEqual(navigation, [
+      ['1', '8', '10', '11'].includes(lesson) ? `/tour?lesson=${lesson}` : '/?from=canvas',
+    ]);
   }
 });
 
@@ -193,7 +287,11 @@ test('ownership follows the press across mode and modifier changes, and clears o
   assert(canvas.emit('keydown', { code: 'KeyL' }));
   assert(!canvas.emit('keydown', { code: 'KeyL', metaKey: true, repeat: true }));
   assert(canvas.emit('keyup', { code: 'KeyL' }));
-  for (const [target, type] of [[canvas, 'blur'], [window, 'blur'], [document, 'visibilitychange']]) {
+  for (const [target, type] of [
+    [canvas, 'blur'],
+    [window, 'blur'],
+    [document, 'visibilitychange'],
+  ]) {
     assert(canvas.emit('keydown', { code: 'Tab' }));
     target.emit(type);
     assert(!canvas.emit('keydown', { code: 'Tab', repeat: true }));
@@ -241,7 +339,12 @@ test('browser paste shortcuts stay native and only focused canvas text is forwar
     assert(!canvas.emit('keydown', { code: 'KeyV', key: 'v', [modifier]: true }));
     assert(!canvas.emit('keyup', { code: 'KeyV', key: 'v' }));
   }
-  const clipboardData = { getData(type) { assert.equal(type, 'text/plain'); return 'fl'; } };
+  const clipboardData = {
+    getData(type) {
+      assert.equal(type, 'text/plain');
+      return 'fl';
+    },
+  };
   assert(document.emit('paste', { clipboardData }));
   assert(document.emit('paste', { clipboardData: { getData: () => '' } }));
   assert(!document.emit('paste'));
@@ -259,10 +362,14 @@ test('browser paste shortcuts stay native and only focused canvas text is forwar
 test('a focused paste prefers accepted text and otherwise reads only real clipboard image bytes', async () => {
   const { canvas, document, pastes, imageReads, images, state } = fixture();
   let reads = 0;
-  const file = { type: 'image/png', size: 3, arrayBuffer: async () => {
-    reads++;
-    return new Uint8Array([1, 2, 3]).buffer;
-  } };
+  const file = {
+    type: 'image/png',
+    size: 3,
+    arrayBuffer: async () => {
+      reads++;
+      return new Uint8Array([1, 2, 3]).buffer;
+    },
+  };
   const paste = clipboardData => document.emit('paste', { clipboardData });
   assert(paste({ getData: () => 'fl', files: [file] }));
   assert.equal(reads, 0);
@@ -275,7 +382,13 @@ test('a focused paste prefers accepted text and otherwise reads only real clipbo
 
   // Firefox or WebKit can expose items instead of files; ignore non-image items.
   const items = [
-    { kind: 'string', type: 'image/png', getAsFile() { assert.fail('string is not an image file'); } },
+    {
+      kind: 'string',
+      type: 'image/png',
+      getAsFile() {
+        assert.fail('string is not an image file');
+      },
+    },
     { kind: 'file', type: 'image/png', getAsFile: () => file },
   ];
   assert(paste({ getData: () => '', items }));
@@ -293,13 +406,22 @@ test('a focused paste prefers accepted text and otherwise reads only real clipbo
   assert.deepEqual(imageReads, [3, 3, 3]);
 
   state.imageTicket = 18;
-  const broken = { ...file, arrayBuffer: async () => { throw new Error('read failed'); } };
+  const broken = {
+    ...file,
+    arrayBuffer: async () => {
+      throw new Error('read failed');
+    },
+  };
   assert(paste({ getData: () => '', files: [broken] }));
   await Promise.resolve();
-  assert.deepEqual(images, [[17, [1, 2, 3]], [17, [1, 2, 3]], [18, []]]);
+  assert.deepEqual(images, [
+    [17, [1, 2, 3]],
+    [17, [1, 2, 3]],
+    [18, []],
+  ]);
 
   const svg = '<svg xmlns="http://www.w3.org/2000/svg"/>';
-  assert(paste({ types: ['image/svg+xml'], getData: type => type === 'image/svg+xml' ? svg : '' }));
+  assert(paste({ types: ['image/svg+xml'], getData: type => (type === 'image/svg+xml' ? svg : '') }));
   assert.equal(pastes.at(-1), svg);
   assert.equal(reads, 2);
 });
@@ -311,9 +433,18 @@ test('only the trusted unmodified secondary menu asks Rust to admit an Inspect i
   canvas.emit('pointerdown', mouse);
   canvas.emit('pointerup', mouse);
   for (const props of [
-    { isTrusted: false }, { cancelable: false }, { button: 0 }, { button: -1 },
-    { pointerType: 'touch' }, { pointerType: 'pen' }, { pointerType: '', sourceCapabilities: { firesTouchEvents: true } },
-    { button: 0, ctrlKey: true }, { ctrlKey: true }, { metaKey: true }, { altKey: true }, { shiftKey: true },
+    { isTrusted: false },
+    { cancelable: false },
+    { button: 0 },
+    { button: -1 },
+    { pointerType: 'touch' },
+    { pointerType: 'pen' },
+    { pointerType: '', sourceCapabilities: { firesTouchEvents: true } },
+    { button: 0, ctrlKey: true },
+    { ctrlKey: true },
+    { metaKey: true },
+    { altKey: true },
+    { shiftKey: true },
   ]) {
     assert(!menu(props), JSON.stringify(props));
   }

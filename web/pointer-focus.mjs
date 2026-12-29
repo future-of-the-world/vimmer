@@ -10,11 +10,21 @@ export function bindPointerFocus(scope, selector, canFocus = () => true, leaveIn
     if (event.buttons || event.defaultPrevented || !canFocus()) return;
 
     const active = scope.ownerDocument.activeElement;
-    if (active?.isContentEditable || (active !== leaveInput && active?.matches('input:not([readonly]), textarea:not([readonly]), select'))) return;
+    if (
+      active?.isContentEditable ||
+      (active !== leaveInput && active?.matches('input:not([readonly]), textarea:not([readonly]), select'))
+    )
+      return;
     const target = event.target.closest(selector);
-    if (!target || target === active || !scope.contains(target) ||
-        target.matches(':disabled, [aria-disabled="true"]') ||
-        target.closest('[hidden], [inert]') || !target.getClientRects().length) return;
+    if (
+      !target ||
+      target === active ||
+      !scope.contains(target) ||
+      target.matches(':disabled, [aria-disabled="true"]') ||
+      target.closest('[hidden], [inert]') ||
+      !target.getClientRects().length
+    )
+      return;
     target.focus({ preventScroll: true });
   });
 }

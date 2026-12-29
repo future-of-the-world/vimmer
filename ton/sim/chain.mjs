@@ -6,14 +6,14 @@ import { Cell } from '@ton/core';
 import { Blockchain, setGlobalVersion } from '@ton/sandbox';
 import { bundledConfig, liveConfig, liveGlobalVersion } from './network-fees.mjs';
 
-export const chainConfigs = Object.freeze(['bundled','testnet','mainnet']);
+export const chainConfigs = Object.freeze(['bundled', 'testnet', 'mainnet']);
 
 export function chainConfig(name = process.env.VIMMER_TON_CONFIG ?? 'bundled') {
   if (!chainConfigs.includes(name)) throw Error(`Set VIMMER_TON_CONFIG to ${chainConfigs.join(', ')}`);
-  if (name==='bundled') return setGlobalVersion(bundledConfig,liveGlobalVersion);
+  if (name === 'bundled') return setGlobalVersion(bundledConfig, liveGlobalVersion);
   return Cell.fromBase64(liveConfig(name).boc);
 }
 
 export async function createChain(name = process.env.VIMMER_TON_CONFIG ?? 'bundled') {
-  return Blockchain.create({config: chainConfig(name)});
+  return Blockchain.create({ config: chainConfig(name) });
 }

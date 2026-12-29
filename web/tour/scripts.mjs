@@ -1,4 +1,5 @@
 // Lesson numbers in public Canvas links are one-based.
+// biome-ignore format: src/vma.rs reads this array as strict JSON.
 export const lessonScripts = [
   "ljhk",
   "dlskdhsj",

@@ -20,21 +20,30 @@ const endpoints = [
 ];
 const hashes = await Promise.all(endpoints.map(([, url]) => servedBuild(url)));
 requireDistinct(...hashes);
-const browser = await engine.launch({ headless: process.env.VIMMER_HEADLESS === '1',
-  ...(name === 'chrome' ? { channel: 'chrome' } : {}) });
+const browser = await engine.launch({
+  headless: process.env.VIMMER_HEADLESS === '1',
+  ...(name === 'chrome' ? { channel: 'chrome' } : {}),
+});
 const context = await browser.newContext({ viewport: { width: 960, height: 640 }, deviceScaleFactor: 2 });
 await context.addInitScript(installProbe);
 const page = await context.newPage();
 const errors = [];
 page.on('pageerror', error => errors.push(error.message));
-const tap = async key => { await page.keyboard.press(key, { delay: 80 }); await page.waitForTimeout(250); };
-const snapshot = () => page.evaluate(async () => {
-  const wasm = await import(document.querySelector('#vimmer')?.dataset.module || './vimmer.js');
-  return JSON.parse(wasm.perf_snapshot());
-});
+const tap = async key => {
+  await page.keyboard.press(key, { delay: 80 });
+  await page.waitForTimeout(250);
+};
+const snapshot = () =>
+  page.evaluate(async () => {
+    const wasm = await import(document.querySelector('#vimmer')?.dataset.module || './vimmer.js');
+    return JSON.parse(wasm.perf_snapshot());
+  });
 const fixtures = [
   ['spawn', ''],
-  ['caps-crossings', 'g' + charge(3) + 'l' + charge(3) + 'h' + charge(3) + 'k' + charge(6) + 'j' + charge(3) + 'k' + 'g'],
+  [
+    'caps-crossings',
+    'g' + charge(3) + 'l' + charge(3) + 'h' + charge(3) + 'k' + charge(6) + 'j' + charge(3) + 'k' + 'g',
+  ],
   ['half-phases', 'gflfkfhfjflflfkfkfhfhfjfjg'],
   ['diagonals', 'g' + charge(3) + ';kl;' + charge(3) + ';hj;' + 'f;hk;f;jl;f;kl;f;hj;g'],
   ['dense', denseCrosshatch()],
@@ -50,13 +59,19 @@ try {
       await page.waitForFunction(() => window.__vimmerProbe?.firstDrawMs != null, null, { timeout: 90000 });
       await page.waitForTimeout(1000);
       await page.locator('canvas').click({ position: { x: 480, y: 320 } });
-      await page.waitForFunction(async () => {
-        const wasm = await import(document.querySelector('#vimmer')?.dataset.module || './vimmer.js');
-        return JSON.parse(wasm.perf_snapshot()).public.mode === 'canvas';
-      }, null, { timeout: 5000 });
+      await page.waitForFunction(
+        async () => {
+          const wasm = await import(document.querySelector('#vimmer')?.dataset.module || './vimmer.js');
+          return JSON.parse(wasm.perf_snapshot()).public.mode === 'canvas';
+        },
+        null,
+        { timeout: 5000 },
+      );
       if (program) {
         const beforeMoves = (await snapshot()).public.moves;
-        await page.evaluate(program => { window.__vimmerClipboard = program; }, program);
+        await page.evaluate(program => {
+          window.__vimmerClipboard = program;
+        }, program);
         await tap('Control+v');
         await waitForPlayback(page, async () => (await snapshot()).public, beforeMoves);
         await tap('Control+c');
@@ -79,13 +94,22 @@ try {
       assert.equal(snapshot.view.msaa_samples, 4);
     }
     assert.deepEqual(views[0].view, views[1].view);
-    const difference = await page.evaluate(pixelDifference, shots.map(image => image.toString('base64')));
+    const difference = await page.evaluate(
+      pixelDifference,
+      shots.map(image => image.toString('base64')),
+    );
     results.push({ fixture, view: views[0].view, public: views[0].public, ...difference });
     console.log(name, fixture, difference);
   }
   assert.deepEqual(errors, []);
 } finally {
-  await writeFile(path.join(output, `${name}-results.json`), JSON.stringify({ browser: name, version: browser.version(), hashes, results, errors }, null, 2) + '\n');
+  await writeFile(
+    path.join(output, `${name}-results.json`),
+    JSON.stringify({ browser: name, version: browser.version(), hashes, results, errors }, null, 2) + '\n',
+  );
   await browser.close();
 }
-assert(results.every(result => result.pixels === 0), 'Reference pixels differ: investigate; do not relax the fidelity gate.');
+assert(
+  results.every(result => result.pixels === 0),
+  'Reference pixels differ: investigate; do not relax the fidelity gate.',
+);

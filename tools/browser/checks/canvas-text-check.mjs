@@ -8,9 +8,15 @@ try {
   const viewport = { width: 960, height: 640 };
   const page = await browser.newPage({ viewport });
   // Exercise the real key chords without changing the system clipboard.
-  await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', { value: {
-    writeText: async text => { window.copiedScript = text; },
-  } }));
+  await page.addInitScript(() =>
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: async text => {
+          window.copiedScript = text;
+        },
+      },
+    }),
+  );
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.goto(url);
@@ -22,24 +28,29 @@ try {
   const input = page.getByRole('textbox', { name: 'Recording text' });
   const drawingExport = page.getByRole('dialog', { name: 'Your Drawing' });
   await page.evaluate(async () => {
-    const { canvas_key_scope, canvas_fullmap_grid_top } = await import(document.querySelector('#vimmer').dataset.module);
+    const { canvas_key_scope, canvas_fullmap_grid_top } = await import(
+      document.querySelector('#vimmer').dataset.module
+    );
     window.readCanvasKeyScope = canvas_key_scope;
     window.fullmapGridTop = () => {
       const { top, width, height } = document.querySelector('#vimmer').getBoundingClientRect();
       return top + canvas_fullmap_grid_top(width, height);
     };
   });
-  const scope = (flag, active = true) => page.waitForFunction(
-    ([flag, active]) => Boolean(window.readCanvasKeyScope() & flag) === active, [flag, active]);
+  const scope = (flag, active = true) =>
+    page.waitForFunction(([flag, active]) => Boolean(window.readCanvasKeyScope() & flag) === active, [flag, active]);
   const ready = value => scope(64, value);
   const fullmap = value => scope(2, value);
-  const belowRuler = () => page.waitForFunction(() => {
-    const top = document.querySelector('#canvas-text').getBoundingClientRect().top;
-    return Math.abs(top - window.fullmapGridTop() - 4) < 0.1;
-  });
+  const belowRuler = () =>
+    page.waitForFunction(() => {
+      const top = document.querySelector('#canvas-text').getBoundingClientRect().top;
+      return Math.abs(top - window.fullmapGridTop() - 4) < 0.1;
+    });
   const textTop = () => text.evaluate(el => el.getBoundingClientRect().top);
   const copy = async chord => {
-    await page.evaluate(() => { window.copiedScript = null; });
+    await page.evaluate(() => {
+      window.copiedScript = null;
+    });
     await page.keyboard.press(chord, { delay: 80 });
     await page.waitForFunction(() => window.copiedScript !== null);
     return page.evaluate(() => window.copiedScript);
@@ -55,11 +66,17 @@ try {
   const normalTop = await textTop();
   assert(await input.evaluate(el => el === document.activeElement));
   assert.equal(await page.locator('dialog[open]').count(), 0, 'recording never opens a dialog');
-  assert(await input.evaluate(el => {
-    const { outlineStyle, outlineWidth, outlineColor } = getComputedStyle(el);
-    return outlineStyle === 'solid' && parseFloat(outlineWidth) >= 2 && outlineColor === 'rgb(66, 73, 64)';
-  }), 'the recording field has a visible Vimmer focus ring');
-  assert.equal(await text.locator('#canvas-text-help').textContent(), 'Enter / draw · Shift+Enter / new line · Esc / cancel');
+  assert(
+    await input.evaluate(el => {
+      const { outlineStyle, outlineWidth, outlineColor } = getComputedStyle(el);
+      return outlineStyle === 'solid' && parseFloat(outlineWidth) >= 2 && outlineColor === 'rgb(66, 73, 64)';
+    }),
+    'the recording field has a visible Vimmer focus ring',
+  );
+  assert.equal(
+    await text.locator('#canvas-text-help').textContent(),
+    'Enter / draw · Shift+Enter / new line · Esc / cancel',
+  );
   await page.keyboard.type('text');
   await page.keyboard.press('Shift+Enter');
   await page.keyboard.type('test');
@@ -106,8 +123,16 @@ try {
     }
     const widthOf = text => textMask(text, limits).width;
     return {
-      width, height, top: occupied(0, 48), gap: occupied(48, 56), bottom: occupied(56, height), cjk,
-      narrow: widthOf('ll'), wide: widthOf('WW'), spaced: widthOf('l l'), hello: widthOf('Hello'),
+      width,
+      height,
+      top: occupied(0, 48),
+      gap: occupied(48, 56),
+      bottom: occupied(56, height),
+      cjk,
+      narrow: widthOf('ll'),
+      wide: widthOf('WW'),
+      spaced: widthOf('l l'),
+      hello: widthOf('Hello'),
     };
   });
   assert.equal(masks.height, 104);
@@ -130,7 +155,7 @@ try {
   assert.equal(await textTop(), normalTop, 'the recorder uses the same inset in both modes');
   await page.setViewportSize({ width: 960, height: 960 });
   await belowRuler();
-  assert(await textTop() > normalTop, 'the recorder follows the resize of the coordinate ruler');
+  assert((await textTop()) > normalTop, 'the recorder follows the resize of the coordinate ruler');
   await page.setViewportSize(viewport);
   await belowRuler();
   await input.fill('Discard this');
@@ -180,18 +205,24 @@ try {
   await page.keyboard.press('e');
   const preview = drawingExport.getByRole('img', { name: 'Preview of the entire drawing' });
   await preview.waitFor();
-  assert(await preview.evaluate(svg => {
-    const { width, height } = svg.viewBox.baseVal;
-    return width > 10 && width <= 25 && height > 26 && height <= 52;
-  }), 'export contains both lines of the generated text at the default glyph size');
-  assert(await preview.evaluate(async (svg, source) => {
-    const manifest = await (await fetch('/asset-manifest.json')).json();
-    const { compileVmsToVma, renderVmaPreview } = await import(manifest['vimmer-preview-renderer.mjs']);
-    const copy = document.createElementNS(svg.namespaceURI, 'svg');
-    const ink = await renderVmaPreview(copy, await compileVmsToVma(source));
-    const drawn = svg.viewBox.baseVal;
-    return Math.abs(ink.width - drawn.width) < 0.01 && Math.abs(ink.height - drawn.height) < 0.01;
-  }, script), 'the copied Vimmerscript contains both lines of the completed drawing');
+  assert(
+    await preview.evaluate(svg => {
+      const { width, height } = svg.viewBox.baseVal;
+      return width > 10 && width <= 25 && height > 26 && height <= 52;
+    }),
+    'export contains both lines of the generated text at the default glyph size',
+  );
+  assert(
+    await preview.evaluate(async (svg, source) => {
+      const manifest = await (await fetch('/asset-manifest.json')).json();
+      const { compileVmsToVma, renderVmaPreview } = await import(manifest['vimmer-preview-renderer.mjs']);
+      const copy = document.createElementNS(svg.namespaceURI, 'svg');
+      const ink = await renderVmaPreview(copy, await compileVmsToVma(source));
+      const drawn = svg.viewBox.baseVal;
+      return Math.abs(ink.width - drawn.width) < 0.01 && Math.abs(ink.height - drawn.height) < 0.01;
+    }, script),
+    'the copied Vimmerscript contains both lines of the completed drawing',
+  );
   await page.keyboard.press('Escape');
   await drawingExport.waitFor({ state: 'hidden' });
   await fullmap(true);
@@ -203,17 +234,21 @@ try {
   assert.equal(await copy('Control+c'), 'l', 'a new manual move replaces the copied text drawing');
   // Keep ordinary playback active long enough that only Enter can finish
   // within the deadline, even at the fastest preset.
-  assert(await canvas.evaluate(async el => {
-    const { queue_paste } = await import(el.dataset.module);
-    return queue_paste('ljhk'.repeat(512));
-  }));
+  assert(
+    await canvas.evaluate(async el => {
+      const { queue_paste } = await import(el.dataset.module);
+      return queue_paste('ljhk'.repeat(512));
+    }),
+  );
   await ready(false);
   for (let i = 0; i < 4; i++) await page.keyboard.press('Shift', { delay: 60 });
   await page.keyboard.press('Enter');
   await page.waitForFunction(() => Boolean(window.readCanvasKeyScope() & 64), undefined, { timeout: 5000 });
 
   assert.deepEqual(errors, []);
-  console.log(`Canvas text placement, recording, full-script copy, export, and Enter to finish verified${masks.cjk ? ' (including Chinese glyphs)' : ''}`);
+  console.log(
+    `Canvas text placement, recording, full-script copy, export, and Enter to finish verified${masks.cjk ? ' (including Chinese glyphs)' : ''}`,
+  );
 } finally {
   await browser.close();
 }

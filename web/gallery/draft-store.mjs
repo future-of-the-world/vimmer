@@ -9,8 +9,14 @@ function run(mode, operation, database = 'vimmers-drafts') {
       try {
         const tx = db.transaction('drawings', mode);
         const result = operation(tx.objectStore('drawings'));
-        tx.oncomplete = () => { db.close(); resolve(result.result); };
-        tx.onabort = () => { db.close(); reject(tx.error); };
+        tx.oncomplete = () => {
+          db.close();
+          resolve(result.result);
+        };
+        tx.onabort = () => {
+          db.close();
+          reject(tx.error);
+        };
       } catch (error) {
         db.close();
         reject(error);
@@ -27,19 +33,25 @@ export const drawingCache = {
 
 export const loadDrafts = () => run('readonly', store => store.getAll());
 export const saveDraft = drawing => run('readwrite', store => store.put(drawing));
-const updateDraft = (id, fields, allowed = () => true) => run('readwrite', store => {
-  const request = store.get(id);
-  request.onsuccess = () => {
-    // A name edit in another tab must not recreate a discarded drawing.
-    if (request.result && allowed(request.result.mint)) store.put({ ...request.result, ...fields });
-  };
-  return request;
-});
+const updateDraft = (id, fields, allowed = () => true) =>
+  run('readwrite', store => {
+    const request = store.get(id);
+    request.onsuccess = () => {
+      // A name edit in another tab must not recreate a discarded drawing.
+      if (request.result && allowed(request.result.mint)) store.put({ ...request.result, ...fields });
+    };
+    return request;
+  });
 export const renameDraft = (id, handle) => updateDraft(id, { handle });
 // Delayed callbacks from a different tab cannot unlock a later payment.
-export const saveMint = (id, mint, previous) => updateDraft(id, { mint }, current =>
-  (current?.attempt === previous?.attempt || (mint?.attempt && current?.attempt === mint.attempt)) &&
-  !(current?.submitted && mint?.state && !mint.submitted));
+export const saveMint = (id, mint, previous) =>
+  updateDraft(
+    id,
+    { mint },
+    current =>
+      (current?.attempt === previous?.attempt || (mint?.attempt && current?.attempt === mint.attempt)) &&
+      !(current?.submitted && mint?.state && !mint.submitted),
+  );
 // Reserve the first request as well as retries before opening TON Connect.
 export async function reserveRetry(id, previous, next) {
   let reserved = false;
@@ -48,8 +60,17 @@ export async function reserveRetry(id, previous, next) {
     request.onsuccess = () => {
       const current = request.result?.mint;
       if (!request.result) return;
-      if (previous ? !current || current.collection !== previous.collection || current.attempt !== previous.attempt ||
-          current.address || current.submitted || current.validUntil > Date.now() / 1000 : !!current) return;
+      if (
+        previous
+          ? !current ||
+            current.collection !== previous.collection ||
+            current.attempt !== previous.attempt ||
+            current.address ||
+            current.submitted ||
+            current.validUntil > Date.now() / 1000
+          : !!current
+      )
+        return;
       store.put({ ...request.result, mint: next });
       reserved = true;
     };

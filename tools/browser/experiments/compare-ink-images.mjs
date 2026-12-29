@@ -16,14 +16,22 @@ const page = await browser.newPage();
 const results = [];
 try {
   for (const name of names) {
-    const images = await Promise.all([reference, candidate].map(async dir => (await readFile(path.join(dir, name))).toString('base64')));
+    const images = await Promise.all(
+      [reference, candidate].map(async dir => (await readFile(path.join(dir, name))).toString('base64')),
+    );
     const difference = await page.evaluate(pixelDifference, images);
     results.push({ name, ...difference });
     if (difference.pixels) console.log(name, difference);
   }
 } finally {
   await browser.close();
-  await writeFile(process.env.VIMMER_IMAGE_RESULTS || 'target/ink-native-comparison.json', JSON.stringify({ reference, candidate, results }, null, 2) + '\n');
+  await writeFile(
+    process.env.VIMMER_IMAGE_RESULTS || 'target/ink-native-comparison.json',
+    JSON.stringify({ reference, candidate, results }, null, 2) + '\n',
+  );
 }
 console.log(`${results.length} image pairs, ${results.filter(r => r.pixels).length} with differing pixels`);
-assert(results.every(result => result.pixels === 0), 'Native reference pixels differ; investigate before accepting fidelity.');
+assert(
+  results.every(result => result.pixels === 0),
+  'Native reference pixels differ; investigate before accepting fidelity.',
+);

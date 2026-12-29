@@ -30,20 +30,33 @@ function run(argv) {
 }
 
 export function launchSafari(options) {
-  return launchWebDriver({ ...options, browserName: 'safari', application: 'Safari',
-    driver: process.env.VIMMER_SAFARI_DRIVER || 'http://127.0.0.1:4445' });
+  return launchWebDriver({
+    ...options,
+    browserName: 'safari',
+    application: 'Safari',
+    driver: process.env.VIMMER_SAFARI_DRIVER || 'http://127.0.0.1:4445',
+  });
 }
 
 // Shared classic-WebDriver subset. Stock Firefox uses geckodriver, not
 // Playwright's patched Firefox transport. The caller owns the local driver.
-export async function launchWebDriver({ output, run, headless, browserName,
-  application, driver, binary, reportName = browserName }) {
+export async function launchWebDriver({
+  output,
+  run,
+  headless,
+  browserName,
+  application,
+  driver,
+  binary,
+  reportName = browserName,
+}) {
   if (headless) throw new Error('This WebDriver observation path requires a real headed window.');
   let session;
   const fixtures = new Set();
   async function request(endpoint, method = 'GET', body) {
     const response = await fetch(driver + endpoint, {
-      method, headers: { 'Content-Type': 'application/json' },
+      method,
+      headers: { 'Content-Type': 'application/json' },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     const { value } = await response.json();
@@ -52,9 +65,14 @@ export async function launchWebDriver({ output, run, headless, browserName,
     if (!response.ok) throw new Error(value?.message || `WebDriver HTTP ${response.status}`);
     return value;
   }
-  const created = await request('/session', 'POST', { capabilities: { alwaysMatch: {
-    browserName, ...(binary ? { 'moz:firefoxOptions': { binary } } : {}),
-  } } });
+  const created = await request('/session', 'POST', {
+    capabilities: {
+      alwaysMatch: {
+        browserName,
+        ...(binary ? { 'moz:firefoxOptions': { binary } } : {}),
+      },
+    },
+  });
   session = created.sessionId;
   const command = (endpoint, method, body) => request(`/session/${session}${endpoint}`, method, body);
   const fixture = path.join(output, `${reportName}-fixture-${run + 1}`);
@@ -64,8 +82,11 @@ export async function launchWebDriver({ output, run, headless, browserName,
   } catch (error) {
     // A constructor failure must not strand a session before the caller has
     // a browser handle to close in its finally block.
-    try { await request(`/session/${session}`, 'DELETE'); }
-    catch (cleanup) { throw new AggregateError([error, cleanup], 'WebDriver setup and cleanup failed'); }
+    try {
+      await request(`/session/${session}`, 'DELETE');
+    } catch (cleanup) {
+      throw new AggregateError([error, cleanup], 'WebDriver setup and cleanup failed');
+    }
     throw error;
   }
   let closing;
@@ -74,11 +95,15 @@ export async function launchWebDriver({ output, run, headless, browserName,
     version: () => created.capabilities.browserVersion,
     browserType: () => ({ name: () => reportName }),
     provenance: { transport: 'W3C WebDriver', binary, sessionId: session, capabilities: created.capabilities },
-    close: () => closing ||= (async () => {
-      stopped.abort();
-      try { await request(`/session/${session}`, 'DELETE'); }
-      finally { await Promise.all([...fixtures].map(f => f.close())); }
-    })(),
+    close: () =>
+      (closing ||= (async () => {
+        stopped.abort();
+        try {
+          await request(`/session/${session}`, 'DELETE');
+        } finally {
+          await Promise.all([...fixtures].map(f => f.close()));
+        }
+      })()),
     async newContext({ viewport }) {
       let origin;
       const context = {
@@ -89,15 +114,18 @@ export async function launchWebDriver({ output, run, headless, browserName,
           const response = await fetch(upstream, { signal: AbortSignal.timeout(10000) });
           if (!response.ok) throw new Error(`Cannot fetch fixture HTML from ${upstream}: HTTP ${response.status}`);
           const original = await response.text();
-          if (!original.includes('<script type="module">')) throw new Error('No module entry point for WebDriver probe');
+          if (!original.includes('<script type="module">'))
+            throw new Error('No module entry point for WebDriver probe');
           // Marionette script evaluation has a separate module map. Export the
           // page's initialized module only in this generated diagnostic fixture;
           // a fresh sandbox import would have uninitialized wasm-bindgen state.
           const asset = original.match(/data-module="(\/_immutable\/[a-f0-9]{32}\/vimmer\.js)"/)?.[1] || './vimmer.js';
-          const html = original.replace('<script type="module">',
+          const html = original.replace(
+            '<script type="module">',
             `<script>(${probe.toString()})(${JSON.stringify(options)});</script>\n` +
-            `<script type="module">import * as wasm from ${JSON.stringify(asset)}; window.__vimmerModule = wasm;</script>\n` +
-            '<script type="module">');
+              `<script type="module">import * as wasm from ${JSON.stringify(asset)}; window.__vimmerModule = wasm;</script>\n` +
+              '<script type="module">',
+          );
           await writeFile(path.join(fixture, 'index.html'), html);
           const server = await startFixture(html, upstream);
           fixtures.add(server);
@@ -117,8 +145,10 @@ export async function launchWebDriver({ output, run, headless, browserName,
                 await exec('open', ['-a', application]);
               }
               await delay(200);
-              if (await page.evaluate(() => document.visibilityState) !== 'visible') {
-                throw new Error(`${application} automation document is hidden; select/unminimize its window before retrying.`);
+              if ((await page.evaluate(() => document.visibilityState)) !== 'visible') {
+                throw new Error(
+                  `${application} automation document is hidden; select/unminimize its window before retrying.`,
+                );
               }
             },
             waitForTimeout: milliseconds => delay(milliseconds, undefined, { signal: stopped.signal }),
@@ -142,16 +172,26 @@ export async function launchWebDriver({ output, run, headless, browserName,
             },
             locator: selector => ({
               count: () => page.evaluate(selector => document.querySelectorAll(selector).length, selector),
-              isHidden: () => page.evaluate(selector => {
-                const node = document.querySelector(selector);
-                return !node || node.hidden || getComputedStyle(node).display === 'none';
-              }, selector),
+              isHidden: () =>
+                page.evaluate(selector => {
+                  const node = document.querySelector(selector);
+                  return !node || node.hidden || getComputedStyle(node).display === 'none';
+                }, selector),
               click: async ({ position }) => {
-                await command('/actions', 'POST', { actions: [{ type: 'pointer', id: 'mouse',
-                  parameters: { pointerType: 'mouse' }, actions: [
-                    { type: 'pointerMove', x: position.x, y: position.y, origin: 'viewport' },
-                    { type: 'pointerDown', button: 0 }, { type: 'pointerUp', button: 0 },
-                  ] }] });
+                await command('/actions', 'POST', {
+                  actions: [
+                    {
+                      type: 'pointer',
+                      id: 'mouse',
+                      parameters: { pointerType: 'mouse' },
+                      actions: [
+                        { type: 'pointerMove', x: position.x, y: position.y, origin: 'viewport' },
+                        { type: 'pointerDown', button: 0 },
+                        { type: 'pointerUp', button: 0 },
+                      ],
+                    },
+                  ],
+                });
               },
             }),
             async screenshot({ path: destination }) {
@@ -170,9 +210,18 @@ export async function launchWebDriver({ output, run, headless, browserName,
               }
             },
           };
-          const special = { Meta: '\uE03D', Control: '\uE009', Escape: '\uE00C',
-            Backspace: '\uE003', Delete: '\uE017', Tab: '\uE004', ArrowLeft: '\uE012', ArrowUp: '\uE013',
-            ArrowRight: '\uE014', ArrowDown: '\uE015' };
+          const special = {
+            Meta: '\uE03D',
+            Control: '\uE009',
+            Escape: '\uE00C',
+            Backspace: '\uE003',
+            Delete: '\uE017',
+            Tab: '\uE004',
+            ArrowLeft: '\uE012',
+            ArrowUp: '\uE013',
+            ArrowRight: '\uE014',
+            ArrowDown: '\uE015',
+          };
           const keyAction = (type, key) => ({ type, value: special[key] || key });
           const keys = actions => command('/actions', 'POST', { actions: [{ type: 'key', id: 'keyboard', actions }] });
           page.keyboard = {
@@ -184,8 +233,11 @@ export async function launchWebDriver({ output, run, headless, browserName,
               // Keep ordinary presses in one W3C action sequence; the explicit
               // separate-edge path remains for negative diagnosis only.
               if (batch) {
-                return keys([...parts.map(key => keyAction('keyDown', key)),
-                  { type: 'pause', duration }, ...parts.toReversed().map(key => keyAction('keyUp', key))]);
+                return keys([
+                  ...parts.map(key => keyAction('keyDown', key)),
+                  { type: 'pause', duration },
+                  ...parts.toReversed().map(key => keyAction('keyUp', key)),
+                ]);
               }
               // Keep the pause outside WebDriver's batch when separating edges.
               await keys(parts.map(key => keyAction('keyDown', key)));

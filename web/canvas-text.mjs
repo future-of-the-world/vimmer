@@ -19,11 +19,15 @@ function symbolNotice(symbol) {
 function drawingNotice(error) {
   if (error instanceof TextMaskError) return error.notice;
   switch (error) {
-    case 'Wait for Vimmy to finish before drawing text.': return 'Wait for Vimmy to finish';
+    case 'Wait for Vimmy to finish before drawing text.':
+      return 'Wait for Vimmy to finish';
     case 'Text drawing is too large; use fewer symbols or a smaller fit.':
-    case 'drawing exceeds Vimmerscript size limit; reduce --fit': return tooLong;
-    case 'The text has no drawable ink.': return '';
-    default: return 'Could not draw text';
+    case 'drawing exceeds Vimmerscript size limit; reduce --fit':
+      return tooLong;
+    case 'The text has no drawable ink.':
+      return '';
+    default:
+      return 'Could not draw text';
   }
 }
 
@@ -33,9 +37,12 @@ export function textMask(text, [size, maxBytes, maxEdge, maxSamples]) {
   const encoder = new TextEncoder();
   if (encoder.encode(text).length > maxBytes) throw new TextMaskError('Text is too long.', tooLong);
   const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
-  const lines = text.replace(/\r\n?/g, '\n').split('\n').map(line =>
-    Array.from(segmenter.segment(line.replaceAll('\t', '    ')), part => part.segment));
-  const box = size * 2, dy = box + Math.ceil(box / 6);
+  const lines = text
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map(line => Array.from(segmenter.segment(line.replaceAll('\t', '    ')), part => part.segment));
+  const box = size * 2,
+    dy = box + Math.ceil(box / 6);
   const height = (lines.length - 1) * dy + box;
   const checkSize = width => {
     if (width > maxEdge || height > maxEdge || width * height > maxSamples) {
@@ -54,12 +61,19 @@ export function textMask(text, [size, maxBytes, maxEdge, maxSamples]) {
   ctx.direction = 'ltr';
 
   function tile(symbol) {
-    const { width: advance, actualBoundingBoxLeft: left, actualBoundingBoxRight: right,
-      actualBoundingBoxAscent: above, actualBoundingBoxDescent: below } = ctx.measureText(symbol);
-    const w = left + right, h = above + below;
+    const {
+      width: advance,
+      actualBoundingBoxLeft: left,
+      actualBoundingBoxRight: right,
+      actualBoundingBoxAscent: above,
+      actualBoundingBoxDescent: below,
+    } = ctx.measureText(symbol);
+    const w = left + right,
+      h = above + below;
     if (!(w > 0 && h > 0)) return null;
     // Use the font's per-glyph bearings, without letting independently fitted glyphs overlap.
-    const lead = Math.max(0, -left), trail = Math.max(0, advance - right);
+    const lead = Math.max(0, -left),
+      trail = Math.max(0, advance - right);
     const naturalWidth = lead + w + trail;
     const scale = Math.min(1, box / naturalWidth, box / h);
     const inkWidth = Math.min(box, Math.ceil(w * scale));
@@ -71,8 +85,12 @@ export function textMask(text, [size, maxBytes, maxEdge, maxSamples]) {
     ctx.fillText(symbol, 0, 0);
     ctx.restore();
     const offset = Math.min(box - inkWidth, Math.round(lead * scale));
-    return { offset, advance: Math.max(offset + inkWidth, Math.round(naturalWidth * scale)), inkWidth,
-      rgba: ctx.getImageData(0, 0, inkWidth, box).data };
+    return {
+      offset,
+      advance: Math.max(offset + inkWidth, Math.round(naturalWidth * scale)),
+      inkWidth,
+      rgba: ctx.getImageData(0, 0, inkWidth, box).data,
+    };
   }
 
   // Canvas does not expose resolved glyph IDs. Detect the common system
@@ -93,8 +111,11 @@ export function textMask(text, [size, maxBytes, maxEdge, maxSamples]) {
       }
       const ink = tile(symbol);
       if (!ink && /^\p{Default_Ignorable_Code_Point}+$/u.test(symbol)) continue;
-      if (!ink || /\p{Noncharacter_Code_Point}/u.test(symbol) ||
-          (missing?.length === ink.rgba.length && ink.rgba.every((value, i) => value === missing[i]))) {
+      if (
+        !ink ||
+        /\p{Noncharacter_Code_Point}/u.test(symbol) ||
+        (missing?.length === ink.rgba.length && ink.rgba.every((value, i) => value === missing[i]))
+      ) {
         throw new TextMaskError(`No available font could draw ${JSON.stringify(symbol)}.`, symbolNotice(symbol));
       }
       const left = x + ink.offset;
@@ -105,7 +126,11 @@ export function textMask(text, [size, maxBytes, maxEdge, maxSamples]) {
     }
   }
   const alpha = new Uint8Array(width * height);
-  for (const { left, top, ink: { inkWidth, rgba } } of tiles) {
+  for (const {
+    left,
+    top,
+    ink: { inkWidth, rgba },
+  } of tiles) {
     for (let y = 0; y < box; y++) {
       const start = (top + y) * width + left;
       for (let x = 0; x < inkWidth; x++) alpha[start + x] = rgba[(y * inkWidth + x) * 4 + 3];
@@ -120,7 +145,8 @@ export function installTextDrawing(canvas, hud, keyboardScope, limits, queue, fu
   const input = hud.querySelector('textarea');
   const status = hud.querySelector('[role=alert]');
   const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
-  let composing = false, cancelHeld = false;
+  let composing = false,
+    cancelHeld = false;
   const position = () => {
     const { top, width, height } = canvas.getBoundingClientRect();
     hud.style.top = `${top + fullmapGridTop(width, height) + 4}px`;
@@ -132,10 +158,16 @@ export function installTextDrawing(canvas, hud, keyboardScope, limits, queue, fu
     canvas.inert = false;
     canvas.focus();
   };
-  const clearStatus = () => { status.textContent = ''; };
+  const clearStatus = () => {
+    status.textContent = '';
+  };
   input.addEventListener('input', clearStatus);
-  input.addEventListener('compositionstart', () => { composing = true; });
-  input.addEventListener('compositionend', () => { composing = false; });
+  input.addEventListener('compositionstart', () => {
+    composing = true;
+  });
+  input.addEventListener('compositionend', () => {
+    composing = false;
+  });
   input.addEventListener('paste', event => {
     // Paste is an addition to the recording, regardless of caret or selection.
     event.preventDefault();
@@ -152,17 +184,35 @@ export function installTextDrawing(canvas, hud, keyboardScope, limits, queue, fu
   });
   // Focus returns to Canvas immediately, but the rest of the cancel press
   // still belongs to the recorder, not to the full map or page navigation.
+  window.addEventListener(
+    'keydown',
+    event => {
+      if (!cancelHeld || event.key !== 'Escape' || !event.repeat) return;
+      event.preventDefault();
+      event.stopPropagation();
+    },
+    { capture: true },
+  );
+  window.addEventListener(
+    'keyup',
+    event => {
+      if (event.key === 'Escape') cancelHeld = false;
+    },
+    { capture: true },
+  );
   window.addEventListener('keydown', event => {
-    if (!cancelHeld || event.key !== 'Escape' || !event.repeat) return;
-    event.preventDefault();
-    event.stopPropagation();
-  }, { capture: true });
-  window.addEventListener('keyup', event => {
-    if (event.key === 'Escape') cancelHeld = false;
-  }, { capture: true });
-  window.addEventListener('keydown', event => {
-    if (hud.hidden || event.defaultPrevented || composing || event.isComposing || event.keyCode === 229 ||
-        event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (
+      hud.hidden ||
+      event.defaultPrevented ||
+      composing ||
+      event.isComposing ||
+      event.keyCode === 229 ||
+      event.shiftKey ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey
+    )
+      return;
     if (event.key === 'Escape') {
       event.preventDefault();
       if (!event.repeat) {
@@ -190,8 +240,19 @@ export function installTextDrawing(canvas, hud, keyboardScope, limits, queue, fu
     }
   });
   canvas.addEventListener('keydown', event => {
-    if (event.key !== 't' || event.repeat || event.isComposing || event.defaultPrevented ||
-        event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || !hud.hidden || !(keyboardScope() & 64)) return;
+    if (
+      event.key !== 't' ||
+      event.repeat ||
+      event.isComposing ||
+      event.defaultPrevented ||
+      event.shiftKey ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      !hud.hidden ||
+      !(keyboardScope() & 64)
+    )
+      return;
     event.preventDefault();
     event.stopPropagation();
     composing = false;

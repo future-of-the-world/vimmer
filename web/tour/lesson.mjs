@@ -3,9 +3,16 @@ import { bindPointerFocus } from '../pointer-focus.mjs';
 import { lessonScripts } from './scripts.mjs';
 
 const keys = {
-  h: 'h (left)', j: 'j (down)', k: 'k (up)', l: 'l (right)',
-  a: 'a (+1)', s: 's (+3)', d: 'd (+5)', f: 'f (half step)',
-  g: 'g (cycle)', "'": 'apostrophe (reverse ink)',
+  h: 'h (left)',
+  j: 'j (down)',
+  k: 'k (up)',
+  l: 'l (right)',
+  a: 'a (+1)',
+  s: 's (+3)',
+  d: 'd (+5)',
+  f: 'f (half step)',
+  g: 'g (cycle)',
+  "'": 'apostrophe (reverse ink)',
   ';': 'semicolon (link)',
 };
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -37,7 +44,9 @@ function addPractice(guide, source, index) {
   `;
   panel.querySelector('.practice-task').textContent = guide.dataset.task;
   if (source.includes(';')) {
-    panel.querySelector('.practice-hint').append(' Press ; to start a link and ; again to draw it. A modifier before ; starts a nested link.');
+    panel
+      .querySelector('.practice-hint')
+      .append(' Press ; to start a link and ; again to draw it. A modifier before ; starts a nested link.');
   }
   if (/^[asdf']*g/.test(source)) {
     panel.querySelector('.practice-hint').append(' A recorded cycle plays when the outermost g closes.');
@@ -59,17 +68,23 @@ function addPractice(guide, source, index) {
   canvas.addEventListener('click', () => panel.focus({ preventScroll: true }));
   demo.after(canvas);
 
+  // biome-ignore lint/correctness/noUnusedVariables: The ??= guard reads the cached initialization state.
   let load, picture, frame;
-  let entered = 0, shown = 0, target = 0;
+  let entered = 0,
+    shown = 0,
+    target = 0;
 
   function updateStatus(wrong = false) {
     steps.forEach((step, i) => {
       step.classList.toggle('is-entered', i < entered);
       step.classList.toggle('is-next', i === entered);
     });
-    status.textContent = entered === source.length
-      ? (picture && shown === target ? 'Lesson complete.' : 'Drawing…')
-      : `${wrong ? 'Not quite. ' : ''}Step ${entered + 1} of ${source.length}: press ${keys[source[entered]]}.`;
+    status.textContent =
+      entered === source.length
+        ? picture && shown === target
+          ? 'Lesson complete.'
+          : 'Drawing…'
+        : `${wrong ? 'Not quite. ' : ''}Step ${entered + 1} of ${source.length}: press ${keys[source[entered]]}.`;
   }
 
   function draw() {
@@ -81,7 +96,7 @@ function addPractice(guide, source, index) {
     target = to;
     if (undoing || reducedMotion.matches) {
       cancelAnimationFrame(frame);
-      picture.render(shown = to, true);
+      picture.render((shown = to), true);
       return;
     }
     // Extend the running timeline instead of compressing queued moves.
@@ -147,18 +162,20 @@ function addPractice(guide, source, index) {
       return toggle;
     };
     panel.focus({ preventScroll: true });
-    load ??= createVmsPractice(canvas, source).then(result => {
-      picture = result;
-      if (!panel.hidden) {
-        picture.render(0, true);
-        draw();
-        updateStatus();
-      }
-    }).catch(error => {
-      load = undefined;
-      if (!panel.hidden) status.textContent = 'Practice could not load. Close and reopen it to retry.';
-      console.warn('Could not load Vimmer practice:', error);
-    });
+    load ??= createVmsPractice(canvas, source)
+      .then(result => {
+        picture = result;
+        if (!panel.hidden) {
+          picture.render(0, true);
+          draw();
+          updateStatus();
+        }
+      })
+      .catch(error => {
+        load = undefined;
+        if (!panel.hidden) status.textContent = 'Practice could not load. Close and reopen it to retry.';
+        console.warn('Could not load Vimmer practice:', error);
+      });
   });
   return toggle;
 }
@@ -193,7 +210,12 @@ for (const [index, guide] of guides.entries()) {
 function lessonAtScroll() {
   const { scrollHeight, clientHeight } = document.scrollingElement;
   const atEnd = window.scrollY > 0 && scrollHeight - clientHeight - window.scrollY <= 1;
-  return atEnd ? guides.length - 1 : Math.max(0, guides.findLastIndex(guide => guide.getBoundingClientRect().top <= 1));
+  return atEnd
+    ? guides.length - 1
+    : Math.max(
+        0,
+        guides.findLastIndex(guide => guide.getBoundingClientRect().top <= 1),
+      );
 }
 
 function focusLesson(index, target = headings[index]) {
@@ -219,7 +241,8 @@ if (/^[1-9][0-9]*$/.test(returnLesson ?? '')) {
 
 document.addEventListener('keydown', event => {
   if (!['h', 'j', 'k', 'l', 'Enter', 'Escape'].includes(event.key)) return;
-  if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+    return;
   if (event.key === 'Escape') {
     if (closePractice && !event.repeat) {
       event.preventDefault();
@@ -242,7 +265,9 @@ document.addEventListener('keydown', event => {
     if (lesson.classList.contains('is-practising')) return;
     event.preventDefault();
     if (enter && event.repeat) return;
-    const action = lesson.querySelector(enter ? '.guide-actions .is-selected' : event.key === 'h' ? '.guide-try' : '.guide-play');
+    const action = lesson.querySelector(
+      enter ? '.guide-actions .is-selected' : event.key === 'h' ? '.guide-try' : '.guide-play',
+    );
     action.focus();
     jumpScrollY = window.scrollY;
     if (enter) action.click();

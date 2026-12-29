@@ -8,8 +8,10 @@ export function validateView(view, actualDpr, requestedDpr) {
   }
   if (view.rust) {
     for (let axis = 0; axis < 2; axis++) {
-      assert(Math.abs(view.rust.logical[axis] - view.css[axis]) < 1,
-        'Bevy logical view differs from CSS view; reject this workload');
+      assert(
+        Math.abs(view.rust.logical[axis] - view.css[axis]) < 1,
+        'Bevy logical view differs from CSS view; reject this workload',
+      );
       assert.equal(view.rust.physical[axis], view.backing[axis]);
     }
   }
@@ -36,7 +38,11 @@ export function validatePhase(name, before, raw, requirePerf) {
     assert.equal(raw.rust.map_framing, 'inspect');
     assert(raw.rust.map_view && before.map_view, 'Pan admission needs map projection diagnostics');
     const point = view => [view.origin, view.center];
-    assert.notDeepEqual(point(raw.rust.map_view), point(before.map_view), 'Pan hold did not change the displayed center');
+    assert.notDeepEqual(
+      point(raw.rust.map_view),
+      point(before.map_view),
+      'Pan hold did not change the displayed center',
+    );
   }
   if (name === 'dense-fullmap-settled') {
     assert(raw.rust.map_view?.settled_segments >= 10000, 'Dense crosshatch was not admitted');
@@ -64,13 +70,21 @@ export function validateAnchorOverlap(name, before, after, enabled) {
     return;
   }
   assert(b?.anchor_overlap && c?.anchor_overlap, `${name}: expected overlap probe on`);
-  const groups = ['eligible_equal_key', 'eligible_changed_key', 'cold_or_post_inactivity',
-    'generation_changed', 'ink_revision_changed'];
+  const groups = [
+    'eligible_equal_key',
+    'eligible_changed_key',
+    'cold_or_post_inactivity',
+    'generation_changed',
+    'ink_revision_changed',
+  ];
   let requests = 0;
   let anchors = 0;
   for (const key of groups) {
     const { requests: count, overlap_anchors: overlap, new_anchors: added } = c.anchor_overlap[key];
-    assert([count, overlap, added].every(v => Number.isSafeInteger(v) && v >= 0), `${name}: invalid overlap counts`);
+    assert(
+      [count, overlap, added].every(v => Number.isSafeInteger(v) && v >= 0),
+      `${name}: invalid overlap counts`,
+    );
     assert.equal(b.anchor_overlap[key].requests, 0, `${name}: overlap counters did not reset`);
     if (key === 'eligible_equal_key') assert.equal(added, 0, `${name}: equal key admitted new anchors`);
     if (!key.startsWith('eligible_')) assert.equal(overlap, 0, `${name}: invalid window counted as overlap`);
@@ -79,8 +93,11 @@ export function validateAnchorOverlap(name, before, after, enabled) {
   }
   assert.equal(requests, samplerCalls, `${name}: overlap requests do not partition all requests`);
   assert.equal(anchors, c.totals.requested_window_anchors_q.sum, `${name}: overlap and new anchors must partition Q`);
-  assert.equal(c.anchor_overlap.eligible_equal_key.requests, c.totals.matching_key_opportunities,
-    `${name}: equal-key overlap contradicts key census`);
+  assert.equal(
+    c.anchor_overlap.eligible_equal_key.requests,
+    c.totals.matching_key_opportunities,
+    `${name}: equal-key overlap contradicts key census`,
+  );
 }
 
 export async function checkPageErrors(page, report) {
@@ -92,8 +109,13 @@ export async function checkPageErrors(page, report) {
 export async function verifyCopy(page, tap, expected) {
   // Never compare against the value that paste itself installed in the stub.
   // Either missing shortcut must fail instead of passing on an unchanged string.
-  await page.evaluate(() => { window.__vimmerClipboard = '__vimmer_copy_not_delivered__'; });
+  await page.evaluate(() => {
+    window.__vimmerClipboard = '__vimmer_copy_not_delivered__';
+  });
   await tap('Control+c');
-  assert.equal(await page.evaluate(() => window.__vimmerClipboard), expected,
-    'Copy must replace the sentinel with the admitted command');
+  assert.equal(
+    await page.evaluate(() => window.__vimmerClipboard),
+    expected,
+    'Copy must replace the sentinel with the admitted command',
+  );
 }

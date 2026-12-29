@@ -6,26 +6,61 @@ import { combinedAdmissionDiagnostic, installProbe } from '../lib/browser-probe.
 function fixture(options) {
   let callback;
   class GL {
-    drawElements() {} drawArrays() {} drawElementsInstanced() {} drawArraysInstanced() {}
-    bufferData() {} bufferSubData() {}
-    getExtension() { return null; }
-    getParameter() { return 'test'; }
+    drawElements() {}
+    drawArrays() {}
+    drawElementsInstanced() {}
+    drawArraysInstanced() {}
+    bufferData() {}
+    bufferSubData() {}
+    getExtension() {
+      return null;
+    }
+    getParameter() {
+      return 'test';
+    }
   }
   const events = new Map();
   const addEventListener = (name, fn, options) => {
     if (!events.has(name)) events.set(name, []);
     events.get(name).push({ fn, options });
   };
-  const document = { visibilityState: 'visible', focused: true, hasFocus() { return this.focused; }, addEventListener };
+  const document = {
+    visibilityState: 'visible',
+    focused: true,
+    hasFocus() {
+      return this.focused;
+    },
+    addEventListener,
+  };
   let ms = 0;
-  const sandbox = { WebGL2RenderingContext: GL, WebAssembly: {}, navigator: {}, document,
-    performance: { now: () => ++ms }, requestAnimationFrame: fn => { callback = fn; }, addEventListener, setTimeout };
+  const sandbox = {
+    WebGL2RenderingContext: GL,
+    WebAssembly: {},
+    navigator: {},
+    document,
+    performance: { now: () => ++ms },
+    requestAnimationFrame: fn => {
+      callback = fn;
+    },
+    addEventListener,
+    setTimeout,
+  };
   sandbox.window = sandbox;
   vm.runInNewContext(`(${installProbe.toString()})(${JSON.stringify(options)})`, sandbox);
   const gl = new GL();
-  return { probe: sandbox.__vimmerProbe, gl, document, events,
-    emit(name, event) { for (const { fn } of events.get(name)) fn(event); },
-    frame(timestamp) { sandbox.requestAnimationFrame(() => gl.drawArrays()); callback(timestamp); } };
+  return {
+    probe: sandbox.__vimmerProbe,
+    gl,
+    document,
+    events,
+    emit(name, event) {
+      for (const { fn } of events.get(name)) fn(event);
+    },
+    frame(timestamp) {
+      sandbox.requestAnimationFrame(() => gl.drawArrays());
+      callback(timestamp);
+    },
+  };
 }
 
 test('GL payloads distinguish allocation requests and WebGL2 element ranges', () => {
@@ -80,7 +115,10 @@ test('combined admission diagnostics require exact opt-in and a supported combin
   assert.equal(combinedAdmissionDiagnostic(enabled, 'safari', true), 'safari-transition');
   assert.equal(combinedAdmissionDiagnostic(enabled, 'firefox-stock', true), 'firefox-setup');
   for (const value of ['', '0', 'true']) {
-    assert.throws(() => combinedAdmissionDiagnostic({ VIMMER_COMBINED_ADMISSION_DIAG: value }, 'safari', true), /unset or 1/);
+    assert.throws(
+      () => combinedAdmissionDiagnostic({ VIMMER_COMBINED_ADMISSION_DIAG: value }, 'safari', true),
+      /unset or 1/,
+    );
   }
   assert.throws(() => combinedAdmissionDiagnostic(enabled, 'safari', false), /require VIMMER_COMBINED_TRIAL/);
   assert.throws(() => combinedAdmissionDiagnostic(enabled, 'chrome', true), /require firefox-stock or safari/);
@@ -98,8 +136,16 @@ test('admission trace is passive, allowlisted and survives phase resets and reje
   diagnostic.checkpoint('follow:end');
   probe.beginPhase();
   assert(events.get('keydown')[0].options.capture && events.get('keydown')[0].options.passive);
-  const key = { target: canvas, isTrusted: true, repeat: false,
-    altKey: false, ctrlKey: false, metaKey: false, shiftKey: true, key: 'do-not-record' };
+  const key = {
+    target: canvas,
+    isTrusted: true,
+    repeat: false,
+    altKey: false,
+    ctrlKey: false,
+    metaKey: false,
+    shiftKey: true,
+    key: 'do-not-record',
+  };
   emit('keydown', { ...key, code: 'KeyV' });
   emit('keydown', { ...key, code: 'KeyJ' });
   emit('keyup', { ...key, code: 'Backslash' });
@@ -108,22 +154,73 @@ test('admission trace is passive, allowlisted and survives phase resets and reje
   emit('blur', { target: canvas });
   document.visibilityState = 'hidden';
   emit('visibilitychange', { target: document });
-  diagnostic.checkpoint('inspect:entry', () => ({ public: { mode: 'canvas', cell: ['2', '1'],
-    half: [0, 1], moving: true, recording: false, replaying: true, fullmap: true, extra: 'do-not-record' }, map_framing: 'follow' }));
-  diagnostic.checkpoint('unavailable', () => { throw new Error('do-not-record'); });
+  diagnostic.checkpoint('inspect:entry', () => ({
+    public: {
+      mode: 'canvas',
+      cell: ['2', '1'],
+      half: [0, 1],
+      moving: true,
+      recording: false,
+      replaying: true,
+      fullmap: true,
+      extra: 'do-not-record',
+    },
+    map_framing: 'follow',
+  }));
+  diagnostic.checkpoint('unavailable', () => {
+    throw new Error('do-not-record');
+  });
   const serialized = JSON.stringify(diagnostic.trace());
   assert(!serialized.includes('do-not-record'));
   const { entries, clock, dropped } = JSON.parse(serialized);
   assert.equal(clock, 'performance.now()');
   assert.equal(dropped, 0);
-  assert.deepEqual(entries.map(e => [e.ms, e.type]), [[1, 'checkpoint'], [2, 'keydown'], [3, 'keyup'], [4, 'blur'],
-    [5, 'visibilitychange'], [6, 'checkpoint'], [7, 'checkpoint']]);
-  assert.deepEqual(entries[1], { ms: 2, type: 'keydown', focused: true, visibility: 'visible', active: 'canvas',
-    target: 'canvas', code: 'KeyJ', repeat: false, trusted: true, alt: false, ctrl: false, meta: false, shift: true });
+  assert.deepEqual(
+    entries.map(e => [e.ms, e.type]),
+    [
+      [1, 'checkpoint'],
+      [2, 'keydown'],
+      [3, 'keyup'],
+      [4, 'blur'],
+      [5, 'visibilitychange'],
+      [6, 'checkpoint'],
+      [7, 'checkpoint'],
+    ],
+  );
+  assert.deepEqual(entries[1], {
+    ms: 2,
+    type: 'keydown',
+    focused: true,
+    visibility: 'visible',
+    active: 'canvas',
+    target: 'canvas',
+    code: 'KeyJ',
+    repeat: false,
+    trusted: true,
+    alt: false,
+    ctrl: false,
+    meta: false,
+    shift: true,
+  });
   assert.equal(entries[2].code, 'Backslash');
-  assert.deepEqual(entries[5], { ms: 6, type: 'checkpoint', focused: false, visibility: 'hidden', active: 'other',
-    label: 'inspect:entry', public: { mode: 'canvas', cell: ['2', '1'], half: [0, 1], moving: true,
-      recording: false, replaying: true, fullmap: true, map_framing: 'follow' } });
+  assert.deepEqual(entries[5], {
+    ms: 6,
+    type: 'checkpoint',
+    focused: false,
+    visibility: 'hidden',
+    active: 'other',
+    label: 'inspect:entry',
+    public: {
+      mode: 'canvas',
+      cell: ['2', '1'],
+      half: [0, 1],
+      moving: true,
+      recording: false,
+      replaying: true,
+      fullmap: true,
+      map_framing: 'follow',
+    },
+  });
   assert.equal(entries[6].publicUnavailable, true);
   assert.equal(probe.admission.blur, 1);
   assert.equal(probe.admission.hidden, 1);

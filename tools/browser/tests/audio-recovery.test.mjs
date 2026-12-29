@@ -52,7 +52,9 @@ test('only observes the existing context during start, then resumes it on an adm
   assert.equal(context.calls, 1);
   document.visibilityState = 'visible';
   let reject;
-  context.pending = new Promise((_, fail) => { reject = fail; });
+  context.pending = new Promise((_, fail) => {
+    reject = fail;
+  });
   event('pointerdown', { pointerType: 'mouse' });
   event('keydown');
   assert.equal(context.calls, 2, 'do not queue duplicate resumes');
@@ -73,8 +75,12 @@ test('script playback waits for running audio, but not when audio is already ava
   const window = { addEventListener: (type, fn) => listeners.set(type, fn) };
   const hint = { ...window, hidden: true, firstElementChild: {} };
   let touch = false;
-  const wait = vm.runInNewContext(`(${gate})`, { window, AbortController,
-    matchMedia: () => ({ matches: touch }), document: { querySelector: () => hint } });
+  const wait = vm.runInNewContext(`(${gate})`, {
+    window,
+    AbortController,
+    matchMedia: () => ({ matches: touch }),
+    document: { querySelector: () => hint },
+  });
   const audio = new EventTarget();
   const calls = [];
   const ready = value => calls.push(value);
@@ -84,14 +90,25 @@ test('script playback waits for running audio, but not when audio is already ava
     assert.deepEqual(calls, []);
   }
   let resumes = 0;
-  audio.resume = () => { resumes++; return Promise.resolve(); };
+  audio.resume = () => {
+    resumes++;
+    return Promise.resolve();
+  };
   audio.state = 'suspended';
   wait(audio, ready);
   assert.equal(hint.firstElementChild.textContent, 'Press any key to start drawing.');
   const press = (type, fields) => {
     let stopped = false;
-    listeners.get(type)({ isTrusted: true, code: 'KeyL', key: 'l', preventDefault() {},
-      stopImmediatePropagation() { stopped = true; }, ...fields });
+    listeners.get(type)({
+      isTrusted: true,
+      code: 'KeyL',
+      key: 'l',
+      preventDefault() {},
+      stopImmediatePropagation() {
+        stopped = true;
+      },
+      ...fields,
+    });
     return stopped;
   };
   assert(!press('keydown', { key: 'Escape' }));
@@ -126,12 +143,20 @@ test('script playback waits for running audio, but not when audio is already ava
 test('restores the method even if startup fails and does not require Web Audio', () => {
   const { Context, window, listeners, start } = fixture();
   const original = Context.prototype.resume;
-  assert.throws(() => start(() => { throw new Error('start failed'); }), /start failed/);
+  assert.throws(
+    () =>
+      start(() => {
+        throw new Error('start failed');
+      }),
+    /start failed/,
+  );
   assert.equal(Context.prototype.resume, original);
   assert.equal(listeners.size, 0);
   window.AudioContext = undefined;
   let calls = 0;
-  start(() => { calls++; });
+  start(() => {
+    calls++;
+  });
   assert.equal(calls, 1);
   assert.equal(listeners.size, 0);
 });

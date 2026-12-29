@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-if [[ ! -f ton/node_modules/@ton/tolk-js/package.json ]]; then
+if [[ ! -f ton/node_modules/@ton/tolk-js/package.json || ! -x ton/node_modules/.bin/biome ]]; then
     echo 'Install the TON check dependencies first: npm ci --prefix ton' >&2
     exit 1
 fi
+npm --prefix ton run check:js
 cargo fmt --all -- --check
 cargo test --locked -p vimmer-wallet --features sandbox matches_live_ton_deployment_rules -- --ignored --nocapture
 cargo check --locked --workspace --all-targets

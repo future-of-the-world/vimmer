@@ -20,7 +20,7 @@ const galleryHtml = (await galleryResponse.text())
 const draftStore = assets['gallery/draft-store.mjs'];
 assert(handoff && previewEngine && draftStore);
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
-async function openContext(options, {holdDraftChecks = false} = {}) {
+async function openContext(options, { holdDraftChecks = false } = {}) {
   const context = await browser.newContext(options);
   await context.addInitScript(() => {
     window.addEventListener('message', event => {
@@ -32,7 +32,9 @@ async function openContext(options, {holdDraftChecks = false} = {}) {
     const url = new URL(route.request().url());
     if (url.origin !== desktop) return route.abort();
     if (url.pathname === '/large-drawing-test') {
-      return route.fulfill({ contentType: 'text/html', body: `
+      return route.fulfill({
+        contentType: 'text/html',
+        body: `
         <button data-shape="wide">Send large drawing</button>
         <button data-shape="dense">Send dense drawing</button>
         <button data-shape="diamond">Send diamond</button>
@@ -70,11 +72,14 @@ async function openContext(options, {holdDraftChecks = false} = {}) {
               }).then(() => { document.body.dataset.sent = length; });
             };
           }
-        </script>` });
+        </script>`,
+      });
     }
     // Only the browser harness supplies fixture drawings. Release HTML and code use the chain.
     if (url.pathname === fixtureModule) {
-      return route.fulfill({ contentType: 'text/javascript', body: `
+      return route.fulfill({
+        contentType: 'text/javascript',
+        body: `
         import init, { compile_vms } from '${previewEngine}';
         await init();
         const vimmy = await (await fetch('${assets['assets/vimmy.vms']}')).text();
@@ -209,7 +214,8 @@ async function openContext(options, {holdDraftChecks = false} = {}) {
             },
           };
         };
-      ` });
+      `,
+      });
     }
     if (url.pathname === '/gallery') {
       return route.fulfill({ contentType: 'text/html', body: galleryHtml });
@@ -224,20 +230,34 @@ try {
   const samples = await context.newPage();
   // Seed the same origin with the database the retired gallery used.
   const seed = `${gallery}/legacy-mint-test`;
-  await samples.route(seed, route => route.fulfill({ contentType: 'text/html', body: '<title>Legacy mint fixture</title>' }));
+  await samples.route(seed, route =>
+    route.fulfill({ contentType: 'text/html', body: '<title>Legacy mint fixture</title>' }),
+  );
   await samples.goto(seed);
-  await samples.evaluate(() => new Promise((resolve, reject) => {
-    const request = indexedDB.open('vimmers-mock-mints', 1);
-    request.onupgradeneeded = () => request.result.createObjectStore('drawings', { autoIncrement: true });
-    request.onerror = () => reject(request.error);
-    request.onsuccess = () => {
-      const db = request.result;
-      const tx = db.transaction('drawings', 'readwrite');
-      tx.objectStore('drawings').add({ handle: 'Legacy_local_drawing', bytes: Uint8Array.of(86, 77, 65, 1, 0, 0, 0) });
-      tx.oncomplete = () => { db.close(); resolve(); };
-      tx.onabort = () => { db.close(); reject(tx.error); };
-    };
-  }));
+  await samples.evaluate(
+    () =>
+      new Promise((resolve, reject) => {
+        const request = indexedDB.open('vimmers-mock-mints', 1);
+        request.onupgradeneeded = () => request.result.createObjectStore('drawings', { autoIncrement: true });
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+          const db = request.result;
+          const tx = db.transaction('drawings', 'readwrite');
+          tx.objectStore('drawings').add({
+            handle: 'Legacy_local_drawing',
+            bytes: Uint8Array.of(86, 77, 65, 1, 0, 0, 0),
+          });
+          tx.oncomplete = () => {
+            db.close();
+            resolve();
+          };
+          tx.onabort = () => {
+            db.close();
+            reject(tx.error);
+          };
+        };
+      }),
+  );
   await samples.addInitScript(() => {
     window.legacyMintAccess = [];
     for (const method of ['open', 'deleteDatabase']) {
@@ -271,8 +291,12 @@ try {
   await samples.getByRole('textbox', { name: 'Find by name' }).fill('vimmy');
   const vimmyCard = samples.getByRole('listitem', { name: 'vimmy', exact: true });
   await vimmyCard.click();
-  assert.deepEqual(await samples.evaluate(() => window.archiveRequests), [[0,'first'],[0,'second'],[0,null]]);
-  assert.deepEqual(await samples.evaluate(() => window.artRequests), ['vimmy','diamond','vimmy']);
+  assert.deepEqual(await samples.evaluate(() => window.archiveRequests), [
+    [0, 'first'],
+    [0, 'second'],
+    [0, null],
+  ]);
+  assert.deepEqual(await samples.evaluate(() => window.artRequests), ['vimmy', 'diamond', 'vimmy']);
   assert(await samples.evaluate(() => window.artCacheHit), 'verified bytes can be reused across views');
   assert.equal(await samples.locator('#offers, #drawing-offers, #trade-status').count(), 0);
   const preview = samples.getByRole('button', { name: 'Open in Canvas' });
@@ -281,9 +305,7 @@ try {
   await samples.keyboard.press('j');
   assert(await samples.locator('#detail-ton').evaluate(el => document.activeElement === el));
   await samples.keyboard.press('k');
-  const [canvas] = await Promise.all([
-    samples.waitForEvent('popup'), samples.keyboard.press('Enter'),
-  ]);
+  const [canvas] = await Promise.all([samples.waitForEvent('popup'), samples.keyboard.press('Enter')]);
   assert.equal(canvas.url(), desktop + '/canvas?from=gallery');
   await canvas.locator('#canvas-loading').waitFor({ state: 'detached', timeout: 60000 });
   assert(await canvas.locator('#error').isHidden());
@@ -291,9 +313,10 @@ try {
   assert(await canvas.locator('#canvas-speed').isHidden(), 'desktop Canvas has no mobile speed button');
   assert(await canvas.locator('#canvas-map').isHidden(), 'desktop Canvas has no mobile Fullmap button');
   assert.equal(await canvas.evaluate(() => window.opener), null);
-  const receivedBytes = page => page.evaluate(() => {
-    if (window.receivedDrawing?.kind === 'vma') return Array.from(new Uint8Array(window.receivedDrawing.data));
-  });
+  const receivedBytes = page =>
+    page.evaluate(() => {
+      if (window.receivedDrawing?.kind === 'vma') return Array.from(new Uint8Array(window.receivedDrawing.data));
+    });
   const sampleBytes = await receivedBytes(canvas);
   assert(sampleBytes?.length, 'Draw hands the fixture drawing to Canvas as VMA');
   if (await canvas.locator('#sound-hint').isVisible()) {
@@ -312,14 +335,16 @@ try {
   await canvas.keyboard.press('e');
   const exportSvg = canvas.locator('#drawing-preview svg');
   await exportSvg.waitFor();
-  const fittedSize = svg => svg.evaluate(node => {
-    const { width, height } = node.viewBox.baseVal;
-    const { a, d } = node.getScreenCTM();
-    return [width * a, height * d].map(Math.round);
-  });
+  const fittedSize = svg =>
+    svg.evaluate(node => {
+      const { width, height } = node.viewBox.baseVal;
+      const { a, d } = node.getScreenCTM();
+      return [width * a, height * d].map(Math.round);
+    });
   const exportSize = await fittedSize(exportSvg);
   const [vimmyDraft] = await Promise.all([
-    canvas.waitForEvent('popup'), canvas.getByRole('button', { name: 'Make it yours (opens Gallery in a new tab)' }).click(),
+    canvas.waitForEvent('popup'),
+    canvas.getByRole('button', { name: 'Make it yours (opens Gallery in a new tab)' }).click(),
   ]);
   const vimmyName = vimmyDraft.getByRole('textbox', { name: 'Name' });
   await vimmyName.waitFor();
@@ -329,8 +354,10 @@ try {
   assert.equal(await vimmyDraft.evaluate(() => window.opener), null);
   await canvas.close();
   assert.equal(await vimmyDraft.getByRole('button', { name: 'Edit', exact: true }).count(), 0);
-  assert(await vimmyName.evaluate(input => document.activeElement === input && !input.readOnly),
-    'the name is ready for typing as soon as the draft opens');
+  assert(
+    await vimmyName.evaluate(input => document.activeElement === input && !input.readOnly),
+    'the name is ready for typing as soon as the draft opens',
+  );
   await vimmyDraft.keyboard.type('Test_Vimmy');
   assert.equal(await vimmyName.inputValue(), 'Test_Vimmy');
   await vimmyDraft.close();
@@ -346,7 +373,8 @@ try {
     await mobileGallery.getByRole('textbox', { name: 'Find by name' }).fill(name);
     await mobileGallery.getByRole('listitem', { name, exact: true }).tap();
     const [viewer] = await Promise.all([
-      mobileGallery.waitForEvent('popup'), mobileGallery.getByRole('button', { name: 'Open in Canvas', exact: true }).tap(),
+      mobileGallery.waitForEvent('popup'),
+      mobileGallery.getByRole('button', { name: 'Open in Canvas', exact: true }).tap(),
     ]);
     assert.equal(viewer.url(), desktop + '/canvas?from=gallery');
     return viewer;
@@ -368,12 +396,19 @@ try {
   await viewer.waitForFunction(w => Boolean(w.canvas_key_scope() & 32), mobileWasm);
   await viewer.setViewportSize({ width: 844, height: 390 });
   const surface = viewer.locator('#vimmer');
-  assert(await surface.evaluate(canvas => {
-    canvas.focus();
-    const { width, height } = canvas.getBoundingClientRect();
-    return width > 0 && height > 0 && canvas.inert && document.activeElement !== canvas &&
-      document.elementFromPoint(width / 2, height / 2) !== canvas;
-  }));
+  assert(
+    await surface.evaluate(canvas => {
+      canvas.focus();
+      const { width, height } = canvas.getBoundingClientRect();
+      return (
+        width > 0 &&
+        height > 0 &&
+        canvas.inert &&
+        document.activeElement !== canvas &&
+        document.elementFromPoint(width / 2, height / 2) !== canvas
+      );
+    }),
+  );
   await viewer.touchscreen.tap(420, 190);
   await checkCanvasGestures(viewer);
   for (const key of ['Tab', 'j', 'e', 't', 'Escape']) await viewer.keyboard.press(key);
@@ -387,7 +422,8 @@ try {
   await sender.goto(desktop + '/large-drawing-test');
   async function openFixtureDraft(button, source = sender) {
     const [page] = await Promise.all([
-      source.waitForEvent('popup'), source.getByRole('button', { name: button, exact: true }).click(),
+      source.waitForEvent('popup'),
+      source.getByRole('button', { name: button, exact: true }).click(),
     ]);
     const dialog = page.getByRole('dialog', { name: 'Drawing draft' });
     const name = dialog.getByRole('textbox', { name: 'Name' });
@@ -401,7 +437,7 @@ try {
       const box = node.getBoundingClientRect();
       const { a, d } = node.getScreenCTM();
       return {
-        occupied: [width * a / box.width, height * d / box.height],
+        occupied: [(width * a) / box.width, (height * d) / box.height],
         scale: [a, d],
         geometry: [node.getAttribute('viewBox'), node.innerHTML],
       };
@@ -419,7 +455,10 @@ try {
       const preview = element.parentElement.getBoundingClientRect();
       return [preview.right - label.right, preview.bottom - label.bottom];
     });
-    assert(gaps.every(gap => gap > 0 && gap < 16), 'size sits inside the bottom-right corner');
+    assert(
+      gaps.every(gap => gap > 0 && gap < 16),
+      'size sits inside the bottom-right corner',
+    );
   }
   const { page: target, dialog: draft, name, mint } = await openFixtureDraft('Send large drawing');
   const draftArtwork = dialog => dialog.getByRole('img', { name: 'Preview of drawing draft' });
@@ -454,8 +493,11 @@ try {
     if (button === 'Send diamond') {
       const scaled = await openFixtureDraft('Send scaled diamond');
       await checkDrawingSize(scaled.dialog, 13, 13);
-      assert.deepEqual(await fittedSize(draftArtwork(scaled.dialog)), await fittedSize(artwork),
-        'the badge distinguishes diamonds that fit at the same displayed size');
+      assert.deepEqual(
+        await fittedSize(draftArtwork(scaled.dialog)),
+        await fittedSize(artwork),
+        'the badge distinguishes diamonds that fit at the same displayed size',
+      );
       await scaled.name.click();
       assert(await scaled.name.isEditable());
       await scaled.name.fill('Backdrop_draft');
@@ -466,7 +508,8 @@ try {
       await shelved.click();
       await scaled.dialog.waitFor();
       const [reopened] = await Promise.all([
-        scaled.page.waitForEvent('popup'), scaled.dialog.getByRole('button', {name:'Open in Canvas'}).click(),
+        scaled.page.waitForEvent('popup'),
+        scaled.dialog.getByRole('button', { name: 'Open in Canvas' }).click(),
       ]);
       await reopened.waitForFunction(() => window.receivedDrawing?.kind === 'vma');
       assert.deepEqual(await receivedBytes(reopened), await receivedBytes(scaled.page));
@@ -475,14 +518,17 @@ try {
     }
     await test.page.close();
   }
-  const storedContext = await openContext({viewport:{width:1440,height:900}});
+  const storedContext = await openContext({ viewport: { width: 1440, height: 900 } });
   const storedSender = await storedContext.newPage();
   await storedSender.goto(desktop + '/large-drawing-test');
   async function waitForSavedName(page, name) {
-    await page.waitForFunction(async ([url, name]) => {
-      const { loadDrafts } = await import(url);
-      return (await loadDrafts()).some(record => record.handle === name);
-    }, [draftStore, name]);
+    await page.waitForFunction(
+      async ([url, name]) => {
+        const { loadDrafts } = await import(url);
+        return (await loadDrafts()).some(record => record.handle === name);
+      },
+      [draftStore, name],
+    );
   }
   const firstStored = await openFixtureDraft('Send diamond', storedSender);
   await firstStored.name.fill('Saved_Diamond');
@@ -491,40 +537,47 @@ try {
   await secondStored.name.fill('Saved_Scaled');
   await waitForSavedName(secondStored.page, 'Saved_Scaled');
   await secondStored.page.reload();
-  const savedCard = secondStored.page.getByRole('listitem', {name:'Saved_Diamond', exact:true});
-  await savedCard.getByText('DRAFT', {exact:true}).waitFor();
-  const scaledCard = secondStored.page.getByRole('listitem', {name:'Saved_Scaled', exact:true});
+  const savedCard = secondStored.page.getByRole('listitem', { name: 'Saved_Diamond', exact: true });
+  await savedCard.getByText('DRAFT', { exact: true }).waitFor();
+  const scaledCard = secondStored.page.getByRole('listitem', { name: 'Saved_Scaled', exact: true });
   await scaledCard.waitFor();
   assert(await secondStored.dialog.isHidden(), 'stored drafts return as My cards, not an open dialog');
-  const columns = await secondStored.page.locator('#drawings').evaluate(grid => getComputedStyle(grid).gridTemplateColumns.split(' '));
+  const columns = await secondStored.page
+    .locator('#drawings')
+    .evaluate(grid => getComputedStyle(grid).gridTemplateColumns.split(' '));
   assert.equal(columns.length, 3, 'restore the mock gallery desktop grid with three tracks');
-  const walletCard = secondStored.page.getByRole('listitem', {name:'vimmy', exact:true});
+  const walletCard = secondStored.page.getByRole('listitem', { name: 'vimmy', exact: true });
   await walletCard.waitFor();
   const draftWidth = (await savedCard.boundingBox()).width;
   assert(Math.abs(draftWidth - (await walletCard.boundingBox()).width) < 1);
-  await secondStored.page.getByRole('button', {name:'Find', exact:true}).click();
-  await secondStored.page.getByRole('textbox', {name:'Find by name'}).fill('vimmy');
+  await secondStored.page.getByRole('button', { name: 'Find', exact: true }).click();
+  await secondStored.page.getByRole('textbox', { name: 'Find by name' }).fill('vimmy');
   assert(await savedCard.isHidden(), 'local drafts do not appear in Find');
-  assert(Math.abs(draftWidth - (await walletCard.boundingBox()).width) < 1, 'a lone search result keeps the old card width');
-  await secondStored.page.getByRole('button', {name:'My', exact:true}).click();
+  assert(
+    Math.abs(draftWidth - (await walletCard.boundingBox()).width) < 1,
+    'a lone search result keeps the old card width',
+  );
+  await secondStored.page.getByRole('button', { name: 'My', exact: true }).click();
   await savedCard.press('Enter');
   assert.equal(await secondStored.name.inputValue(), 'Saved_Diamond');
   await checkDrawingSize(secondStored.dialog, 5, 5);
-  const discard = secondStored.dialog.getByRole('button', {name:'Discard', exact:true});
+  const discard = secondStored.dialog.getByRole('button', { name: 'Discard', exact: true });
   await discard.click();
-  await secondStored.dialog.waitFor({state:'hidden'});
-  await savedCard.waitFor({state:'detached'});
+  await secondStored.dialog.waitFor({ state: 'hidden' });
+  await savedCard.waitFor({ state: 'detached' });
   await scaledCard.waitFor();
   const draftsOnly = await storedContext.newPage();
-  await draftsOnly.addInitScript(() => { window.emptyWalletShelf = true; });
+  await draftsOnly.addInitScript(() => {
+    window.emptyWalletShelf = true;
+  });
   await draftsOnly.goto(gallery);
-  await draftsOnly.getByRole('listitem', {name:'Saved_Scaled', exact:true}).waitFor();
+  await draftsOnly.getByRole('listitem', { name: 'Saved_Scaled', exact: true }).waitFor();
   await draftsOnly.waitForFunction(() => window.archiveRequests?.length);
   assert.equal(await draftsOnly.locator('#shelf-status').textContent(), '');
   // A stale editor from before deletion cannot recreate the discarded draft by renaming it.
   await firstStored.name.fill('Stale_name');
-  const savedNames = async page => page.evaluate(async url =>
-    (await (await import(url)).loadDrafts()).map(record => record.handle), draftStore);
+  const savedNames = async page =>
+    page.evaluate(async url => (await (await import(url)).loadDrafts()).map(record => record.handle), draftStore);
   assert.deepEqual(await savedNames(firstStored.page), ['Saved_Scaled']);
 
   await scaledCard.press('Enter');
@@ -540,21 +593,27 @@ try {
   assert(await isFocused(secondStored.mint), 'k returns to Mint');
   await keyboard.press('j');
   await keyboard.press('Enter');
-  await secondStored.dialog.waitFor({state:'hidden'});
+  await secondStored.dialog.waitFor({ state: 'hidden' });
   await secondStored.page.reload();
   await walletCard.waitFor();
   assert.deepEqual(await savedNames(secondStored.page), [], 'click and keyboard deletions survive a reload');
   assert(await scaledCard.isHidden());
   await draftsOnly.reload();
-  await draftsOnly.getByText('No drawings found for this wallet', {exact:true}).waitFor();
+  await draftsOnly.getByText('No drawings found for this wallet', { exact: true }).waitFor();
   await storedContext.close();
 
-  const slow = await openContext({viewport:{width:390,height:640}}, {holdDraftChecks:true});
+  const slow = await openContext({ viewport: { width: 390, height: 640 } }, { holdDraftChecks: true });
   const loadingGallery = await slow.newPage();
-  await loadingGallery.addInitScript(() => { window.paginateArchive = true; });
+  await loadingGallery.addInitScript(() => {
+    window.paginateArchive = true;
+  });
   await loadingGallery.goto(gallery);
   await loadingGallery.locator('#wallet-button:enabled').waitFor();
-  assert.equal(await loadingGallery.evaluate(() => window.archiveRequests), undefined, 'disconnected My skips discovery');
+  assert.equal(
+    await loadingGallery.evaluate(() => window.archiveRequests),
+    undefined,
+    'disconnected My skips discovery',
+  );
   const myFilter = loadingGallery.getByRole('button', { name: 'My', exact: true });
   const findFilter = loadingGallery.getByRole('button', { name: 'Find', exact: true });
   const findName = loadingGallery.getByRole('textbox', { name: 'Find by name' });
@@ -570,7 +629,7 @@ try {
   assert.equal(await findName.inputValue(), 'vimmy');
   await loadingGallery.waitForFunction(() => typeof window.releaseArchivePage === 'function');
   assert.equal(await archiveStatus.textContent(), '', 'no loading note or premature empty result in Find');
-  assert.equal(await loadingGallery.getByText('Scan next page', {exact:false}).count(), 0);
+  assert.equal(await loadingGallery.getByText('Scan next page', { exact: false }).count(), 0);
   await loadingGallery.evaluate(() => {
     const resolve = window.releaseArchivePage;
     delete window.releaseArchivePage;
@@ -582,63 +641,76 @@ try {
   assert.equal(await loadingGallery.locator('#retry-page').count(), 0, 'no retry button');
   await loadingGallery.evaluate(() => window.releaseArchivePage());
   await loadingGallery.getByRole('listitem', { name: 'vimmy', exact: true }).waitFor();
-  assert.deepEqual(await loadingGallery.evaluate(() => window.archiveRequests), [[0,null],[100,null]]);
+  assert.deepEqual(await loadingGallery.evaluate(() => window.archiveRequests), [
+    [0, null],
+    [100, null],
+  ]);
   assert.deepEqual(await loadingGallery.evaluate(() => window.artRequests), ['vimmy'], 'only matching artwork is read');
   await findName.fill('missing');
-  await loadingGallery.getByText('No names start with missing', {exact:true}).waitFor();
+  await loadingGallery.getByText('No names start with missing', { exact: true }).waitFor();
   assert.equal(await loadingGallery.getByRole('link', { name: 'Testnet contract', exact: false }).count(), 0);
   assert.equal(await loadingGallery.getByRole('button', { name: 'Refresh', exact: true }).count(), 0);
   await loadingGallery.close();
 
   const batches = await slow.newPage();
-  await batches.addInitScript(() => { window.batchArchive = true; });
+  await batches.addInitScript(() => {
+    window.batchArchive = true;
+  });
   await batches.goto(gallery);
   await batches.locator('#wallet-button:enabled').waitFor();
-  await batches.getByRole('button', { name:'Find', exact:true }).click();
-  await batches.getByRole('textbox', { name:'Find by name' }).fill('Batch');
+  await batches.getByRole('button', { name: 'Find', exact: true }).click();
+  await batches.getByRole('textbox', { name: 'Find by name' }).fill('Batch');
   await batches.waitForFunction(() => window.releaseArchivePage);
   await batches.evaluate(() => window.releaseArchivePage());
   await batches.waitForFunction(() => window.releaseLastDrawing);
-  await batches.getByRole('listitem', { name:'Batch49', exact:true }).waitFor();
-  assert.equal(await batches.getByRole('listitem', { name:'Batch50', exact:true }).count(), 0);
+  await batches.getByRole('listitem', { name: 'Batch49', exact: true }).waitFor();
+  assert.equal(await batches.getByRole('listitem', { name: 'Batch50', exact: true }).count(), 0);
   await batches.evaluate(() => window.releaseLastDrawing());
-  await batches.getByRole('listitem', { name:'Batch50', exact:true }).waitFor();
+  await batches.getByRole('listitem', { name: 'Batch50', exact: true }).waitFor();
   await batches.close();
 
   const search = await slow.newPage();
-  await search.addInitScript(() => { window.registrySearch = true; });
+  await search.addInitScript(() => {
+    window.registrySearch = true;
+  });
   await search.goto(gallery);
   await search.locator('#wallet-button:enabled').waitFor();
-  await search.getByRole('button',{name:'Find',exact:true}).click();
-  const input = search.getByRole('textbox',{name:'Find by name'});
-  const match = name => search.getByRole('listitem',{name,exact:true});
+  await search.getByRole('button', { name: 'Find', exact: true }).click();
+  const input = search.getByRole('textbox', { name: 'Find by name' });
+  const match = name => search.getByRole('listitem', { name, exact: true });
   await input.fill('bad?');
   await input.fill('');
   await search.waitForTimeout(350);
-  assert.equal(await search.evaluate(()=>window.searches),undefined);
+  assert.equal(await search.evaluate(() => window.searches), undefined);
   await input.fill('s');
   await input.fill('slow');
-  await search.waitForFunction(()=>window.searches?.length);
+  await search.waitForFunction(() => window.searches?.length);
   await input.fill('CaT');
   await match('Catfish').waitFor();
-  assert(await search.evaluate(()=>window.searchAborted));
+  assert(await search.evaluate(() => window.searchAborted));
   await input.press('Enter');
   assert(await isFocused(match('Cat')));
   await input.fill('catf');
   await search.waitForTimeout(350);
   assert(await match('Cat').isHidden());
-  assert.deepEqual(await search.evaluate(()=>window.searches),[['slow',null],['cat',null]]);
+  assert.deepEqual(await search.evaluate(() => window.searches), [
+    ['slow', null],
+    ['cat', null],
+  ]);
   await input.fill('batch');
   await match('Batch49').waitFor();
-  assert.equal(await match('Batch50').count(),0);
+  assert.equal(await match('Batch50').count(), 0);
   await match('Batch49').scrollIntoViewIfNeeded();
   await match('Batch50').waitFor();
-  assert.deepEqual(await search.evaluate(()=>window.searches.slice(-2)),[['batch',null],['batch','batch49']]);
+  assert.deepEqual(await search.evaluate(() => window.searches.slice(-2)), [
+    ['batch', null],
+    ['batch', 'batch49'],
+  ]);
   await input.fill('missing');
-  await search.getByText('No names start with missing',{exact:true}).waitFor();
+  await search.getByText('No names start with missing', { exact: true }).waitFor();
   await input.fill('error');
-  await search.getByText('Could not load drawings — reload page',{exact:true}).waitFor();
-  assert.equal(await search.evaluate(()=>window.archiveRequests),undefined);
+  await search.getByText('Could not load drawings — reload page', { exact: true }).waitFor();
+  assert.equal(await search.evaluate(() => window.archiveRequests), undefined);
   await search.close();
 
   const slowSender = await slow.newPage();
@@ -654,14 +726,15 @@ try {
   assert(await connect.isEnabled(), 'connecting does not require a valid draft name or verified collection');
   const layout = await delayed.dialog.evaluate(dialog => {
     const rect = id => dialog.querySelector('#' + id).getBoundingClientRect();
-    const name = rect('draft-name-input'), action = rect('draft-action');
+    const name = rect('draft-name-input'),
+      action = rect('draft-action');
     return { left: action.left - name.left, right: action.right - name.right, gap: action.top - name.bottom };
   });
   assert(Math.abs(layout.left) < 1 && Math.abs(layout.right) < 1, 'Connect aligns with both edges of the name field');
   assert(layout.gap >= 8, 'there is space for the focus outline');
 
   await delayed.name.fill('Before_TON');
-  const delayedDiscard = delayed.dialog.getByRole('button', {name:'Discard', exact:true});
+  const delayedDiscard = delayed.dialog.getByRole('button', { name: 'Discard', exact: true });
   const background = locator => locator.evaluate(element => getComputedStyle(element).backgroundColor);
   const transparent = 'rgba(0, 0, 0, 0)';
   await delayedDiscard.hover(); // Park the pointer here while the name field still owns focus.
@@ -675,7 +748,10 @@ try {
   assert.equal(await background(delayedDiscard), transparent, 'only the focused button is highlighted');
   await delayed.page.keyboard.press('Escape');
   await delayed.dialog.waitFor({ state: 'hidden' });
-  assert.equal(await delayed.page.getByRole('button', { name: 'My', exact: true }).getAttribute('aria-pressed'), 'true');
+  assert.equal(
+    await delayed.page.getByRole('button', { name: 'My', exact: true }).getAttribute('aria-pressed'),
+    'true',
+  );
   const draftCard = delayed.page.getByRole('listitem', { name: 'Before_TON', exact: true });
   assert.equal(await draftCard.locator('.drawing-mark').textContent(), 'DRAFT');
   assert(await draftCard.evaluate(element => document.activeElement === element), 'Esc focuses the draft card in My');
@@ -694,7 +770,7 @@ try {
   await picker.getByRole('button', { name: 'Choose test wallet' }).click();
   await picker.waitFor({ state: 'hidden' });
   assert(await delayed.dialog.isVisible(), 'connecting keeps the draft open');
-  assert.equal(await delayed.dialog.getByRole('button', {name:/Switch wallet/}).count(), 0);
+  assert.equal(await delayed.dialog.getByRole('button', { name: /Switch wallet/ }).count(), 0);
   assert.equal(await delayed.name.inputValue(), 'Before_TON');
   assert(await delayed.mint.isEnabled(), 'mint can request a quote while the archive loads');
   assert(await delayed.dialog.locator('#draft-note').isHidden(), 'the draft opens without a note');
@@ -702,7 +778,7 @@ try {
   assert(await isFocused(delayed.mint), 'Escape reaches Mint while the archive loads');
   assert.equal(await delayed.dialog.evaluate(element => getComputedStyle(element).outlineStyle), 'none');
   await delayed.page.keyboard.press('Escape');
-  await delayed.dialog.waitFor({state:'hidden'});
+  await delayed.dialog.waitFor({ state: 'hidden' });
   assert(await isFocused(draftCard), 'Escape closes the draft without activating Discard');
   await delayed.page.keyboard.press('Enter');
   await delayed.name.waitFor();
@@ -731,33 +807,51 @@ try {
   await delayed.mint.click(); // The outdated quote must not turn this into Open wallet.
   await delayed.page.waitForFunction(() => typeof window.releaseDraftQuote === 'function');
   await delayed.page.evaluate(() => window.releaseDraftQuote());
-  const openWallet = delayed.dialog.getByRole('button', {name:'Open wallet', exact:true});
+  const openWallet = delayed.dialog.getByRole('button', { name: 'Open wallet', exact: true });
   const breakdown = delayed.dialog.locator('#draft-note dl');
   await breakdown.waitFor();
   assert.deepEqual(await breakdown.locator('dt, dd').allTextContents(), [
-    'Attached (testnet)', '0.25 TON', 'Mint fee', '0.05 TON', 'Execution + storage', '0.2 TON',
+    'Attached (testnet)',
+    '0.25 TON',
+    'Mint fee',
+    '0.05 TON',
+    'Execution + storage',
+    '0.2 TON',
   ]);
-  assert(await breakdown.evaluate(list => {
-    const rects = selector => [...list.querySelectorAll(selector)].map(part => part.getBoundingClientRect());
-    const amounts = rects('dd span:first-child');
-    const units = rects('dd span:last-child');
-    return amounts.length === 3 && units.length === 3 && amounts.every((row, i) =>
-      Math.abs(row.left - amounts[0].left) < 1 && Math.abs(units[i].right - units[0].right) < 1 &&
-      row.right < units[i].left && (!i || row.top > amounts[i - 1].top));
-  }), 'quote numbers and TON units align independently');
+  assert(
+    await breakdown.evaluate(list => {
+      const rects = selector => [...list.querySelectorAll(selector)].map(part => part.getBoundingClientRect());
+      const amounts = rects('dd span:first-child');
+      const units = rects('dd span:last-child');
+      return (
+        amounts.length === 3 &&
+        units.length === 3 &&
+        amounts.every(
+          (row, i) =>
+            Math.abs(row.left - amounts[0].left) < 1 &&
+            Math.abs(units[i].right - units[0].right) < 1 &&
+            row.right < units[i].left &&
+            (!i || row.top > amounts[i - 1].top),
+        )
+      );
+    }),
+    'quote numbers and TON units align independently',
+  );
   assert.equal(await delayed.dialog.locator('#draft-note > *').count(), 1, 'the fee breakdown has no trailing note');
   await waitForSavedName(delayed.page, 'During_quote');
   assert(await isFocused(openWallet), 'quote restores keyboard focus');
-  await delayed.page.evaluate(() => { window.holdConfirmation = window.holdDelivery = true; });
+  await delayed.page.evaluate(() => {
+    window.holdConfirmation = window.holdDelivery = true;
+  });
   const original = await delayed.page.locator('li[aria-label="Before_TON"]').elementHandle();
   await openWallet.click();
-  const confirmed = delayed.page.getByRole('listitem', {name:'During_quote', exact:true});
+  const confirmed = delayed.page.getByRole('listitem', { name: 'During_quote', exact: true });
   await delayed.dialog.locator('#mint-info:not([hidden])').waitFor();
   assert.equal(await confirmed.locator('.drawing-mark').textContent(), 'DRAFT');
   assert.equal(await delayed.dialog.locator('#draft-note').textContent(), '');
   assert(await isFocused(delayed.dialog), 'waiting keeps keyboard navigation inside the draft');
   await delayed.page.evaluate(() => window.deliver());
-  const signing = delayed.dialog.getByRole('dialog', {name:'TON signing'});
+  const signing = delayed.dialog.getByRole('dialog', { name: 'TON signing' });
   await signing.waitFor();
   assert(await isFocused(signing), 'the SDK owns focus during signing');
   assert.equal(await delayed.page.evaluate(() => window.mintSends.length), 1);
@@ -767,16 +861,16 @@ try {
   assert(await openWallet.isHidden(), 'submitted requests cannot reopen the wallet');
   assert(await isFocused(delayed.dialog), 'focus returns after the signing dialog closes');
   await delayed.page.keyboard.press('j');
-  assert(await isFocused(delayed.dialog.getByRole('button', {name:'Open in Canvas'})));
+  assert(await isFocused(delayed.dialog.getByRole('button', { name: 'Open in Canvas' })));
   await delayed.page.waitForFunction(() => !!window.releaseConfirmation);
   const previewLayout = el => {
     const dialog = el.closest('dialog');
     const name = dialog.querySelector('#mint-info strong, #reveal-name');
     const text = document.createRange();
     text.selectNodeContents(name);
-    const {x, y, width} = dialog.getBoundingClientRect();
+    const { x, y, width } = dialog.getBoundingClientRect();
     return {
-      card: {x, y, width},
+      card: { x, y, width },
       backdrop: getComputedStyle(dialog, '::backdrop').backgroundColor,
       background: getComputedStyle(dialog).backgroundColor,
       border: getComputedStyle(dialog).border,
@@ -790,15 +884,20 @@ try {
   const mintLayout = await delayed.page.locator('#draft-picture').evaluate(previewLayout);
   const drawing = await delayed.page.locator('#draft-picture svg').elementHandle();
   await delayed.page.evaluate(() => window.releaseConfirmation());
-  await delayed.dialog.waitFor({state:'hidden'});
+  await delayed.dialog.waitFor({ state: 'hidden' });
   await delayed.page.locator('#detail-picture[aria-disabled=false]').waitFor();
   assert.deepEqual(await delayed.page.locator('#detail-picture').evaluate(previewLayout), mintLayout);
-  assert(await delayed.page.locator('#drawing-detail').evaluate(dialog => {
-    const bottom = dialog.querySelector('#detail-name').getBoundingClientRect().bottom;
-    const style = getComputedStyle(dialog);
-    return dialog.getBoundingClientRect().bottom - bottom ===
-      parseFloat(style.paddingBottom) + parseFloat(style.borderBottomWidth);
-  }), 'only normal dialog padding remains below the name');
+  assert(
+    await delayed.page.locator('#drawing-detail').evaluate(dialog => {
+      const bottom = dialog.querySelector('#detail-name').getBoundingClientRect().bottom;
+      const style = getComputedStyle(dialog);
+      return (
+        dialog.getBoundingClientRect().bottom - bottom ===
+        parseFloat(style.paddingBottom) + parseFloat(style.borderBottomWidth)
+      );
+    }),
+    'only normal dialog padding remains below the name',
+  );
   const ton = await delayed.page.locator('#detail-ton').boundingBox();
   assert(ton.y < mintLayout.name.bottom && ton.y + ton.height > mintLayout.name.top);
   assert.equal(ton.x + ton.width, mintLayout.picture.right);
@@ -806,7 +905,7 @@ try {
   assert(await original.evaluate(el => el.isConnected), 'minting promotes the original card');
   assert.match(await delayed.page.locator('#detail-ton').getAttribute('href'), /testnet\.tonviewer\.com\/test-mint$/);
   await delayed.page.keyboard.press('Escape');
-  await confirmed.locator('.drawing-mark[hidden]').waitFor({state:'attached'});
+  await confirmed.locator('.drawing-mark[hidden]').waitFor({ state: 'attached' });
   assert.equal(await confirmed.count(), 1);
   assert.deepEqual(await savedNames(delayed.page), ['During_quote'], 'a verified mint leaves its saved draft intact');
 
@@ -819,7 +918,7 @@ try {
   }, draftStore);
   await delayed.page.addInitScript(id => {
     window.restoreWallet = true;
-    window.archiveMint = {id, handle:'During_quote', ownerKey:'second', address:'test-mint'};
+    window.archiveMint = { id, handle: 'During_quote', ownerKey: 'second', address: 'test-mint' };
   }, claimId);
   async function resumeArchive(page) {
     await page.reload();
@@ -827,7 +926,7 @@ try {
     await page.evaluate(() => window.releaseArchivePage());
   }
   await resumeArchive(delayed.page);
-  await confirmed.locator('.drawing-mark[hidden]').waitFor({state:'attached'});
+  await confirmed.locator('.drawing-mark[hidden]').waitFor({ state: 'attached' });
   assert.equal(await confirmed.count(), 1, 'legacy local and archive copies share a card');
   await delayed.page.reload();
   await delayed.page.waitForFunction(() => !!window.releaseArchivePage);
@@ -835,33 +934,35 @@ try {
     window.archiveMint.ownerKey = 'first';
     window.releaseArchivePage();
   });
-  await confirmed.waitFor({state:'hidden'});
-  await delayed.page.getByRole('button', {name:'Find', exact:true}).click();
-  await delayed.page.getByRole('textbox', {name:'Find by name'}).fill('During_quote');
+  await confirmed.waitFor({ state: 'hidden' });
+  await delayed.page.getByRole('button', { name: 'Find', exact: true }).click();
+  await delayed.page.getByRole('textbox', { name: 'Find by name' }).fill('During_quote');
   await confirmed.waitFor();
   assert.deepEqual(await savedNames(delayed.page), ['During_quote']);
 
   const failed = await openFixtureDraft('Send scaled diamond', slowSender);
   await failed.name.fill('Unverified_mint');
   await waitForSavedName(failed.page, 'Unverified_mint');
-  await failed.dialog.getByRole('button', {name:'Connect', exact:true}).click();
-  await failed.dialog.getByRole('button', {name:'Choose test wallet'}).click();
-  await failed.page.evaluate(() => { window.failBeforeSend = true; });
+  await failed.dialog.getByRole('button', { name: 'Connect', exact: true }).click();
+  await failed.dialog.getByRole('button', { name: 'Choose test wallet' }).click();
+  await failed.page.evaluate(() => {
+    window.failBeforeSend = true;
+  });
   await failed.page.waitForFunction(() => typeof window.releaseArchivePage === 'function');
   await failed.page.evaluate(() => window.releaseArchivePage());
   await failed.mint.click();
   await failed.page.waitForFunction(() => typeof window.releaseDraftQuote === 'function');
   await failed.page.evaluate(() => window.releaseDraftQuote());
-  await failed.dialog.getByRole('button', {name:'Open wallet', exact:true}).click();
+  await failed.dialog.getByRole('button', { name: 'Open wallet', exact: true }).click();
   assert.equal(await failed.page.locator('#mint-status').count(), 0);
-  const unverifiedDraft = failed.page.getByRole('listitem', {name:'Unverified_mint', exact:true});
+  const unverifiedDraft = failed.page.getByRole('listitem', { name: 'Unverified_mint', exact: true });
   await failed.mint.waitFor();
   await failed.page.evaluate(() => {
     window.failBeforeSend = false;
     window.declineMint = window.autoQuote = true;
   });
   await failed.mint.click();
-  const openAgain = failed.dialog.getByRole('button', {name:'Open wallet', exact:true});
+  const openAgain = failed.dialog.getByRole('button', { name: 'Open wallet', exact: true });
   await openAgain.click();
   await failed.dialog.locator('#draft-note dl').waitFor();
   assert(await isFocused(openAgain), 'decline returns focus to the reviewed bill');
@@ -874,16 +975,18 @@ try {
     await failed.dialog.locator('#mint-info:not([hidden])').waitFor();
     assert.equal(await unverifiedDraft.locator('.drawing-mark').textContent(), 'DRAFT');
     assert.equal(await failed.dialog.locator('#draft-note').textContent(), 'Waiting for confirmation');
-    assert(await failed.mint.isHidden() && await openAgain.isHidden());
-    assert.equal(await failed.dialog.getByRole('button', {name:/Review|Check again|Submit again/}).count(), 0);
+    assert((await failed.mint.isHidden()) && (await openAgain.isHidden()));
+    assert.equal(await failed.dialog.getByRole('button', { name: /Review|Check again|Submit again/ }).count(), 0);
   }
   await expectTracking();
   const reads = await failed.page.evaluate(() => window.claimReads);
   await failed.page.waitForFunction(count => window.claimReads > count, reads);
   assert.equal(await failed.page.evaluate(() => window.mintSends.length), 1, 'tracking never resends');
   assert((await savedNames(failed.page)).includes('Unverified_mint'), 'the failure preserves the saved draft');
-  await failed.page.waitForFunction(async url =>
-    (await (await import(url)).loadDrafts()).some(record => record.mint?.state === 'PENDING'), draftStore);
+  await failed.page.waitForFunction(
+    async url => (await (await import(url)).loadDrafts()).some(record => record.mint?.state === 'PENDING'),
+    draftStore,
+  );
   async function expireRequest() {
     const expiry = await failed.page.evaluate(() => window.mintSends.at(-1)[2]);
     await failed.page.clock.setFixedTime(new Date((expiry + 1) * 1000));
@@ -893,11 +996,15 @@ try {
     assert.equal(await failed.dialog.locator('#draft-note').textContent(), '');
   }
   await expireRequest();
-  await failed.page.evaluate(() => { window.blockedClaim = true; });
+  await failed.page.evaluate(() => {
+    window.blockedClaim = true;
+  });
   await failed.mint.click();
   await failed.dialog.getByText('Drawing already claimed').waitFor();
   assert.equal(await failed.page.evaluate(() => window.mintSends.length), 1);
-  await failed.page.evaluate(() => { window.blockedClaim = false; });
+  await failed.page.evaluate(() => {
+    window.blockedClaim = false;
+  });
   await failed.mint.click();
   await openAgain.waitFor();
   assert.equal(await failed.page.evaluate(() => window.mintSends.length), 1, 'review never sends a payment');
@@ -905,30 +1012,42 @@ try {
   await failed.page.waitForFunction(() => window.mintSends.length === 2);
   await expectTracking();
   await expireRequest();
-  await failed.page.evaluate(() => { window.newPrice = 60_000_000n; });
+  await failed.page.evaluate(() => {
+    window.newPrice = 60_000_000n;
+  });
   await failed.mint.click();
-  await failed.dialog.locator('#draft-note dl').getByText('0.26', {exact:true}).waitFor();
+  await failed.dialog.locator('#draft-note dl').getByText('0.26', { exact: true }).waitFor();
   assert.equal(await failed.page.evaluate(() => window.mintSends.length), 2, 'changed price requires review');
-  await failed.page.evaluate(() => { window.controller = 'replacement'; });
+  await failed.page.evaluate(() => {
+    window.controller = 'replacement';
+  });
   await openAgain.click();
-  await failed.dialog.locator('#draft-note dl').getByText('0.26', {exact:true}).waitFor();
+  await failed.dialog.locator('#draft-note dl').getByText('0.26', { exact: true }).waitFor();
   assert.equal(await failed.page.evaluate(() => window.mintSends.length), 2, 'changed controller requires review');
   await openAgain.click();
   await failed.page.waitForFunction(() => window.mintSends.length === 3);
   assert.deepEqual(await failed.page.evaluate(() => window.mintSends.map(row => row.slice(0, 2))), [
-    ['Unverified_mint','250000000'], ['Unverified_mint','250000000'], ['Unverified_mint','260000000'],
+    ['Unverified_mint', '250000000'],
+    ['Unverified_mint', '250000000'],
+    ['Unverified_mint', '260000000'],
   ]);
   // A pre-upgrade record has no remembered amount or wallet deadline.
-  await failed.page.waitForFunction(async url =>
-    (await (await import(url)).loadDrafts()).some(record =>
-      record.mint?.state === 'PENDING' && record.mint.amount === '260000000'), draftStore);
+  await failed.page.waitForFunction(
+    async url =>
+      (await (await import(url)).loadDrafts()).some(
+        record => record.mint?.state === 'PENDING' && record.mint.amount === '260000000',
+      ),
+    draftStore,
+  );
   const recoveredId = await failed.page.evaluate(async url => {
     const { loadDrafts, saveDraft } = await import(url);
     const record = (await loadDrafts()).find(record => record.handle === 'Unverified_mint');
     await saveDraft({ ...record, mint: { collection: record.mint.collection, state: 'PENDING' } });
     return window.claimId;
   }, draftStore);
-  await failed.page.addInitScript(() => { window.restoreWallet = window.autoQuote = true; });
+  await failed.page.addInitScript(() => {
+    window.restoreWallet = window.autoQuote = true;
+  });
   await resumeArchive(failed.page);
   await unverifiedDraft.click();
   await expectTracking();
@@ -939,49 +1058,53 @@ try {
   await openAgain.waitFor();
   assert.equal(await failed.page.evaluate(() => window.mintSends), undefined, 'unknown old prices require review');
   await failed.page.addInitScript(id => {
-    window.recoverMint = {id, handle:'Unverified_mint', ownerKey:'second', address:'recovered'};
+    window.recoverMint = { id, handle: 'Unverified_mint', ownerKey: 'second', address: 'recovered' };
   }, recoveredId);
   await resumeArchive(failed.page);
-  await unverifiedDraft.locator('.drawing-mark[hidden]').waitFor({state:'attached'});
+  await unverifiedDraft.locator('.drawing-mark[hidden]').waitFor({ state: 'attached' });
   assert.equal(await unverifiedDraft.count(), 1, 'a pending claim resolves after reload without another send');
   await slow.close();
 
-  for (const [outcome,message] of [
-    ['name','Name already taken — mint price refunded'],
-    ['refunded','Mint failed — mint price refunded'],
-    ['drawing','Drawing already minted — mint price refunded'],
+  for (const [outcome, message] of [
+    ['name', 'Name already taken — mint price refunded'],
+    ['refunded', 'Mint failed — mint price refunded'],
+    ['drawing', 'Drawing already minted — mint price refunded'],
   ]) {
-    const device = await openContext({viewport:{width:320,height:680}}, {holdDraftChecks:true});
+    const device = await openContext({ viewport: { width: 320, height: 680 } }, { holdDraftChecks: true });
     const page = await device.newPage();
-    await page.addInitScript(state=>{
-      window.restoreWallet=true;
-      window.historyCase=state;
-    },outcome);
+    await page.addInitScript(state => {
+      window.restoreWallet = true;
+      window.historyCase = state;
+    }, outcome);
     await page.goto(gallery);
-    const card = page.getByRole('listitem',{name:'Recovered',exact:true});
+    const card = page.getByRole('listitem', { name: 'Recovered', exact: true });
     await card.waitFor();
-    assert.equal(await card.locator('.drawing-mark').textContent(),'MINTING');
+    assert.equal(await card.locator('.drawing-mark').textContent(), 'MINTING');
     await card.click();
-    await page.locator('#draft-picture svg path').first().waitFor({state:'attached'});
-    await page.waitForFunction(()=>!!window.releaseOutcome);
-    if (outcome==='name') {
-      assert(await page.evaluate(()=>window.outageSeen));
-      assert.equal(await card.locator('.drawing-mark').textContent(),'MINTING');
+    await page.locator('#draft-picture svg path').first().waitFor({ state: 'attached' });
+    await page.waitForFunction(() => !!window.releaseOutcome);
+    if (outcome === 'name') {
+      assert(await page.evaluate(() => window.outageSeen));
+      assert.equal(await card.locator('.drawing-mark').textContent(), 'MINTING');
     }
-    await page.evaluate(()=>window.releaseOutcome());
-    const notice = page.getByText(message,{exact:true});
+    await page.evaluate(() => window.releaseOutcome());
+    const notice = page.getByText(message, { exact: true });
     await notice.waitFor();
-    assert(await notice.evaluate(el=>el.getClientRects().length===1 && el.parentElement.scrollWidth<=el.parentElement.clientWidth));
-    if (outcome==='drawing') {
+    assert(
+      await notice.evaluate(
+        el => el.getClientRects().length === 1 && el.parentElement.scrollWidth <= el.parentElement.clientWidth,
+      ),
+    );
+    if (outcome === 'drawing') {
       await page.locator('#drawing-detail[open]').waitFor();
-      assert.match(await page.locator('#detail-ton').getAttribute('href'),/other-wallet-nft$/);
-      assert.equal(await page.locator('li[aria-label="Winner"] .drawing-mark').textContent(),'');
+      assert.match(await page.locator('#detail-ton').getAttribute('href'), /other-wallet-nft$/);
+      assert.equal(await page.locator('li[aria-label="Winner"] .drawing-mark').textContent(), '');
     } else {
-      assert.equal(await card.locator('.drawing-mark').textContent(),'DRAFT');
+      assert.equal(await card.locator('.drawing-mark').textContent(), 'DRAFT');
       assert(await page.locator('#draft-name-input').isEnabled());
-      assert.equal(await page.locator('#draft-name-input').inputValue(),'Recovered');
+      assert.equal(await page.locator('#draft-name-input').inputValue(), 'Recovered');
     }
-    assert.equal(await page.evaluate(()=>window.mintSends),undefined);
+    assert.equal(await page.evaluate(() => window.mintSends), undefined);
     await device.close();
   }
   console.log('Drawing handoff, same-tab wallet switching, preview sizing, responsive drafts and mint limits passed.');

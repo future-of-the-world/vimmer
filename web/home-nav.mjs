@@ -25,7 +25,8 @@ for (const [index, link] of links.entries()) {
 }
 
 document.addEventListener('keydown', event => {
-  if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+    return;
   const active = document.activeElement;
   const onPage = active === document.body;
   if (!onPage && !links.includes(active)) return;

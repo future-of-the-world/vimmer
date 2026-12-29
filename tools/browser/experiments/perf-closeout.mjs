@@ -15,7 +15,10 @@ const name = process.argv[2];
 assert(['chrome', 'firefox-stock', 'safari'].includes(name));
 const { liveArm, gridTrial, combinedTrial } = combinedTrialSelection(process.env);
 const admissionDiagnostic = combinedAdmissionDiagnostic(process.env, name, combinedTrial);
-assert(!admissionDiagnostic || process.env.VIMMER_RESULTS, 'Set a fresh VIMMER_RESULTS directory for admission diagnostics');
+assert(
+  !admissionDiagnostic || process.env.VIMMER_RESULTS,
+  'Set a fresh VIMMER_RESULTS directory for admission diagnostics',
+);
 const url = process.env.VIMMER_URL;
 assert(url, 'Set VIMMER_URL to a lane-local perf build');
 const output = process.env.VIMMER_RESULTS || 'target/perf-closeout/browser';
@@ -28,43 +31,72 @@ const cycles = Number(process.env.VIMMER_CLEAR_CYCLES || 20);
 assert(Number.isInteger(cycles) && cycles >= 1 && cycles <= 20);
 assert(activeMs >= (combinedTrial ? 8000 : 1000) && activeMs <= 60_000 && idleMs >= 1000 && idleMs <= 60_000);
 await mkdir(output, { recursive: true });
-const report = { name, liveArm, gridTrial, combinedTrial,
-  scenario: admissionDiagnostic ? 'admission-diagnostic' : gridTrial === 'pixels' ? 'pixels' : lifecycle ? 'lifecycle' : 'long',
-  assets: await servedAssets(url), passed: false, phases: {}, cycles: [] };
+const report = {
+  name,
+  liveArm,
+  gridTrial,
+  combinedTrial,
+  scenario: admissionDiagnostic
+    ? 'admission-diagnostic'
+    : gridTrial === 'pixels'
+      ? 'pixels'
+      : lifecycle
+        ? 'lifecycle'
+        : 'long',
+  assets: await servedAssets(url),
+  passed: false,
+  phases: {},
+  cycles: [],
+};
 if (admissionDiagnostic) report.admissionDiagnostic = { mode: admissionDiagnostic, completed: false };
 const gpuTimers = process.env.VIMMER_GPU_TIMERS === '1';
 if (combinedTrial) report.measurement = { activeMs, inspectMs, gpuTimers };
-const browser = name === 'safari' ? await launchSafari({ output, run: 0, headless: false })
-  : name === 'firefox-stock' ? await launchFirefoxStock({ output, run: 0, headless: false })
-    : await chromium.launch({ headless: false, channel: 'chrome' });
+const browser =
+  name === 'safari'
+    ? await launchSafari({ output, run: 0, headless: false })
+    : name === 'firefox-stock'
+      ? await launchFirefoxStock({ output, run: 0, headless: false })
+      : await chromium.launch({ headless: false, channel: 'chrome' });
 let page, interrupted, diagnosticClose;
 const closeBrowser = () => {
   if (!admissionDiagnostic) return browser.close();
   // Export before closing on either success or rejection, including normal signal cleanup.
-  return diagnosticClose ??= (async () => {
+  return (diagnosticClose ??= (async () => {
     try {
       report.admissionDiagnostic.trace = await page?.evaluate(() => window.__vimmerProbe?.admissionDiagnostic?.trace());
-    } catch { /* The session may be gone; do not mask the original failure. */ }
+    } catch {
+      /* The session may be gone; do not mask the original failure. */
+    }
     if (!report.admissionDiagnostic.trace) report.admissionDiagnostic.traceUnavailable = true;
     await browser.close();
-  })();
+  })());
 };
-for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => {
-  if (interrupted) return;
-  interrupted = signal;
-  closeBrowser().catch(error => console.error('Interrupted cleanup failed:', error));
+for (const signal of ['SIGINT', 'SIGTERM'])
+  process.once(signal, () => {
+    if (interrupted) return;
+    interrupted = signal;
+    closeBrowser().catch(error => console.error('Interrupted cleanup failed:', error));
+  });
+const percentile = (samples, p) =>
+  samples.length ? [...samples].sort((a, b) => a - b)[Math.ceil(p * samples.length) - 1] : null;
+const summary = samples => ({
+  count: samples.length,
+  p95: percentile(samples, 0.95),
+  p99: percentile(samples, 0.99),
+  max: samples.length ? Math.max(...samples) : null,
+  over50: samples.filter(x => x > 50).length,
 });
-const percentile = (samples, p) => samples.length ? [...samples].sort((a, b) => a - b)[Math.ceil(p * samples.length) - 1] : null;
-const summary = samples => ({ count: samples.length, p95: percentile(samples, .95), p99: percentile(samples, .99),
-  max: samples.length ? Math.max(...samples) : null, over50: samples.filter(x => x > 50).length });
 async function runCloseout() {
   report.version = browser.version();
-  const context = await browser.newContext({ viewport: { width: 960, height: 640 },
-    ...(name === 'chrome' ? { deviceScaleFactor: 2 } : {}) });
+  const context = await browser.newContext({
+    viewport: { width: 960, height: 640 },
+    ...(name === 'chrome' ? { deviceScaleFactor: 2 } : {}),
+  });
   await context.addInitScript(installProbe, { gpuTimers, admissionDiagnostic });
   if (context.fixtureUrl) assert.deepEqual(await servedAssets(context.fixtureUrl()), report.assets);
   page = await context.newPage();
-  await page.goto(url); await page.bringToFront();
+  await page.goto(url);
+  await page.bringToFront();
   await page.waitForFunction(() => window.__vimmerProbe?.firstDrawMs != null, null, { timeout: 90_000 });
   // WebDriver's first window activation can precede canvas focus. Only retry
   // during setup; any interruption inside a measured phase still rejects it.
@@ -78,9 +110,14 @@ async function runCloseout() {
   assert(focused, 'could not focus the benchmark canvas');
   if (combinedTrial) {
     report.frozenReplay = await page.evaluate(async () => {
-      const wasm = window.__vimmerModule || await import(document.querySelector('#vimmer')?.dataset.module || './vimmer.js');
-      for (const name of ['perf_live_sampler', 'perf_set_live_sampler',
-        'perf_compact_canvas_grid_active', 'perf_set_compact_canvas_grid']) {
+      const wasm =
+        window.__vimmerModule || (await import(document.querySelector('#vimmer')?.dataset.module || './vimmer.js'));
+      for (const name of [
+        'perf_live_sampler',
+        'perf_set_live_sampler',
+        'perf_compact_canvas_grid_active',
+        'perf_set_compact_canvas_grid',
+      ]) {
         if (typeof wasm[name] !== 'function') throw new Error(`combined trial requires ${name}`);
       }
       return typeof wasm.sampler_capture_start === 'function';
@@ -89,38 +126,58 @@ async function runCloseout() {
   }
   if (liveArm !== undefined) {
     await page.evaluate(async arm => {
-      const wasm = window.__vimmerModule || await import(document.querySelector('#vimmer')?.dataset.module || './vimmer.js');
+      const wasm =
+        window.__vimmerModule || (await import(document.querySelector('#vimmer')?.dataset.module || './vimmer.js'));
       if (!wasm.perf_live_sampler) throw new Error('requires sampler-live');
       if (JSON.parse(wasm.perf_live_sampler()).enabled) throw new Error('candidate enabled by default');
       // R intentionally leaves startup defaults intact.
       if (arm === 'C') wasm.perf_set_live_sampler(true);
     }, liveArm);
   }
-  const requestGrid = (enabled, startup = false) => page.evaluate(async ([enabled, startup]) => {
-    const wasm = window.__vimmerModule || await import(document.querySelector('#vimmer')?.dataset.module || './vimmer.js');
-    if (!wasm.perf_compact_canvas_grid_active) throw new Error('requires canvas-grid-trial');
-    if (startup && wasm.perf_compact_canvas_grid_active()) throw new Error('compact grid active at startup');
-    if (!startup || enabled) wasm.perf_set_compact_canvas_grid(enabled);
-  }, [enabled, startup]);
+  const requestGrid = (enabled, startup = false) =>
+    page.evaluate(
+      async ([enabled, startup]) => {
+        const wasm =
+          window.__vimmerModule || (await import(document.querySelector('#vimmer')?.dataset.module || './vimmer.js'));
+        if (!wasm.perf_compact_canvas_grid_active) throw new Error('requires canvas-grid-trial');
+        if (startup && wasm.perf_compact_canvas_grid_active()) throw new Error('compact grid active at startup');
+        if (!startup || enabled) wasm.perf_set_compact_canvas_grid(enabled);
+      },
+      [enabled, startup],
+    );
   if (gridTrial !== undefined) await requestGrid(gridTrial === 'compact', true);
-  const snapshot = (reset = false, checkpoint) => page.evaluate(async ([reset, checkpoint]) => {
-    const wasm = window.__vimmerModule || await import(document.querySelector('#vimmer')?.dataset.module || './vimmer.js');
-    if (!wasm.perf_snapshot) throw new Error('closeout requires perf diagnostics');
-    const p = window.__vimmerProbe;
-    const focused = document.hasFocus(), visibility = document.visibilityState;
-    const readRust = () => JSON.parse(wasm.perf_snapshot());
-    let rust;
-    // Read the cut before any reset, even when foreground admission rejects it.
-    if (checkpoint) p.admissionDiagnostic.checkpoint(checkpoint, () => rust = readRust());
-    if (!focused || visibility !== 'visible') {
-      throw new Error(`closeout lost foreground (${visibility}, focused=${focused})`);
-    }
-    if (reset) { wasm.perf_reset(); rust = undefined; }
-    return { rust: rust ?? readRust(), live: wasm.perf_live_sampler ? JSON.parse(wasm.perf_live_sampler()) : null,
-      compactGrid: wasm.perf_compact_canvas_grid_active?.() ?? null,
-      wasmBytes: p.memories.reduce((n, m) => n + m.buffer.byteLength, 0),
-      audio: p.audio.map(c => c.state), nonzeroAudio: p.nonzeroAudioBuffers, runtimeErrors: p.runtimeErrors };
-  }, [reset, checkpoint ?? null]);
+  const snapshot = (reset = false, checkpoint) =>
+    page.evaluate(
+      async ([reset, checkpoint]) => {
+        const wasm =
+          window.__vimmerModule || (await import(document.querySelector('#vimmer')?.dataset.module || './vimmer.js'));
+        if (!wasm.perf_snapshot) throw new Error('closeout requires perf diagnostics');
+        const p = window.__vimmerProbe;
+        const focused = document.hasFocus(),
+          visibility = document.visibilityState;
+        const readRust = () => JSON.parse(wasm.perf_snapshot());
+        let rust;
+        // Read the cut before any reset, even when foreground admission rejects it.
+        if (checkpoint) p.admissionDiagnostic.checkpoint(checkpoint, () => (rust = readRust()));
+        if (!focused || visibility !== 'visible') {
+          throw new Error(`closeout lost foreground (${visibility}, focused=${focused})`);
+        }
+        if (reset) {
+          wasm.perf_reset();
+          rust = undefined;
+        }
+        return {
+          rust: rust ?? readRust(),
+          live: wasm.perf_live_sampler ? JSON.parse(wasm.perf_live_sampler()) : null,
+          compactGrid: wasm.perf_compact_canvas_grid_active?.() ?? null,
+          wasmBytes: p.memories.reduce((n, m) => n + m.buffer.byteLength, 0),
+          audio: p.audio.map(c => c.state),
+          nonzeroAudio: p.nonzeroAudioBuffers,
+          runtimeErrors: p.runtimeErrors,
+        };
+      },
+      [reset, checkpoint ?? null],
+    );
   const dims = await page.evaluate(() => {
     const canvas = document.querySelector('canvas');
     const rect = canvas.getBoundingClientRect();
@@ -130,10 +187,15 @@ async function runCloseout() {
   report.view = dims;
   const mark = async (label, readPublic = false) => {
     try {
-      await page.evaluate(([label, readPublic]) => {
-        window.__vimmerProbe.admissionDiagnostic.checkpoint(label,
-          readPublic ? () => JSON.parse(window.__vimmerModule.perf_snapshot()) : undefined);
-      }, [label, readPublic]);
+      await page.evaluate(
+        ([label, readPublic]) => {
+          window.__vimmerProbe.admissionDiagnostic.checkpoint(
+            label,
+            readPublic ? () => JSON.parse(window.__vimmerModule.perf_snapshot()) : undefined,
+          );
+        },
+        [label, readPublic],
+      );
     } catch {
       // A failed observation must not replace the existing action or admission gate.
       (report.admissionDiagnostic.missedCheckpoints ??= []).push(label);
@@ -147,7 +209,9 @@ async function runCloseout() {
     else await page.waitForTimeout(260);
   };
   const paste = async text => {
-    await page.evaluate(text => { window.__vimmerClipboard = text; }, text);
+    await page.evaluate(text => {
+      window.__vimmerClipboard = text;
+    }, text);
     await tap('Control+v');
   };
   const waitForInk = async () => {
@@ -162,26 +226,49 @@ async function runCloseout() {
   };
   const safariDiagnostic = admissionDiagnostic === 'safari-transition';
   const capture = async (phase, ms) => {
-    const before = await snapshot(true, safariDiagnostic && phase === 'dense-active-inspect' ? 'inspect:entry' : undefined);
+    const before = await snapshot(
+      true,
+      safariDiagnostic && phase === 'dense-active-inspect' ? 'inspect:entry' : undefined,
+    );
     await page.evaluate(() => window.__vimmerProbe.beginPhase());
     await page.waitForTimeout(ms);
     const after = await snapshot(false, safariDiagnostic && phase === 'dense-active-follow' ? 'follow:end' : undefined);
     const raw = await page.evaluate(() => {
       const p = window.__vimmerProbe;
       p.phase = false;
-      return { frames: p.frameSamples(), frameCount: p.frameCount, gl: p.gl, gpuMs: p.gpuMs,
-        gpuTimerAvailable: p.gpuTimerAvailable, gpuDisjoint: p.gpuDisjoint, gpuError: p.gpuError, admission: p.admission };
+      return {
+        frames: p.frameSamples(),
+        frameCount: p.frameCount,
+        gl: p.gl,
+        gpuMs: p.gpuMs,
+        gpuTimerAvailable: p.gpuTimerAvailable,
+        gpuDisjoint: p.gpuDisjoint,
+        gpuError: p.gpuError,
+        admission: p.admission,
+      };
     });
     assert.deepEqual(after.runtimeErrors, []);
     assert.deepEqual(raw.admission, { blur: 0, hidden: 0 });
     assert.deepEqual(after.rust.view, before.rust.view);
     assert(raw.frameCount <= 8192 && raw.frameCount >= 30, 'phase trace overflow or no cadence');
     const intervals = raw.frames.slice(1).map((f, i) => f.timestamp - raw.frames[i].timestamp);
-    report.phases[phase] = { before, after, rafIntervals: summary(intervals), rafCallbackWall: summary(raw.frames.map(f => f.cpuMs)),
-      gpu: summary(raw.gpuMs), gpuTimerAvailable: raw.gpuTimerAvailable, gpuDisjoint: raw.gpuDisjoint, gpuError: raw.gpuError,
-      uploadMiBPerCallback: (raw.gl.bufferDataBytes + raw.gl.bufferSubDataBytes) / raw.frameCount / 1048576 };
+    report.phases[phase] = {
+      before,
+      after,
+      rafIntervals: summary(intervals),
+      rafCallbackWall: summary(raw.frames.map(f => f.cpuMs)),
+      gpu: summary(raw.gpuMs),
+      gpuTimerAvailable: raw.gpuTimerAvailable,
+      gpuDisjoint: raw.gpuDisjoint,
+      gpuError: raw.gpuError,
+      uploadMiBPerCallback: (raw.gl.bufferDataBytes + raw.gl.bufferSubDataBytes) / raw.frameCount / 1048576,
+    };
     await writeFile(`${output}/${phase}.json`, JSON.stringify(raw) + '\n');
-    console.log(name, phase, JSON.stringify({ raf: report.phases[phase].rafIntervals, wall: report.phases[phase].rafCallbackWall }));
+    console.log(
+      name,
+      phase,
+      JSON.stringify({ raf: report.phases[phase].rafIntervals, wall: report.phases[phase].rafCallbackWall }),
+    );
   };
 
   const firefoxSetup = admissionDiagnostic === 'firefox-setup';
@@ -203,21 +290,31 @@ async function runCloseout() {
   await verifyCopy(page, tap, dense);
   for (let n = 0; n < 3; n++) await tap('=');
   await tap('=', 1250);
-  const zoomOut = async () => { for (let n = 0; n < 8; n++) await tap('-'); };
+  const zoomOut = async () => {
+    for (let n = 0; n < 8; n++) await tap('-');
+  };
   const terrain = s => s.rust.stages.find(s => s.name === 'fullmap_terrain');
   if (gridTrial === 'pixels') {
     await tap('Tab'); // Compare the whole canvas without transient labels.
     report.pixelPairs = [];
     const pixelPair = async label => {
-      const stable = s => ({ view: s.rust.view, projection: s.rust.map_view,
-        public: s.rust.public, ink: s.rust.public_ink_inventory });
+      const stable = s => ({
+        view: s.rust.view,
+        projection: s.rust.map_view,
+        public: s.rust.public,
+        ink: s.rust.public_ink_inventory,
+      });
       const entry = await snapshot();
       assert(entry.rust.public.fullmap && !entry.rust.public.moving && !entry.rust.public.replaying);
       assert(entry.rust.public.mode === 'canvas' && entry.rust.map_framing === 'follow');
       assert.equal(entry.compactGrid, false);
       assert(entry.rust.map_view.settled_segments > 1000, 'pixel pose must include settled ink');
       const images = [];
-      for (const [suffix, arm] of [['R', false], ['C', true], ['R2', false]]) {
+      for (const [suffix, arm] of [
+        ['R', false],
+        ['C', true],
+        ['R2', false],
+      ]) {
         if (suffix !== 'R') {
           await snapshot(true);
           await requestGrid(arm);
@@ -258,7 +355,10 @@ async function runCloseout() {
     const hostViewport = await page.evaluate(() => [innerWidth, innerHeight]);
     const inset = hostViewport.some((n, axis) => n !== narrow[axis]);
     if (inset) {
-      assert(hostViewport.every((n, axis) => n >= narrow[axis]), 'narrow fixture is not fully visible');
+      assert(
+        hostViewport.every((n, axis) => n >= narrow[axis]),
+        'narrow fixture is not fully visible',
+      );
       await page.evaluate(([width, height]) => {
         const stage = document.querySelector('main');
         stage.style.width = `${width}px`;
@@ -282,16 +382,23 @@ async function runCloseout() {
   } else {
     await zoomOut();
     const first = await snapshot();
-    assert(first.rust.public.fullmap && first.rust.map_view.pitch < 10 && first.rust.map_view.settled_segments >= 10_000);
+    assert(
+      first.rust.public.fullmap && first.rust.map_view.pitch < 10 && first.rust.map_view.settled_segments >= 10_000,
+    );
     const square = charge(999) + 'g' + ['l', 'j', 'h', 'k'].map(k => charge(10) + k).join('') + 'g';
 
     if (!lifecycle) {
-      await paste(square); await verifyCopy(page, tap, square);
+      await paste(square);
+      await verifyCopy(page, tap, square);
       if (combinedTrial) {
         const hash = text => createHash('sha256').update(text).digest('hex');
-        report.denseFixture = { setupSha256: hash(dense), replaySha256: hash(square),
-          cell: first.rust.public.cell, half: first.rust.public.half,
-          ink: first.rust.public_ink_inventory };
+        report.denseFixture = {
+          setupSha256: hash(dense),
+          replaySha256: hash(square),
+          cell: first.rust.public.cell,
+          half: first.rust.public.half,
+          ink: first.rust.public_ink_inventory,
+        };
       }
       await capture('dense-active-follow', activeMs);
       const run = report.phases['dense-active-follow'];
@@ -311,7 +418,8 @@ async function runCloseout() {
         assert(gridTrial === 'compact' ? bytesPerMesh <= 28_968 : bytesPerMesh > 1_000_000);
       }
       if (liveArm !== undefined) {
-        const a = run.before.live, b = run.after.live;
+        const a = run.before.live,
+          b = run.after.live;
         assert.equal(b.fault, null);
         assert.equal(b.enabled, liveArm === 'C');
         const candidateCalls = b.candidates - a.candidates;
@@ -352,9 +460,18 @@ async function runCloseout() {
         await tap('Backspace', 1250);
         const cleared = await snapshot();
         assert(cleared.rust.public.fullmap);
-        assert.deepEqual(cleared.rust.public_ink_inventory,
-          { edges: 0, tips: 0, edge_slots: 0, tip_slots: 0, dots: 0, dot_slots: 0,
-            dot_cells: 0, dot_cell_slots: 0, shifted_phases: 0, spawn: false });
+        assert.deepEqual(cleared.rust.public_ink_inventory, {
+          edges: 0,
+          tips: 0,
+          edge_slots: 0,
+          tip_slots: 0,
+          dots: 0,
+          dot_slots: 0,
+          dot_cells: 0,
+          dot_cell_slots: 0,
+          shifted_phases: 0,
+          spawn: false,
+        });
         assert.equal(cleared.rust.map_view.settled_segments, 0);
         await paste(dense);
         await waitForInk();
@@ -367,9 +484,14 @@ async function runCloseout() {
           assert.equal(rebuilt.rust.public_ink_inventory[field], expectedInk[field]);
         }
         assert.equal(rebuilt.rust.public_ink_inventory.spawn, false);
-        report.cycles.push({ cycle: i + 1, cleared: cleared.wasmBytes, rebuilt: rebuilt.wasmBytes,
-          clearedInk: cleared.rust.public_ink_inventory, rebuiltInk: rebuilt.rust.public_ink_inventory,
-          settledSegments: rebuilt.rust.map_view.settled_segments });
+        report.cycles.push({
+          cycle: i + 1,
+          cleared: cleared.wasmBytes,
+          rebuilt: rebuilt.wasmBytes,
+          clearedInk: cleared.rust.public_ink_inventory,
+          rebuiltInk: rebuilt.rust.public_ink_inventory,
+          settledSegments: rebuilt.rust.map_view.settled_segments,
+        });
         console.log(name, 'clear/rebuild', i + 1, cleared.wasmBytes, rebuilt.wasmBytes);
       }
     }
@@ -387,8 +509,13 @@ try {
   console.error(report.failure);
   process.exitCode = 1;
 } finally {
-  try { await closeBrowser(); }
-  catch (error) { report.passed = false; report.cleanup = String(error); process.exitCode = 1; }
+  try {
+    await closeBrowser();
+  } catch (error) {
+    report.passed = false;
+    report.cleanup = String(error);
+    process.exitCode = 1;
+  }
   await writeFile(`${output}/results.json`, JSON.stringify(report, null, 2) + '\n');
 }
 if (interrupted) process.exitCode = 1;

@@ -28,7 +28,8 @@ function privateHome() {
 async function generate(roles) {
   const home = privateHome();
   const [{ mnemonicNew, mnemonicToPrivateKey }, { testnetWalletAddress }] = await Promise.all([
-    import('@ton/crypto'), import('../protocol/wallet-v4r2.mjs'),
+    import('@ton/crypto'),
+    import('../protocol/wallet-v4r2.mjs'),
   ]);
   const wallets = [];
   for (const role of roles) {
@@ -61,7 +62,9 @@ if (!args.length || (args.length === 1 && ['--help', '-h'].includes(args[0]))) {
   try {
     await generate(args[0] === 'setup' ? ['Admin', 'Treasury'] : ['User']);
   } catch (error) {
-    console.error(error.code === 'ERR_MODULE_NOT_FOUND' ? 'Install pinned dependencies: npm ci --prefix ton' : error.message);
+    console.error(
+      error.code === 'ERR_MODULE_NOT_FOUND' ? 'Install pinned dependencies: npm ci --prefix ton' : error.message,
+    );
     process.exitCode = 1;
   }
 }

@@ -1,8 +1,8 @@
 import { Address } from '@ton/core';
 
 const networks = [
-  { name:'testnet', chain:'-3', testOnly:true, origin:'https://testnet.toncenter.com' },
-  { name:'mainnet', chain:'-239', testOnly:false, origin:'https://toncenter.com' },
+  { name: 'testnet', chain: '-3', testOnly: true, origin: 'https://testnet.toncenter.com' },
+  { name: 'mainnet', chain: '-239', testOnly: false, origin: 'https://toncenter.com' },
 ];
 
 export function tonNetwork(name) {

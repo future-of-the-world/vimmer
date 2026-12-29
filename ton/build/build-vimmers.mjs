@@ -24,13 +24,13 @@ if (config.collectionCodeHash !== legacy) {
     throw Error('Unrecognized collection code hash');
   }
   config.mintCode = {};
-  for (const component of ['initializer','page','item']) {
-    const compiled = await code('mint/'+component);
+  for (const component of ['initializer', 'page', 'item']) {
+    const compiled = await code('mint/' + component);
     config.mintCode[component] = compiled.hash().toString('hex');
-    if (component==='initializer') config.initializer = compiled.toBoc().toString('base64');
+    if (component === 'initializer') config.initializer = compiled.toBoc().toString('base64');
   }
-  for (const component of ['controller','pricing','validator']) {
-    config[component+'CodeHash'] = (await code('mint/'+component)).hash().toString('hex');
+  for (const component of ['controller', 'pricing', 'validator']) {
+    config[component + 'CodeHash'] = (await code('mint/' + component)).hash().toString('hex');
   }
 }
 await build({

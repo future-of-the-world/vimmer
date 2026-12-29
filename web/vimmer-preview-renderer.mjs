@@ -1,12 +1,12 @@
 // Standalone Canvas 2D previews. No DOM globals, WebGL, audio, or game runtime.
 // Preview traces use half-cells: live ink diameter / half-cell size (2 * INK_RADIUS / (CELL / 2)).
-const worldInkWidth = 30 * 2 / (80 / 2);
+const worldInkWidth = (30 * 2) / (80 / 2);
 let engine;
 function loadEngine() {
-  return engine ??= import('./vimmer_preview_engine.js').then(async wasm => {
+  return (engine ??= import('./vimmer_preview_engine.js').then(async wasm => {
     await wasm.default();
     return wasm;
-  });
+  }));
 }
 
 export async function drawingIdentity() {
@@ -27,7 +27,10 @@ export async function compileVmsToVma(source) {
 
 // Half-cell bounds of the visible ink, not the pen's travel or fitted zoom.
 function inkBounds(records, stride = 5) {
-  let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+  let left = Infinity,
+    top = Infinity,
+    right = -Infinity,
+    bottom = -Infinity;
   const include = (x, y) => {
     left = Math.min(left, x);
     right = Math.max(right, x);
@@ -42,8 +45,12 @@ function inkBounds(records, stride = 5) {
   }
   if (left === Infinity) return null;
   const radius = worldInkWidth / 2;
-  return { left: left - radius, top: top - radius,
-    width: right - left + worldInkWidth, height: bottom - top + worldInkWidth };
+  return {
+    left: left - radius,
+    top: top - radius,
+    width: right - left + worldInkWidth,
+    height: bottom - top + worldInkWidth,
+  };
 }
 
 // Match Canvas export: a round pen and a tight viewBox enclosing the ink.
@@ -54,14 +61,18 @@ export async function renderVmaPreview(svg, bytes) {
   if (!bounds) throw new Error('Empty drawing');
   const { left, top, width, height } = bounds;
   const radius = worldInkWidth / 2;
-  const lines = [], dots = [];
+  const lines = [],
+    dots = [];
   let offAxis = false;
   for (let i = 0; i < records.length; i += 5) {
     const [x, y, u, v, flags] = records.subarray(i, i + 5);
     if (flags & 1) {
       lines.push(`M${x} ${-y}L${u} ${-v}`);
       if (x !== u && y !== v && Math.abs(u - x) !== Math.abs(v - y)) offAxis = true;
-    } else dots.push(`M${x - radius} ${-y}a${radius} ${radius} 0 1 0 ${worldInkWidth} 0a${radius} ${radius} 0 1 0 ${-worldInkWidth} 0Z`);
+    } else
+      dots.push(
+        `M${x - radius} ${-y}a${radius} ${radius} 0 1 0 ${worldInkWidth} 0a${radius} ${radius} 0 1 0 ${-worldInkWidth} 0Z`,
+      );
   }
   svg.setAttribute('viewBox', [left, top, width, height].join(' '));
   const color = '#303532';
@@ -86,20 +97,28 @@ export async function renderDraftPreview(svg, bytes) {
 
 function layout(records, stride, width, height, exactInk) {
   const unit = Math.min(width, height) / 270;
-  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  let minX = Infinity,
+    maxX = -Infinity,
+    minY = Infinity,
+    maxY = -Infinity;
   let total = 0;
   const times = [];
   for (let i = 0; i < records.length; i += stride) {
     const [x, y, u, v] = records.subarray(i, i + 4);
-    minX = Math.min(minX, x, u); maxX = Math.max(maxX, x, u);
-    minY = Math.min(minY, y, v); maxY = Math.max(maxY, y, v);
+    minX = Math.min(minX, x, u);
+    maxX = Math.max(maxX, x, u);
+    minY = Math.min(minY, y, v);
+    maxY = Math.max(maxY, y, v);
     total += 1 + Math.min(3, Math.hypot(u - x, v - y) / 8);
     times.push(total);
   }
   if (!times.length) return { points: new Float64Array(), times, duration: 0, inkWidth: 0 };
   const strokeExtent = exactInk ? worldInkWidth : 0;
-  const scale = Math.min((width - 76 * unit) / Math.max(1, maxX - minX + strokeExtent),
-    (height - 76 * unit) / Math.max(1, maxY - minY + strokeExtent), 56 * unit);
+  const scale = Math.min(
+    (width - 76 * unit) / Math.max(1, maxX - minX + strokeExtent),
+    (height - 76 * unit) / Math.max(1, maxY - minY + strokeExtent),
+    56 * unit,
+  );
   const duration = Math.max(1300, Math.min(7200, total * 210));
   const xToPixel = x => width / 2 + (x - (minX + maxX) / 2) * scale;
   const yToPixel = y => height / 2 - (y - (minY + maxY) / 2) * scale;
@@ -112,7 +131,7 @@ function layout(records, stride, width, height, exactInk) {
   }
   // Thumbnails cap pen width unless exact proportions were requested.
   const inkWidth = exactInk ? worldInkWidth * scale : Math.min(worldInkWidth * scale, 5 * unit);
-  return { points, times: times.map(t => t / total * duration), duration, inkWidth };
+  return { points, times: times.map(t => (t / total) * duration), duration, inkWidth };
 }
 
 function addDot(path, x, y, r) {
@@ -144,7 +163,7 @@ function paint(ctx, { points, times, inkWidth }, stride, width, height, elapsed,
       lines.lineTo(...tip);
     }
     if (flags & 2) addDot(dots, x, y, inkWidth / 2);
-    if (p === 1 && (flags & 4)) addDot(dots, u, v, inkWidth / 2);
+    if (p === 1 && flags & 4) addDot(dots, u, v, inkWidth / 2);
     if (p < 1) break;
   }
   ctx.stroke(lines);
@@ -180,7 +199,17 @@ function createRenderer(canvas, records, still, { ink = '#424940', pen = ink, ex
     render(elapsedMs = Infinity, showPen = false) {
       measure();
       if (!width || !height) return;
-      paint(ctx, picture, stride, width, height, still ? Infinity : Math.max(0, elapsedMs), !still && showPen, ink, pen);
+      paint(
+        ctx,
+        picture,
+        stride,
+        width,
+        height,
+        still ? Infinity : Math.max(0, elapsedMs),
+        !still && showPen,
+        ink,
+        pen,
+      );
     },
   };
   if (stride === 6) {

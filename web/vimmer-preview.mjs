@@ -40,10 +40,10 @@ class VimmerPreview extends HTMLElement {
 
   connectedCallback() {
     const requestedWidth = Number(this.getAttribute('width'));
-    const backingWidth = Number.isInteger(requestedWidth) && requestedWidth >= width
-      ? Math.min(960, requestedWidth) : width;
+    const backingWidth =
+      Number.isInteger(requestedWidth) && requestedWidth >= width ? Math.min(960, requestedWidth) : width;
     this.#canvas.width = backingWidth;
-    this.#canvas.height = Math.round(backingWidth * height / width);
+    this.#canvas.height = Math.round((backingWidth * height) / width);
     reducedMotion.addEventListener('change', this.#render);
     visibility.observe(this);
   }
@@ -61,10 +61,12 @@ class VimmerPreview extends HTMLElement {
   setVisible(visible) {
     this.#visible = visible;
     if (visible && !this.#loading) {
-      this.#loading = loadPicture(this, this.#canvas).then(picture => {
-        this.#picture = picture;
-        this.#render();
-      }).catch(error => console.warn('Could not load Vimmer preview:', error));
+      this.#loading = loadPicture(this, this.#canvas)
+        .then(picture => {
+          this.#picture = picture;
+          this.#render();
+        })
+        .catch(error => console.warn('Could not load Vimmer preview:', error));
     }
     this.#render();
   }
@@ -79,8 +81,7 @@ class VimmerPreview extends HTMLElement {
       return;
     }
     const requestedDuration = Number(this.getAttribute('duration'));
-    const duration = Number.isFinite(requestedDuration) && requestedDuration > 0
-      ? requestedDuration : naturalDuration;
+    const duration = Number.isFinite(requestedDuration) && requestedDuration > 0 ? requestedDuration : naturalDuration;
     const pause = Number(this.getAttribute('loop-pause') ?? 1000);
     const loopDuration = duration + (Number.isFinite(pause) && pause >= 0 ? pause : 1000);
     const showPen = !this.hasAttribute('hide-pen');

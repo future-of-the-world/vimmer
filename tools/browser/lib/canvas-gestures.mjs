@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
 
-export async function checkCappedTaps(viewer, button, doubleTap = async ([x, y]) => {
-  await viewer.touchscreen.tap(x, y);
-  await viewer.touchscreen.tap(x, y);
-}) {
+export async function checkCappedTaps(
+  viewer,
+  button,
+  doubleTap = async ([x, y]) => {
+    await viewer.touchscreen.tap(x, y);
+    await viewer.touchscreen.tap(x, y);
+  },
+) {
   await button.and(viewer.locator('[aria-disabled="true"]')).waitFor();
   assert(await button.isDisabled(), 'the control limit is announced as disabled');
   assert(await button.evaluate(element => !element.disabled), 'a capped control still receives touch input');
@@ -24,8 +28,11 @@ export async function checkCappedTaps(viewer, button, doubleTap = async ([x, y])
   const viewportScale = () => viewer.evaluate(() => visualViewport.scale);
   const scale = await viewportScale();
   await doubleTap([x + width / 2, y + height / 2]);
-  assert.deepEqual(await button.evaluate(element => element.limitTaps), [true, true],
-    'the capped control consumes both taps before the browser can zoom');
+  assert.deepEqual(
+    await button.evaluate(element => element.limitTaps),
+    [true, true],
+    'the capped control consumes both taps before the browser can zoom',
+  );
   assert.equal(await viewportScale(), scale, 'double-tapping at the control limit does not magnify the page');
 }
 
@@ -41,12 +48,14 @@ export async function checkCanvasGestures(viewer) {
   assert.equal(setter, 'function', 'the Canvas page must load a camera-capable module');
   const zoomIn = viewer.getByRole('button', { name: 'Zoom in', exact: true });
   const zoomOut = viewer.getByRole('button', { name: 'Zoom out', exact: true });
-  assert(await zoomIn.isVisible() && await zoomOut.isVisible(), 'mobile Canvas exposes both zoom buttons');
+  assert((await zoomIn.isVisible()) && (await zoomOut.isVisible()), 'mobile Canvas exposes both zoom buttons');
   const cdp = await viewer.context().newCDPSession(viewer);
   try {
-    const touch = (type, ...points) => cdp.send('Input.dispatchTouchEvent', {
-      type, touchPoints: points.map(([x, y], id) => ({ id, x, y })),
-    });
+    const touch = (type, ...points) =>
+      cdp.send('Input.dispatchTouchEvent', {
+        type,
+        touchPoints: points.map(([x, y], id) => ({ id, x, y })),
+      });
     async function doubleTap(point) {
       for (let tap = 0; tap < 2; tap++) {
         await touch('touchStart', point);
@@ -73,15 +82,23 @@ export async function checkCanvasGestures(viewer) {
     const image = () => viewer.screenshot({ scale: 'css', clip: { x: 10, y: 10, width: 250, height: 95 } });
     const initialPageScale = await pageScale();
     const initialView = await image();
-    const out = await zoomOut.boundingBox(), plus = await zoomIn.boundingBox();
+    const out = await zoomOut.boundingBox(),
+      plus = await zoomIn.boundingBox();
     // Stay outside the touch target expansion around these closely spaced buttons.
     const nearControls = [(out.x + out.width + plus.x) / 2, out.y - 28];
-    assert.equal(await viewer.evaluate(() => getComputedStyle(document.documentElement).touchAction), 'manipulation',
-      'the mobile Canvas root also opts out of browser double-tap zoom');
+    assert.equal(
+      await viewer.evaluate(() => getComputedStyle(document.documentElement).touchAction),
+      'manipulation',
+      'the mobile Canvas root also opts out of browser double-tap zoom',
+    );
     await doubleTap([340, 140]);
     await doubleTap(nearControls);
     await tapLimit(zoomIn);
-    assert.equal(await pageScale(), initialPageScale, 'double taps on Canvas and beside zoom controls do not zoom the page');
+    assert.equal(
+      await pageScale(),
+      initialPageScale,
+      'double taps on Canvas and beside zoom controls do not zoom the page',
+    );
     assert.deepEqual(await image(), initialView, 'double taps outside enabled buttons do not zoom the drawing');
     await touch('touchStart', [340, 140]);
     await touch('touchMove', [390, 180]);
@@ -111,7 +128,7 @@ export async function checkCanvasGestures(viewer) {
     await viewer.getByRole('button', { name: 'Fullmap', exact: true }).tap();
     const back = viewer.getByRole('button', { name: 'Back to Canvas', exact: true });
     await back.waitFor();
-    assert(await zoomIn.isEnabled() && await zoomOut.isEnabled(), 'Fullmap opens at its own middle stop');
+    assert((await zoomIn.isEnabled()) && (await zoomOut.isEnabled()), 'Fullmap opens at its own middle stop');
     const fullmapView = await mapImage();
     assert.notDeepEqual(fullmapView, canvasPaper, 'Fullmap renders the paper and rulers');
     // Fullmap starts at 5× out (16 px per cell); Canvas's wider stops are 10×, 20×, 30×.

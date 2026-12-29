@@ -12,10 +12,18 @@ function fixture(supported = true) {
   const extensions = [];
   let cleanup;
   let released = 0;
-  const gl = { getExtension(name) {
-    extensions.push(name);
-    return supported ? { loseContext() { released++; } } : null;
-  } };
+  const gl = {
+    getExtension(name) {
+      extensions.push(name);
+      return supported
+        ? {
+            loseContext() {
+              released++;
+            },
+          }
+        : null;
+    },
+  };
   class Canvas {
     getContext(...args) {
       assert.equal(this, canvas);
@@ -24,15 +32,27 @@ function fixture(supported = true) {
     }
   }
   const canvas = new Canvas();
-  const window = { addEventListener(name, callback) {
-    assert.equal(name, 'pagehide');
-    assert.equal(cleanup, undefined, 'register once after the real WebGL context exists');
-    cleanup = callback;
-  } };
+  const window = {
+    addEventListener(name, callback) {
+      assert.equal(name, 'pagehide');
+      assert.equal(cleanup, undefined, 'register once after the real WebGL context exists');
+      cleanup = callback;
+    },
+  };
   const install = vm.runInNewContext(`(${bootstrap})`, { window });
-  return { canvas, gl, requests, extensions, install,
-    get released() { return released; },
-    hide(persisted) { cleanup?.({ persisted }); } };
+  return {
+    canvas,
+    gl,
+    requests,
+    extensions,
+    install,
+    get released() {
+      return released;
+    },
+    hide(persisted) {
+      cleanup?.({ persisted });
+    },
+  };
 }
 
 test('only observes the actual WebGL context and restores the canvas method', () => {
@@ -49,7 +69,10 @@ test('only observes the actual WebGL context and restores the canvas method', ()
   const options = Object.freeze({ ready: true, antialias: false });
   assert.equal(canvas.getContext('webgl2', options), gl);
   assert.equal(unavailable(), false, 'a successful retry clears the fallback');
-  assert.deepEqual(requests.map(([type]) => type), ['2d', 'webgl2', 'webgl2']);
+  assert.deepEqual(
+    requests.map(([type]) => type),
+    ['2d', 'webgl2', 'webgl2'],
+  );
   assert.equal(requests[0].length, 1, 'other context requests pass through unchanged');
   assert.deepEqual({ ...requests[1][1] }, { depth: false });
   assert.deepEqual({ ...requests[2][1] }, { ...options, depth: false });
