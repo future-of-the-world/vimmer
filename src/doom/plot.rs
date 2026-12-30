@@ -1,22 +1,21 @@
 //! A Doom frame is a temporary pen drawing: horizontal hatching on Vimmy's half-cell lattice.
 //! Work stays bounded by the sample count, not by the window size or the user's ink history.
-use crate::{
-    art::INK_RADIUS,
-    map_view::{MapPoint, Projection},
-    minimap::clip_polygon,
-    motion::CELL,
-};
+use crate::map_view::{MapPoint, Projection};
 use bevy::prelude::*;
 use neurodoom::{SCREENHEIGHT, SCREENWIDTH};
 use std::ops::Range;
 
 pub(super) struct Plot {
-    top_left: MapPoint,
-    footprint: Vec2, // unchanged 4:3 print area in map cells
+    segments: Vec<(Vec2, Vec2)>,
     first_mark: MapPoint,
     step: f32, // map cells between strokes/samples
     source_x: Vec<Range<usize>>,
     source_y: Vec<Range<usize>>,
+    // Each distinct source bin is sampled once, even when enlarged. These
+    // boundaries map the compact tones back to all original half-cell marks.
+    x_edges: Vec<usize>,
+    y_edges: Vec<usize>,
+    weights: Vec<u8>,
     tones: Vec<u8>,
 }
 
@@ -34,6 +33,35 @@ fn source_bins(source: usize, samples: usize) -> Vec<Range<usize>> {
             }
         })
         .collect()
+}
+
+fn edges(bins: &[Range<usize>]) -> Vec<usize> {
+    (0..bins.len())
+        .filter(|&i| i == 0 || bins[i] != bins[i - 1])
+        .chain([bins.len()])
+        .collect()
+}
+
+#[inline]
+fn luminance(rgb: &[u8; 4]) -> u32 {
+    54 * u32::from(rgb[0]) + 183 * u32::from(rgb[1]) + 19 * u32::from(rgb[2])
+}
+
+// Compare eight unsigned bytes at once. Setting each high bit before
+// subtraction prevents a borrow from leaking into the adjacent sample.
+// Where high bits differ they alone decide the comparison.
+#[inline]
+fn dark_lanes(tones: [u8; 8], threshold: u8) -> u64 {
+    const HIGH: u64 = 0x8080_8080_8080_8080;
+    let values = u64::from_le_bytes(tones);
+    let cutoff = u64::from(threshold & 127) * 0x0101_0101_0101_0101;
+    let diff = (values | HIGH) - cutoff;
+    let bright = if threshold < 128 {
+        diff | values
+    } else {
+        diff & values
+    };
+    !bright & HIGH
 }
 
 impl Plot {
@@ -59,44 +87,83 @@ impl Plot {
         let rows = ((footprint.y / step) as usize).max(1);
         let first = top_left.shifted(Vec2::new(step, -step) * 0.5);
         let first_mark = MapPoint::new(first.cell, (first.fraction * 2.0).round() * 0.5);
+        let source_x = source_bins(SCREENWIDTH, columns);
+        let source_y = source_bins(SCREENHEIGHT, rows);
+        let x_edges = edges(&source_x);
+        let y_edges = edges(&source_y);
+        let mut weights = Vec::new();
+        for y in y_edges.windows(2) {
+            for x in x_edges.windows(2) {
+                weights.push(((x[1] - x[0]) * (y[1] - y[0])) as u8);
+            }
+        }
         Self {
-            top_left,
-            footprint,
+            segments: Vec::new(),
             first_mark,
             step,
-            source_x: source_bins(SCREENWIDTH, columns),
-            source_y: source_bins(SCREENHEIGHT, rows),
-            tones: vec![0; columns * rows],
+            source_x,
+            source_y,
+            x_edges,
+            y_edges,
+            tones: vec![0; weights.len()],
+            weights,
         }
     }
 
     fn sample(&mut self, rgba: &[u8]) -> [u8; 4] {
         let pixels = rgba.as_chunks::<4>().0;
         let mut histogram = [0usize; 256];
-        for (ys, row) in self
-            .source_y
-            .iter()
-            .zip(self.tones.chunks_exact_mut(self.source_x.len()))
-        {
-            for (xs, tone) in self.source_x.iter().zip(row) {
-                let mut sum = 0u32;
-                for sy in ys.clone() {
-                    let start = sy * SCREENWIDTH;
-                    for rgb in &pixels[start + xs.start..start + xs.end] {
-                        sum += 54 * u32::from(rgb[0])
-                            + 183 * u32::from(rgb[1])
-                            + 19 * u32::from(rgb[2]);
+        if self.source_x.len() >= SCREENWIDTH && self.source_y.len() >= SCREENHEIGHT {
+            // The compact grid is exactly the native framebuffer in row order.
+            // The input has one RGBA word per pixel. Compute four tones
+            // independently before performing the dependent histogram updates.
+            let blocks = pixels.as_chunks::<4>().0;
+            let output = self.tones.as_chunks_mut::<4>().0;
+            for ((block, tones), weights) in blocks
+                .iter()
+                .zip(output)
+                .zip(self.weights.as_chunks::<4>().0)
+            {
+                let [a, b, c, d] = *block;
+                let [a, b, c, d] = [
+                    luminance(&a) >> 8,
+                    luminance(&b) >> 8,
+                    luminance(&c) >> 8,
+                    luminance(&d) >> 8,
+                ];
+                *tones = [a as u8, b as u8, c as u8, d as u8];
+                histogram[a as usize] += weights[0] as usize;
+                histogram[b as usize] += weights[1] as usize;
+                histogram[c as usize] += weights[2] as usize;
+                histogram[d as usize] += weights[3] as usize;
+            }
+        } else {
+            let width = self.x_edges.len() - 1;
+            for (&y, (row, weights)) in self.y_edges.iter().zip(
+                self.tones
+                    .chunks_exact_mut(width)
+                    .zip(self.weights.chunks_exact(width)),
+            ) {
+                let ys = &self.source_y[y];
+                for (&x, (tone, &weight)) in self.x_edges.iter().zip(row.iter_mut().zip(weights)) {
+                    let xs = &self.source_x[x];
+                    let mut sum = 0u32;
+                    for sy in ys.clone() {
+                        let start = sy * SCREENWIDTH;
+                        for rgb in &pixels[start + xs.start..start + xs.end] {
+                            sum += luminance(rgb);
+                        }
                     }
+                    *tone = (sum / (256 * (xs.len() * ys.len()) as u32)) as u8;
+                    histogram[*tone as usize] += usize::from(weight);
                 }
-                *tone = (sum / (256 * (xs.len() * ys.len()) as u32)) as u8;
-                histogram[usize::from(*tone)] += 1;
             }
         }
         // A fixed photograph threshold turns dim Doom rooms into one black rectangle.
         // Stretch the useful tones, then vary hatch density across four rows.
         // A flat midtone becomes continuous pen lines, not a checker of pixels.
         let percentile = |percent: usize| {
-            let count = (self.tones.len() * percent).div_ceil(100);
+            let count = (self.source_x.len() * self.source_y.len() * percent).div_ceil(100);
             let mut total = 0;
             histogram
                 .iter()
@@ -111,106 +178,61 @@ impl Plot {
         [1, 5, 3, 7].map(|weight| (lo + (hi - lo) * weight / 8) as u8)
     }
 
-    pub fn draw(
-        &mut self,
-        rgba: &[u8],
-        p: Projection,
-        vertices: &mut Vec<[f32; 3]>,
-        indices: &mut Vec<u32>,
-    ) {
-        vertices.clear();
-        indices.clear();
-        let corner = p.project(self.top_left.relative(p.origin));
-        let clip = Rect {
-            min: Vec2::new(corner.x, corner.y - self.footprint.y * p.pitch).max(p.content.min),
-            max: Vec2::new(corner.x + self.footprint.x * p.pitch, corner.y).min(p.content.max),
-        };
-        if clip.min.cmpge(clip.max).any() {
-            return;
-        }
+    // Emit centerlines in map cells. A zero-length run is a pen dot.
+    pub fn draw(&mut self, rgba: &[u8], p: Projection) -> &[(Vec2, Vec2)] {
+        self.segments.clear();
         let thresholds = self.sample(rgba);
-        let origin = p.project(self.first_mark.relative(p.origin));
-        let pitch = self.step * p.pitch;
-        // The same width-to-step ratio as Vimmy's pen: leave visible paper
-        // between rows, even in shadow. No background or paper-colored halo.
-        let radius = pitch * (INK_RADIUS / CELL);
-        for (y, row) in self.tones.chunks_exact(self.source_x.len()).enumerate() {
-            let y_pos = origin.y - y as f32 * pitch;
-            if y_pos + radius <= clip.min.y || y_pos - radius >= clip.max.y {
-                continue;
-            }
-            let mut start = None;
-            for (x, dark) in row
-                .iter()
-                .map(|&tone| tone < thresholds[y % thresholds.len()])
-                .chain([false])
-                .enumerate()
-            {
-                match (start, dark) {
-                    (None, true) => start = Some(x),
-                    (Some(a), false) => {
-                        let left = Vec2::new(origin.x + a as f32 * pitch, y_pos);
-                        let right = Vec2::new(origin.x + (x - 1) as f32 * pitch, y_pos);
-                        stroke(left, right, radius, clip, vertices, indices);
-                        start = None;
+        let origin = self.first_mark.relative(p.origin);
+        let [lo, hi] = p.visible().map(|v| Vec2::new(v[0] as f32, v[1] as f32));
+        for (ys, row) in self
+            .y_edges
+            .windows(2)
+            .zip(self.tones.chunks_exact(self.x_edges.len() - 1))
+        {
+            for y in ys[0]..ys[1] {
+                let y_pos = origin.y - y as f32 * self.step;
+                if y_pos < lo.y || y_pos > hi.y {
+                    continue;
+                }
+                let threshold = thresholds[y % 4];
+                let mut start = None;
+                let mut edge = |x: usize| {
+                    if let Some(a) = start.take() {
+                        let left = Vec2::new(origin.x + self.x_edges[a] as f32 * self.step, y_pos);
+                        let right =
+                            Vec2::new(origin.x + (self.x_edges[x] - 1) as f32 * self.step, y_pos);
+                        if right.x >= lo.x && left.x <= hi.x {
+                            self.segments.push((left, right));
+                        }
+                    } else {
+                        start = Some(x);
                     }
-                    _ => (),
+                };
+                let (blocks, tail) = row.as_chunks::<8>();
+                let mut previous = 0;
+                for (i, &block) in blocks.iter().enumerate() {
+                    let dark = dark_lanes(block, threshold);
+                    // Each change of tone opens or closes a horizontal stroke.
+                    let mut changes = dark ^ ((dark << 8) | previous);
+                    previous = dark >> 56;
+                    while changes != 0 {
+                        edge(i * 8 + changes.trailing_zeros() as usize / 8);
+                        changes &= changes - 1;
+                    }
+                }
+                let mut in_run = previous != 0;
+                for (i, &tone) in tail.iter().enumerate() {
+                    if (tone < threshold) != in_run {
+                        edge(blocks.len() * 8 + i);
+                        in_run = !in_run;
+                    }
+                }
+                if in_run {
+                    edge(row.len());
                 }
             }
         }
-    }
-}
-
-// One small convex capsule per run, or a round pen dot for an isolated sample.
-// Only strokes that cross an edge need polygon clipping or an allocation.
-fn stroke(
-    a: Vec2,
-    b: Vec2,
-    r: f32,
-    clip: Rect,
-    vertices: &mut Vec<[f32; 3]>,
-    indices: &mut Vec<u32>,
-) {
-    let min = a - Vec2::splat(r);
-    let max = b + Vec2::splat(r);
-    if min.cmpge(clip.max).any() || max.cmple(clip.min).any() {
-        return;
-    }
-    let s = r * std::f32::consts::FRAC_1_SQRT_2;
-    let cap = [
-        Vec2::new(0.0, -r),
-        Vec2::new(s, -s),
-        Vec2::new(r, 0.0),
-        Vec2::new(s, s),
-        Vec2::new(0.0, r),
-    ];
-    let mut points = [Vec2::ZERO; 10];
-    for (point, offset) in points[..5].iter_mut().zip(cap) {
-        *point = b + offset;
-    }
-    // A dot shares the top and bottom vertices of both caps.
-    let other = if a == b { &cap[1..4] } else { &cap[..] };
-    for (point, &offset) in points[5..].iter_mut().zip(other) {
-        *point = a - offset;
-    }
-    let points = &points[..5 + other.len()];
-    let mut clipped;
-    let points = if clip.contains(min) && clip.contains(max) {
-        points
-    } else {
-        clipped = clip_polygon(points, clip);
-        // Keep interpolated edge vertices inside even after floating-point rounding.
-        for point in &mut clipped {
-            *point = point.clamp(clip.min, clip.max);
-        }
-        &clipped
-    };
-    if points.len() >= 3 {
-        let base = vertices.len() as u32;
-        vertices.extend(points.iter().map(|p| [p.x, p.y, 0.0]));
-        for i in 1..points.len() as u32 - 1 {
-            indices.extend([base, base + i, base + i + 1]);
-        }
+        &self.segments
     }
 }
 
@@ -244,25 +266,15 @@ mod tests {
             center.cell,
             center.fraction.round() + Vec2::new(-120.0, 90.0),
         );
-        assert_eq!(plot.top_left, corner);
-        assert_eq!(plot.footprint, Vec2::new(240.0, 180.0));
         let first = corner.relative(p.origin) + Vec2::new(0.5, -0.5);
         assert_eq!(plot.first_mark.relative(p.origin), first);
         let mut pixels = vec![255; SCREENWIDTH * SCREENHEIGHT * 4];
-        let mut verts = Vec::new();
-        let mut indices = Vec::new();
         for y in 0..2 {
             for x in 0..2 {
                 let i = 4 * (plot.source_y[y].start * SCREENWIDTH + plot.source_x[x].start);
                 pixels[i..i + 3].fill(0);
-                plot.draw(&pixels, p, &mut verts, &mut indices);
-                assert_eq!(verts.len(), 8, "one round pen dot and no paper geometry");
-                assert_eq!(indices.len(), 18);
-                let dot = p.project(first + Vec2::new(x as f32, -(y as f32)));
-                let r = p.pitch * INK_RADIUS / CELL;
-                for v in &verts {
-                    assert!((Vec2::new(v[0], v[1]).distance(dot) - r).abs() < 0.0001);
-                }
+                let dot = first + Vec2::new(x as f32, -(y as f32));
+                assert_eq!(plot.draw(&pixels, p), &[(dot, dot)]);
                 pixels[i..i + 3].fill(255);
             }
         }
@@ -276,33 +288,13 @@ mod tests {
             ..projection()
         };
         let plot = Plot::new(p);
-        assert_eq!(plot.footprint, Vec2::new(56.0, 42.0));
         assert_eq!(plot.step, 0.5);
         assert_eq!((plot.source_x.len(), plot.source_y.len()), (112, 84));
         assert_eq!((plot.first_mark.fraction * 2.0).fract(), Vec2::ZERO);
     }
 
     #[test]
-    fn consecutive_samples_form_one_rounded_stroke() {
-        let mut verts = Vec::new();
-        let mut indices = Vec::new();
-        stroke(
-            Vec2::ZERO,
-            Vec2::new(4.0, 0.0),
-            0.75,
-            Rect::from_center_size(Vec2::ZERO, Vec2::splat(20.0)),
-            &mut verts,
-            &mut indices,
-        );
-        assert_eq!(verts.len(), 10);
-        assert_eq!(indices.len(), 24);
-        assert_eq!(verts[2], [4.75, 0.0, 0.0]);
-        assert_eq!(verts[7], [-0.75, 0.0, 0.0]);
-        assert!(verts.iter().all(|v| v[1].abs() <= 0.75));
-    }
-
-    #[test]
-    fn midtones_use_fewer_lines_and_shadows_leave_paper_between_strokes() {
+    fn midtones_use_fewer_lines_than_shadows() {
         let p = projection();
         let mut plot = Plot::new(p);
         let mut pixels = vec![255; SCREENWIDTH * SCREENHEIGHT * 4];
@@ -316,23 +308,82 @@ mod tests {
                 255
             });
         }
-        let mut verts = Vec::new();
-        let mut indices = Vec::new();
-        plot.draw(&pixels, p, &mut verts, &mut indices);
-        let origin = p.project(plot.first_mark.relative(p.origin));
-        let pitch = plot.step * p.pitch;
-        let middle = origin.x + plot.footprint.x * p.pitch * 0.5;
-        for row in 8..12 {
-            let y = origin.y - row as f32 * pitch;
-            let ends_in_midtone = verts
+        let origin = plot.first_mark.relative(p.origin);
+        let step = plot.step;
+        let middle = origin.x + plot.source_x.len() as f32 * step * 0.5;
+        let lines = plot.draw(&pixels, p);
+        for (row, &(a, b)) in lines.iter().enumerate().take(12).skip(8) {
+            assert_eq!(a, origin - Vec2::Y * row as f32 * step);
+            assert_eq!(a.y, b.y);
+            assert_eq!(b.x > middle, row % 2 == 1);
+        }
+    }
+
+    #[test]
+    fn packed_comparisons_match_each_unsigned_byte() {
+        for threshold in 0..=u8::MAX {
+            for value in 0..=u8::MAX {
+                let tones = [value, 0, 255, 127, 128, 255 - value, 1, value];
+                assert_eq!(
+                    dark_lanes(tones, threshold).to_le_bytes(),
+                    tones.map(|t| if t < threshold { 128 } else { 0 })
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn compact_sampling_matches_expanded_half_cell_marks() {
+        let mut state = 1u32;
+        let pixels: Vec<u8> = (0..SCREENWIDTH * SCREENHEIGHT * 4)
+            .map(|_| {
+                state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+                (state >> 24) as u8
+            })
+            .collect();
+        let rgb = pixels.as_chunks::<4>().0;
+        for height in [300., 510., 610., 840., 900.] {
+            let p = Projection {
+                content: Rect::from_center_size(Vec2::ZERO, Vec2::new(1600., height)),
+                ..projection()
+            };
+            let mut plot = Plot::new(p);
+            let mut tones = Vec::new();
+            for ys in &plot.source_y {
+                for xs in &plot.source_x {
+                    let mut sum = 0;
+                    for y in ys.clone() {
+                        for x in xs.clone() {
+                            sum += luminance(&rgb[y * SCREENWIDTH + x]);
+                        }
+                    }
+                    tones.push((sum / (256 * (xs.len() * ys.len()) as u32)) as u8);
+                }
+            }
+            let mut sorted = tones.clone();
+            sorted.sort_unstable();
+            let percentile = |pct: usize| sorted[(pct * sorted.len()).div_ceil(100) - 1] as u16;
+            let lo = percentile(8).min(96);
+            let hi = percentile(90).max(lo + 24);
+            let expected: Vec<_> = tones
                 .iter()
-                .any(|v| v[0] > middle && (v[1] - y).abs() < pitch * 0.5);
-            assert_eq!(ends_in_midtone, row % 2 == 1);
-            let paper = y - pitch * 0.5;
-            assert!(indices.as_chunks::<3>().0.iter().all(|triangle| {
-                let ys = triangle.map(|i| verts[i as usize][1]);
-                ys.iter().all(|&y| y < paper) || ys.iter().all(|&y| y > paper)
-            }));
+                .enumerate()
+                .map(|(i, &t)| {
+                    let weight = [1, 5, 3, 7][(i / plot.source_x.len()) % 4];
+                    u16::from(t) < lo + (hi - lo) * weight / 8
+                })
+                .collect();
+            let mut marks = vec![false; expected.len()];
+            let origin = plot.first_mark.relative(p.origin);
+            let step = plot.step;
+            let width = plot.source_x.len();
+            for &(a, b) in plot.draw(&pixels, p) {
+                let row = ((origin.y - a.y) / step) as usize * width;
+                let start = ((a.x - origin.x) / step) as usize;
+                let end = ((b.x - origin.x) / step) as usize;
+                marks[row + start..=row + end].fill(true);
+            }
+            assert!(marks == expected, "height {height}");
         }
     }
 
@@ -351,42 +402,28 @@ mod tests {
         // half-cell of top clearance from centering an odd number of rows.
         assert_eq!(plot.step, 0.5);
         assert_eq!((plot.source_x.len(), plot.source_y.len()), (328, 246));
-        assert_eq!(plot.top_left.relative(p.origin), Vec2::new(-81.0, 62.0));
         let mut pixels = vec![255; SCREENWIDTH * SCREENHEIGHT * 4];
-        let mut verts = vec![[42.; 3]];
-        let mut indices = vec![0, 0, 0];
-        plot.draw(&pixels, p, &mut verts, &mut indices);
-        assert!(verts.is_empty());
-        assert!(indices.is_empty());
-        // The whole room is dim; only its darker top-left quadrant should leave
-        // marks. Paper is the absence of triangles, not a light-colored material.
+        assert!(plot.draw(&pixels, p).is_empty());
         for (i, px) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let dark = i % SCREENWIDTH < SCREENWIDTH / 2 && i / SCREENWIDTH < SCREENHEIGHT / 2;
             px[..3].fill(if dark { 24 } else { 64 });
         }
-        plot.draw(&pixels, p, &mut verts, &mut indices);
-        assert!(verts.len() >= 8 * plot.source_y.len().div_ceil(2));
-        assert!(verts.len() <= 10 * plot.source_y.len().div_ceil(2) + 2);
-        assert!(verts.iter().all(|p| p[0] <= 4.0 && p[1] >= -4.0));
-        let first = Vec2::from_array([verts[0][0], verts[0][1]]);
+        let lines = plot.draw(&pixels, p);
+        assert_eq!(lines.len(), 123);
+        for &(a, b) in lines {
+            assert_eq!(a.y, b.y);
+            assert!(a.x < b.x && b.x <= 1.0 && b.y >= -1.0);
+            for point in [a, b] {
+                assert_eq!((point * 2.0).fract(), Vec2::ZERO);
+            }
+        }
+        let first = lines[0].0;
         let mut shifted = p;
         shifted.origin[0] = shifted.origin[0].wrapping_add(5);
-        plot.draw(&pixels, shifted, &mut verts, &mut indices);
-        assert_eq!(
-            Vec2::new(verts[0][0], verts[0][1]),
-            first - Vec2::X * 5.0 * p.pitch
-        );
+        assert_eq!(plot.draw(&pixels, shifted)[0].0, first - Vec2::X * 5.0);
         shifted.content = Rect::from_center_size(Vec2::ZERO, Vec2::splat(90.0));
-        plot.draw(&pixels, shifted, &mut verts, &mut indices);
-        assert!(!verts.is_empty());
-        assert!(
-            verts
-                .iter()
-                .all(|v| shifted.content.contains(Vec2::new(v[0], v[1])))
-        );
+        assert!(!plot.draw(&pixels, shifted).is_empty());
         pixels.fill(255);
-        plot.draw(&pixels, p, &mut verts, &mut indices);
-        assert!(verts.is_empty());
-        assert!(indices.is_empty());
+        assert!(plot.draw(&pixels, p).is_empty());
     }
 }

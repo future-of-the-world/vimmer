@@ -521,7 +521,7 @@ fn only_the_transient_ink_changes_and_exit_restores_the_previous_view() {
                 .any(|(label, text)| matches!(label, screen::Label::Title)
                     && text.0 == "Vimmerdoom / E1M1")
         );
-        assert_eq!(assets(&app), (baseline.0 + 1, baseline.1 + 1));
+        assert_eq!(assets(&app), (baseline.0 + 2, baseline.1 + 1));
         let (parent, material) = app
             .world_mut()
             .query_filtered::<(&ChildOf, &MeshMaterial2d<ColorMaterial>), With<screen::Frame>>()
@@ -533,7 +533,7 @@ fn only_the_transient_ink_changes_and_exit_restores_the_previous_view() {
             .resource::<Assets<ColorMaterial>>()
             .get(&material.0)
             .unwrap();
-        assert_eq!(ink.color, crate::art::BODY_INK);
+        assert_eq!(ink.color, Color::WHITE); // Fullmap meshes supply vertex colors.
         assert!(ink.texture.is_none());
         assert!(app.world().get::<fullmap::FullmapPaper>(parent).is_some());
         let initial = drawing(&app).to_vec();

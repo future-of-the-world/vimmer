@@ -1,5 +1,48 @@
 use super::*;
 use crate::tests::{advance, mode_app};
+
+#[cfg(feature = "doom")]
+#[test]
+fn doom_hatching_matches_fullmap_layers_across_reused_frames() {
+    let p = Projection {
+        content: Rect::from_center_size(Vec2::ZERO, Vec2::new(960., 720.)),
+        pitch: 4.,
+        origin: [0, 0],
+        center: Vec2::new(0.5, -0.5),
+        dimensions: None,
+    };
+    let mut meshes = Assets::<Mesh>::default();
+    let handles: [Handle<Mesh>; 2] = std::array::from_fn(|_| meshes.reserve_handle());
+    let lines: Vec<_> = (0..200)
+        .map(|i| {
+            let a = Vec2::new(-100., i as f32 * 0.5 - 50.);
+            (a, a + Vec2::X * (i as f32 * 0.5))
+        })
+        .collect();
+    let clipped = [(Vec2::new(-230., 0.), Vec2::new(30., 0.))];
+    for frame in [&lines[..], &lines[..5], &clipped, &[], &lines[..]] {
+        let expected = map_ink::layers(grid(p), frame, p.content, p.sample_count())
+            .0
+            .map(nonempty);
+        let actual = temporary_ink(p, frame, &mut meshes, handles.each_ref());
+        for ((mesh, reference), handle) in actual.into_iter().zip(expected).zip(&handles) {
+            for attr in [Mesh::ATTRIBUTE_POSITION, Mesh::ATTRIBUTE_COLOR] {
+                assert_eq!(
+                    mesh.attribute(attr).unwrap().get_bytes(),
+                    reference.attribute(attr).unwrap().get_bytes()
+                );
+            }
+            assert!(
+                mesh.indices()
+                    .unwrap()
+                    .iter()
+                    .eq(reference.indices().unwrap().iter())
+            );
+            meshes.insert(handle.id(), mesh).unwrap();
+        }
+    }
+}
+
 fn setup(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,

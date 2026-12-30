@@ -342,6 +342,127 @@ fn grid(p: Projection) -> MapGrid {
         scroll: Vec2::ZERO,
     }
 }
+/// Fullmap ink for repeated horizontal prints. Reuse the two layers' storage,
+/// falling back to the general clipper whenever a mark approaches an edge.
+#[cfg(feature = "doom")]
+pub(crate) fn temporary_ink(
+    p: Projection,
+    segments: &[(Vec2, Vec2)],
+    meshes: &mut Assets<Mesh>,
+    previous: [&Handle<Mesh>; 2],
+) -> [Mesh; 2] {
+    use bevy::mesh::{Indices, VertexAttributeValues};
+    let grid = grid(p);
+    let origin = grid.cell(grid.view.min);
+    let width = grid.trace_width();
+    let outer = width + TRACE_BORDER;
+    let margin = Vec2::splat(outer * 0.5 + 1.0);
+    let low = (p.content.min + margin - origin) / grid.pitch;
+    let high = (p.content.max - margin - origin) / grid.pitch;
+    let mut dots = 0;
+    for &(a, b) in segments {
+        if a.y != b.y || b.x < a.x || a.cmplt(low).any() || b.cmpgt(high).any() {
+            return map_ink::layers(grid, segments, p.content, p.sample_count())
+                .0
+                .map(nonempty);
+        }
+        dots += usize::from(a.x == b.x);
+    }
+    if segments.is_empty() {
+        return std::array::from_fn(|_| nonempty(Geometry::default()));
+    }
+    let vertices = 4 * segments.len() + 12 * dots;
+    let triangles = 2 * segments.len() + 12 * dots;
+    let mut layers = previous.map(|handle| {
+        let Some(mesh) = meshes.get_mut_untracked(handle) else {
+            return Geometry::default();
+        };
+        let Some(VertexAttributeValues::Float32x3(positions)) =
+            mesh.remove_attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            unreachable!()
+        };
+        let Some(Indices::U32(indices)) = mesh.remove_indices() else {
+            unreachable!()
+        };
+        let Some(VertexAttributeValues::Float32x4(colors)) =
+            mesh.remove_attribute(Mesh::ATTRIBUTE_COLOR)
+        else {
+            unreachable!()
+        };
+        Geometry {
+            positions,
+            indices,
+            colors,
+            clip: None,
+        }
+    });
+    // Each layer has the same topology. Size buffers once, then write straight
+    // into the next quad or 16-gon without growing vectors per triangle.
+    for (g, color) in layers.iter_mut().zip([PAPER, art::BODY_INK]) {
+        g.positions.resize(vertices, [0.; 3]);
+        g.indices.resize(3 * triangles, 0);
+        let color = color.to_linear().to_f32_array();
+        g.colors.resize(vertices, color);
+        // nonempty() fills both empty layers with a paper-colored quad.
+        g.colors[..4].fill(color);
+    }
+    let circle: [Vec2; 16] =
+        std::array::from_fn(|i| Vec2::from_angle(i as f32 * std::f32::consts::TAU / 16.0));
+    let radii = [outer * 0.5, width * 0.5];
+    let offsets = radii.map(|r| circle.map(|v| v * r));
+    let [halo, ink] = &mut layers;
+    let mut v = 0usize;
+    let mut i = 0usize;
+    for &(a, b) in segments {
+        let a = origin + a * grid.pitch;
+        let b = origin + b * grid.pitch;
+        let base = v as u32;
+        if a.x != b.x {
+            let direction = (b - a).normalize();
+            for (g, r) in [(&mut *halo, radii[0]), (&mut *ink, radii[1])] {
+                let r = direction.x * r;
+                let dst = &mut g.positions[v..v + 4];
+                dst[0] = [a.x - r, a.y + r, 0.0];
+                dst[1] = [a.x - r, a.y - r, 0.0];
+                dst[2] = [b.x + r, b.y - r, 0.0];
+                dst[3] = [b.x + r, b.y + r, 0.0];
+            }
+            ink.indices[i..i + 6].copy_from_slice(&[
+                base,
+                base + 1,
+                base + 2,
+                base,
+                base + 2,
+                base + 3,
+            ]);
+            i += 6;
+            v += 4;
+        } else {
+            let outer = &mut halo.positions[v..v + 16];
+            let inner = &mut ink.positions[v..v + 16];
+            // All mesh positions stay at z=0. Translate both copies of
+            // the unit dot together; only their xy components change.
+            for j in 0..16 {
+                outer[j][0] = a.x + offsets[0][j].x;
+                outer[j][1] = a.y + offsets[0][j].y;
+                inner[j][0] = a.x + offsets[1][j].x;
+                inner[j][1] = a.y + offsets[1][j].y;
+            }
+            // Emit two adjacent triangles at a time, sharing their middle index.
+            let mut first = base + 1;
+            for pair in ink.indices[i..i + 42].as_chunks_mut::<6>().0 {
+                *pair = [base, first, first + 1, base, first + 1, first + 2];
+                first += 2;
+            }
+            i += 42;
+            v += 16;
+        }
+    }
+    halo.indices.copy_from_slice(&ink.indices);
+    layers.map(Geometry::mesh)
+}
+
 /// Cull a distant public tip before narrowing, preserving nearby centerline precision.
 fn public_tip(motion: &Motion, p: Projection) -> Option<(Vec2, Vec2)> {
     let tip = motion.trace_tip(motion.cell)?;

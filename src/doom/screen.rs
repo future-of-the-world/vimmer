@@ -1,14 +1,11 @@
 //! Transient ink on the actual full-map paper; no second camera, image or background.
 use super::{Session, plot::Plot};
-use crate::{Preferences, art::BODY_INK, map_view::Projection, minimap::fullmap::FullmapPaper};
-use bevy::{
-    asset::RenderAssetUsages,
-    mesh::{Indices, VertexAttributeValues},
-    prelude::*,
-    render::render_resource::PrimitiveTopology,
-    text::FontSize,
-    window::PrimaryWindow,
+use crate::{
+    Preferences,
+    map_view::Projection,
+    minimap::fullmap::{FullmapPaper, temporary_ink},
 };
+use bevy::{prelude::*, text::FontSize, window::PrimaryWindow};
 
 #[derive(Component)]
 pub(super) struct Frame;
@@ -22,6 +19,7 @@ pub(super) enum Label {
 pub(super) struct Screen {
     root: Entity,
     pub(super) mesh: Handle<Mesh>,
+    halo: Handle<Mesh>,
     material: Handle<ColorMaterial>,
     plot: Option<Plot>,
     projection: Option<Projection>,
@@ -35,17 +33,8 @@ impl Screen {
         materials: &mut Assets<ColorMaterial>,
         paper: Entity,
     ) -> Self {
-        // One untextured, position-only mesh for the whole run. A degenerate
-        // triangle keeps an all-paper frame valid on backends disallowing empty buffers.
-        let mesh = meshes.add(
-            Mesh::new(
-                PrimitiveTopology::TriangleList,
-                RenderAssetUsages::default(),
-            )
-            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0; 3]; 3])
-            .with_inserted_indices(Indices::U32(vec![0, 1, 2])),
-        );
-        let material = materials.add(BODY_INK);
+        let [halo, mesh] = std::array::from_fn(|_| meshes.reserve_handle());
+        let material = materials.add(Color::WHITE);
         // Paper is at 115. Put temporary marks above it but BELOW the user's ink,
         // Vimmy's marker, axes, and rulers. Children follow its camera/visibility.
         let root = commands
@@ -58,6 +47,13 @@ impl Screen {
                 Visibility::Inherited,
             ))
             .id();
+        commands.spawn((
+            ChildOf(root),
+            Mesh2d(halo.clone()),
+            MeshMaterial2d(material.clone()),
+            Transform::from_xyz(0.0, 0.0, -0.25),
+            Visibility::Inherited,
+        ));
         for (label, font_size) in [(Label::Title, 14.0), (Label::Controls, 12.0)] {
             commands.spawn((
                 ChildOf(root),
@@ -74,6 +70,7 @@ impl Screen {
         Self {
             root,
             mesh,
+            halo,
             material,
             plot: None,
             projection: None,
@@ -89,6 +86,7 @@ impl Screen {
     ) {
         commands.entity(self.root).despawn();
         meshes.remove(self.mesh.id());
+        meshes.remove(self.halo.id());
         materials.remove(self.material.id());
     }
 }
@@ -109,26 +107,17 @@ pub(super) fn paint(
         ..
     } = &mut *session;
     if screen.dirty || screen.projection != Some(p) {
-        let mut mesh = meshes.get_mut(&screen.mesh).expect("live ink mesh");
-        let Some(Indices::U32(mut indices)) = mesh.remove_indices() else {
-            unreachable!("ink index buffer")
-        };
-        let Some(VertexAttributeValues::Float32x3(positions)) =
-            mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION)
-        else {
-            unreachable!("ink position buffer")
-        };
-        screen.plot.get_or_insert_with(|| Plot::new(p)).draw(
-            play.pixels(),
-            p,
-            positions,
-            &mut indices,
-        );
-        if positions.is_empty() {
-            positions.resize(3, [0.0; 3]);
-            indices.extend([0, 1, 2]);
-        }
-        mesh.insert_indices(Indices::U32(indices));
+        let segments = screen
+            .plot
+            .get_or_insert_with(|| Plot::new(p))
+            .draw(play.pixels(), p);
+        let [halo, ink] = temporary_ink(p, segments, &mut meshes, [&screen.halo, &screen.mesh]);
+        meshes
+            .insert(screen.halo.id(), halo)
+            .expect("live halo handle");
+        meshes
+            .insert(screen.mesh.id(), ink)
+            .expect("live ink handle");
         screen.dirty = false;
         screen.projection = Some(p);
     }
