@@ -730,7 +730,7 @@ fn interrupt_hint_disappears_when_playback_stops() {
 }
 
 #[test]
-fn footer_hints_keep_zoom_below_clear_and_follow_control_visibility() {
+fn navigation_strip_stacks_only_when_needed_and_follows_control_visibility() {
     for size in [Vec2::new(440.0, 320.0), Vec2::new(960.0, 640.0)] {
         let mut app = app(Mode::Canvas, size, 0);
         let mut query = app.world_mut().query::<(Entity, &SceneNode, &Transform)>();
@@ -781,14 +781,18 @@ fn footer_hints_keep_zoom_below_clear_and_follow_control_visibility() {
             crate::tests::tap(&mut app, &[key]);
             assert_eq!(app.world().get::<Text2d>(follow.0).unwrap().0, hint);
         }
-        for (upper, lower) in [
-            (cycle, export),
-            (export, text),
-            (text, sound),
-            (clear, zoom),
-            (zoom, pan),
-            (pan, follow),
-        ] {
+        if size.x == 960.0 {
+            assert_eq!(zoom.1.y, pan.1.y);
+            assert_eq!(pan.1.y, follow.1.y);
+            assert!(zoom.1.x < pan.1.x && pan.1.x < follow.1.x);
+            assert!(clear.1.y - zoom.1.y > step);
+        } else {
+            for (upper, lower) in [(clear, zoom), (zoom, pan), (pan, follow)] {
+                assert_eq!(upper.1.x, lower.1.x);
+                assert!((upper.1.y - lower.1.y - step).abs() < 0.001);
+            }
+        }
+        for (upper, lower) in [(cycle, export), (export, text), (text, sound)] {
             assert_eq!(upper.1.x, lower.1.x);
             assert!((upper.1.y - lower.1.y - step).abs() < 0.001);
         }

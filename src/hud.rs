@@ -194,9 +194,15 @@ impl Group {
                 } else {
                     10.0 * footer.text_scale
                 };
+                let width = match self {
+                    Self::Zoom => scene::FooterLayout::ZOOM_WIDTH,
+                    Self::Pan => scene::FooterLayout::PAN_WIDTH,
+                    Self::Follow => scene::FooterLayout::FOLLOW_WIDTH,
+                    _ => 160.0,
+                };
                 (
                     point - Vec2::new(4.0, half_height) * scale,
-                    point + Vec2::new(156.0, half_height) * scale,
+                    point + Vec2::new(width - 4.0, half_height) * scale,
                 )
             }
         };
@@ -660,15 +666,18 @@ mod tests {
     fn row_slots_stay_separate_inside_the_header_and_footer() {
         assert_eq!(PAPER.alpha(), 1.0);
         assert_ne!(PAPER, KEYCAP);
-        for (size, (mode, can_return_to_hub)) in SIZES.into_iter().flat_map(|size| {
-            [
-                (Mode::Hub, false),
-                (Mode::Level(0), true),
-                (Mode::Canvas, true),
-                (Mode::Canvas, false),
-            ]
-            .map(|mode| (size, mode))
-        }) {
+        let strip_edges = [551.0, 552.0, 874.0, 875.0].map(|width| Vec2::new(width, 640.0));
+        for (size, (mode, can_return_to_hub)) in
+            SIZES.into_iter().chain(strip_edges).flat_map(|size| {
+                [
+                    (Mode::Hub, false),
+                    (Mode::Level(0), true),
+                    (Mode::Canvas, true),
+                    (Mode::Canvas, false),
+                ]
+                .map(|mode| (size, mode))
+            })
+        {
             let footer = scene::FooterLayout::new(size, mode, can_return_to_hub);
             let slots: Vec<_> = Group::ALL
                 .into_iter()

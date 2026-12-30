@@ -350,11 +350,17 @@ pub struct FooterLayout {
     origin: Vec2,
     step: f32,
     tab_row: i32,
+    navigation: [Vec2; 3],
     has_pen: bool,
     pub text_scale: f32,
 }
 
 impl FooterLayout {
+    // Each width includes the paper padding and the gap before the next hint.
+    pub const ZOOM_WIDTH: f32 = 102.0;
+    pub const PAN_WIDTH: f32 = 90.0;
+    pub const FOLLOW_WIDTH: f32 = 84.0;
+
     pub fn for_game(size: Vec2, game: Option<&Game>) -> Self {
         Self::new(
             size,
@@ -375,10 +381,34 @@ impl FooterLayout {
         } else {
             text_scale
         };
+        let scale = ui_scale(size);
+        let step = 20.0 * scale * spacing_scale;
+        let bottom = footer_position(size, size.x / scale - 176.0, 12.0);
+        let follow = footer_position(size, size.x / scale - 16.0 - Self::FOLLOW_WIDTH, 12.0);
+        let pan = follow - Vec2::X * Self::PAN_WIDTH * scale;
+        let zoom = pan - Vec2::X * Self::ZOOM_WIDTH * scale;
+        // Keep the original stack when the strip would touch the movement controls.
+        let controls_right = if compact_footer(size) {
+            minus_half_position(size).x + 40.0 * scale
+        } else {
+            crate::hud::directions_slot(size).max.x
+        };
+        let (origin, navigation) = if mode != Mode::Canvas {
+            (bottom, [bottom; 3])
+        } else if zoom.x >= controls_right + 12.0 * scale {
+            (bottom + Vec2::Y * (step + 8.0 * scale), [zoom, pan, follow])
+        } else {
+            let row = Vec2::Y * step;
+            (
+                bottom + row * 3.0,
+                [bottom + row * 2.0, bottom + row, bottom],
+            )
+        };
         Self {
-            origin: footer_position(size, size.x / ui_scale(size) - 176.0, 12.0),
-            step: 20.0 * ui_scale(size) * spacing_scale,
-            tab_row: 4 * i32::from(mode == Mode::Canvas) + i32::from(can_return_to_hub),
+            origin,
+            navigation,
+            step,
+            tab_row: i32::from(mode == Mode::Canvas) + i32::from(can_return_to_hub),
             has_pen: mode == Mode::Canvas,
             text_scale,
         }
@@ -408,19 +438,19 @@ impl FooterLayout {
     }
 
     pub fn clear(&self) -> Vec2 {
-        self.origin + Vec2::Y * self.step * 3.0
+        self.origin
     }
 
     pub fn zoom(&self) -> Vec2 {
-        self.origin + Vec2::Y * self.step * 2.0
+        self.navigation[0]
     }
 
     pub fn pan(&self) -> Vec2 {
-        self.origin + Vec2::Y * self.step
+        self.navigation[1]
     }
 
     pub fn follow(&self) -> Vec2 {
-        self.origin
+        self.navigation[2]
     }
 
     pub fn pen(&self) -> Vec2 {
