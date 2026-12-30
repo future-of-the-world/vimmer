@@ -31,6 +31,7 @@ pub(crate) fn plain_key(keys: &ButtonInput<KeyCode>) -> bool {
 pub(crate) struct TypedDirections {
     links: vimmer_script::LinkState,
     group: String,
+    pub(crate) preview_delta: [i64; 2],
     moves: VecDeque<Command>,
     pub(crate) frame: TypedFrame,
 }
@@ -56,6 +57,7 @@ impl TypedDirections {
         self.links = default();
         self.group.clear();
         self.moves.clear();
+        self.preview_delta = [0; 2];
     }
 
     pub(crate) fn capturing(&self) -> bool {
@@ -115,6 +117,7 @@ impl TypedDirections {
                     self.moves.push_back(commands.pop().unwrap());
                 }
                 self.group.clear();
+                self.preview_delta = [0; 2];
             }
         }
     }
@@ -162,6 +165,7 @@ fn read_typed_directions(
         ..default()
     };
     let mut focused = allowed;
+    let mut edited_link = false;
     if !allowed {
         typed.clear();
     }
@@ -193,10 +197,16 @@ fn read_typed_directions(
                         _ => None,
                     };
                     typed.press(event.key_code, character);
+                    edited_link |= typed.capturing() && character.is_some();
                 }
             }
             _ => {}
         }
+    }
+    // Parse at most once per input frame, not on every repaint. A pending
+    // modifier or empty nested link leaves the last destination in place.
+    if edited_link && let Some(delta) = typed.links.preview_delta(&typed.group) {
+        typed.preview_delta = delta;
     }
     *modifiers = SHORTCUT_MODIFIERS.map(|key| keys.pressed(key));
 }

@@ -102,6 +102,49 @@ fn link_counter_shows_pending_distance_without_charging_the_outer_move() {
 }
 
 #[test]
+fn link_ghost_previews_one_landing_and_swaps_the_mouth_only_during_capture() {
+    let mut app = covered_render_tests::with_rendering(canvas());
+    for (keys, offset) in [
+        (";", Some(Vec2::ZERO)),
+        ("l", Some(Vec2::X)),
+        ("k", Some(Vec2::ONE)),
+        ("c", None),
+        ("a", None),
+        (";a;k", Some(Vec2::Y * 4.0)),
+        (";fl", Some(Vec2::new(1.0, 4.0))),
+        (";", None),
+    ] {
+        type_text(&mut app, keys);
+        let world = app.world_mut();
+        let mut count = 0;
+        for (part, visibility, transform) in world
+            .query::<(&art::LinkArt, &Visibility, &Transform)>()
+            .iter(world)
+        {
+            count += 1;
+            let shown = *visibility == Visibility::Inherited;
+            match part {
+                art::LinkArt::Smile => assert_eq!(shown, offset.is_none()),
+                art::LinkArt::OpenMouth => assert_eq!(shown, offset.is_some()),
+                art::LinkArt::Ghost => {
+                    assert_eq!(shown, offset.is_some());
+                    if let Some(delta) = offset {
+                        assert_eq!(transform.translation.truncate(), delta * CELL, "{keys}");
+                    }
+                }
+            }
+        }
+        assert_eq!(count, 4);
+        if offset.is_some() {
+            assert_eq!(motion(&app).moves(), 0);
+            assert_eq!(motion(&app).cell, [0, 0]);
+        }
+    }
+    assert_eq!(motion(&app).moves(), 1);
+    assert_eq!(motion(&app).cell, [1, 4]);
+}
+
+#[test]
 fn typed_link_waits_for_close_and_records_as_one_move() {
     let mut app = canvas();
     type_text(&mut app, "g");

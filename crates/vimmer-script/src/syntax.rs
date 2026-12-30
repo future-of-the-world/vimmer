@@ -153,6 +153,20 @@ impl LinkState {
         !self.cycles.is_empty()
     }
 
+    /// Evaluate an unfinished link as if its open cycles and links ended here.
+    /// The synthetic delimiters never enter the live command stream.
+    pub fn preview_delta(&self, group: &str) -> Option<[i64; 2]> {
+        if !self.active() || self.charge_halves.is_some() || self.reverse {
+            return None;
+        }
+        let mut closed = group.to_owned();
+        for &depth in self.cycles.iter().rev() {
+            closed.extend(std::iter::repeat_n('g', depth));
+            closed.push(';');
+        }
+        crate::program::endpoint(parse_mode(&closed, true).ok()?, true).ok()
+    }
+
     /// Returns true only for a closing semicolon.
     pub fn feed(&mut self, c: char) -> bool {
         if ignored(c) {

@@ -505,6 +505,7 @@ fn run(
                     .in_set(CanvasSystems::Play),
                 // A modal drawing can suspend gameplay without suspending the sheet it is drawn on.
                 paint,
+                art::paint_link,
                 scene::paint,
                 ink::paint,
                 minimap::paint,
@@ -1486,7 +1487,11 @@ fn paint(
                 continue;
             }
             SceneNode::Eye => {
-                transform.scale.y = pose.eye_height;
+                transform.scale.y = if chords.typed.capturing() {
+                    1.2
+                } else {
+                    pose.eye_height
+                };
                 continue;
             }
             SceneNode::Coordinates => {

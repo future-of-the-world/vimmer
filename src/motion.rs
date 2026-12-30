@@ -710,6 +710,16 @@ impl Motion {
         }
     }
 
+    pub(crate) fn link_offset(&self, base: Cell) -> Vec2 {
+        self.link_delta(base)
+            .map_or(Vec2::ZERO, |delta| pixel_delta(delta).as_vec2() * 0.5)
+    }
+
+    fn link_delta(&self, base: Cell) -> Option<Cell> {
+        vimmer_script::scale_vector(base, self.charge_halves)
+            .filter(|d| *d != [0, 0] && d.iter().all(|v| i32::try_from(*v).is_ok()))
+    }
+
     fn charged_move(&self, direction: Vec2) -> RecordedMove {
         RecordedMove {
             delta: direction
@@ -1474,9 +1484,7 @@ impl Motion {
         let was_moving = self.moving();
         let mut arrival = false;
         let vector = self.vector_input.take().and_then(|base| {
-            let Some(delta) = vimmer_script::scale_vector(base, self.charge_halves)
-                .filter(|d| *d != [0, 0] && d.iter().all(|v| i32::try_from(*v).is_ok()))
-            else {
+            let Some(delta) = self.link_delta(base) else {
                 self.reset_counter();
                 self.ink_pending = false;
                 return None;

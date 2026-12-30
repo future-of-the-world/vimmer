@@ -196,6 +196,39 @@ fn shapes() -> Vec<Shape> {
         .collect()
 }
 
+#[derive(Component)]
+pub(crate) enum LinkArt {
+    Smile,
+    OpenMouth,
+    Ghost,
+}
+
+pub(crate) fn paint_link(
+    chords: Res<crate::input::DirectionChords>,
+    motion: Res<crate::motion::Motion>,
+    mut parts: Query<(&LinkArt, &mut Visibility, &mut Transform)>,
+) {
+    let active = chords.typed.capturing();
+    for (part, mut visibility, mut transform) in &mut parts {
+        let show = match part {
+            LinkArt::Smile => !active,
+            LinkArt::OpenMouth => active,
+            LinkArt::Ghost => {
+                if active {
+                    let offset = motion.link_offset(chords.typed.preview_delta);
+                    transform.translation = offset.extend(-0.1);
+                }
+                active
+            }
+        };
+        visibility.set_if_neq(if show {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
+    }
+}
+
 pub fn spawn(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
@@ -234,18 +267,38 @@ pub fn spawn(
             ChildOf(face),
         ))
         .id();
-    let parents = [body, body, face, left_eye, right_eye];
+    let parents = [body, body, face, left_eye, right_eye, face];
     for (index, shape) in shapes().into_iter().enumerate() {
-        // Use the original solid body and grin regardless of the ink setting.
-        if shape.part == 5 {
-            continue;
+        let mesh = Mesh2d(meshes.add(shape.mesh));
+        if shape.part == 1 {
+            // The pale rim keeps the shadow legible over existing charcoal ink.
+            let ghost = commands
+                .spawn((
+                    LinkArt::Ghost,
+                    mesh.clone(),
+                    MeshMaterial2d(materials.add(shape.color.with_alpha(0.35))),
+                    Visibility::Hidden,
+                    ChildOf(body),
+                ))
+                .id();
+            commands.spawn((
+                Mesh2d(meshes.add(Annulus::new(INK_RADIUS - 0.5, INK_RADIUS + 1.5))),
+                MeshMaterial2d(materials.add(Color::srgba_u8(0xe5, 0xe8, 0xdc, 200))),
+                Transform::from_xyz(0.0, 0.0, 0.01),
+                ChildOf(ghost),
+            ));
         }
-        commands.spawn((
-            Mesh2d(meshes.add(shape.mesh)),
+        let mut part = commands.spawn((
+            mesh,
             MeshMaterial2d(materials.add(shape.color)),
             Transform::from_xyz(0.0, 0.0, index as f32 * 0.001),
             ChildOf(parents[shape.part]),
         ));
+        if shape.part == 2 {
+            part.insert(LinkArt::Smile);
+        } else if shape.part == 5 {
+            part.insert((LinkArt::OpenMouth, Visibility::Hidden));
+        }
     }
 }
 
