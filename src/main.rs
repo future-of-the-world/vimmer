@@ -649,7 +649,7 @@ fn setup(
     spawn_text(
         &mut commands,
         SceneNode::CycleLabel,
-        "counter/; + g / nest",
+        "",
         12.0,
         Anchor::CENTER_LEFT,
     );
@@ -1532,7 +1532,20 @@ fn paint(
                 }
                 footer.row(2)
             }
-            SceneNode::CycleLabel => footer.row(if motion.has_nested_cycle() { 4 } else { 3 }),
+            SceneNode::CycleLabel => {
+                // Recording and playback share the row above the cycle status.
+                if let Some(mut text) = text {
+                    let hint = if motion.recording() {
+                        "counter/; + g / nest"
+                    } else {
+                        "c / interrupt"
+                    };
+                    if text.0 != hint {
+                        text.0 = hint.into();
+                    }
+                }
+                footer.row(if motion.has_nested_cycle() { 4 } else { 3 })
+            }
             SceneNode::EndCycleLabel => {
                 if let Some(mut text) = text {
                     let nested = motion.nested_cycle_depth();

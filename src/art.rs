@@ -373,7 +373,7 @@ pub fn hub_mesh() -> Mesh {
     mesh(&builder.build(), Vec2::ZERO, false, Some(2.0))
 }
 
-/// Inline key outline centered on the second cell of a 12 px monospaced label.
+/// Inline key outline centered on the eleventh cell of a 12 px monospaced label.
 pub fn follow_key(
     commands: &mut Commands,
     parent: Entity,
@@ -390,7 +390,7 @@ pub fn follow_key(
         ChildOf(parent),
         Mesh2d(meshes.add(mesh(&builder.build(), Vec2::ZERO, false, Some(0.9)))),
         MeshMaterial2d(ink),
-        Transform::from_xyz(10.8, 0.0, 0.1),
+        Transform::from_xyz(10.5 * 7.2, 0.0, 0.1),
     ));
 }
 

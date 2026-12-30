@@ -111,7 +111,18 @@ impl Group {
         }
     }
 
-    fn available_in(self, motion: &Motion, game: Option<&Game>, mobile: bool) -> bool {
+    fn available_in(
+        self,
+        motion: &Motion,
+        game: Option<&Game>,
+        mobile: bool,
+        buffer: Option<&crate::buffer::TextBuffer>,
+    ) -> bool {
+        if self == Self::Cycle && !motion.recording() {
+            return !mobile
+                && game.is_some_and(|game| game.mode == Mode::Canvas)
+                && buffer.is_some_and(|buffer| buffer.playing(motion) || buffer.finishing());
+        }
         if matches!(self, Self::Zoom | Self::Pan | Self::Follow) && mobile {
             return false;
         }
@@ -349,6 +360,7 @@ fn startup_prompt_visible() -> bool {
 // scenery/markers and minimap entities are deliberately not control entities.
 #[allow(clippy::type_complexity)]
 pub fn apply_visibility(
+    buffer: Option<Res<crate::buffer::TextBuffer>>,
     prefs: Res<Preferences>,
     game: Option<Res<Game>>,
     map: Option<Res<crate::map_view::MapState>>,
@@ -377,7 +389,12 @@ pub fn apply_visibility(
         let next = if (header_only && !group.is_some_and(Group::read_only_header))
             || prefs.controls_hidden
             || group.is_some_and(|group| {
-                !group.available_in(&motion, game.as_deref(), prefs.mobile_viewer)
+                !group.available_in(
+                    &motion,
+                    game.as_deref(),
+                    prefs.mobile_viewer,
+                    buffer.as_deref(),
+                )
             }) {
             Visibility::Hidden
         } else {
@@ -439,6 +456,7 @@ fn include(bounds: &mut Option<Rect>, rectangle: Rect) {
 // same-frame geometry rather than drawing yesterday's mesh at today's center.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn paint(
+    buffer: Option<Res<crate::buffer::TextBuffer>>,
     motion: Res<Motion>,
     prefs: Res<Preferences>,
     game: Option<Res<Game>>,
@@ -498,7 +516,12 @@ fn paint(
             transform.translation.z = if fullmap { 123.0 } else { 101.0 };
         }
         if prefs.controls_hidden
-            || !group.available_in(&motion, game.as_deref(), prefs.mobile_viewer)
+            || !group.available_in(
+                &motion,
+                game.as_deref(),
+                prefs.mobile_viewer,
+                buffer.as_deref(),
+            )
             || (fullmap && !group.read_only_header())
         {
             continue; // No text bounds means no paper island either.

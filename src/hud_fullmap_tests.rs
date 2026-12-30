@@ -712,6 +712,24 @@ fn canvas_only_closes_the_escape_gap_and_keeps_tab_clickable() {
 }
 
 #[test]
+fn interrupt_hint_disappears_when_playback_stops() {
+    let mut app = app(Mode::Canvas, Vec2::new(440.0, 320.0), 4);
+    let mut labels = app
+        .world_mut()
+        .query::<(&SceneNode, &Text2d, &Visibility)>();
+    let mut visible = |app: &App| {
+        labels.iter(app.world()).any(|(node, text, visibility)| {
+            matches!(node, SceneNode::CycleLabel)
+                && text.0 == "c / interrupt"
+                && *visibility == Visibility::Inherited
+        })
+    };
+    assert!(visible(&app));
+    crate::tests::tap(&mut app, &[KeyCode::KeyC]);
+    assert!(!visible(&app));
+}
+
+#[test]
 fn footer_hints_keep_zoom_below_clear_and_follow_control_visibility() {
     for size in [Vec2::new(440.0, 320.0), Vec2::new(960.0, 640.0)] {
         let mut app = app(Mode::Canvas, size, 0);
@@ -751,14 +769,14 @@ fn footer_hints_keep_zoom_below_clear_and_follow_control_visibility() {
         assert_eq!(app.world().get::<Text2d>(pan.0).unwrap().0.trim(), "/ pan");
         assert_eq!(
             app.world().get::<Text2d>(follow.0).unwrap().0,
-            " \\  / unfollow"
+            "unfollow  \\"
         );
         assert_eq!(follow.1.y - camera.y, -size.y * 0.5 + 12.0);
         assert_eq!(app.world().get::<Children>(pan.0).unwrap().len(), 4);
         assert_eq!(app.world().get::<Children>(follow.0).unwrap().len(), 1);
         for (key, hint) in [
-            (KeyCode::ArrowRight, " \\  / follow"),
-            (KeyCode::Backslash, " \\  / unfollow"),
+            (KeyCode::ArrowRight, "follow    \\"),
+            (KeyCode::Backslash, "unfollow  \\"),
         ] {
             crate::tests::tap(&mut app, &[key]);
             assert_eq!(app.world().get::<Text2d>(follow.0).unwrap().0, hint);

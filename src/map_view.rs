@@ -575,9 +575,9 @@ impl MapState {
             !self.canvas_parked()
         };
         if following {
-            " \\  / unfollow"
+            "unfollow  \\"
         } else {
-            " \\  / follow"
+            "follow    \\"
         }
     }
     #[cfg(any(not(target_arch = "wasm32"), test))]
@@ -1332,13 +1332,13 @@ mod tests {
             s.active = true;
             let pitch = s.projection(c).unwrap().pitch;
             assert_eq!(s.framing, Framing::Follow);
-            assert_eq!(s.follow_hint(), " \\  / unfollow");
+            assert_eq!(s.follow_hint(), "unfollow  \\");
             s.framing = Framing::Inspect;
-            assert!(s.follow_hint() == " \\  / follow");
+            assert!(s.follow_hint() == "follow    \\");
             s.advance(press(7), c, 3);
             assert_eq!(s.framing, Framing::Follow);
             assert_eq!(s.projection(c).unwrap().pitch, pitch);
-            assert!(s.follow_hint() == " \\  / unfollow");
+            assert!(s.follow_hint() == "unfollow  \\");
             assert!(s.follow_hint().is_ascii());
             for _ in 0..4 {
                 s.advance(press(7), c, 3);

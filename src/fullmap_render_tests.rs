@@ -1107,9 +1107,9 @@ fn ascii_footer_and_drawn_arrows_fit_without_overlap() {
                         FullNode::FollowHint => assert_eq!(
                             text.0,
                             if following {
-                                " \\  / unfollow"
+                                "unfollow  \\"
                             } else {
-                                " \\  / follow"
+                                "follow    \\"
                             }
                         ),
                         FullNode::Text(4) => {
@@ -1884,7 +1884,7 @@ fn plus_hold_enters_follow_and_reentry_preserves_zoom_but_resumes_follow() {
         );
         assert_eq!(
             app.world().resource::<MapState>().follow_hint(),
-            " \\  / unfollow"
+            "unfollow  \\"
         );
         let projection = app.world().resource::<Layers>().terrain_key.unwrap().1;
         let default = projection.pitch;
