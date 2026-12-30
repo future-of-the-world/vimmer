@@ -97,6 +97,7 @@ enum SceneNode {
     ClearInkLabel,
     PenLabel,
     LinkLabel,
+    ZoomLabel,
     #[cfg(any(test, target_arch = "wasm32"))]
     ExportLabel,
     #[cfg(any(test, target_arch = "wasm32"))]
@@ -670,6 +671,7 @@ fn setup(
     for (node, label) in [
         (SceneNode::PenLabel, "' / ink"),
         (SceneNode::LinkLabel, "; / link"),
+        (SceneNode::ZoomLabel, "i o / zoom - +"),
     ] {
         spawn_text(&mut commands, node, label, 12.0, Anchor::CENTER_LEFT);
     }
@@ -1513,6 +1515,7 @@ fn paint(
             SceneNode::ControlsLabel => footer.row(0),
             SceneNode::PenLabel => footer.pen(),
             SceneNode::LinkLabel => footer.link(),
+            SceneNode::ZoomLabel => footer.zoom(),
             #[cfg(any(test, target_arch = "wasm32"))]
             SceneNode::ExportLabel => footer.export(),
             #[cfg(any(test, target_arch = "wasm32"))]

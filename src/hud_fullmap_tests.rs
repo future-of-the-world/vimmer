@@ -712,15 +712,17 @@ fn canvas_only_closes_the_escape_gap_and_keeps_tab_clickable() {
 }
 
 #[test]
-fn text_hint_sits_directly_below_export_and_both_follow_control_visibility() {
+fn footer_hints_keep_zoom_below_clear_and_follow_control_visibility() {
     for size in [Vec2::new(440.0, 320.0), Vec2::new(960.0, 640.0)] {
         let mut app = app(Mode::Canvas, size, 0);
         let mut query = app.world_mut().query::<(Entity, &SceneNode, &Transform)>();
-        let [cycle, export, text, sound] = [
+        let [cycle, export, text, sound, clear, zoom] = [
             SceneNode::HoldLabel,
             SceneNode::ExportLabel,
             SceneNode::TextLabel,
             SceneNode::SoundLabel,
+            SceneNode::ClearInkLabel,
+            SceneNode::ZoomLabel,
         ]
         .map(|kind| {
             query
@@ -731,14 +733,23 @@ fn text_hint_sits_directly_below_export_and_both_follow_control_visibility() {
         });
         assert_eq!(app.world().get::<Text2d>(export.0).unwrap().0, "e / export");
         assert_eq!(app.world().get::<Text2d>(text.0).unwrap().0, "t / text");
+        assert_eq!(
+            app.world().get::<Text2d>(zoom.0).unwrap().0,
+            "i o / zoom - +"
+        );
         let step = export.1.y - text.1.y;
         assert!(step > 0.0);
-        for (upper, lower) in [(cycle, export), (export, text), (text, sound)] {
+        for (upper, lower) in [
+            (cycle, export),
+            (export, text),
+            (text, sound),
+            (clear, zoom),
+        ] {
             assert_eq!(upper.1.x, lower.1.x);
             assert!((upper.1.y - lower.1.y - step).abs() < 0.001);
         }
         let mut islands = app.world_mut().query::<(Entity, &Island)>();
-        let papers = [Group::Export, Group::Text].map(|group| {
+        let papers = [Group::Export, Group::Text, Group::Zoom].map(|group| {
             islands
                 .iter(app.world())
                 .find(|(_, island)| island.group == group && island.rectangle.is_some())
@@ -756,7 +767,7 @@ fn text_hint_sits_directly_below_export_and_both_follow_control_visibility() {
             } else {
                 Visibility::Inherited
             };
-            for (label, paper) in [export.0, text.0].into_iter().zip(papers) {
+            for (label, paper) in [export.0, text.0, zoom.0].into_iter().zip(papers) {
                 assert_eq!(app.world().get::<Visibility>(label), Some(&expected));
                 assert_eq!(
                     app.world()
@@ -949,6 +960,7 @@ fn counter_ink_indicator_keeps_its_gap_and_only_hides_the_dot_when_ink_is_off() 
                         i.group,
                         Group::Pen
                             | Group::Link
+                            | Group::Zoom
                             | Group::ClearInk
                             | Group::HubReturn
                             | Group::Controls

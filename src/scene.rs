@@ -384,7 +384,7 @@ impl FooterLayout {
         Self {
             origin: footer_position(size, size.x / ui_scale(size) - 176.0, 12.0),
             step: 20.0 * ui_scale(size) * spacing_scale,
-            tab_row: i32::from(mode == Mode::Canvas) + i32::from(can_return_to_hub),
+            tab_row: 2 * i32::from(mode == Mode::Canvas) + i32::from(can_return_to_hub),
             has_pen: mode == Mode::Canvas,
             text_scale,
         }
@@ -400,9 +400,9 @@ impl FooterLayout {
     // Exercise the web-specific footer in native layout tests too.
     pub(crate) const HAS_EXPORT: bool = cfg!(any(test, target_arch = "wasm32"));
     pub(crate) const CANVAS_ROW_SCALE: f32 = if Self::HAS_EXPORT {
-        8.0 / 10.0
+        8.0 / 11.0
     } else {
-        7.0 / 8.0
+        7.0 / 9.0
     };
 
     pub fn export(&self) -> Vec2 {
@@ -414,6 +414,10 @@ impl FooterLayout {
     }
 
     pub fn clear(&self) -> Vec2 {
+        self.origin + Vec2::Y * self.step
+    }
+
+    pub fn zoom(&self) -> Vec2 {
         self.origin
     }
 

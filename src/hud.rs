@@ -59,12 +59,13 @@ enum Group {
     ClearInk,
     Pen,
     Link,
+    Zoom,
     Export,
     Text,
 }
 
 impl Group {
-    const ALL: [Self; 18] = [
+    const ALL: [Self; 19] = [
         Self::Coordinates,
         Self::Mission,
         Self::Clock,
@@ -81,6 +82,7 @@ impl Group {
         Self::ClearInk,
         Self::Pen,
         Self::Link,
+        Self::Zoom,
         Self::Export,
         Self::Text,
     ];
@@ -95,7 +97,7 @@ impl Group {
     fn available(self, motion: &Motion, mode: Mode) -> bool {
         match self {
             Self::HubReturn => mode.holds_to_hub(),
-            Self::ClearInk | Self::Pen | Self::Link => mode == Mode::Canvas,
+            Self::ClearInk | Self::Pen | Self::Link | Self::Zoom => mode == Mode::Canvas,
             Self::Export | Self::Text => scene::FooterLayout::HAS_EXPORT && mode == Mode::Canvas,
             Self::Cycle => motion.recording(),
             Self::EndCycle => motion.recording() && motion.has_nested_cycle(),
@@ -103,7 +105,10 @@ impl Group {
         }
     }
 
-    fn available_in(self, motion: &Motion, game: Option<&Game>) -> bool {
+    fn available_in(self, motion: &Motion, game: Option<&Game>, mobile: bool) -> bool {
+        if self == Self::Zoom && mobile {
+            return false;
+        }
         if self == Self::HubReturn {
             return game.is_some_and(Game::can_return_to_hub);
         }
@@ -145,11 +150,13 @@ impl Group {
             | Self::ClearInk
             | Self::Pen
             | Self::Link
+            | Self::Zoom
             | Self::Export
             | Self::Text => {
                 let point = match self {
                     Self::Pen => footer.pen(),
                     Self::Link => footer.link(),
+                    Self::Zoom => footer.zoom(),
                     Self::Export => footer.export(),
                     Self::Text => footer.text(),
                     Self::ClearInk => footer.clear(),
@@ -292,6 +299,7 @@ fn text_group(node: Option<&SceneNode>, world: Option<&WorldNode>) -> Option<Gro
         (Some(SceneNode::ClearInkLabel), _) => Some(Group::ClearInk),
         (Some(SceneNode::PenLabel), _) => Some(Group::Pen),
         (Some(SceneNode::LinkLabel), _) => Some(Group::Link),
+        (Some(SceneNode::ZoomLabel), _) => Some(Group::Zoom),
         #[cfg(any(test, target_arch = "wasm32"))]
         (Some(SceneNode::ExportLabel), _) => Some(Group::Export),
         #[cfg(any(test, target_arch = "wasm32"))]
@@ -356,8 +364,9 @@ pub fn apply_visibility(
             .or_else(|| text_group(node, world));
         let next = if (header_only && !group.is_some_and(Group::read_only_header))
             || prefs.controls_hidden
-            || group.is_some_and(|group| !group.available_in(&motion, game.as_deref()))
-        {
+            || group.is_some_and(|group| {
+                !group.available_in(&motion, game.as_deref(), prefs.mobile_viewer)
+            }) {
             Visibility::Hidden
         } else {
             Visibility::Inherited
@@ -477,7 +486,7 @@ fn paint(
             transform.translation.z = if fullmap { 123.0 } else { 101.0 };
         }
         if prefs.controls_hidden
-            || !group.available_in(&motion, game.as_deref())
+            || !group.available_in(&motion, game.as_deref(), prefs.mobile_viewer)
             || (fullmap && !group.read_only_header())
         {
             continue; // No text bounds means no paper island either.
@@ -495,6 +504,7 @@ fn paint(
                 | Group::ClearInk
                 | Group::Pen
                 | Group::Link
+                | Group::Zoom
                 | Group::Export
                 | Group::Text
         );
@@ -632,6 +642,7 @@ mod tests {
                             Group::ClearInk
                                 | Group::Pen
                                 | Group::Link
+                                | Group::Zoom
                                 | Group::Export
                                 | Group::Text
                         ) || mode == Mode::Canvas)
@@ -1208,6 +1219,7 @@ mod tests {
             SceneNode::ClearInkLabel,
             SceneNode::PenLabel,
             SceneNode::LinkLabel,
+            SceneNode::ZoomLabel,
             SceneNode::ExportLabel,
             SceneNode::TextLabel,
             SceneNode::SoundLabel,
@@ -1299,6 +1311,7 @@ mod tests {
                             | SceneNode::ClearInkLabel
                             | SceneNode::PenLabel
                             | SceneNode::LinkLabel
+                            | SceneNode::ZoomLabel
                             | SceneNode::ExportLabel
                             | SceneNode::TextLabel
                     )
@@ -1309,6 +1322,7 @@ mod tests {
                             | Group::ClearInk
                             | Group::Pen
                             | Group::Link
+                            | Group::Zoom
                             | Group::Export
                             | Group::Text
                     )
