@@ -291,8 +291,11 @@ pub fn spawn(
         .id();
     let parents = [body, body, face, left_eye, right_eye, face];
     for (index, shape) in shapes().into_iter().enumerate() {
+        if !cfg!(feature = "ghost") && shape.part == 5 {
+            continue;
+        }
         let mesh = Mesh2d(meshes.add(shape.mesh));
-        if shape.part == 1 {
+        if cfg!(feature = "ghost") && shape.part == 1 {
             // The pale rim keeps the shadow legible over existing charcoal ink.
             let ghost = commands
                 .spawn((
@@ -316,6 +319,9 @@ pub fn spawn(
             Transform::from_xyz(0.0, 0.0, index as f32 * 0.001),
             ChildOf(parents[shape.part]),
         ));
+        if !cfg!(feature = "ghost") {
+            continue;
+        }
         if let Some(center) = shape.pupil_center {
             part.insert(LinkArt::Pupil(center));
         } else if shape.part == 2 {

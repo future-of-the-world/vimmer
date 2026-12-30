@@ -1151,6 +1151,7 @@ fn compact_trace_sampled(
 mod tests {
     use super::*;
 
+    #[cfg(feature = "ghost")]
     #[test]
     fn minimap_cycle_ghost_moves_without_changing_the_player_or_ink() {
         use crate::tests::{mode_app, start_recording, tap};

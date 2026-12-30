@@ -180,6 +180,7 @@ fn held_clear_replaces_fullmap_ink_without_changing_terrain_projection_or_scene(
     );
 }
 
+#[cfg(feature = "ghost")]
 #[test]
 fn fullmap_cycle_preview_changes_only_the_dynamic_marker_layer() {
     let mut app = app();

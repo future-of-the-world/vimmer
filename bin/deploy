@@ -156,15 +156,17 @@ def publish_worker(directory, settings):
                    cwd=directory, check=True)
 
 
-def build_testnet(release):
+def build_testnet(release, ghost):
     # A normal desktop build can replace target/web with a Canvas-only preview.
     # Ask Cargo for the live build even when that directory already exists.
     env = dict(os.environ, VIMMER_TON_NETWORK="testnet",
                VIMMER_TON_VIMMERS_ADDRESS=release["collection"],
                VIMMER_TON_COLLECTION_CODE_HASH=release["collectionCodeHash"])
     env.pop("VIMMER_TON_RPC", None)
-    subprocess.run(["cargo", "check", "--locked", "--bin", "vimmer", "--target-dir", str(ROOT / "target")],
-                   cwd=ROOT, env=env, check=True)
+    command = ["cargo", "check", "--locked", "--bin", "vimmer", "--target-dir", str(ROOT / "target")]
+    if ghost:
+        command.extend(["--features", "ghost"])
+    subprocess.run(command, cwd=ROOT, env=env, check=True)
 
 
 def publish(args, environment, output):
@@ -249,6 +251,8 @@ def main():
                         help="use existing output instead of building testnet (also set by $WEB_BUILD)")
     parser.add_argument("--environment", choices=available, required=True,
                         help="environment to publish: a TON network with its own Workers and domains")
+    parser.add_argument("--ghost", action="store_true",
+                        help="build testnet with Canvas link and cycle ghost previews (off by default)")
     parser.add_argument("--origin", type=https_origin,
                         help="override the site origin for a dry run only")
     parser.add_argument("--dry-run", action="store_true", help="stage and validate without running Wrangler")
@@ -256,6 +260,8 @@ def main():
     parser.add_argument("--discovery-db", help="existing D1 database ID for this registry gallery; apply ton/chain/discovery.sql first")
     parser.add_argument("--monitoring-db", help="separate D1 database ID for history; apply ton/chain/monitoring.sql first")
     args = parser.parse_args()
+    if args.ghost and (args.environment != "testnet" or args.build_dir is not None):
+        parser.error("--ghost requires a new testnet build; for prebuilt output use cargo --features ghost when building")
     args.release = None
     if args.environment == "testnet" and args.build_dir is None:
         try:
@@ -282,7 +288,7 @@ def main():
     args.origin = args.origin or environment["sites"]["vimmer"]
     try:
         if args.release:
-            build_testnet(args.release)
+            build_testnet(args.release, args.ghost)
         if args.stage_dir:
             publish(args, environment, args.stage_dir.resolve())
         else:

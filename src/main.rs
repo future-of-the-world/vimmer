@@ -1487,7 +1487,7 @@ fn paint(
                 continue;
             }
             SceneNode::Eye => {
-                transform.scale.y = if canvas && (chords.typed.capturing() || motion.recording()) {
+                transform.scale.y = if chords.ghost_active(canvas, &motion) {
                     art::LINK_EYE_HEIGHT
                 } else {
                     pose.eye_height

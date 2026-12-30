@@ -949,7 +949,8 @@ impl Motion {
             .push((start, self.batch.author_draw, self.batch.cursor));
         self.batch.author_draw ^= reverse_ink;
         self.batch.authored += 1;
-        self.batch.deferred_collisions = !self.terrain.is_empty_layout();
+        self.batch.deferred_collisions =
+            !cfg!(feature = "ghost") || !self.terrain.is_empty_layout();
         self.reset_counter();
         self.held = [false; 4];
     }
@@ -966,7 +967,7 @@ impl Motion {
             *target = end;
             // Open cycles preview one pass. On Canvas, fold completed repetitions
             // into the exact half-cell cursor without expanding the replay queue.
-            if self.terrain.is_empty_layout() && *times > 1 {
+            if !self.batch.deferred_collisions && *times > 1 {
                 let cursor = &mut self.batch.cursor;
                 for axis in 0..2 {
                     let cells = cursor.cell[axis].wrapping_sub(origin.cell[axis]);

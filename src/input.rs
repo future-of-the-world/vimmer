@@ -205,7 +205,10 @@ fn read_typed_directions(
     }
     // Parse at most once per input frame, not on every repaint. A pending
     // modifier or empty nested link leaves the last destination in place.
-    if edited_link && let Some(delta) = typed.links.preview_delta(&typed.group) {
+    if cfg!(feature = "ghost")
+        && edited_link
+        && let Some(delta) = typed.links.preview_delta(&typed.group)
+    {
         typed.preview_delta = delta;
     }
     *modifiers = SHORTCUT_MODIFIERS.map(|key| keys.pressed(key));
@@ -225,12 +228,16 @@ pub struct DirectionChords {
 }
 
 impl DirectionChords {
+    pub(crate) fn ghost_active(&self, canvas: bool, motion: &crate::motion::Motion) -> bool {
+        cfg!(feature = "ghost") && canvas && (self.typed.capturing() || motion.recording())
+    }
+
     pub(crate) fn canvas_ghost(
         &self,
         game: &Game,
         motion: &crate::motion::Motion,
     ) -> Option<crate::world::Position> {
-        (game.mode == Mode::Canvas && (self.typed.capturing() || motion.recording()))
+        self.ghost_active(game.mode == Mode::Canvas, motion)
             .then(|| motion.preview_position(self.typed.preview_delta))
     }
 

@@ -101,6 +101,31 @@ fn link_counter_shows_pending_distance_without_charging_the_outer_move() {
     assert_eq!(motion(&app).cell, [33, 6]);
 }
 
+#[cfg(not(feature = "ghost"))]
+#[test]
+fn links_and_cycles_work_without_ghost_art_or_eye_changes() {
+    let mut app = covered_render_tests::with_rendering(canvas());
+    for keys in ["g", ";kl", ";", "g"] {
+        type_text(&mut app, keys);
+        let world = app.world_mut();
+        assert_eq!(world.query::<&art::LinkArt>().iter(world).count(), 0);
+        for (node, transform) in world.query::<(&SceneNode, &Transform)>().iter(world) {
+            if matches!(node, SceneNode::Eye) {
+                assert_eq!(transform.scale.y, 1.0);
+            }
+        }
+        assert!(
+            world
+                .resource::<DirectionChords>()
+                .canvas_ghost(world.resource::<Game>(), world.resource::<Motion>())
+                .is_none()
+        );
+    }
+    assert_eq!(motion(&app).cell, [1, 1]);
+    assert_eq!(motion(&app).moves(), 1);
+}
+
+#[cfg(feature = "ghost")]
 #[test]
 fn link_ghost_previews_one_landing_and_swaps_the_mouth_only_during_capture() {
     let mut app = covered_render_tests::with_rendering(canvas());
@@ -157,6 +182,7 @@ fn link_ghost_previews_one_landing_and_swaps_the_mouth_only_during_capture() {
     assert_eq!(motion(&app).cell, [1, 4]);
 }
 
+#[cfg(feature = "ghost")]
 #[test]
 fn one_ghost_follows_the_open_pass_and_folds_completed_cycles_and_links() {
     let mut app = covered_render_tests::with_rendering(canvas());
