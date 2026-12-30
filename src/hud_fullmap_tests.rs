@@ -785,8 +785,8 @@ fn navigation_is_centered_in_the_canvas_header_and_follows_control_visibility() 
         for corner in [Group::Coordinates, Group::Mode] {
             assert!(strip.intersect(card(corner)).is_empty());
         }
-        // Four arrows and two separators share the same visibility and scale.
-        assert_eq!(app.world().get::<Children>(toolbar.0).unwrap().len(), 6);
+        // Only the four pan arrows are drawn alongside the text.
+        assert_eq!(app.world().get::<Children>(toolbar.0).unwrap().len(), 4);
         for (key, hint) in [
             (KeyCode::ArrowRight, "\\    follow"),
             (KeyCode::Backslash, "\\  unfollow"),

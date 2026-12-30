@@ -727,15 +727,6 @@ fn setup(
                 .with_rotation(Quat::from_rotation_z(delta.y.atan2(delta.x))),
         ));
     }
-    let divider = meshes.add(Circle::new(1.5));
-    for offset in [-6.0, 8.0] {
-        commands.spawn((
-            ChildOf(toolbar),
-            Mesh2d(divider.clone()),
-            MeshMaterial2d(arrow_material.clone()),
-            Transform::from_xyz(offset * cell, 0.0, 0.1),
-        ));
-    }
     let keycap = materials.add(hud::KEYCAP);
     commands.insert_resource(KeycapMaterials {
         normal: keycap.clone(),
