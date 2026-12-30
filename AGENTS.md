@@ -4,6 +4,8 @@
 
 - Keep responses short. Share only a small amount of information per turn, without long reports or unnecessary explanations.
 - Keep the proposed scope to the user's request. If you mention optional improvements, separate them from the plan and leave them out unless explicitly requested.
+- Never use the word “ideally.” An ideal is unreachable by definition, and presenting a required result as an ideal gives us permission not to achieve it.
+- Work with reality: define the required result, identify actual constraints and take concrete steps to achieve it. If something is impossible, explain why. Do not turn requirements into aspirations.
 
 ## Naming
 
