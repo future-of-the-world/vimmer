@@ -158,6 +158,50 @@ class DeployTest(unittest.TestCase):
         self.assertEqual(len([f for f in self.stage.rglob("*") if f.is_file()]), 23)
         self.assertIn("Access-Control-Allow-Origin: *", (self.stage / "_headers").read_text())
 
+    def test_default_testnet_build_replaces_preview_and_binds_both_databases(self):
+        # Exercise the actual no-flags path without touching the checkout's target/web.
+        script = self.root / "bin/deploy"
+        script.parent.mkdir()
+        script.write_bytes(DEPLOY.read_bytes())
+        config = self.root / "deploy"
+        config.mkdir()
+        for name in ("origins.json", "testnet.json"):
+            (config / name).write_bytes((DEPLOY.parents[1] / "deploy" / name).read_bytes())
+        release = json.loads((config / "testnet.json").read_text())
+        bundle = {"network": "testnet", "vimmersAddress": release["collection"],
+                  "collectionCodeHash": release["collectionCodeHash"], "controllerCodeHash": "registry"}
+        self.write(TON_URL[1:], f'const VIMMER_TON_CONFIG = {json.dumps(bundle)};\nregistry\n')
+        output = self.root / "target/web"
+        output.mkdir(parents=True)
+        (output / "index.html").write_text("preview")
+        cargo = self.root / "cargo"
+        cargo.write_text("""#!/bin/sh
+set -eu
+test "$VIMMER_TON_NETWORK" = testnet
+test -z "${VIMMER_TON_RPC:-}"
+echo "$VIMMER_TON_VIMMERS_ADDRESS $VIMMER_TON_COLLECTION_CODE_HASH" > inputs
+cp -R build/. target/web/
+""")
+        cargo.chmod(0o755)
+        env = dict(os.environ, PATH=f"{self.root}:{os.environ['PATH']}", UPLOAD=str(self.upload),
+                   VIMMER_TON_NETWORK="mainnet", VIMMER_TON_RPC="https://wrong.example")
+        env.pop("WEB_BUILD", None)
+        env.pop("VIMMER_ORIGINS", None)
+        command = [sys.executable, script, "--environment", "testnet"]
+        result = subprocess.run(command, env=env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / "inputs").read_text().split(),
+                         [release["collection"], release["collectionCodeHash"]])
+        site = json.loads(self.upload.with_suffix(".json").read_text())
+        self.assertEqual([db["database_id"] for db in site["d1_databases"]],
+                         [release["discoveryDb"], release["monitoringDb"]])
+        self.upload.unlink()
+        cargo.write_text("#!/bin/sh\nexit 1\n")
+        result = subprocess.run(command, env=env, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("testnet build", result.stderr)
+        self.assertFalse(self.upload.exists())
+
     def test_discovery_is_bound_only_to_the_registry_gallery(self):
         db = "12345678-1234-1234-1234-123456789012"
         self.assertNotEqual(self.deploy("--discovery-db", db).returncode, 0)

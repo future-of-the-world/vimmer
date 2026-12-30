@@ -156,6 +156,17 @@ def publish_worker(directory, settings):
                    cwd=directory, check=True)
 
 
+def build_testnet(release):
+    # A normal desktop build can replace target/web with a Canvas-only preview.
+    # Ask Cargo for the live build even when that directory already exists.
+    env = dict(os.environ, VIMMER_TON_NETWORK="testnet",
+               VIMMER_TON_VIMMERS_ADDRESS=release["collection"],
+               VIMMER_TON_COLLECTION_CODE_HASH=release["collectionCodeHash"])
+    env.pop("VIMMER_TON_RPC", None)
+    subprocess.run(["cargo", "check", "--locked", "--bin", "vimmer", "--target-dir", str(ROOT / "target")],
+                   cwd=ROOT, env=env, check=True)
+
+
 def publish(args, environment, output):
     sites, name = environment["sites"], args.environment
     stage(args.build_dir.resolve(), output, args.origin, f"vimmer-{name}", sites["vimmer"])
@@ -171,6 +182,10 @@ def publish(args, environment, output):
         raise ValueError("Pin the mainnet collection in deploy/origins.json before publishing")
     if pinned and config.get("vimmersAddress") != pinned:
         raise ValueError(f"Staged gallery collection {config.get('vimmersAddress')} is not the pinned collection {pinned}")
+    if args.release and (config.get("vimmersAddress") != args.release["collection"]
+                         or config.get("collectionCodeHash") != args.release["collectionCodeHash"]
+                         or not config.get("controllerCodeHash")):
+        raise ValueError("Staged gallery does not match deploy/testnet.json")
     if args.dry_run:
         print("Dry run: no upload.")
         return
@@ -230,8 +245,8 @@ def main():
     except (OSError, ValueError) as error:
         print(f"deploy: {error}", file=sys.stderr)
         return 1
-    parser.add_argument("--build-dir", type=Path, default=os.environ.get("WEB_BUILD", str(ROOT / "target/web")),
-                        help="existing web output directory (default: $WEB_BUILD or target/web)")
+    parser.add_argument("--build-dir", type=Path, default=os.environ.get("WEB_BUILD"),
+                        help="use existing output instead of building testnet (also set by $WEB_BUILD)")
     parser.add_argument("--environment", choices=available, required=True,
                         help="environment to publish: a TON network with its own Workers and domains")
     parser.add_argument("--origin", type=https_origin,
@@ -241,6 +256,20 @@ def main():
     parser.add_argument("--discovery-db", help="existing D1 database ID for this registry gallery; apply ton/chain/discovery.sql first")
     parser.add_argument("--monitoring-db", help="separate D1 database ID for history; apply ton/chain/monitoring.sql first")
     args = parser.parse_args()
+    args.release = None
+    if args.environment == "testnet" and args.build_dir is None:
+        try:
+            args.release = json.loads((ROOT / "deploy/testnet.json").read_text())
+            if not (re.fullmatch(RAW_ADDRESS, args.release["collection"])
+                    and re.fullmatch(r"[0-9a-f]{64}", args.release["collectionCodeHash"])):
+                parser.error("Invalid testnet collection or code hash")
+            databases = args.release["discoveryDb"], args.release["monitoringDb"]
+            if (args.discovery_db, args.monitoring_db) not in ((None, None), databases):
+                parser.error("Testnet databases must match deploy/testnet.json; use --build-dir for a custom release")
+            args.discovery_db, args.monitoring_db = databases
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            parser.error(f"Invalid testnet release: {error}")
+    args.build_dir = args.build_dir or ROOT / "target/web"
     for name, db in (("discovery", args.discovery_db), ("monitoring", args.monitoring_db)):
         if db is not None and not re.fullmatch(
                 r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", db):
@@ -252,13 +281,15 @@ def main():
     environment = available[args.environment]
     args.origin = args.origin or environment["sites"]["vimmer"]
     try:
+        if args.release:
+            build_testnet(args.release)
         if args.stage_dir:
             publish(args, environment, args.stage_dir.resolve())
         else:
             with TemporaryDirectory(prefix="vimmer-assets-") as tmp:
                 publish(args, environment, Path(tmp) / "site")
     except subprocess.CalledProcessError as error:
-        step = {"node": "collection verification", "curl": "collection alarm startup"}.get(error.cmd[0], "Wrangler")
+        step = {"cargo": "testnet build", "node": "collection verification", "curl": "collection alarm startup"}.get(error.cmd[0], "Wrangler")
         print(f"deploy: {step} exited with status {error.returncode}", file=sys.stderr)
         return 1
     except (OSError, ValueError) as error:
