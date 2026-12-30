@@ -134,7 +134,7 @@ fn link_ghost_previews_one_landing_and_swaps_the_mouth_only_during_capture() {
                     if let Some(direction) = offset.and_then(Vec2::try_normalize) {
                         let gaze = (*center + shift) * Vec2::new(1.0, art::LINK_EYE_HEIGHT);
                         assert!(gaze.normalize().abs_diff_eq(direction, 0.001), "{keys}");
-                        assert!(gaze.length() < 2.9);
+                        assert!((gaze.length() - 1.38).abs() < 0.001);
                     } else {
                         assert_eq!(shift, Vec2::ZERO);
                     }

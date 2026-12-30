@@ -223,7 +223,7 @@ pub(crate) fn paint_link(
     // Undo the startled eyes' vertical stretch so diagonals point at the ghost.
     let gaze = offset
         .try_normalize()
-        .map(|dir| dir * 2.3 / Vec2::new(1.0, LINK_EYE_HEIGHT));
+        .map(|dir| dir * 1.38 / Vec2::new(1.0, LINK_EYE_HEIGHT));
     for (part, mut visibility, mut transform) in &mut parts {
         let show = match part {
             LinkArt::Smile => !active,
