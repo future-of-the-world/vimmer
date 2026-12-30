@@ -373,6 +373,27 @@ pub fn hub_mesh() -> Mesh {
     mesh(&builder.build(), Vec2::ZERO, false, Some(2.0))
 }
 
+/// Inline key outline centered on the second cell of a 12 px monospaced label.
+pub fn follow_key(
+    commands: &mut Commands,
+    parent: Entity,
+    meshes: &mut Assets<Mesh>,
+    ink: Handle<ColorMaterial>,
+) {
+    let mut builder = Path::builder();
+    builder.add_rounded_rectangle(
+        &Box2D::new(point(-6.5, -6.5), point(6.5, 6.5)),
+        &BorderRadii::new(2.5),
+        Winding::Positive,
+    );
+    commands.spawn((
+        ChildOf(parent),
+        Mesh2d(meshes.add(mesh(&builder.build(), Vec2::ZERO, false, Some(0.9)))),
+        MeshMaterial2d(ink),
+        Transform::from_xyz(10.8, 0.0, 0.1),
+    ));
+}
+
 pub fn key_mesh() -> Mesh {
     rounded_panel_mesh(Vec2::splat(26.0), 6.0)
 }

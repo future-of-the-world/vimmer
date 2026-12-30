@@ -716,13 +716,15 @@ fn footer_hints_keep_zoom_below_clear_and_follow_control_visibility() {
     for size in [Vec2::new(440.0, 320.0), Vec2::new(960.0, 640.0)] {
         let mut app = app(Mode::Canvas, size, 0);
         let mut query = app.world_mut().query::<(Entity, &SceneNode, &Transform)>();
-        let [cycle, export, text, sound, clear, zoom] = [
+        let [cycle, export, text, sound, clear, zoom, pan, follow] = [
             SceneNode::HoldLabel,
             SceneNode::ExportLabel,
             SceneNode::TextLabel,
             SceneNode::SoundLabel,
             SceneNode::ClearInkLabel,
             SceneNode::ZoomLabel,
+            SceneNode::PanLabel,
+            SceneNode::FollowLabel,
         ]
         .map(|kind| {
             query
@@ -746,18 +748,41 @@ fn footer_hints_keep_zoom_below_clear_and_follow_control_visibility() {
         assert!((step - pitch).abs() < 0.001);
         assert_eq!(app.world().get::<Transform>(zoom.0).unwrap().scale.x, scale);
         let camera = app.world().resource::<Motion>().pose(false).camera;
-        assert_eq!(zoom.1.y - camera.y, -size.y * 0.5 + 12.0);
+        assert_eq!(app.world().get::<Text2d>(pan.0).unwrap().0.trim(), "/ pan");
+        assert_eq!(
+            app.world().get::<Text2d>(follow.0).unwrap().0,
+            " \\  / unfollow"
+        );
+        assert_eq!(follow.1.y - camera.y, -size.y * 0.5 + 12.0);
+        assert_eq!(app.world().get::<Children>(pan.0).unwrap().len(), 4);
+        assert_eq!(app.world().get::<Children>(follow.0).unwrap().len(), 1);
+        for (key, hint) in [
+            (KeyCode::ArrowRight, " \\  / follow"),
+            (KeyCode::Backslash, " \\  / unfollow"),
+        ] {
+            crate::tests::tap(&mut app, &[key]);
+            assert_eq!(app.world().get::<Text2d>(follow.0).unwrap().0, hint);
+        }
         for (upper, lower) in [
             (cycle, export),
             (export, text),
             (text, sound),
             (clear, zoom),
+            (zoom, pan),
+            (pan, follow),
         ] {
             assert_eq!(upper.1.x, lower.1.x);
             assert!((upper.1.y - lower.1.y - step).abs() < 0.001);
         }
         let mut islands = app.world_mut().query::<(Entity, &Island)>();
-        let papers = [Group::Export, Group::Text, Group::Zoom].map(|group| {
+        let papers = [
+            Group::Export,
+            Group::Text,
+            Group::Zoom,
+            Group::Pan,
+            Group::Follow,
+        ]
+        .map(|group| {
             islands
                 .iter(app.world())
                 .find(|(_, island)| island.group == group && island.rectangle.is_some())
@@ -775,7 +800,10 @@ fn footer_hints_keep_zoom_below_clear_and_follow_control_visibility() {
             } else {
                 Visibility::Inherited
             };
-            for (label, paper) in [export.0, text.0, zoom.0].into_iter().zip(papers) {
+            for (label, paper) in [export.0, text.0, zoom.0, pan.0, follow.0]
+                .into_iter()
+                .zip(papers)
+            {
                 assert_eq!(app.world().get::<Visibility>(label), Some(&expected));
                 assert_eq!(
                     app.world()
@@ -969,6 +997,8 @@ fn counter_ink_indicator_keeps_its_gap_and_only_hides_the_dot_when_ink_is_off() 
                         Group::Pen
                             | Group::Link
                             | Group::Zoom
+                            | Group::Pan
+                            | Group::Follow
                             | Group::ClearInk
                             | Group::HubReturn
                             | Group::Controls

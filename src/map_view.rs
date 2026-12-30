@@ -227,6 +227,7 @@ impl Projection {
 pub struct FooterLayout {
     pub navigation: Vec2,
     pub arrows: [Vec2; 4],
+    pub pan: Vec2,
     pub follow: Vec2,
     pub exit: Vec2,
     pub reserved_height: f32,
@@ -241,7 +242,8 @@ pub fn footer_layout(size: Vec2) -> FooterLayout {
     FooterLayout {
         navigation,
         arrows: std::array::from_fn(|i| navigation + Vec2::X * (100.0 + i as f32 * 16.0)),
-        follow: navigation + Vec2::X * 166.0,
+        pan: navigation + Vec2::X * 162.0,
+        follow: navigation + Vec2::X * 214.0,
         exit: Vec2::new(size.x * 0.5 - 20.0, bottom + 20.0),
         reserved_height: if wide { 34.0 } else { 58.0 },
     }
@@ -566,15 +568,17 @@ impl MapState {
             _ => "+ / larger   - / smaller".into(),
         }
     }
-    pub fn follow_hint(&self) -> String {
-        format!(
-            "\\ {}",
-            if self.framing == Framing::Follow {
-                "unfollow"
-            } else {
-                "follow"
-            }
-        )
+    pub fn follow_hint(&self) -> &'static str {
+        let following = if self.active {
+            self.framing == Framing::Follow
+        } else {
+            !self.canvas_parked()
+        };
+        if following {
+            " \\  / unfollow"
+        } else {
+            " \\  / follow"
+        }
     }
     #[cfg(any(not(target_arch = "wasm32"), test))]
     pub fn advance(&mut self, keys: Keys, context: Context, normal: i8) -> i8 {
@@ -1328,13 +1332,13 @@ mod tests {
             s.active = true;
             let pitch = s.projection(c).unwrap().pitch;
             assert_eq!(s.framing, Framing::Follow);
-            assert_eq!(s.follow_hint(), "\\ unfollow");
+            assert_eq!(s.follow_hint(), " \\  / unfollow");
             s.framing = Framing::Inspect;
-            assert!(s.follow_hint() == "\\ follow");
+            assert!(s.follow_hint() == " \\  / follow");
             s.advance(press(7), c, 3);
             assert_eq!(s.framing, Framing::Follow);
             assert_eq!(s.projection(c).unwrap().pitch, pitch);
-            assert!(s.follow_hint() == "\\ unfollow");
+            assert!(s.follow_hint() == " \\  / unfollow");
             assert!(s.follow_hint().is_ascii());
             for _ in 0..4 {
                 s.advance(press(7), c, 3);

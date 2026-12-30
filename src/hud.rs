@@ -60,12 +60,14 @@ enum Group {
     Pen,
     Link,
     Zoom,
+    Pan,
+    Follow,
     Export,
     Text,
 }
 
 impl Group {
-    const ALL: [Self; 19] = [
+    const ALL: [Self; 21] = [
         Self::Coordinates,
         Self::Mission,
         Self::Clock,
@@ -83,6 +85,8 @@ impl Group {
         Self::Pen,
         Self::Link,
         Self::Zoom,
+        Self::Pan,
+        Self::Follow,
         Self::Export,
         Self::Text,
     ];
@@ -97,7 +101,9 @@ impl Group {
     fn available(self, motion: &Motion, mode: Mode) -> bool {
         match self {
             Self::HubReturn => mode.holds_to_hub(),
-            Self::ClearInk | Self::Pen | Self::Link | Self::Zoom => mode == Mode::Canvas,
+            Self::ClearInk | Self::Pen | Self::Link | Self::Zoom | Self::Pan | Self::Follow => {
+                mode == Mode::Canvas
+            }
             Self::Export | Self::Text => scene::FooterLayout::HAS_EXPORT && mode == Mode::Canvas,
             Self::Cycle => motion.recording(),
             Self::EndCycle => motion.recording() && motion.has_nested_cycle(),
@@ -106,7 +112,7 @@ impl Group {
     }
 
     fn available_in(self, motion: &Motion, game: Option<&Game>, mobile: bool) -> bool {
-        if self == Self::Zoom && mobile {
+        if matches!(self, Self::Zoom | Self::Pan | Self::Follow) && mobile {
             return false;
         }
         if self == Self::HubReturn {
@@ -151,12 +157,16 @@ impl Group {
             | Self::Pen
             | Self::Link
             | Self::Zoom
+            | Self::Pan
+            | Self::Follow
             | Self::Export
             | Self::Text => {
                 let point = match self {
                     Self::Pen => footer.pen(),
                     Self::Link => footer.link(),
                     Self::Zoom => footer.zoom(),
+                    Self::Pan => footer.pan(),
+                    Self::Follow => footer.follow(),
                     Self::Export => footer.export(),
                     Self::Text => footer.text(),
                     Self::ClearInk => footer.clear(),
@@ -300,6 +310,8 @@ fn text_group(node: Option<&SceneNode>, world: Option<&WorldNode>) -> Option<Gro
         (Some(SceneNode::PenLabel), _) => Some(Group::Pen),
         (Some(SceneNode::LinkLabel), _) => Some(Group::Link),
         (Some(SceneNode::ZoomLabel), _) => Some(Group::Zoom),
+        (Some(SceneNode::PanLabel), _) => Some(Group::Pan),
+        (Some(SceneNode::FollowLabel), _) => Some(Group::Follow),
         #[cfg(any(test, target_arch = "wasm32"))]
         (Some(SceneNode::ExportLabel), _) => Some(Group::Export),
         #[cfg(any(test, target_arch = "wasm32"))]
@@ -505,6 +517,8 @@ fn paint(
                 | Group::Pen
                 | Group::Link
                 | Group::Zoom
+                | Group::Pan
+                | Group::Follow
                 | Group::Export
                 | Group::Text
         );
@@ -643,6 +657,8 @@ mod tests {
                                 | Group::Pen
                                 | Group::Link
                                 | Group::Zoom
+                                | Group::Pan
+                                | Group::Follow
                                 | Group::Export
                                 | Group::Text
                         ) || mode == Mode::Canvas)
@@ -1224,6 +1240,8 @@ mod tests {
             SceneNode::PenLabel,
             SceneNode::LinkLabel,
             SceneNode::ZoomLabel,
+            SceneNode::PanLabel,
+            SceneNode::FollowLabel,
             SceneNode::ExportLabel,
             SceneNode::TextLabel,
             SceneNode::SoundLabel,
@@ -1316,6 +1334,8 @@ mod tests {
                             | SceneNode::PenLabel
                             | SceneNode::LinkLabel
                             | SceneNode::ZoomLabel
+                            | SceneNode::PanLabel
+                            | SceneNode::FollowLabel
                             | SceneNode::ExportLabel
                             | SceneNode::TextLabel
                     )
@@ -1327,6 +1347,8 @@ mod tests {
                             | Group::Pen
                             | Group::Link
                             | Group::Zoom
+                            | Group::Pan
+                            | Group::Follow
                             | Group::Export
                             | Group::Text
                     )

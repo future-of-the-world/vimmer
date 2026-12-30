@@ -98,6 +98,8 @@ enum SceneNode {
     PenLabel,
     LinkLabel,
     ZoomLabel,
+    PanLabel,
+    FollowLabel,
     #[cfg(any(test, target_arch = "wasm32"))]
     ExportLabel,
     #[cfg(any(test, target_arch = "wasm32"))]
@@ -709,6 +711,32 @@ fn setup(
     let key_mesh = meshes.add(art::key_mesh());
     let arrow_mesh = meshes.add(art::arrow_mesh());
     let arrow_material = materials.add(INK);
+    // Reserve seven monospace cells for the four drawn arrow keys.
+    let pan = spawn_text(
+        &mut commands,
+        SceneNode::PanLabel,
+        "       / pan",
+        12.0,
+        Anchor::CENTER_LEFT,
+    );
+    for direction in Direction::ALL {
+        let delta = direction.delta();
+        commands.spawn((
+            ChildOf(pan),
+            Mesh2d(arrow_mesh.clone()),
+            MeshMaterial2d(arrow_material.clone()),
+            Transform::from_xyz(4.0 + direction.index() as f32 * 12.0, 0.0, 0.1)
+                .with_rotation(Quat::from_rotation_z(delta.y.atan2(delta.x))),
+        ));
+    }
+    let follow = spawn_text(
+        &mut commands,
+        SceneNode::FollowLabel,
+        "",
+        12.0,
+        Anchor::CENTER_LEFT,
+    );
+    art::follow_key(&mut commands, follow, &mut meshes, arrow_material.clone());
     let keycap = materials.add(hud::KEYCAP);
     commands.insert_resource(KeycapMaterials {
         normal: keycap.clone(),
@@ -790,18 +818,26 @@ fn setup(
     }
 }
 
-fn spawn_text(commands: &mut Commands, node: SceneNode, text: &str, size: f32, anchor: Anchor) {
-    commands.spawn((
-        node,
-        Text2d::new(text),
-        TextFont {
-            font_size: FontSize::Px(size),
-            ..default()
-        },
-        TextColor(INK),
-        anchor,
-        Transform::default(),
-    ));
+fn spawn_text(
+    commands: &mut Commands,
+    node: SceneNode,
+    text: &str,
+    size: f32,
+    anchor: Anchor,
+) -> Entity {
+    commands
+        .spawn((
+            node,
+            Text2d::new(text),
+            TextFont {
+                font_size: FontSize::Px(size),
+                ..default()
+            },
+            TextColor(INK),
+            anchor,
+            Transform::default(),
+        ))
+        .id()
 }
 
 fn coordinates(cell: [i64; 2]) -> String {
@@ -1516,6 +1552,16 @@ fn paint(
             SceneNode::PenLabel => footer.pen(),
             SceneNode::LinkLabel => footer.link(),
             SceneNode::ZoomLabel => footer.zoom(),
+            SceneNode::PanLabel => footer.pan(),
+            SceneNode::FollowLabel => {
+                if let (Some(mut text), Some(map)) = (text, map.as_deref()) {
+                    let hint = map.follow_hint();
+                    if text.0 != hint {
+                        text.0 = hint.into();
+                    }
+                }
+                footer.follow()
+            }
             #[cfg(any(test, target_arch = "wasm32"))]
             SceneNode::ExportLabel => footer.export(),
             #[cfg(any(test, target_arch = "wasm32"))]

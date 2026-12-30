@@ -853,7 +853,10 @@ fn tab_hides_and_restores_guides_without_changing_the_projection_or_ink() {
                     for (node, t) in q.iter(app.world()) {
                         if matches!(
                             node,
-                            FullNode::Text(3 | 4) | FullNode::FollowHint | FullNode::PanArrow(_)
+                            FullNode::Text(3 | 4)
+                                | FullNode::FollowHint
+                                | FullNode::PanHint
+                                | FullNode::PanArrow(_)
                         ) {
                             assert_eq!(t.scale == Vec3::ZERO, hidden);
                         }
@@ -1074,6 +1077,7 @@ fn ascii_footer_and_drawn_arrows_fit_without_overlap() {
                     let point = match node {
                         FullNode::Text(3) => footer.navigation,
                         FullNode::Text(4) => footer.exit,
+                        FullNode::PanHint => footer.pan,
                         FullNode::FollowHint => footer.follow,
                         _ => continue,
                     };
@@ -1099,12 +1103,13 @@ fn ascii_footer_and_drawn_arrows_fit_without_overlap() {
                     );
                     match node {
                         FullNode::Text(3) => assert_eq!(text.0, "- / + zoom"),
+                        FullNode::PanHint => assert_eq!(text.0, "/ pan"),
                         FullNode::FollowHint => assert_eq!(
                             text.0,
                             if following {
-                                "\\ unfollow"
+                                " \\  / unfollow"
                             } else {
-                                "\\ follow"
+                                " \\  / follow"
                             }
                         ),
                         FullNode::Text(4) => {
@@ -1116,7 +1121,7 @@ fn ascii_footer_and_drawn_arrows_fit_without_overlap() {
                     }
                     rectangles.push((rectangle, right));
                 }
-                assert_eq!(rectangles.len(), 3);
+                assert_eq!(rectangles.len(), 4);
                 let arrows = pan_arrow_rectangles(&mut app);
                 assert_eq!(arrows.len(), 4);
                 rectangles.extend(arrows.into_iter().map(|(_, r)| (r, false)));
@@ -1322,7 +1327,7 @@ fn four_pan_arrow_nodes_reuse_one_ink_mesh_and_keep_rotation_scale_and_visibilit
             assert_eq!(seen, [true; 4]);
             assert_eq!(
                 app.world().resource::<Assets<Mesh>>().len(),
-                if cfg!(feature = "map-layers") { 7 } else { 4 }
+                if cfg!(feature = "map-layers") { 8 } else { 5 }
             );
         }
         app.world_mut().resource_mut::<MapState>().active = false;
@@ -1330,7 +1335,10 @@ fn four_pan_arrow_nodes_reuse_one_ink_mesh_and_keep_rotation_scale_and_visibilit
         let mut q = app.world_mut().query::<(&FullNode, &Transform)>();
         assert!(
             q.iter(app.world())
-                .filter(|(n, _)| matches!(n, FullNode::PanArrow(_) | FullNode::FollowHint))
+                .filter(|(n, _)| matches!(
+                    n,
+                    FullNode::PanArrow(_) | FullNode::PanHint | FullNode::FollowHint
+                ))
                 .all(|(_, t)| t.scale == Vec3::ZERO)
         );
         enter_mode(&mut app, Mode::Hub);
@@ -1876,7 +1884,7 @@ fn plus_hold_enters_follow_and_reentry_preserves_zoom_but_resumes_follow() {
         );
         assert_eq!(
             app.world().resource::<MapState>().follow_hint(),
-            "\\ unfollow"
+            " \\  / unfollow"
         );
         let projection = app.world().resource::<Layers>().terrain_key.unwrap().1;
         let default = projection.pitch;

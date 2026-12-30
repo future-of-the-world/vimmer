@@ -114,6 +114,7 @@ pub(crate) enum FullNode {
     Dynamic,
     Text(usize),
     FollowHint,
+    PanHint,
     PanArrow(Direction),
 }
 #[derive(Component)]
@@ -207,7 +208,7 @@ fn nonempty(mut g: Geometry) -> Mesh {
     }
     g.mesh()
 }
-fn spawn_text(commands: &mut Commands, root: Entity, node: FullNode) {
+fn spawn_text(commands: &mut Commands, root: Entity, node: FullNode) -> Entity {
     let anchor = match node {
         FullNode::Text(4) => Anchor::CENTER_RIGHT,
         FullNode::Text(i) if i >= FIRST_RULER => {
@@ -219,18 +220,20 @@ fn spawn_text(commands: &mut Commands, root: Entity, node: FullNode) {
         }
         _ => Anchor::CENTER_LEFT,
     };
-    commands.spawn((
-        node,
-        ChildOf(root),
-        Text2d::new(""),
-        TextFont {
-            font_size: FontSize::Px(FULLMAP_FONT_SIZE),
-            ..default()
-        },
-        TextColor(INK),
-        anchor,
-        Transform::from_scale(Vec3::ZERO),
-    ));
+    commands
+        .spawn((
+            node,
+            ChildOf(root),
+            Text2d::new(""),
+            TextFont {
+                font_size: FontSize::Px(FULLMAP_FONT_SIZE),
+                ..default()
+            },
+            TextColor(INK),
+            anchor,
+            Transform::from_scale(Vec3::ZERO),
+        ))
+        .id()
 }
 
 pub fn spawn(
@@ -293,9 +296,11 @@ pub fn spawn(
             Transform::default(),
         ));
     }
+    let follow = spawn_text(commands, root, FullNode::FollowHint);
+    art::follow_key(commands, follow, meshes, arrow_material);
     for node in (3..EXTRA_RULERS)
         .map(FullNode::Text)
-        .chain([FullNode::FollowHint])
+        .chain([FullNode::PanHint])
     {
         spawn_text(commands, root, node);
     }
@@ -1023,7 +1028,10 @@ pub fn paint(
         if overlay.is_some()
             && matches!(
                 node,
-                FullNode::Text(3 | 4) | FullNode::FollowHint | FullNode::PanArrow(_)
+                FullNode::Text(3 | 4)
+                    | FullNode::FollowHint
+                    | FullNode::PanHint
+                    | FullNode::PanArrow(_)
             )
         {
             transform.scale = Vec3::ZERO;
@@ -1055,10 +1063,11 @@ pub fn paint(
             FullNode::TipHalo => (Vec2::ZERO, 116.1, String::new(), true),
             FullNode::TipInk => (Vec2::ZERO, 116.3, String::new(), true),
             FullNode::Dynamic => (Vec2::ZERO, 117.0, String::new(), true),
+            FullNode::PanHint => (footer.pan, 123.0, "/ pan".into(), !prefs.controls_hidden),
             FullNode::FollowHint => (
                 footer.follow,
                 123.0,
-                map.follow_hint(),
+                map.follow_hint().into(),
                 !prefs.controls_hidden,
             ),
             FullNode::PanArrow(direction) => {
