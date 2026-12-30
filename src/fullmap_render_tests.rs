@@ -181,6 +181,23 @@ fn held_clear_replaces_fullmap_ink_without_changing_terrain_projection_or_scene(
 }
 
 #[test]
+fn fullmap_cycle_preview_changes_only_the_dynamic_marker_layer() {
+    let mut app = app();
+    enter_mode(&mut app, Mode::Canvas);
+    let before = mesh_positions(&app);
+    crate::tests::start_recording(&mut app);
+    crate::tests::tap(&mut app, &[KeyCode::KeyK]);
+    let key = app.world().resource::<Layers>().dynamic_key.unwrap();
+    assert_eq!(key.ghost, Some(Position::whole([0, 1])));
+    assert_eq!(key.player.cell, [0, 0]);
+    let during = mesh_positions(&app);
+    assert_eq!(before[..2], during[..2]);
+    assert_ne!(before[2], during[2]);
+    crate::tests::tap(&mut app, &[KeyCode::KeyC]);
+    assert_eq!(mesh_positions(&app), before);
+}
+
+#[test]
 fn canvas_fullmap_has_no_mission_or_hub_markers_and_clears_cached_visit_ink() {
     let mut app = app();
     enter_mode(&mut app, Mode::Canvas);
@@ -188,7 +205,7 @@ fn canvas_fullmap_has_no_mission_or_hub_markers_and_clears_cached_visit_ink() {
     let p = layers.terrain_key.unwrap().1;
     assert!(p.dimensions.is_none());
     let motion = app.world().resource::<Motion>();
-    let canvas = dynamic(p, motion, None, false, true);
+    let canvas = dynamic(p, motion, None, false, true, None);
     assert!(!canvas.colors.contains(&SAGE.to_linear().to_f32_array()));
     // Only the 16-sided player body uses dark ink, without a doorway glyph.
     assert_eq!(
@@ -199,10 +216,10 @@ fn canvas_fullmap_has_no_mission_or_hub_markers_and_clears_cached_visit_ink() {
             .count(),
         16
     );
-    let player = dynamic(p, motion, Some([2, 2]), true, true);
+    let player = dynamic(p, motion, Some([2, 2]), true, true, None);
     assert!(player.colors.contains(&SAGE.to_linear().to_f32_array()));
     assert!(canvas.positions.len() < player.positions.len());
-    let level = dynamic(p, motion, Some([2, 2]), false, true);
+    let level = dynamic(p, motion, Some([2, 2]), false, true, None);
     assert!(level.colors.contains(&SAGE.to_linear().to_f32_array()));
     assert_eq!(
         level
@@ -1479,6 +1496,7 @@ fn assert_public_ruler_frame(app: &mut App) {
         Some(app.world().resource::<Mission>().target),
         false,
         true,
+        None,
     );
     let axis_color = AXIS.to_linear().to_f32_array();
     let axis_points = dynamic_geometry
@@ -1687,6 +1705,7 @@ fn inspect_crosshair_axes_stay_independent_when_only_one_player_axis_is_visible(
             Some([0, 0]),
             false,
             true,
+            None,
         );
         assert_eq!(
             g.colors

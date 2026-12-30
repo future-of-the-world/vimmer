@@ -178,7 +178,11 @@ pub(crate) fn scaled_move(base: Point, distance: u32, token: &Token) -> Result<P
 
 // Groups are reduced inside out by the lexer. Reuse normal cycle resolution,
 // but sum displacements rather than rendering or expanding repeated steps.
-pub(crate) fn endpoint(tokens: Vec<Token>, live: bool) -> Result<Point, Diagnostic> {
+pub(crate) fn endpoint(
+    tokens: Vec<Token>,
+    live: bool,
+    typed_len: usize,
+) -> Result<Point, Diagnostic> {
     let program = Program::lower(tokens, if live { Mode::Preview } else { Mode::Offline })?;
     let mut total = [0i64; 2];
     let mut stack = Vec::new();
@@ -192,6 +196,12 @@ pub(crate) fn endpoint(tokens: Vec<Token>, live: bool) -> Result<Point, Diagnost
             }
             Op::Close { .. } => {
                 let (parent, count) = stack.pop().unwrap();
+                // A synthetic close previews the pass being written, not all repeats.
+                let count = if program.tokens[instruction.token].span.start >= typed_len {
+                    1
+                } else {
+                    count
+                };
                 let delta = total.map(|v| v * i64::from(count));
                 total = parent;
                 delta

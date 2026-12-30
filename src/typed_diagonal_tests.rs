@@ -158,6 +158,57 @@ fn link_ghost_previews_one_landing_and_swaps_the_mouth_only_during_capture() {
 }
 
 #[test]
+fn one_ghost_follows_the_open_pass_and_folds_completed_cycles_and_links() {
+    let mut app = covered_render_tests::with_rendering(canvas());
+    let ink = motion(&app).ink.revision();
+    for (keys, x, y) in [
+        ("a", 0.0, 0.0),
+        ("g", 0.0, 0.0),
+        ("l", 1.0, 0.0),
+        (";k", 1.0, 1.0),
+        ("dgl", 2.0, 1.0),
+        ("g", 7.0, 1.0),
+        (";", 7.0, 1.0),
+        ("a", 7.0, 1.0),
+        ("g", 7.0, 1.0),
+        ("'", 7.0, 1.0),
+        ("f", 7.0, 1.0),
+        ("j", 7.0, 0.5),
+        ("g", 7.0, 0.0),
+        (";fl;", 7.5, 0.0),
+    ] {
+        type_text(&mut app, keys);
+        let world = app.world_mut();
+        let (_, transform, visibility) = world
+            .query::<(&art::LinkArt, &Transform, &Visibility)>()
+            .iter(world)
+            .find(|(part, ..)| matches!(part, art::LinkArt::Ghost))
+            .unwrap();
+        assert_eq!(
+            *visibility == Visibility::Inherited,
+            world.resource::<Motion>().recording()
+        );
+        assert_eq!(
+            transform.translation.truncate(),
+            Vec2::new(x, y) * CELL,
+            "{keys}"
+        );
+        assert_eq!(motion(&app).cell, [0, 0]);
+        assert_eq!(motion(&app).ink.revision(), ink);
+    }
+    type_text(&mut app, "g");
+    assert_eq!(motion(&app).cell, [15, 0]);
+    assert_eq!(motion(&app).moves(), 1);
+    let world = app.world_mut();
+    assert!(
+        world
+            .query::<(&art::LinkArt, &Visibility)>()
+            .iter(world)
+            .any(|(part, v)| matches!(part, art::LinkArt::Ghost) && *v == Visibility::Hidden)
+    );
+}
+
+#[test]
 fn typed_link_waits_for_close_and_records_as_one_move() {
     let mut app = canvas();
     type_text(&mut app, "g");

@@ -178,8 +178,8 @@ struct Batch {
     repeated_root: bool,
     reverse_root_ink: bool,
     root_moved: bool,
-    // Instruction index and inherited ink at entry; closing never rescans the tape.
-    open_cycles: Vec<(usize, bool)>,
+    // Instruction index, inherited ink and recording cursor at entry.
+    open_cycles: Vec<(usize, bool, Position)>,
     deferred_collisions: bool,
     cycle_input: CycleInput,
     pc: usize,
@@ -710,9 +710,13 @@ impl Motion {
         }
     }
 
-    pub(crate) fn link_offset(&self, base: Cell) -> Vec2 {
-        self.link_delta(base)
-            .map_or(Vec2::ZERO, |delta| pixel_delta(delta).as_vec2() * 0.5)
+    pub(crate) fn preview_position(&self, link: Cell) -> Position {
+        let start = if self.recording() {
+            self.batch.cursor
+        } else {
+            self.step.as_ref().map_or(self.position(), Step::endpoint)
+        };
+        start.advance(self.link_delta(link).unwrap_or_default())
     }
 
     fn link_delta(&self, base: Cell) -> Option<Cell> {
@@ -940,21 +944,39 @@ impl Motion {
             end: start, // Patched when G closes this cycle.
             reverse_ink,
         });
-        self.batch.open_cycles.push((start, self.batch.author_draw));
+        self.batch
+            .open_cycles
+            .push((start, self.batch.author_draw, self.batch.cursor));
         self.batch.author_draw ^= reverse_ink;
         self.batch.authored += 1;
-        self.batch.deferred_collisions = true;
+        self.batch.deferred_collisions = !self.terrain.is_empty_layout();
         self.reset_counter();
         self.held = [false; 4];
     }
 
     fn close_cycle(&mut self) {
-        if let Some((start, parent_draw)) = self.batch.open_cycles.pop() {
+        if let Some((start, parent_draw, origin)) = self.batch.open_cycles.pop() {
             let end = self.batch.queue.len();
-            let RecordedAction::Open { end: target, .. } = &mut self.batch.queue[start] else {
+            let RecordedAction::Open {
+                times, end: target, ..
+            } = &mut self.batch.queue[start]
+            else {
                 unreachable!("cycle starts always refer to Open instructions");
             };
             *target = end;
+            // Open cycles preview one pass. On Canvas, fold completed repetitions
+            // into the exact half-cell cursor without expanding the replay queue.
+            if self.terrain.is_empty_layout() && *times > 1 {
+                let cursor = &mut self.batch.cursor;
+                for axis in 0..2 {
+                    let cells = cursor.cell[axis].wrapping_sub(origin.cell[axis]);
+                    let halves = i128::from(cells) * 2 + i128::from(cursor.half[axis])
+                        - i128::from(origin.half[axis]);
+                    let total = i128::from(origin.half[axis]) + halves * i128::from(*times);
+                    cursor.cell[axis] = origin.cell[axis].wrapping_add(total.div_euclid(2) as i64);
+                    cursor.half[axis] = total.rem_euclid(2) as u8;
+                }
+            }
             self.batch.queue.push_back(RecordedAction::Close { start });
             self.batch.author_draw = parent_draw;
             self.held = [false; 4];

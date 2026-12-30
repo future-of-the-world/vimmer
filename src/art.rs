@@ -209,17 +209,19 @@ pub(crate) enum LinkArt {
     Ghost,
 }
 
-pub(crate) fn paint_link(
+pub(crate) fn paint_ghost(
+    game: Res<crate::Game>,
     chords: Res<crate::input::DirectionChords>,
     motion: Res<crate::motion::Motion>,
     mut parts: Query<(&LinkArt, &mut Visibility, &mut Transform)>,
 ) {
-    let active = chords.typed.capturing();
-    let offset = if active {
-        motion.link_offset(chords.typed.preview_delta)
-    } else {
-        Vec2::ZERO
-    };
+    let ghost = chords.canvas_ghost(&game, &motion);
+    let active = ghost.is_some();
+    let offset = ghost.map_or(Vec2::ZERO, |point| {
+        let player = crate::minimap::public_player(&motion);
+        (crate::world::relative(point.cell, player.cell) + point.fraction() - player.fraction)
+            * crate::motion::CELL
+    });
     // Undo the startled eyes' vertical stretch so diagonals point at the ghost.
     let gaze = offset
         .try_normalize()

@@ -225,6 +225,15 @@ pub struct DirectionChords {
 }
 
 impl DirectionChords {
+    pub(crate) fn canvas_ghost(
+        &self,
+        game: &Game,
+        motion: &crate::motion::Motion,
+    ) -> Option<crate::world::Position> {
+        (game.mode == Mode::Canvas && (self.typed.capturing() || motion.recording()))
+            .then(|| motion.preview_position(self.typed.preview_delta))
+    }
+
     pub fn clear(&mut self) {
         self.clear_chord();
         self.typed.clear();

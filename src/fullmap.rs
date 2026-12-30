@@ -130,6 +130,7 @@ struct DynamicKey {
     attempt: u64,
     projection: Projection,
     player: MapPoint,
+    ghost: Option<Position>,
     target: Option<Cell>,
     hub: bool,
     crosshair: bool,
@@ -642,6 +643,7 @@ fn dynamic(
     target: Option<Cell>,
     hub: bool,
     crosshair: bool,
+    ghost: Option<Position>,
 ) -> Geometry {
     let mut g = Geometry {
         clip: Some(p.content),
@@ -684,6 +686,10 @@ fn dynamic(
             SAGE,
             1,
         );
+    }
+    if let Some(ghost) = ghost {
+        let center = p.project(p.marker_point(MapPoint::new(ghost.cell, ghost.fraction())));
+        ghost_marker(&mut g, center, (p.pitch * 0.30).clamp(3.5, 7.0));
     }
     marker(&mut g, p, player, INK, 0);
     g
@@ -830,6 +836,7 @@ pub fn paint(
     mut commands: Commands,
     (map, overlay): (Res<MapState>, Option<Res<map_view::SheetOverlay>>),
     motion: Res<Motion>,
+    chords: Res<crate::DirectionChords>,
     mission: Res<Mission>,
     game: Res<Game>,
     levels: Res<Levels>,
@@ -988,6 +995,7 @@ pub fn paint(
             attempt: game.revision,
             projection: p,
             player: public_player(&motion),
+            ghost: chords.canvas_ghost(&game, &motion),
             target: game.mode.has_mission().then_some(mission.target),
             hub: game.mode == Mode::Journey,
             crosshair: show_guides,
@@ -1003,6 +1011,7 @@ pub fn paint(
                             dynamic_key.target,
                             dynamic_key.hub,
                             dynamic_key.crosshair,
+                            dynamic_key.ghost,
                         )),
                     )
                 });

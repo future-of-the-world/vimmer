@@ -21,7 +21,7 @@ pub(super) fn with_rendering(mut app: App) -> App {
             (
                 minimap::fullmap::reconcile,
                 paint,
-                art::paint_link,
+                art::paint_ghost,
                 scene::paint,
                 ink::paint,
                 minimap::paint,

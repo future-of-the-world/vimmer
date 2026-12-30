@@ -164,7 +164,8 @@ impl LinkState {
             closed.extend(std::iter::repeat_n('g', depth));
             closed.push(';');
         }
-        crate::program::endpoint(parse_mode(&closed, true).ok()?, true).ok()
+        let tokens = parse_prefix(&closed, true, group.len()).ok()?;
+        crate::program::endpoint(tokens, true, group.len()).ok()
     }
 
     /// Returns true only for a closing semicolon.
@@ -235,6 +236,10 @@ pub fn parse(text: &str) -> Result<Vec<Token>, Diagnostic> {
 }
 
 pub(crate) fn parse_mode(text: &str, live: bool) -> Result<Vec<Token>, Diagnostic> {
+    parse_prefix(text, live, text.len())
+}
+
+fn parse_prefix(text: &str, live: bool, typed_len: usize) -> Result<Vec<Token>, Diagnostic> {
     if text.len() > MAX_TEXT_BYTES {
         return Err(Diagnostic::new(
             "Vimmerscript exceeds the 1 MiB limit",
@@ -280,7 +285,7 @@ pub(crate) fn parse_mode(text: &str, live: bool) -> Result<Vec<Token>, Diagnosti
                             ..
                         },
                     ] if a.delta()[0].abs() != b.delta()[0].abs() => Action::Move(*a, Some(*b)),
-                    _ => Action::Vector(crate::program::endpoint(body, live)?),
+                    _ => Action::Vector(crate::program::endpoint(body, live, typed_len)?),
                 };
                 tokens.push(Token {
                     action,

@@ -308,7 +308,7 @@ impl MapGrid {
 
 /// Shared normal/fullmap public endpoint. Private None calculation is never
 /// consulted, and animated fractions are normalized before projection/rebasing.
-fn public_player(motion: &Motion) -> MapPoint {
+pub(crate) fn public_player(motion: &Motion) -> MapPoint {
     motion.public_travel(motion.cell).map_or_else(
         || {
             MapPoint::new(
@@ -335,6 +335,7 @@ struct CacheKey {
     ink: u64,
     player: Position,
     public_point: MapPoint,
+    ghost: Option<Position>,
     target: Option<Cell>,
     hub: bool,
     view: View,
@@ -548,6 +549,17 @@ fn draw_trace(g: &mut Geometry, grid: MapGrid, segments: &[(Vec2, Vec2)]) {
     }
 }
 
+// The same pale rim and faceless silhouette as the Canvas ghost, at map scale.
+fn ghost_marker(g: &mut Geometry, center: Vec2, radius: f32) {
+    for (r, color) in [(radius + 1.0, PAPER), (radius, INK.with_alpha(0.45))] {
+        let points: [Vec2; 16] = std::array::from_fn(|i| {
+            center + Vec2::from_angle(i as f32 * std::f32::consts::TAU / 16.0) * r
+        });
+        g.polygon(&points, color);
+    }
+}
+
+#[cfg(test)]
 fn map_mesh(
     grid: MapGrid,
     side: f32,
@@ -556,6 +568,20 @@ fn map_mesh(
     terrain: &Terrain,
     trace: &[(Vec2, Vec2)],
     marker: Vec2,
+) -> Mesh {
+    map_mesh_with_ghost(grid, side, target, hub, terrain, trace, marker, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn map_mesh_with_ghost(
+    grid: MapGrid,
+    side: f32,
+    target: impl Into<Option<Cell>>,
+    hub: bool,
+    terrain: &Terrain,
+    trace: &[(Vec2, Vec2)],
+    marker: Vec2,
+    ghost: Option<Position>,
 ) -> Mesh {
     let target = target.into();
     let mut g = Geometry::default();
@@ -664,6 +690,12 @@ fn map_mesh(
     }
     // The growing line, crosshair and live marker share this public endpoint.
     let r = (grid.pitch * 0.27).clamp(3.0, 7.0);
+    if let Some(ghost) = ghost {
+        let center = grid.point(MapPoint::new(ghost.cell, ghost.fraction()));
+        if viewport.inflate(r + 1.0).contains(center) {
+            ghost_marker(&mut g, center, r);
+        }
+    }
     let points: Vec<_> = (0..16)
         .map(|i| p + Vec2::from_angle(i as f32 * std::f32::consts::TAU / 16.0) * r)
         .collect();
@@ -677,6 +709,7 @@ fn map_mesh(
 #[allow(clippy::too_many_arguments)]
 pub fn paint(
     motion: Res<Motion>,
+    chords: Res<crate::DirectionChords>,
     mission: Res<Mission>,
     game: Res<Game>,
     levels: Res<Levels>,
@@ -713,6 +746,7 @@ pub fn paint(
             ink: motion.ink.revision(),
             player: motion.position(),
             public_point: player,
+            ghost: chords.canvas_ghost(&game, &motion),
             target: game.mode.has_mission().then_some(mission.target),
             hub: game.mode == Mode::Journey,
             view,
@@ -727,7 +761,7 @@ pub fn paint(
             trace.extend(tip);
             *meshes.get_mut(&canvas.mesh).expect("minimap mesh") = crate::profile::built(
                 crate::profile::Stage::Minimap,
-                map_mesh(
+                map_mesh_with_ghost(
                     grid,
                     side,
                     key.target,
@@ -735,6 +769,7 @@ pub fn paint(
                     motion.terrain(),
                     &trace,
                     player.relative(view.min),
+                    key.ghost,
                 ),
             );
             canvas.cached = Some(key);
@@ -1115,6 +1150,40 @@ fn compact_trace_sampled(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn minimap_cycle_ghost_moves_without_changing_the_player_or_ink() {
+        use crate::tests::{mode_app, start_recording, tap};
+        let mut app = crate::covered_render_tests::with_rendering(mode_app(Mode::Canvas));
+        start_recording(&mut app);
+        let key = |app: &App| {
+            app.world()
+                .resource::<Canvas>()
+                .cached
+                .as_ref()
+                .unwrap()
+                .ghost
+        };
+        assert_eq!(key(&app), Some(Position::whole([0, 0])));
+        tap(&mut app, &[KeyCode::KeyL]);
+        assert_eq!(key(&app), Some(Position::whole([1, 0])));
+        let canvas = app.world().resource::<Canvas>();
+        let cache = canvas.cached.as_ref().unwrap();
+        assert_eq!(cache.player, Position::whole([0, 0]));
+        let mesh = app
+            .world()
+            .resource::<Assets<Mesh>>()
+            .get(&canvas.mesh)
+            .unwrap();
+        let Some(bevy::mesh::VertexAttributeValues::Float32x4(colors)) =
+            mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+        else {
+            panic!("map colors")
+        };
+        assert!(colors.contains(&INK.with_alpha(0.45).to_linear().to_f32_array()));
+        tap(&mut app, &[KeyCode::KeyC]);
+        assert_eq!(key(&app), None);
+    }
 
     #[test]
     fn held_clear_invalidates_normal_map_ink_without_resetting_the_scene_or_marker() {
@@ -2302,6 +2371,7 @@ mod tests {
     fn hidden_startup_canvas_has_nonempty_gpu_buffers() {
         let mut app = App::new();
         app.init_resource::<crate::map_view::MapState>()
+            .init_resource::<crate::DirectionChords>()
             .init_resource::<Assets<Mesh>>()
             .init_resource::<Assets<ColorMaterial>>()
             .add_systems(
@@ -2333,6 +2403,7 @@ mod tests {
         let mut mission = Mission::fixed([0, 0]);
         game.enter(Mode::Journey, &levels, &mut motion, &mut mission);
         app.init_resource::<crate::map_view::MapState>()
+            .init_resource::<crate::DirectionChords>()
             .init_resource::<Assets<Mesh>>()
             .init_resource::<Assets<ColorMaterial>>()
             .init_resource::<Preferences>()
