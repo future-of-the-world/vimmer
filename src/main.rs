@@ -728,12 +728,11 @@ fn setup(
         ));
     }
     let divider = meshes.add(Circle::new(1.5));
-    let muted_ink = materials.add(INK.with_alpha(0.28));
     for offset in [-6.0, 8.0] {
         commands.spawn((
             ChildOf(toolbar),
             Mesh2d(divider.clone()),
-            MeshMaterial2d(muted_ink.clone()),
+            MeshMaterial2d(arrow_material.clone()),
             Transform::from_xyz(offset * cell, 0.0, 0.1),
         ));
     }
