@@ -727,7 +727,7 @@ fn setup(
                 .with_rotation(Quat::from_rotation_z(delta.y.atan2(delta.x))),
         ));
     }
-    let divider = meshes.add(Rectangle::new(1.0, 11.0));
+    let divider = meshes.add(Circle::new(1.5));
     let muted_ink = materials.add(INK.with_alpha(0.28));
     for offset in [-6.0, 8.0] {
         commands.spawn((
