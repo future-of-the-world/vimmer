@@ -108,6 +108,9 @@ fn link_ghost_previews_one_landing_and_swaps_the_mouth_only_during_capture() {
         (";", Some(Vec2::ZERO)),
         ("l", Some(Vec2::X)),
         ("k", Some(Vec2::ONE)),
+        ("hhjj", Some(-Vec2::ONE)),
+        ("lk", Some(Vec2::ZERO)),
+        ("j", Some(Vec2::NEG_Y)),
         ("c", None),
         ("a", None),
         (";a;k", Some(Vec2::Y * 4.0)),
@@ -126,6 +129,16 @@ fn link_ghost_previews_one_landing_and_swaps_the_mouth_only_during_capture() {
             match part {
                 art::LinkArt::Smile => assert_eq!(shown, offset.is_none()),
                 art::LinkArt::OpenMouth => assert_eq!(shown, offset.is_some()),
+                art::LinkArt::Pupil(center) => {
+                    let shift = transform.translation.truncate();
+                    if let Some(direction) = offset.and_then(Vec2::try_normalize) {
+                        let gaze = (*center + shift) * Vec2::new(1.0, art::LINK_EYE_HEIGHT);
+                        assert!(gaze.normalize().abs_diff_eq(direction, 0.001), "{keys}");
+                        assert!(gaze.length() < 2.9);
+                    } else {
+                        assert_eq!(shift, Vec2::ZERO);
+                    }
+                }
                 art::LinkArt::Ghost => {
                     assert_eq!(shown, offset.is_some());
                     if let Some(delta) = offset {
@@ -134,7 +147,7 @@ fn link_ghost_previews_one_landing_and_swaps_the_mouth_only_during_capture() {
                 }
             }
         }
-        assert_eq!(count, 3);
+        assert_eq!(count, 5);
         if offset.is_some() {
             assert_eq!(motion(&app).moves(), 0);
             assert_eq!(motion(&app).cell, [0, 0]);

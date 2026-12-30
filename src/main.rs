@@ -1488,7 +1488,7 @@ fn paint(
             }
             SceneNode::Eye => {
                 transform.scale.y = if chords.typed.capturing() {
-                    1.2
+                    art::LINK_EYE_HEIGHT
                 } else {
                     pose.eye_height
                 };

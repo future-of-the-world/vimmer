@@ -9,11 +9,11 @@
     <g id="vimmy-face">
       <g id="vimmy-left-eye">
         <ellipse cx="38" cy="52" rx="5" ry="6" fill="#E5E8DC"/>
-        <ellipse cx="38.6" cy="52.7" rx="2.1" ry="3" fill="#242B26"/>
+        <ellipse class="pupil" cx="38.6" cy="52.7" rx="2.1" ry="3" fill="#242B26"/>
       </g>
       <g id="vimmy-right-eye">
         <ellipse cx="59" cy="52" rx="5" ry="6" fill="#E5E8DC"/>
-        <ellipse cx="59.6" cy="52.7" rx="2.1" ry="3" fill="#242B26"/>
+        <ellipse class="pupil" cx="59.6" cy="52.7" rx="2.1" ry="3" fill="#242B26"/>
       </g>
       <path d="M44 64.5 Q48.5 68 53 64"
             fill="none" stroke="#BBC5B1" stroke-width="1.7"

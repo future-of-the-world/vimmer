@@ -34,6 +34,7 @@ struct Shape {
     mesh: Mesh,
     color: Color,
     part: usize,
+    pupil_center: Option<Vec2>,
 }
 
 fn attr(node: roxmltree::Node<'_, '_>, name: &str) -> f32 {
@@ -191,15 +192,20 @@ fn shapes() -> Vec<Shape> {
                 ),
                 color: Color::from(color).with_alpha(opacity),
                 part,
+                pupil_center: (node.attribute("class") == Some("pupil"))
+                    .then(|| Vec2::new(attr(node, "cx") - pivot.x, pivot.y - attr(node, "cy"))),
             }
         })
         .collect()
 }
 
+pub(crate) const LINK_EYE_HEIGHT: f32 = 1.2;
+
 #[derive(Component)]
 pub(crate) enum LinkArt {
     Smile,
     OpenMouth,
+    Pupil(Vec2),
     Ghost,
 }
 
@@ -209,13 +215,27 @@ pub(crate) fn paint_link(
     mut parts: Query<(&LinkArt, &mut Visibility, &mut Transform)>,
 ) {
     let active = chords.typed.capturing();
+    let offset = if active {
+        motion.link_offset(chords.typed.preview_delta)
+    } else {
+        Vec2::ZERO
+    };
+    // Undo the startled eyes' vertical stretch so diagonals point at the ghost.
+    let gaze = offset
+        .try_normalize()
+        .map(|dir| dir * 2.3 / Vec2::new(1.0, LINK_EYE_HEIGHT));
     for (part, mut visibility, mut transform) in &mut parts {
         let show = match part {
             LinkArt::Smile => !active,
             LinkArt::OpenMouth => active,
+            LinkArt::Pupil(center) => {
+                let shift = gaze.map_or(Vec2::ZERO, |target| target - *center);
+                transform.translation.x = shift.x;
+                transform.translation.y = shift.y;
+                true
+            }
             LinkArt::Ghost => {
                 if active {
-                    let offset = motion.link_offset(chords.typed.preview_delta);
                     transform.translation = offset.extend(-0.1);
                 }
                 active
@@ -294,7 +314,9 @@ pub fn spawn(
             Transform::from_xyz(0.0, 0.0, index as f32 * 0.001),
             ChildOf(parents[shape.part]),
         ));
-        if shape.part == 2 {
+        if let Some(center) = shape.pupil_center {
+            part.insert(LinkArt::Pupil(center));
+        } else if shape.part == 2 {
             part.insert(LinkArt::Smile);
         } else if shape.part == 5 {
             part.insert((LinkArt::OpenMouth, Visibility::Hidden));
