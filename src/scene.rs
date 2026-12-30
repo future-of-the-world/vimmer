@@ -344,23 +344,56 @@ pub fn footer_text_scale(size: Vec2) -> f32 {
     if size.y < 360.0 { 0.8 } else { 1.0 }
 }
 
+/// Center the three fixed-width hints as one strip. At narrow widths they
+/// use the otherwise empty Canvas mission row below the two corner labels.
+pub enum NavigationHint {
+    Zoom,
+    Pan,
+    Follow,
+}
+
+impl NavigationHint {
+    pub fn on_top_row(size: Vec2) -> bool {
+        size.x / ui_scale(size) >= 624.0
+    }
+
+    pub fn slot(self, size: Vec2) -> Rect {
+        // 12px monospace labels (14, 12 and 11 cells), plus the gaps between cards.
+        let (left, right) = match self {
+            Self::Zoom => (-156.0, -40.0),
+            Self::Pan => (-40.0, 62.0),
+            Self::Follow => (62.0, 156.0),
+        };
+        let row = if Self::on_top_row(size) {
+            HEADER_TOP_ROW
+        } else {
+            51.0
+        };
+        let scale = ui_scale(size);
+        let center = Vec2::Y * (size.y * 0.5 - row * scale);
+        Rect::from_corners(
+            center + Vec2::new(left, -11.0) * scale,
+            center + Vec2::new(right, 11.0) * scale,
+        )
+    }
+
+    pub fn position(self, size: Vec2) -> Vec2 {
+        let slot = self.slot(size);
+        Vec2::new(slot.min.x + 8.0 * ui_scale(size), slot.center().y)
+    }
+}
+
 /// Esc and Del occupy footer rows only in modes that support them. Canvas
 /// inserts the pen row above Tab and, on web, export and text above sound.
 pub struct FooterLayout {
     origin: Vec2,
     step: f32,
     tab_row: i32,
-    navigation: [Vec2; 3],
     has_pen: bool,
     pub text_scale: f32,
 }
 
 impl FooterLayout {
-    // Each width includes the paper padding and the gap before the next hint.
-    pub const ZOOM_WIDTH: f32 = 102.0;
-    pub const PAN_WIDTH: f32 = 90.0;
-    pub const FOLLOW_WIDTH: f32 = 84.0;
-
     pub fn for_game(size: Vec2, game: Option<&Game>) -> Self {
         Self::new(
             size,
@@ -384,29 +417,8 @@ impl FooterLayout {
         let scale = ui_scale(size);
         let step = 20.0 * scale * spacing_scale;
         let bottom = footer_position(size, size.x / scale - 176.0, 12.0);
-        let follow = footer_position(size, size.x / scale - 16.0 - Self::FOLLOW_WIDTH, 12.0);
-        let pan = follow - Vec2::X * Self::PAN_WIDTH * scale;
-        let zoom = pan - Vec2::X * Self::ZOOM_WIDTH * scale;
-        // Keep the original stack when the strip would touch the movement controls.
-        let controls_right = if compact_footer(size) {
-            minus_half_position(size).x + 40.0 * scale
-        } else {
-            crate::hud::directions_slot(size).max.x
-        };
-        let (origin, navigation) = if mode != Mode::Canvas {
-            (bottom, [bottom; 3])
-        } else if zoom.x >= controls_right + 12.0 * scale {
-            (bottom + Vec2::Y * (step + 8.0 * scale), [zoom, pan, follow])
-        } else {
-            let row = Vec2::Y * step;
-            (
-                bottom + row * 3.0,
-                [bottom + row * 2.0, bottom + row, bottom],
-            )
-        };
         Self {
-            origin,
-            navigation,
+            origin: bottom,
             step,
             tab_row: i32::from(mode == Mode::Canvas) + i32::from(can_return_to_hub),
             has_pen: mode == Mode::Canvas,
@@ -439,18 +451,6 @@ impl FooterLayout {
 
     pub fn clear(&self) -> Vec2 {
         self.origin
-    }
-
-    pub fn zoom(&self) -> Vec2 {
-        self.navigation[0]
-    }
-
-    pub fn pan(&self) -> Vec2 {
-        self.navigation[1]
-    }
-
-    pub fn follow(&self) -> Vec2 {
-        self.navigation[2]
     }
 
     pub fn pen(&self) -> Vec2 {

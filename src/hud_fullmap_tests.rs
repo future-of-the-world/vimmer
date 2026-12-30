@@ -730,7 +730,7 @@ fn interrupt_hint_disappears_when_playback_stops() {
 }
 
 #[test]
-fn navigation_strip_stacks_only_when_needed_and_follows_control_visibility() {
+fn navigation_is_centered_in_the_canvas_header_and_follows_control_visibility() {
     for size in [Vec2::new(440.0, 320.0), Vec2::new(960.0, 640.0)] {
         let mut app = app(Mode::Canvas, size, 0);
         let mut query = app.world_mut().query::<(Entity, &SceneNode, &Transform)>();
@@ -758,20 +758,44 @@ fn navigation_strip_stacks_only_when_needed_and_follows_control_visibility() {
             "i o / zoom - +"
         );
         let step = export.1.y - text.1.y;
-        let (pitch, scale) = if size.y < 360.0 {
-            (12.8, 0.7)
-        } else {
-            (15.0, 0.85)
-        };
+        let pitch = if size.y < 360.0 { 12.8 } else { 15.0 };
         assert!((step - pitch).abs() < 0.001);
-        assert_eq!(app.world().get::<Transform>(zoom.0).unwrap().scale.x, scale);
+        for (entity, _) in [zoom, pan, follow] {
+            assert_eq!(
+                app.world().get::<Transform>(entity).unwrap().scale.x,
+                scene::ui_scale(size)
+            );
+        }
         let camera = app.world().resource::<Motion>().pose(false).camera;
         assert_eq!(app.world().get::<Text2d>(pan.0).unwrap().0.trim(), "/ pan");
         assert_eq!(
             app.world().get::<Text2d>(follow.0).unwrap().0,
             "unfollow  \\"
         );
-        assert_eq!(follow.1.y - camera.y, -size.y * 0.5 + 12.0);
+        assert_eq!(clear.1.y - camera.y, -size.y * 0.5 + 12.0);
+        let row = if size.x == 440.0 {
+            51.0
+        } else {
+            scene::HEADER_TOP_ROW
+        };
+        assert_eq!(follow.1.y - camera.y, size.y * 0.5 - row);
+        assert_eq!(zoom.1.y, pan.1.y);
+        assert_eq!(pan.1.y, follow.1.y);
+        assert!(zoom.1.x < pan.1.x && pan.1.x < follow.1.x);
+        let mut cards = app.world_mut().query::<&Island>();
+        let mut card = |group| {
+            cards
+                .iter(app.world())
+                .find(|i| i.group == group)
+                .unwrap()
+                .rectangle
+                .unwrap()
+        };
+        let strip = card(Group::Zoom).union(card(Group::Follow));
+        assert!(strip.center().x.abs() < 1.0);
+        for corner in [Group::Coordinates, Group::Mode] {
+            assert!(strip.intersect(card(corner)).is_empty());
+        }
         assert_eq!(app.world().get::<Children>(pan.0).unwrap().len(), 4);
         assert_eq!(app.world().get::<Children>(follow.0).unwrap().len(), 1);
         for (key, hint) in [
@@ -780,17 +804,6 @@ fn navigation_strip_stacks_only_when_needed_and_follows_control_visibility() {
         ] {
             crate::tests::tap(&mut app, &[key]);
             assert_eq!(app.world().get::<Text2d>(follow.0).unwrap().0, hint);
-        }
-        if size.x == 960.0 {
-            assert_eq!(zoom.1.y, pan.1.y);
-            assert_eq!(pan.1.y, follow.1.y);
-            assert!(zoom.1.x < pan.1.x && pan.1.x < follow.1.x);
-            assert!(clear.1.y - zoom.1.y > step);
-        } else {
-            for (upper, lower) in [(clear, zoom), (zoom, pan), (pan, follow)] {
-                assert_eq!(upper.1.x, lower.1.x);
-                assert!((upper.1.y - lower.1.y - step).abs() < 0.001);
-            }
         }
         for (upper, lower) in [(cycle, export), (export, text), (text, sound)] {
             assert_eq!(upper.1.x, lower.1.x);
@@ -1018,9 +1031,6 @@ fn counter_ink_indicator_keeps_its_gap_and_only_hides_the_dot_when_ink_is_off() 
                         i.group,
                         Group::Pen
                             | Group::Link
-                            | Group::Zoom
-                            | Group::Pan
-                            | Group::Follow
                             | Group::ClearInk
                             | Group::HubReturn
                             | Group::Controls

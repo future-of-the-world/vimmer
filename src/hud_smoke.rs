@@ -474,7 +474,7 @@ fn verify_pixels(
             .filter(|g| !matches!(g, Group::ClearInk | Group::Pen))
             .filter(|g| *g != Group::HubReturn || return_visible)
         {
-            let slot = group.slot(size, mode, &footer);
+            let slot = group.slot(size, mode, &footer, mode == Mode::Canvas);
             let mut y = slot.min.y + 2.0 * scale;
             while y < slot.max.y - 2.0 * scale {
                 let mut x = slot.min.x + 2.0 * scale;

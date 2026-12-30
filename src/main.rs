@@ -1564,8 +1564,8 @@ fn paint(
             SceneNode::ControlsLabel => footer.row(0),
             SceneNode::PenLabel => footer.pen(),
             SceneNode::LinkLabel => footer.link(),
-            SceneNode::ZoomLabel => footer.zoom(),
-            SceneNode::PanLabel => footer.pan(),
+            SceneNode::ZoomLabel => scene::NavigationHint::Zoom.position(size),
+            SceneNode::PanLabel => scene::NavigationHint::Pan.position(size),
             SceneNode::FollowLabel => {
                 if let (Some(mut text), Some(map)) = (text, map.as_deref()) {
                     let hint = map.follow_hint();
@@ -1573,7 +1573,7 @@ fn paint(
                         text.0 = hint.into();
                     }
                 }
-                footer.follow()
+                scene::NavigationHint::Follow.position(size)
             }
             #[cfg(any(test, target_arch = "wasm32"))]
             SceneNode::ExportLabel => footer.export(),

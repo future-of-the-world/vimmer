@@ -133,7 +133,13 @@ impl Group {
     }
 
     /// Maximum safe row bounds; the painted background hugs actual content.
-    fn slot(self, size: Vec2, mode: Mode, footer: &scene::FooterLayout) -> Rect {
+    fn slot(
+        self,
+        size: Vec2,
+        mode: Mode,
+        footer: &scene::FooterLayout,
+        canvas_navigation: bool,
+    ) -> Rect {
         let scale = scene::ui_scale(size);
         let width = size.x / scale;
         let (a, b) = match self {
@@ -143,15 +149,25 @@ impl Group {
                     Self::Mission => 51.0,
                     _ => 73.0,
                 };
-                (
-                    scene::header_position(size, 20.0, row + 11.0),
-                    scene::header_position(size, (width - 152.0).min(480.0), row - 11.0),
-                )
+                let mut right =
+                    scene::header_position(size, (width - 152.0).min(480.0), row - 11.0);
+                if self == Self::Coordinates
+                    && canvas_navigation
+                    && scene::NavigationHint::on_top_row(size)
+                {
+                    right.x = right
+                        .x
+                        .min(scene::NavigationHint::Zoom.slot(size).min.x - 8.0 * scale);
+                }
+                (scene::header_position(size, 20.0, row + 11.0), right)
             }
             Self::Mode => (
                 scene::header_position(size, width - 136.0, scene::HEADER_TOP_ROW + 11.0),
                 scene::header_position(size, width - 20.0, scene::HEADER_TOP_ROW - 11.0),
             ),
+            Self::Zoom => return scene::NavigationHint::Zoom.slot(size),
+            Self::Pan => return scene::NavigationHint::Pan.slot(size),
+            Self::Follow => return scene::NavigationHint::Follow.slot(size),
             Self::Counter => return counter_slot(size),
             Self::Charging => (
                 charging_row_min(size),
@@ -167,17 +183,11 @@ impl Group {
             | Self::ClearInk
             | Self::Pen
             | Self::Link
-            | Self::Zoom
-            | Self::Pan
-            | Self::Follow
             | Self::Export
             | Self::Text => {
                 let point = match self {
                     Self::Pen => footer.pen(),
                     Self::Link => footer.link(),
-                    Self::Zoom => footer.zoom(),
-                    Self::Pan => footer.pan(),
-                    Self::Follow => footer.follow(),
                     Self::Export => footer.export(),
                     Self::Text => footer.text(),
                     Self::ClearInk => footer.clear(),
@@ -194,15 +204,9 @@ impl Group {
                 } else {
                     10.0 * footer.text_scale
                 };
-                let width = match self {
-                    Self::Zoom => scene::FooterLayout::ZOOM_WIDTH,
-                    Self::Pan => scene::FooterLayout::PAN_WIDTH,
-                    Self::Follow => scene::FooterLayout::FOLLOW_WIDTH,
-                    _ => 160.0,
-                };
                 (
                     point - Vec2::new(4.0, half_height) * scale,
-                    point + Vec2::new(width - 4.0, half_height) * scale,
+                    point + Vec2::new(156.0, half_height) * scale,
                 )
             }
         };
@@ -493,13 +497,17 @@ fn paint(
         crate::map_view::display_pose(map.as_deref(), motion.pose(prefs.motion.reduced())).camera;
     let padding = PADDING * scale;
     let fullmap = map.as_ref().is_some_and(|m| m.active);
+    let canvas_navigation = mode == Mode::Canvas && !fullmap && !prefs.mobile_viewer;
     let coordinate_fit = texts
         .iter()
         .filter(|(node, world, _, _, text, _)| is_coordinate(*node, *world) && has_content(text))
         .map(|(node, world, layout, anchor, _, transform)| {
-            let slot = text_group(node, world)
-                .unwrap()
-                .slot(size, mode, &footer_layout);
+            let slot = text_group(node, world).unwrap().slot(
+                size,
+                mode,
+                &footer_layout,
+                canvas_navigation,
+            );
             fitting_scale(
                 Rect::from_corners(slot.min + padding, slot.max - padding),
                 transform.translation.truncate() - camera,
@@ -532,7 +540,7 @@ fn paint(
         {
             continue; // No text bounds means no paper island either.
         }
-        let slot = group.slot(size, mode, &footer_layout);
+        let slot = group.slot(size, mode, &footer_layout, canvas_navigation);
         let position = transform.translation.truncate() - camera;
         let in_footer = matches!(
             group,
@@ -545,9 +553,6 @@ fn paint(
                 | Group::ClearInk
                 | Group::Pen
                 | Group::Link
-                | Group::Zoom
-                | Group::Pan
-                | Group::Follow
                 | Group::Export
                 | Group::Text
         );
@@ -666,7 +671,7 @@ mod tests {
     fn row_slots_stay_separate_inside_the_header_and_footer() {
         assert_eq!(PAPER.alpha(), 1.0);
         assert_ne!(PAPER, KEYCAP);
-        let strip_edges = [551.0, 552.0, 874.0, 875.0].map(|width| Vec2::new(width, 640.0));
+        let strip_edges = [623.0, 624.0].map(|width| Vec2::new(width, 640.0));
         for (size, (mode, can_return_to_hub)) in
             SIZES.into_iter().chain(strip_edges).flat_map(|size| {
                 [
@@ -682,7 +687,8 @@ mod tests {
             let slots: Vec<_> = Group::ALL
                 .into_iter()
                 .filter(|group| {
-                    (!matches!(group, Group::HubReturn) || can_return_to_hub)
+                    !(mode == Mode::Canvas && *group == Group::Mission)
+                        && (!matches!(group, Group::HubReturn) || can_return_to_hub)
                         && (!matches!(
                             group,
                             Group::ClearInk
@@ -695,12 +701,14 @@ mod tests {
                                 | Group::Text
                         ) || mode == Mode::Canvas)
                 })
-                .map(|group| group.slot(size, mode, &footer))
+                .map(|group| (group, group.slot(size, mode, &footer, mode == Mode::Canvas)))
                 .collect();
-            for (index, slot) in slots.iter().enumerate() {
+            for (index, (group, slot)) in slots.iter().enumerate() {
                 assert!(slot.min.cmpgt(-size * 0.5).all());
                 assert!(slot.max.cmplt(size * 0.5).all());
-                if index < 4 {
+                if group.read_only_header()
+                    || matches!(group, Group::Zoom | Group::Pan | Group::Follow)
+                {
                     assert!(slot.min.y >= size.y * 0.5 - scene::header_height(size));
                 } else {
                     let mut top = -size.y * 0.5 + scene::footer_height(size);
@@ -709,7 +717,7 @@ mod tests {
                     }
                     assert!(slot.max.y <= top);
                 }
-                for other in &slots[index + 1..] {
+                for (_, other) in &slots[index + 1..] {
                     let overlap = slot.intersect(*other).size();
                     assert!(
                         overlap.x <= 0.001 || overlap.y <= 0.001,
