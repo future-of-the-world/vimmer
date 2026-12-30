@@ -1109,7 +1109,7 @@ fn ascii_footer_and_drawn_arrows_fit_without_overlap() {
                             if following {
                                 "unfollow  \\"
                             } else {
-                                "follow    \\"
+                                "  follow  \\"
                             }
                         ),
                         FullNode::Text(4) => {

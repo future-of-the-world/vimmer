@@ -574,10 +574,11 @@ impl MapState {
         } else {
             !self.canvas_parked()
         };
+        // Reserve the prefix so only "un" toggles, not the action or its keycap.
         if following {
             "unfollow  \\"
         } else {
-            "follow    \\"
+            "  follow  \\"
         }
     }
     #[cfg(any(not(target_arch = "wasm32"), test))]
@@ -1334,7 +1335,7 @@ mod tests {
             assert_eq!(s.framing, Framing::Follow);
             assert_eq!(s.follow_hint(), "unfollow  \\");
             s.framing = Framing::Inspect;
-            assert!(s.follow_hint() == "follow    \\");
+            assert_eq!(s.follow_hint(), "  follow  \\");
             s.advance(press(7), c, 3);
             assert_eq!(s.framing, Framing::Follow);
             assert_eq!(s.projection(c).unwrap().pitch, pitch);

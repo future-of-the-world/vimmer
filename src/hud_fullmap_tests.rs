@@ -775,7 +775,7 @@ fn navigation_strip_stacks_only_when_needed_and_follows_control_visibility() {
         assert_eq!(app.world().get::<Children>(pan.0).unwrap().len(), 4);
         assert_eq!(app.world().get::<Children>(follow.0).unwrap().len(), 1);
         for (key, hint) in [
-            (KeyCode::ArrowRight, "follow    \\"),
+            (KeyCode::ArrowRight, "  follow  \\"),
             (KeyCode::Backslash, "unfollow  \\"),
         ] {
             crate::tests::tap(&mut app, &[key]);
