@@ -20,9 +20,7 @@
             stroke-linecap="round"/>
       <g id="vimmy-open-mouth" opacity="0">
         <ellipse cx="49" cy="65" rx="2.5" ry="3.3"
-                 fill="none" stroke="#E5E8DC" stroke-width="3.2"/>
-        <ellipse cx="49" cy="65" rx="2.5" ry="3.3"
-                 fill="none" stroke="#303532" stroke-width="1.6"/>
+                 fill="none" stroke="#BBC5B1" stroke-width="1.7"/>
       </g>
     </g>
   </g>

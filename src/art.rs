@@ -469,7 +469,7 @@ mod tests {
     #[test]
     fn circular_svg_tessellates_original_face_and_hollow_mouth_variant() {
         let shapes = shapes();
-        assert_eq!(shapes.len(), 8);
+        assert_eq!(shapes.len(), 7);
         let doc = roxmltree::Document::parse(SVG).unwrap();
         let body = doc
             .descendants()
@@ -537,12 +537,13 @@ mod tests {
             .children()
             .filter(|n| n.has_tag_name("ellipse"))
             .collect();
-        assert_eq!(strokes.len(), 2);
-        for stroke in strokes {
-            assert_eq!(stroke.attribute("fill"), Some("none"));
-            assert_eq!((attr(stroke, "cx"), attr(stroke, "cy")), (49.0, 65.0));
-            assert!(attr(stroke, "ry") > attr(stroke, "rx"));
-        }
+        assert_eq!(strokes.len(), 1);
+        let stroke = strokes[0];
+        assert_eq!(stroke.attribute("fill"), Some("none"));
+        assert_eq!(stroke.attribute("stroke"), grin.attribute("stroke"));
+        assert_eq!(attr(stroke, "stroke-width"), attr(grin, "stroke-width"));
+        assert_eq!((attr(stroke, "cx"), attr(stroke, "cy")), (49.0, 65.0));
+        assert!(attr(stroke, "ry") > attr(stroke, "rx"));
     }
 
     #[test]

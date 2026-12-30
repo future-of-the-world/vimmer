@@ -134,7 +134,7 @@ fn link_ghost_previews_one_landing_and_swaps_the_mouth_only_during_capture() {
                 }
             }
         }
-        assert_eq!(count, 4);
+        assert_eq!(count, 3);
         if offset.is_some() {
             assert_eq!(motion(&app).moves(), 0);
             assert_eq!(motion(&app).cell, [0, 0]);
