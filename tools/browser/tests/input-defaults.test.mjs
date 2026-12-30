@@ -215,13 +215,14 @@ test('only bindings for the active Vimmer mode are claimed', () => {
   expect(['Backspace', 'Delete', 'ArrowDown'], false);
 });
 
-test('only logical semicolons are claimed when typed links are available', () => {
+test('only physical semicolons are claimed when typed links are available', () => {
   const { canvas, document, state } = fixture();
   for (const scope of [4 | 32, 2 | 4 | 32]) {
     state.scope = scope;
     shortcut(canvas, { code: 'Semicolon', key: ';' }, true);
     shortcut(canvas, { code: 'Digit0', key: ')', shiftKey: true }, false);
-    shortcut(canvas, { code: 'BracketRight', key: ';' }, true); // Another layout.
+    shortcut(canvas, { code: 'BracketRight', key: ';' }, false);
+    for (const key of ['ж', 'ك', 'm', 'ö']) shortcut(canvas, { code: 'Semicolon', key }, true);
     shortcut(canvas, { code: 'Digit9', key: '9' }, false);
     shortcut(canvas, { code: 'Digit0', key: '0' }, false);
     shortcut(canvas, { code: 'Semicolon', key: ';', isComposing: true }, false);

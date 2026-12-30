@@ -177,14 +177,14 @@ detail.addEventListener('keydown', event => {
     event.altKey ||
     event.shiftKey ||
     event.metaKey ||
-    !['j', 'k'].includes(event.key)
+    !['KeyJ', 'KeyK'].includes(event.code)
   )
     return;
   const actions = reveal.disabled ? [detailPicture, detailTon] : [detailPicture, reveal, detailTon];
   const index = actions.indexOf(event.target);
   if (index < 0 && event.target !== detail) return;
   event.preventDefault();
-  actions[index + (event.key === 'j' ? 1 : -1)]?.focus();
+  actions[index + (event.code === 'KeyJ' ? 1 : -1)]?.focus();
 });
 bindBackdropDismiss(detail, () => detail.close());
 detail.addEventListener('close', () => {
@@ -506,7 +506,7 @@ function navigateDrawings(key, active) {
   const index = visible.indexOf(active);
   const filter = activeFilter();
   if (index < 0) {
-    if (key !== 'l' || (active !== document.body && active !== mine)) return false;
+    if (key !== 'KeyL' || (active !== document.body && active !== mine)) return false;
     (visible[0] ?? filter).focus();
     return true;
   }
@@ -517,16 +517,16 @@ function navigateDrawings(key, active) {
   const column = index % columns;
   let next;
   switch (key) {
-    case 'h':
+    case 'KeyH':
       next = column ? visible[index - 1] : filter;
       break;
-    case 'l':
+    case 'KeyL':
       if (column + 1 < columns) next = visible[index + 1];
       break;
-    case 'j':
+    case 'KeyJ':
       next = visible[index + columns];
       break;
-    case 'k':
+    case 'KeyK':
       next = finding && index < columns ? query : visible[index - columns];
       break;
   }
@@ -604,20 +604,22 @@ document.addEventListener('keydown', event => {
   if (active?.isContentEditable || active?.closest('input, textarea, select')) return;
 
   if (modalOpen()) return;
-  if (event.key === '/' || (active === find && ['l', 'Enter'].includes(event.key))) {
+  if (event.code === 'Slash' || (active === find && (event.code === 'KeyL' || event.key === 'Enter'))) {
     event.preventDefault();
     enterFind(active, true);
     return;
   }
-  if ((event.key === 'j' && (active === mine || active === document.body)) || (event.key === 'k' && active === find)) {
+  if (
+    (event.code === 'KeyJ' && (active === mine || active === document.body)) ||
+    (event.code === 'KeyK' && active === find)
+  ) {
     event.preventDefault();
-    (event.key === 'j' ? find : mine).focus();
+    (event.code === 'KeyJ' ? find : mine).focus();
     return;
   }
-  if (!['h', 'j', 'k', 'l', 'Enter', 'Backspace', 'Delete'].includes(event.key)) return;
   if (active === find) return;
 
-  if ('hjkl'.includes(event.key) && navigateDrawings(event.key, active)) {
+  if (['KeyH', 'KeyJ', 'KeyK', 'KeyL'].includes(event.code) && navigateDrawings(event.code, active)) {
     event.preventDefault();
     return;
   }
@@ -1268,7 +1270,7 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local, i
       return;
     }
     if (active === input && !input.readOnly) {
-      if (event.key === 'i') {
+      if (event.code === 'KeyI') {
         // A held shortcut must not spill its repeats into the newly focused field.
         if (event.repeat && enteredWithI) event.preventDefault();
         else enteredWithI = false;
@@ -1281,13 +1283,13 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local, i
       return;
     }
     if (event.repeat && event.key === 'Enter') event.preventDefault();
-    if (!input.disabled && (event.key === 'i' || (active === input && event.key === 'Enter'))) {
+    if (!input.disabled && (event.code === 'KeyI' || (active === input && event.key === 'Enter'))) {
       event.preventDefault();
-      if (!event.repeat) editName(event.key === 'i');
+      if (!event.repeat) editName(event.code === 'KeyI');
       return;
     }
-    const previous = event.key === 'k' || event.key === 'h';
-    const next = event.key === 'j' || event.key === 'l';
+    const previous = event.code === 'KeyK' || event.code === 'KeyH';
+    const next = event.code === 'KeyJ' || event.code === 'KeyL';
     if (!previous && !next) return;
     event.preventDefault();
     if (event.repeat) return;

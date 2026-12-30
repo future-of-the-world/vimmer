@@ -25,8 +25,27 @@ pub(crate) fn plain_key(keys: &ButtonInput<KeyCode>) -> bool {
     !cfg!(target_arch = "wasm32") || !keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])
 }
 
-// The physical chord adapter remains layout-independent. Explicit links use
-// logical characters, including semicolons on non-US keyboard layouts.
+// Links use the same physical positions as live controls, including dead keys.
+fn link_character(code: KeyCode, logical: &Key) -> Option<char> {
+    Some(match code {
+        KeyCode::Semicolon => ';',
+        KeyCode::Quote => '\'',
+        KeyCode::KeyA => 'a',
+        KeyCode::KeyS => 's',
+        KeyCode::KeyD => 'd',
+        KeyCode::KeyF => 'f',
+        KeyCode::KeyG => 'g',
+        KeyCode::KeyH => 'h',
+        KeyCode::KeyJ => 'j',
+        KeyCode::KeyK => 'k',
+        KeyCode::KeyL => 'l',
+        KeyCode::Space => ' ',
+        // Reject invalid printable input without interpreting a translated command.
+        _ if matches!(logical, Key::Character(_)) => char::REPLACEMENT_CHARACTER,
+        _ => return None,
+    })
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct TypedDirections {
     links: vimmer_script::LinkState,
@@ -80,15 +99,9 @@ impl TypedDirections {
         !self.moves.is_empty()
     }
 
-    fn press(&mut self, code: KeyCode, character: Option<&str>) {
-        let link = character == Some(";");
-        let direction = matches!(
-            character,
-            Some("h" | "j" | "k" | "l" | "a" | "s" | "d" | "f" | "g" | "'")
-        );
-        // The live interrupt stays available, unless this layout puts a
-        // script character on its physical key and we're entering a link.
-        let interrupt = code == KeyCode::KeyC && !(link || self.capturing() && direction);
+    fn press(&mut self, code: KeyCode, character: Option<char>) {
+        let link = character == Some(';');
+        let interrupt = code == KeyCode::KeyC;
         let consume = link || (self.capturing() && character.is_some() && !interrupt);
         self.frame.consumed.retain(|&key| key != code);
         if consume {
@@ -103,22 +116,20 @@ impl TypedDirections {
             return;
         }
         self.frame.edited = true;
-        if self.group.len() + character.len() > command::MAX_TEXT_BYTES {
+        if self.group.len() + character.len_utf8() > command::MAX_TEXT_BYTES {
             self.cancel_link();
             return;
         }
-        self.group.push_str(character);
-        for c in character.chars() {
-            if self.links.feed(c) && !self.capturing() {
-                if self.moves.len() < 32
-                    && let Some(mut commands) = command::parse(&self.group)
-                    && commands.len() == 1
-                {
-                    self.moves.push_back(commands.pop().unwrap());
-                }
-                self.group.clear();
-                self.preview_delta = [0; 2];
+        self.group.push(character);
+        if self.links.feed(character) && !self.capturing() {
+            if self.moves.len() < 32
+                && let Some(mut commands) = command::parse(&self.group)
+                && commands.len() == 1
+            {
+                self.moves.push_back(commands.pop().unwrap());
             }
+            self.group.clear();
+            self.preview_delta = [0; 2];
         }
     }
 }
@@ -191,11 +202,7 @@ fn read_typed_directions(
                     && !event.repeat
                     && !modifiers.iter().any(|&down| down)
                 {
-                    let character = match &event.logical_key {
-                        Key::Character(text) => Some(text.as_str()),
-                        Key::Space => Some(" "),
-                        _ => None,
-                    };
+                    let character = link_character(event.key_code, &event.logical_key);
                     typed.press(event.key_code, character);
                     edited_link |= typed.capturing() && character.is_some();
                 }

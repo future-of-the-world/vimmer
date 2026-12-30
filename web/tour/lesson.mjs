@@ -15,6 +15,11 @@ const keys = {
   "'": 'apostrophe (reverse ink)',
   ';': 'semicolon (link)',
 };
+const practiceKeys = new Map([
+  ...[...'hjklasdfg'].map(letter => [`Key${letter.toUpperCase()}`, letter]),
+  ['Quote', "'"],
+  ['Semicolon', ';'],
+]);
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 let closePractice, jumpScrollY;
 
@@ -140,9 +145,11 @@ function addPractice(guide, source, index) {
         updateStatus();
         draw();
       }
-    } else if (event.key.length === 1 && event.key !== ' ') {
+    } else {
+      const command = practiceKeys.get(event.code);
+      if (!command && (event.key.length !== 1 || event.key === ' ')) return;
       event.preventDefault();
-      if (!event.repeat) enter(event.key);
+      if (!event.repeat) enter(command);
     }
   });
   function setPracticeOpen(open) {
@@ -240,7 +247,7 @@ if (/^[1-9][0-9]*$/.test(returnLesson ?? '')) {
 }
 
 document.addEventListener('keydown', event => {
-  if (!['h', 'j', 'k', 'l', 'Enter', 'Escape'].includes(event.key)) return;
+  if (!['KeyH', 'KeyJ', 'KeyK', 'KeyL'].includes(event.code) && !['Enter', 'Escape'].includes(event.key)) return;
   if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
     return;
   if (event.key === 'Escape') {
@@ -257,7 +264,7 @@ document.addEventListener('keydown', event => {
   if (active.isContentEditable || (!onPage && !active.matches('.guide h2, .guide-actions :is(button, a)'))) return;
 
   const guide = active.closest('.guide');
-  if (event.key === 'h' || event.key === 'l' || event.key === 'Enter') {
+  if (event.code === 'KeyH' || event.code === 'KeyL' || event.key === 'Enter') {
     const enter = event.key === 'Enter';
     // Buttons and links handle Enter natively when they have focus.
     if (enter && !onPage && !headings.includes(active)) return;
@@ -266,7 +273,7 @@ document.addEventListener('keydown', event => {
     event.preventDefault();
     if (enter && event.repeat) return;
     const action = lesson.querySelector(
-      enter ? '.guide-actions .is-selected' : event.key === 'h' ? '.guide-try' : '.guide-play',
+      enter ? '.guide-actions .is-selected' : event.code === 'KeyH' ? '.guide-try' : '.guide-play',
     );
     action.focus();
     jumpScrollY = window.scrollY;
@@ -278,7 +285,7 @@ document.addEventListener('keydown', event => {
   // the end of the page prevents its card from aligning with the viewport top.
   const focused = jumpScrollY === window.scrollY ? guides.indexOf(guide) : -1;
   const current = focused < 0 ? lessonAtScroll() : focused;
-  const next = event.key === 'j' ? current + 1 : Math.max(0, current - 1);
+  const next = event.code === 'KeyJ' ? current + 1 : Math.max(0, current - 1);
   event.preventDefault();
   if (!guides[next]) return;
   focusLesson(next);

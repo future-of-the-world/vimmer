@@ -31,9 +31,9 @@ document.addEventListener('keydown', event => {
   const onPage = active === document.body;
   if (!onPage && !links.includes(active)) return;
 
-  if (event.key === 'h' || event.key === 'l') {
+  if (event.code === 'KeyH' || event.code === 'KeyL') {
     event.preventDefault();
-    const offset = event.key === 'h' ? -1 : 1;
+    const offset = event.code === 'KeyH' ? -1 : 1;
     const next = Math.max(0, Math.min(links.length - 1, selected + offset));
     links[next].focus();
   } else if (event.key === 'Enter' && onPage) {

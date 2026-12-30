@@ -292,18 +292,38 @@ fn two_links_in_one_update_stay_separate() {
 }
 
 #[test]
-fn typed_direction_takes_precedence_over_its_physical_key_binding() {
+fn linked_moves_follow_physical_keys_across_layouts() {
+    for labels in ["жрож", "كاتك", "mhjm", "öhjö"] {
+        let mut app = canvas();
+        for (physical, label) in ";hj;".chars().zip(labels.chars()) {
+            for state in [ButtonState::Pressed, ButtonState::Released] {
+                key(
+                    &mut app,
+                    text_key(physical),
+                    Key::Character(label.to_string().into()),
+                    state,
+                    false,
+                );
+            }
+        }
+        advance(&mut app, 0.0);
+        assert_eq!(motion(&app).cell, [-1, -1]);
+    }
+}
+
+#[test]
+fn translated_semicolon_does_not_override_interrupt() {
     let mut app = canvas();
     type_text(&mut app, ";h");
     key(
         &mut app,
         KeyCode::KeyC,
-        Key::Character("j".into()),
+        Key::Character(";".into()),
         ButtonState::Pressed,
         false,
     );
-    type_text(&mut app, ";");
-    assert_eq!(motion(&app).cell, [-1, -1]);
+    advance(&mut app, 0.0);
+    assert_eq!(motion(&app).cell, [0, 0]);
 }
 
 #[test]

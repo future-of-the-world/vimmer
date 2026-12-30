@@ -241,7 +241,7 @@ export function installTextDrawing(canvas, hud, keyboardScope, limits, queue, fu
   });
   canvas.addEventListener('keydown', event => {
     if (
-      event.key !== 't' ||
+      event.code !== 'KeyT' ||
       event.repeat ||
       event.isComposing ||
       event.defaultPrevented ||
