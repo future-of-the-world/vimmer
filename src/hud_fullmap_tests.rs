@@ -734,15 +734,13 @@ fn navigation_is_centered_in_the_canvas_header_and_follows_control_visibility() 
     for size in [Vec2::new(440.0, 320.0), Vec2::new(960.0, 640.0)] {
         let mut app = app(Mode::Canvas, size, 0);
         let mut query = app.world_mut().query::<(Entity, &SceneNode, &Transform)>();
-        let [cycle, export, text, sound, clear, zoom, pan, follow] = [
+        let [cycle, export, text, sound, clear, toolbar] = [
             SceneNode::HoldLabel,
             SceneNode::ExportLabel,
             SceneNode::TextLabel,
             SceneNode::SoundLabel,
             SceneNode::ClearInkLabel,
-            SceneNode::ZoomLabel,
-            SceneNode::PanLabel,
-            SceneNode::FollowLabel,
+            SceneNode::NavigationLabel,
         ]
         .map(|kind| {
             query
@@ -753,35 +751,26 @@ fn navigation_is_centered_in_the_canvas_header_and_follows_control_visibility() 
         });
         assert_eq!(app.world().get::<Text2d>(export.0).unwrap().0, "e / export");
         assert_eq!(app.world().get::<Text2d>(text.0).unwrap().0, "t / text");
-        assert_eq!(
-            app.world().get::<Text2d>(zoom.0).unwrap().0,
-            "i o / zoom - +"
-        );
+        let label = &app.world().get::<Text2d>(toolbar.0).unwrap().0;
+        assert_eq!(label.len(), 41);
+        assert!(label.starts_with("i o  zoom - +"));
+        assert!(label.ends_with("pan   \\  unfollow"));
+        assert!(!label.contains('/'));
         let step = export.1.y - text.1.y;
         let pitch = if size.y < 360.0 { 12.8 } else { 15.0 };
         assert!((step - pitch).abs() < 0.001);
-        for (entity, _) in [zoom, pan, follow] {
-            assert_eq!(
-                app.world().get::<Transform>(entity).unwrap().scale.x,
-                scene::ui_scale(size)
-            );
-        }
-        let camera = app.world().resource::<Motion>().pose(false).camera;
-        assert_eq!(app.world().get::<Text2d>(pan.0).unwrap().0.trim(), "/ pan");
         assert_eq!(
-            app.world().get::<Text2d>(follow.0).unwrap().0,
-            "unfollow  \\"
+            app.world().get::<Transform>(toolbar.0).unwrap().scale.x,
+            scene::ui_scale(size)
         );
+        let camera = app.world().resource::<Motion>().pose(false).camera;
         assert_eq!(clear.1.y - camera.y, -size.y * 0.5 + 12.0);
         let row = if size.x == 440.0 {
             51.0
         } else {
             scene::HEADER_TOP_ROW
         };
-        assert_eq!(follow.1.y - camera.y, size.y * 0.5 - row);
-        assert_eq!(zoom.1.y, pan.1.y);
-        assert_eq!(pan.1.y, follow.1.y);
-        assert!(zoom.1.x < pan.1.x && pan.1.x < follow.1.x);
+        assert_eq!(toolbar.1.y - camera.y, size.y * 0.5 - row);
         let mut cards = app.world_mut().query::<&Island>();
         let mut card = |group| {
             cards
@@ -791,33 +780,28 @@ fn navigation_is_centered_in_the_canvas_header_and_follows_control_visibility() 
                 .rectangle
                 .unwrap()
         };
-        let strip = card(Group::Zoom).union(card(Group::Follow));
+        let strip = card(Group::Navigation);
         assert!(strip.center().x.abs() < 1.0);
         for corner in [Group::Coordinates, Group::Mode] {
             assert!(strip.intersect(card(corner)).is_empty());
         }
-        assert_eq!(app.world().get::<Children>(pan.0).unwrap().len(), 4);
-        assert_eq!(app.world().get::<Children>(follow.0).unwrap().len(), 1);
+        // Four arrows and two separators share the same visibility and scale.
+        assert_eq!(app.world().get::<Children>(toolbar.0).unwrap().len(), 6);
         for (key, hint) in [
-            (KeyCode::ArrowRight, "  follow  \\"),
-            (KeyCode::Backslash, "unfollow  \\"),
+            (KeyCode::ArrowRight, "\\    follow"),
+            (KeyCode::Backslash, "\\  unfollow"),
         ] {
             crate::tests::tap(&mut app, &[key]);
-            assert_eq!(app.world().get::<Text2d>(follow.0).unwrap().0, hint);
+            let label = &app.world().get::<Text2d>(toolbar.0).unwrap().0;
+            assert_eq!(label.len(), 41);
+            assert!(label.ends_with(hint));
         }
         for (upper, lower) in [(cycle, export), (export, text), (text, sound)] {
             assert_eq!(upper.1.x, lower.1.x);
             assert!((upper.1.y - lower.1.y - step).abs() < 0.001);
         }
         let mut islands = app.world_mut().query::<(Entity, &Island)>();
-        let papers = [
-            Group::Export,
-            Group::Text,
-            Group::Zoom,
-            Group::Pan,
-            Group::Follow,
-        ]
-        .map(|group| {
+        let papers = [Group::Export, Group::Text, Group::Navigation].map(|group| {
             islands
                 .iter(app.world())
                 .find(|(_, island)| island.group == group && island.rectangle.is_some())
@@ -835,10 +819,7 @@ fn navigation_is_centered_in_the_canvas_header_and_follows_control_visibility() 
             } else {
                 Visibility::Inherited
             };
-            for (label, paper) in [export.0, text.0, zoom.0, pan.0, follow.0]
-                .into_iter()
-                .zip(papers)
-            {
+            for (label, paper) in [export.0, text.0, toolbar.0].into_iter().zip(papers) {
                 assert_eq!(app.world().get::<Visibility>(label), Some(&expected));
                 assert_eq!(
                     app.world()

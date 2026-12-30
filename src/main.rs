@@ -97,9 +97,7 @@ enum SceneNode {
     ClearInkLabel,
     PenLabel,
     LinkLabel,
-    ZoomLabel,
-    PanLabel,
-    FollowLabel,
+    NavigationLabel,
     #[cfg(any(test, target_arch = "wasm32"))]
     ExportLabel,
     #[cfg(any(test, target_arch = "wasm32"))]
@@ -673,7 +671,6 @@ fn setup(
     for (node, label) in [
         (SceneNode::PenLabel, "' / ink"),
         (SceneNode::LinkLabel, "; / link"),
-        (SceneNode::ZoomLabel, "i o / zoom - +"),
     ] {
         spawn_text(&mut commands, node, label, 12.0, Anchor::CENTER_LEFT);
     }
@@ -711,32 +708,35 @@ fn setup(
     let key_mesh = meshes.add(art::key_mesh());
     let arrow_mesh = meshes.add(art::arrow_mesh());
     let arrow_material = materials.add(INK);
-    // Reserve seven monospace cells for the four drawn arrow keys.
-    let pan = spawn_text(
+    let toolbar = spawn_text(
         &mut commands,
-        SceneNode::PanLabel,
-        "       / pan",
-        12.0,
-        Anchor::CENTER_LEFT,
+        SceneNode::NavigationLabel,
+        "",
+        scene::HEADER_FONT_SIZE,
+        Anchor::CENTER,
     );
+    // The 41-cell label reserves eight cells before "pan" for the drawn arrows.
+    let cell = scene::HEADER_FONT_SIZE * 0.6;
     for direction in Direction::ALL {
         let delta = direction.delta();
         commands.spawn((
-            ChildOf(pan),
+            ChildOf(toolbar),
             Mesh2d(arrow_mesh.clone()),
             MeshMaterial2d(arrow_material.clone()),
-            Transform::from_xyz(4.0 + direction.index() as f32 * 12.0, 0.0, 0.1)
+            Transform::from_xyz(-4.0 * cell + direction.index() as f32 * 13.0, 0.0, 0.1)
                 .with_rotation(Quat::from_rotation_z(delta.y.atan2(delta.x))),
         ));
     }
-    let follow = spawn_text(
-        &mut commands,
-        SceneNode::FollowLabel,
-        "",
-        12.0,
-        Anchor::CENTER_LEFT,
-    );
-    art::follow_key(&mut commands, follow, &mut meshes, arrow_material.clone());
+    let divider = meshes.add(Rectangle::new(1.0, 11.0));
+    let muted_ink = materials.add(INK.with_alpha(0.28));
+    for offset in [-6.0, 8.0] {
+        commands.spawn((
+            ChildOf(toolbar),
+            Mesh2d(divider.clone()),
+            MeshMaterial2d(muted_ink.clone()),
+            Transform::from_xyz(offset * cell, 0.0, 0.1),
+        ));
+    }
     let keycap = materials.add(hud::KEYCAP);
     commands.insert_resource(KeycapMaterials {
         normal: keycap.clone(),
@@ -1564,16 +1564,19 @@ fn paint(
             SceneNode::ControlsLabel => footer.row(0),
             SceneNode::PenLabel => footer.pen(),
             SceneNode::LinkLabel => footer.link(),
-            SceneNode::ZoomLabel => scene::NavigationHint::Zoom.position(size),
-            SceneNode::PanLabel => scene::NavigationHint::Pan.position(size),
-            SceneNode::FollowLabel => {
+            SceneNode::NavigationLabel => {
                 if let (Some(mut text), Some(map)) = (text, map.as_deref()) {
-                    let hint = map.follow_hint();
+                    // Keep the action and key aligned when the "un" prefix disappears.
+                    let hint = if map.canvas_parked() {
+                        "i o  zoom - +           pan   \\    follow"
+                    } else {
+                        "i o  zoom - +           pan   \\  unfollow"
+                    };
                     if text.0 != hint {
                         text.0 = hint.into();
                     }
                 }
-                scene::NavigationHint::Follow.position(size)
+                scene::navigation_slot(size).center()
             }
             #[cfg(any(test, target_arch = "wasm32"))]
             SceneNode::ExportLabel => footer.export(),

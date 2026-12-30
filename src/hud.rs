@@ -59,15 +59,13 @@ enum Group {
     ClearInk,
     Pen,
     Link,
-    Zoom,
-    Pan,
-    Follow,
+    Navigation,
     Export,
     Text,
 }
 
 impl Group {
-    const ALL: [Self; 21] = [
+    const ALL: [Self; 19] = [
         Self::Coordinates,
         Self::Mission,
         Self::Clock,
@@ -84,9 +82,7 @@ impl Group {
         Self::ClearInk,
         Self::Pen,
         Self::Link,
-        Self::Zoom,
-        Self::Pan,
-        Self::Follow,
+        Self::Navigation,
         Self::Export,
         Self::Text,
     ];
@@ -101,9 +97,7 @@ impl Group {
     fn available(self, motion: &Motion, mode: Mode) -> bool {
         match self {
             Self::HubReturn => mode.holds_to_hub(),
-            Self::ClearInk | Self::Pen | Self::Link | Self::Zoom | Self::Pan | Self::Follow => {
-                mode == Mode::Canvas
-            }
+            Self::ClearInk | Self::Pen | Self::Link | Self::Navigation => mode == Mode::Canvas,
             Self::Export | Self::Text => scene::FooterLayout::HAS_EXPORT && mode == Mode::Canvas,
             Self::Cycle => motion.recording(),
             Self::EndCycle => motion.recording() && motion.has_nested_cycle(),
@@ -123,7 +117,7 @@ impl Group {
                 && game.is_some_and(|game| game.mode == Mode::Canvas)
                 && buffer.is_some_and(|buffer| buffer.playing(motion) || buffer.finishing());
         }
-        if matches!(self, Self::Zoom | Self::Pan | Self::Follow) && mobile {
+        if self == Self::Navigation && mobile {
             return false;
         }
         if self == Self::HubReturn {
@@ -153,11 +147,11 @@ impl Group {
                     scene::header_position(size, (width - 152.0).min(480.0), row - 11.0);
                 if self == Self::Coordinates
                     && canvas_navigation
-                    && scene::NavigationHint::on_top_row(size)
+                    && scene::navigation_on_top_row(size)
                 {
                     right.x = right
                         .x
-                        .min(scene::NavigationHint::Zoom.slot(size).min.x - 8.0 * scale);
+                        .min(scene::navigation_slot(size).min.x - 8.0 * scale);
                 }
                 (scene::header_position(size, 20.0, row + 11.0), right)
             }
@@ -165,9 +159,7 @@ impl Group {
                 scene::header_position(size, width - 136.0, scene::HEADER_TOP_ROW + 11.0),
                 scene::header_position(size, width - 20.0, scene::HEADER_TOP_ROW - 11.0),
             ),
-            Self::Zoom => return scene::NavigationHint::Zoom.slot(size),
-            Self::Pan => return scene::NavigationHint::Pan.slot(size),
-            Self::Follow => return scene::NavigationHint::Follow.slot(size),
+            Self::Navigation => return scene::navigation_slot(size),
             Self::Counter => return counter_slot(size),
             Self::Charging => (
                 charging_row_min(size),
@@ -330,9 +322,7 @@ fn text_group(node: Option<&SceneNode>, world: Option<&WorldNode>) -> Option<Gro
         (Some(SceneNode::ClearInkLabel), _) => Some(Group::ClearInk),
         (Some(SceneNode::PenLabel), _) => Some(Group::Pen),
         (Some(SceneNode::LinkLabel), _) => Some(Group::Link),
-        (Some(SceneNode::ZoomLabel), _) => Some(Group::Zoom),
-        (Some(SceneNode::PanLabel), _) => Some(Group::Pan),
-        (Some(SceneNode::FollowLabel), _) => Some(Group::Follow),
+        (Some(SceneNode::NavigationLabel), _) => Some(Group::Navigation),
         #[cfg(any(test, target_arch = "wasm32"))]
         (Some(SceneNode::ExportLabel), _) => Some(Group::Export),
         #[cfg(any(test, target_arch = "wasm32"))]
@@ -556,7 +546,9 @@ fn paint(
                 | Group::Export
                 | Group::Text
         );
-        let padding = if in_footer && mode == Mode::Canvas {
+        let padding = if group == Group::Navigation {
+            Vec2::new(8.0, PADDING.y) * scale
+        } else if in_footer && mode == Mode::Canvas {
             Vec2::new(PADDING.x, 1.0) * scale
         } else {
             padding
@@ -694,9 +686,7 @@ mod tests {
                             Group::ClearInk
                                 | Group::Pen
                                 | Group::Link
-                                | Group::Zoom
-                                | Group::Pan
-                                | Group::Follow
+                                | Group::Navigation
                                 | Group::Export
                                 | Group::Text
                         ) || mode == Mode::Canvas)
@@ -706,9 +696,7 @@ mod tests {
             for (index, (group, slot)) in slots.iter().enumerate() {
                 assert!(slot.min.cmpgt(-size * 0.5).all());
                 assert!(slot.max.cmplt(size * 0.5).all());
-                if group.read_only_header()
-                    || matches!(group, Group::Zoom | Group::Pan | Group::Follow)
-                {
+                if group.read_only_header() || *group == Group::Navigation {
                     assert!(slot.min.y >= size.y * 0.5 - scene::header_height(size));
                 } else {
                     let mut top = -size.y * 0.5 + scene::footer_height(size);
@@ -1279,9 +1267,7 @@ mod tests {
             SceneNode::ClearInkLabel,
             SceneNode::PenLabel,
             SceneNode::LinkLabel,
-            SceneNode::ZoomLabel,
-            SceneNode::PanLabel,
-            SceneNode::FollowLabel,
+            SceneNode::NavigationLabel,
             SceneNode::ExportLabel,
             SceneNode::TextLabel,
             SceneNode::SoundLabel,
@@ -1373,9 +1359,7 @@ mod tests {
                             | SceneNode::ClearInkLabel
                             | SceneNode::PenLabel
                             | SceneNode::LinkLabel
-                            | SceneNode::ZoomLabel
-                            | SceneNode::PanLabel
-                            | SceneNode::FollowLabel
+                            | SceneNode::NavigationLabel
                             | SceneNode::ExportLabel
                             | SceneNode::TextLabel
                     )
@@ -1386,9 +1370,7 @@ mod tests {
                             | Group::ClearInk
                             | Group::Pen
                             | Group::Link
-                            | Group::Zoom
-                            | Group::Pan
-                            | Group::Follow
+                            | Group::Navigation
                             | Group::Export
                             | Group::Text
                     )

@@ -344,43 +344,20 @@ pub fn footer_text_scale(size: Vec2) -> f32 {
     if size.y < 360.0 { 0.8 } else { 1.0 }
 }
 
-/// Center the three fixed-width hints as one strip. At narrow widths they
-/// use the otherwise empty Canvas mission row below the two corner labels.
-pub enum NavigationHint {
-    Zoom,
-    Pan,
-    Follow,
+/// The toolbar uses the empty Canvas mission row when the corners need more room.
+pub fn navigation_on_top_row(size: Vec2) -> bool {
+    size.x / ui_scale(size) >= 624.0
 }
 
-impl NavigationHint {
-    pub fn on_top_row(size: Vec2) -> bool {
-        size.x / ui_scale(size) >= 624.0
-    }
-
-    pub fn slot(self, size: Vec2) -> Rect {
-        // 12px monospace labels (14, 12 and 11 cells), plus the gaps between cards.
-        let (left, right) = match self {
-            Self::Zoom => (-156.0, -40.0),
-            Self::Pan => (-40.0, 62.0),
-            Self::Follow => (62.0, 156.0),
-        };
-        let row = if Self::on_top_row(size) {
-            HEADER_TOP_ROW
-        } else {
-            51.0
-        };
-        let scale = ui_scale(size);
-        let center = Vec2::Y * (size.y * 0.5 - row * scale);
-        Rect::from_corners(
-            center + Vec2::new(left, -11.0) * scale,
-            center + Vec2::new(right, 11.0) * scale,
-        )
-    }
-
-    pub fn position(self, size: Vec2) -> Vec2 {
-        let slot = self.slot(size);
-        Vec2::new(slot.min.x + 8.0 * ui_scale(size), slot.center().y)
-    }
+pub fn navigation_slot(size: Vec2) -> Rect {
+    let row = if navigation_on_top_row(size) {
+        HEADER_TOP_ROW
+    } else {
+        51.0
+    };
+    let scale = ui_scale(size);
+    let center = Vec2::Y * (size.y * 0.5 - row * scale);
+    Rect::from_center_size(center, Vec2::new(312.0, 22.0) * scale)
 }
 
 /// Esc and Del occupy footer rows only in modes that support them. Canvas
