@@ -509,7 +509,7 @@ fn paint(
                 | Group::Text
         );
         let padding = if in_footer && mode == Mode::Canvas {
-            Vec2::new(PADDING.x, scene::FooterLayout::CANVAS_ROW_SCALE) * scale
+            Vec2::new(PADDING.x, 1.0) * scale
         } else {
             padding
         };
@@ -655,7 +655,11 @@ mod tests {
                 if index < 4 {
                     assert!(slot.min.y >= size.y * 0.5 - scene::header_height(size));
                 } else {
-                    assert!(slot.max.y <= -size.y * 0.5 + scene::footer_height(size));
+                    let mut top = -size.y * 0.5 + scene::footer_height(size);
+                    if mode == Mode::Canvas {
+                        top = top.max(footer.menu_top());
+                    }
+                    assert!(slot.max.y <= top);
                 }
                 for other in &slots[index + 1..] {
                     let overlap = slot.intersect(*other).size();

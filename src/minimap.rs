@@ -98,18 +98,24 @@ pub fn panel(size: Vec2, setting: i8, mode: Mode) -> Option<Rect> {
     let side = (300.0 + f32::from(setting.clamp(-1, 3)) * 40.0)
         .min(size.x - 260.0)
         .min(size.y - scene::header_height(size) - scene::footer_height(size) - 24.0);
-    if side < MIN_PANEL_SIDE {
-        return None;
-    }
     let right = size.x * 0.5 - 16.0;
-    // Keep the existing grid size and header breakpoint; trim only the panel.
-    let extent = panel_extent(side, mode.has_mission());
     let top_margin = if right - side + size.x * 0.5 >= 500.0 * scene::ui_scale(size) {
         48.0 * scene::ui_scale(size)
     } else {
         scene::header_height(size) + 8.0
     };
     let top = size.y * 0.5 - top_margin;
+    // Only the right-hand menu grows above the normal footer. Leave the camera frame alone.
+    let side = if mode == Mode::Canvas {
+        let menu = scene::FooterLayout::new(size, mode, true);
+        side.min(top - menu.menu_top() - 4.0 + PANEL_BOTTOM_TRIM)
+    } else {
+        side
+    };
+    if side < MIN_PANEL_SIDE {
+        return None;
+    }
+    let extent = panel_extent(side, mode.has_mission());
     Some(Rect::from_corners(
         Vec2::new(right - extent.x, top - extent.y),
         Vec2::new(right, top),
@@ -2259,6 +2265,8 @@ mod tests {
                     };
                     assert!(grid_reference_side(rectangle) >= MIN_PANEL_SIDE);
                     assert!(rectangle.min.y > -size.y * 0.5 + scene::footer_height(size));
+                    let menu = scene::FooterLayout::new(size, Mode::Canvas, true);
+                    assert!(rectangle.min.y > menu.menu_top());
                     assert!(rectangle.max.x < size.x * 0.5);
                     if rectangle.min.x + size.x * 0.5 < 500.0 * scene::ui_scale(size) {
                         assert!(rectangle.max.y < size.y * 0.5 - scene::header_height(size));

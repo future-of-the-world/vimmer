@@ -738,7 +738,15 @@ fn footer_hints_keep_zoom_below_clear_and_follow_control_visibility() {
             "i o / zoom - +"
         );
         let step = export.1.y - text.1.y;
-        assert!(step > 0.0);
+        let (pitch, scale) = if size.y < 360.0 {
+            (12.8, 0.7)
+        } else {
+            (15.0, 0.85)
+        };
+        assert!((step - pitch).abs() < 0.001);
+        assert_eq!(app.world().get::<Transform>(zoom.0).unwrap().scale.x, scale);
+        let camera = app.world().resource::<Motion>().pose(false).camera;
+        assert_eq!(zoom.1.y - camera.y, -size.y * 0.5 + 12.0);
         for (upper, lower) in [
             (cycle, export),
             (export, text),
@@ -976,7 +984,7 @@ fn counter_ink_indicator_keeps_its_gap_and_only_hides_the_dot_when_ink_is_off() 
                 .collect();
             for (index, rect) in rows.iter().enumerate() {
                 assert!(rect.min.cmpgt(-size * 0.5).all());
-                assert!(rect.max.y <= -size.y * 0.5 + scene::footer_height(size));
+                assert!(rect.max.y <= layout.menu_top());
                 for other in &rows[index + 1..] {
                     let overlap = rect.intersect(*other).size();
                     assert!(overlap.x <= 0.001 || overlap.y <= 0.001);

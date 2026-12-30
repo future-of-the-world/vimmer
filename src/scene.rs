@@ -369,15 +369,9 @@ impl FooterLayout {
         } else {
             footer_text_scale(size)
         };
-        // Keep the taller web stack inside the same footer, including its paper rows.
+        // New Canvas shortcuts grow the menu upward, not at the expense of legibility.
         let spacing_scale = if mode == Mode::Canvas {
-            let base = if size.y < 360.0 { 0.64 } else { 0.75 };
-            base * Self::CANVAS_ROW_SCALE
-        } else {
-            text_scale
-        };
-        let text_scale = if mode == Mode::Canvas {
-            text_scale * Self::CANVAS_ROW_SCALE
+            if size.y < 360.0 { 0.64 } else { 0.75 }
         } else {
             text_scale
         };
@@ -399,11 +393,11 @@ impl FooterLayout {
 
     // Exercise the web-specific footer in native layout tests too.
     pub(crate) const HAS_EXPORT: bool = cfg!(any(test, target_arch = "wasm32"));
-    pub(crate) const CANVAS_ROW_SCALE: f32 = if Self::HAS_EXPORT {
-        8.0 / 11.0
-    } else {
-        7.0 / 9.0
-    };
+
+    /// Top of the right-hand menu including the nested-cycle row and its paper.
+    pub fn menu_top(&self) -> f32 {
+        self.row(4).y + self.step * 0.5
+    }
 
     pub fn export(&self) -> Vec2 {
         self.row(1) + Vec2::Y * self.step * 2.0
