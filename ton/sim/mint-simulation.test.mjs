@@ -87,7 +87,7 @@ test('the default sandbox config runs at the live version with mainnet economics
   t.diagnostic(describeConfig(bundledConfig, { label: 'bundled @ton/sandbox as shipped' }));
   t.diagnostic(describeConfig(chainConfig('bundled'), { label: 'suite default: bundled at the live version' }));
   assert.ok(bundled.block.gas.soft > 0 && bundled.storage.length > 0 && bundled.gas.values[0] > 0);
-  assert.equal(suite.global.version, liveGlobalVersion, 'suite default is raised to the live version');
+  assert.equal(suite.global.version, liveGlobalVersion.mainnet, 'suite default is raised to the live version');
   for (const network of ['testnet', 'mainnet']) {
     const root = Cell.fromBase64(liveConfig(network).boc),
       e = economicConfig(root);
@@ -96,7 +96,7 @@ test('the default sandbox config runs at the live version with mainnet economics
       t.diagnostic(`  ${network} vs suite default: ${line}`);
     assert.equal(
       e.global.version,
-      liveGlobalVersion,
+      liveGlobalVersion[network],
       `${network} moved to a new global version; update liveGlobalVersion`,
     );
     assert.ok(e.block.gas.soft > 0 && e.block.bytes.soft > 0, `${network} block limits`);

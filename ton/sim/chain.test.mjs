@@ -48,7 +48,7 @@ test('every chain the suite uses runs at the live version with the expected bloc
     group();
     const gasSoft = gas.soft;
     t.diagnostic(describeConfig(config, { label: `${name} as seen by the TVM` }));
-    assert.equal(version, liveGlobalVersion, `${name}: TVM global version`);
+    assert.equal(version, liveGlobalVersion[name === 'bundled' ? 'mainnet' : name], `${name}: TVM global version`);
     assert.equal(capabilities, expected.global.capabilities, `${name}: capabilities`);
     assert.equal(gasSoft, expected.block.gas.soft, `${name}: block gas soft limit`);
     soft[name] = gasSoft;

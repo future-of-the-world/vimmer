@@ -12,10 +12,9 @@ export const bundledConfig = Cell.fromBase64(defaultConfig);
 export const bundledConfigSeqno = 92871331;
 export const maxAccountStateBytes = 65_535;
 export const blockTime = 5;
-// The global version both live networks run. The bundled snapshot is older,
-// so the default sandbox config is raised to this; the fidelity test fails
-// when a network moves on and this constant has to follow.
-export const liveGlobalVersion = 18;
+// Testnet can upgrade before mainnet. Keep the bundled baseline on mainnet
+// economics and protocol, and require an explicit review of each network bump.
+export const liveGlobalVersion = Object.freeze({ mainnet: 18, testnet: 19 });
 export const configCacheDir = fileURLToPath(new URL('../../artifacts/', import.meta.url));
 
 // The configuration cell maps parameter numbers to bare values. Neither the
