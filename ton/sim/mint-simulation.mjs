@@ -19,7 +19,7 @@ import { controllerData } from '../protocol/mint-controller.mjs';
 import { pricingData, policy, itemStorage } from '../protocol/mint-pricing.mjs';
 import { actionAllowance } from '../protocol/client.mjs';
 import { canvasEngine } from '../build/canvas-engine.mjs';
-import { accountStateSize, maxAccountStateBytes, blockTime, economicConfig } from './network-fees.mjs';
+import { accountStateSize, blockTime, economicConfig } from './network-fees.mjs';
 import { chainConfig } from './chain.mjs';
 
 export const DAY = 86_400,
@@ -212,7 +212,7 @@ export function drawingClasses(engine) {
 // A block ends at the gas soft limit; the message that would exceed it is
 // returned to the head of the queue, as a collator would leave it.
 export class SimChain {
-  constructor(blockchain, { start, gasSoft = 1_000_000n, gasHard = null } = {}) {
+  constructor(blockchain, { start, gasSoft, gasHard } = {}) {
     this.bc = blockchain;
     this.start = start;
     this.block = 0;
@@ -778,7 +778,18 @@ export async function simulate(options) {
   let quote = await readQuote(chain, contracts);
   const stale = { ...quote };
   const series = [];
-  const ctx = { chain, sim, tracker, contracts, ledger, series, admin, treasury };
+  assert(econ.maxAccountCells > 0, 'missing basechain account cell limit');
+  const ctx = {
+    chain,
+    sim,
+    tracker,
+    contracts,
+    ledger,
+    series,
+    admin,
+    treasury,
+    maxAccountCells: econ.maxAccountCells,
+  };
   const events = [];
   const unexpected = [];
   const push = (block, type, payload = {}) => events.push({ block, type, ...payload });
@@ -1118,6 +1129,7 @@ export async function simulate(options) {
       txs: sim.stats.txs,
       fees: sim.stats.fees + ledger.adminFees,
       forwardFees: sim.stats.fwd,
+      maxAccountCells: econ.maxAccountCells,
       gasHardLimit: econ.block.gas.hard.toString(),
       limitedBlocks: sim.stats.limitedBlocks,
       deferred: sim.stats.deferred,
@@ -1295,7 +1307,7 @@ export async function verifyFinal(ctx, { sample = 200 } = {}) {
   }
   const pages = [];
   for (const key of tracker.pages.keys()) pages.push(accountStateSize(await chain.getContract(Address.parse(key))));
-  pages.sort((a, b) => b.bytes - a.bytes);
+  pages.sort((a, b) => b.cells - a.cells);
   const collection = accountStateSize(await chain.getContract(contracts.collection));
   const maxPage = pages[0] ?? { bytes: 0, cells: 0 };
   return {
@@ -1307,9 +1319,9 @@ export async function verifyFinal(ctx, { sample = 200 } = {}) {
     pages: pages.length,
     maxPage,
     collection,
-    pageLimit: maxAccountStateBytes,
-    collectionWithinLimit: collection.bytes <= maxAccountStateBytes,
-    pagesWithinLimit: maxPage.bytes <= maxAccountStateBytes,
+    pageLimit: ctx.maxAccountCells,
+    collectionWithinLimit: collection.cells <= ctx.maxAccountCells,
+    pagesWithinLimit: maxPage.cells <= ctx.maxAccountCells,
   };
 }
 
@@ -1332,6 +1344,7 @@ export async function probePageCapacity({
   const admin = await chain.treasury('admin');
   const treasury = await chain.treasury('treasury');
   const contracts = await deployMintContracts(chain, { admin, treasury, codes });
+  const { maxAccountCells } = economicConfig(config);
   const name = kind === 'names';
   const path = ((name ? 3n : 2n) << BigInt(FIRST_BITS)) | BigInt(prefix);
   const init = {
@@ -1403,16 +1416,14 @@ export async function probePageCapacity({
         cells: size.cells,
         bits: size.bits,
         gas: (tx.description.computePhase?.gasUsed ?? 0n).toString(),
-        withinLimit: size.bytes <= maxAccountStateBytes,
+        withinLimit: size.cells <= maxAccountCells,
         boc: contract.accountState.state.data.toBoc().length,
       });
-      if (size.bytes > 2 * maxAccountStateBytes) break;
+      if (size.cells > maxAccountCells) break;
     }
   }
   const contract = await chain.getContract(to);
   const final = accountStateSize(contract);
-  const crossing = samples.find(x => x.bytes > maxAccountStateBytes);
-  const before = samples.filter(x => x.bytes <= maxAccountStateBytes).at(-1);
   return {
     kind,
     pageSize: PAGE_SIZE,
@@ -1420,16 +1431,7 @@ export async function probePageCapacity({
     lastGas: (lastTx?.description.computePhase?.gasUsed ?? 0n).toString(),
     samples,
     final,
-    limit: maxAccountStateBytes,
-    // Linear interpolation between the last fitting and first overflowing sample.
-    capacityEntries:
-      crossing && before
-        ? Math.round(
-            before.entries +
-              ((crossing.entries - before.entries) * (maxAccountStateBytes - before.bytes)) /
-                (crossing.bytes - before.bytes),
-          )
-        : null,
+    limit: maxAccountCells,
     bytesPerEntry:
       samples.length > 1
         ? (samples.at(-1).bytes - samples[0].bytes) / (samples.at(-1).entries - samples[0].entries)

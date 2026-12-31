@@ -10,7 +10,6 @@ import { defaultConfig } from '@ton/sandbox';
 
 export const bundledConfig = Cell.fromBase64(defaultConfig);
 export const bundledConfigSeqno = 92871331;
-export const maxAccountStateBytes = 65_535;
 export const blockTime = 5;
 // Testnet can upgrade before mainnet. Keep the bundled baseline on mainnet
 // economics and protocol, and require an explicit review of each network bump.
@@ -67,16 +66,25 @@ export function economicConfig(root) {
   }
   const p21 = param(root, 21);
   if (p21) out.gasLimits = gasFields(p21);
-  const p22 = param(root, 22);
-  if (p22) {
+  // Parameter 22 is masterchain only. All mint contracts use workchain 0.
+  const p23 = param(root, 23);
+  if (p23) {
     // block_limits#5d then bytes, gas and lt, each block_limit_size#c3.
-    assert.equal(p22.loadUint(8), 0x5d, 'block limits tag');
+    assert.equal(p23.loadUint(8), 0x5d, 'block limits tag');
     const group = () => {
-      assert.equal(p22.loadUint(8), 0xc3, 'block limit size tag');
-      return limit(p22);
+      assert.equal(p23.loadUint(8), 0xc3, 'block limit size tag');
+      return limit(p23);
     };
     out.block = { bytes: group(), gas: group(), lt: group() };
-    if (p22.remainingBits >= 96) out.block.collateral = group();
+    if (p23.remainingBits >= 104) out.block.collateral = group();
+  }
+  const p43 = param(root, 43);
+  if (p43) {
+    assert.equal(p43.loadUint(8), 2, 'size limits tag');
+    // Skip message bits/cells, library cells, VM depth and external message
+    // bytes/depth. max_ext_msg_size (65,535 bytes) is not an account limit.
+    p43.skip(32 * 3 + 16 + 32 + 16);
+    out.maxAccountCells = p43.loadUint(32);
   }
   const forward = id => {
     const p = param(root, id);
@@ -182,7 +190,7 @@ export function describeConfig(root, { label } = {}) {
       `gas p20 #${e.gas.tag.toString(16)}: price ${e.gas.values[0]} per-tx limit ${e.gas.values[1]} [${e.gas.values.join(',')}]`,
     );
   if (e.gasLimits) lines.push(`gas limits p21 #${e.gasLimits.tag.toString(16)}: [${e.gasLimits.values.join(',')}]`);
-  if (e.block) lines.push(`block p22: ${blockLine(e.block)}`);
+  if (e.block) lines.push(`basechain block p23: ${blockLine(e.block)}`);
   for (const [name, f] of [
     ['forward p40', e.forwardBase],
     ['forward p41', e.forwardMaster],
@@ -211,7 +219,7 @@ export function diffConfigs(bundled, live) {
   if (!same(a.gasLimits, b.gasLimits))
     lines.push(`gas limits p21 differ: [${a.gasLimits?.values.join(',')}] vs [${b.gasLimits?.values.join(',')}]`);
   if (!same(a.block, b.block))
-    lines.push(`block limits p22 differ: bundled ${blockLine(a.block)}; live ${blockLine(b.block)}`);
+    lines.push(`basechain block limits p23 differ: bundled ${blockLine(a.block)}; live ${blockLine(b.block)}`);
   if (!same(a.forwardBase, b.forwardBase)) lines.push('forward fees p40 differ');
   if (!same(a.forwardMaster, b.forwardMaster)) lines.push('forward fees p41 differ');
   if (!lines.length) lines.push('economic parameters identical');

@@ -1,5 +1,5 @@
 // The configuration a chain runs on is the configuration its TVM sees: a
-// contract reads parameters 8 and 22 back through c7 under every chain the
+// contract reads parameters 8, 23 and 43 back through c7 under every chain the
 // suite uses, so "the live version" and "the actual network" are checked
 // facts rather than labels on the config cell.
 import test from 'node:test';
@@ -11,8 +11,8 @@ import { economicConfig, liveGlobalVersion, describeConfig } from './network-fee
 
 const source = `
 fun onInternalMessage(in: InMessage) {}
-get fun parameters(): (cell, cell) {
-    return (blockchain.configParam(8)!, blockchain.configParam(22)!)
+get fun parameters(): (cell, cell, cell) {
+    return (blockchain.configParam(8)!, blockchain.configParam(23)!, blockchain.configParam(43)!)
 }
 `;
 
@@ -33,15 +33,19 @@ test('every chain the suite uses runs at the live version with the expected bloc
     for (const tx of transactions) assert(!tx.description.aborted, 'deploy');
     const { stackReader } = await chain.runGetMethod(to, 'parameters');
     const p8 = stackReader.readCell().beginParse(),
-      p22 = stackReader.readCell().beginParse();
+      p23 = stackReader.readCell().beginParse();
+    const sizes = stackReader.readCell().beginParse();
+    assert.equal(sizes.loadUint(8), 2);
+    sizes.skip(160);
+    assert.equal(sizes.loadUint(32), expected.maxAccountCells);
     assert.equal(p8.loadUint(8), 0xc4, 'global version tag');
     const version = p8.loadUint(32),
       capabilities = p8.loadUintBig(64);
     // block_limits#5d then bytes, gas and lt, each block_limit_size#c3.
-    assert.equal(p22.loadUint(8), 0x5d, 'block limits tag');
+    assert.equal(p23.loadUint(8), 0x5d, 'block limits tag');
     const group = () => {
-      assert.equal(p22.loadUint(8), 0xc3);
-      return { underload: p22.loadUint(32), soft: p22.loadUint(32), hard: p22.loadUint(32) };
+      assert.equal(p23.loadUint(8), 0xc3);
+      return { underload: p23.loadUint(32), soft: p23.loadUint(32), hard: p23.loadUint(32) };
     };
     group();
     const gas = group();

@@ -17,7 +17,6 @@ import {
   liveGlobalVersion,
   diffConfigs,
   describeConfig,
-  maxAccountStateBytes,
 } from './network-fees.mjs';
 import { chainConfig } from './chain.mjs';
 
@@ -77,7 +76,7 @@ function expectClean(t, { report }, { allowedAborted = [] } = {}) {
   for (const [role, v] of Object.entries(report.final.roles)) {
     assert.equal(v.state, 'active', `${role} stays active`);
     assert.equal(v.due, 0n, `${role} has no storage debt`);
-    assert.ok(v.bytes <= maxAccountStateBytes, `${role} within the account state limit`);
+    assert.ok(v.cells <= report.sim.maxAccountCells, `${role} within the account state limit`);
   }
 }
 
@@ -104,8 +103,11 @@ test('the default sandbox config runs at the live version with mainnet economics
   }
   const testnet = economicConfig(Cell.fromBase64(liveConfig('testnet').boc)),
     mainnet = economicConfig(Cell.fromBase64(liveConfig('mainnet').boc));
-  assert.equal(mainnet.block.gas.soft, 1000000, 'mainnet block gas soft limit');
-  assert.equal(testnet.block.gas.soft, 100000, 'testnet block gas soft limit is one tenth of mainnet');
+  for (const network of [mainnet, testnet]) {
+    assert.equal(network.block.gas.soft, 10_000_000);
+    assert.equal(network.block.gas.hard, 20_000_000);
+    assert.equal(network.maxAccountCells, 65_536);
+  }
 });
 
 test('steady mixed minting settles every request under mainnet limits', async t => {
@@ -234,16 +236,11 @@ test('load steps find the sustained throughput ceiling under mainnet and testnet
       ],
     });
     assert.ok(report.minted > 0);
-    if (label === 'mainnet') assert.equal(report.sim.unfit.length, 0, 'every mint transaction fits a mainnet block');
-    else
-      assert.ok(
-        report.sim.unfit.some(u => u.op === 'Check'),
-        'small drawings cannot be validated in a testnet block',
-      );
+    assert.equal(report.sim.unfit.length, 0, 'every mint transaction fits a basechain block');
   }
 });
 
-test('registry pages hold a few hundred entries on chain, not PAGE_SIZE', async t => {
+test('registry records and dictionary overhead fit the basechain account cell limit', async t => {
   for (const kind of ['drawings', 'names']) {
     const p = await probePageCapacity({ kind, upTo: 1000, step: 250 });
     t.diagnostic(
@@ -252,13 +249,12 @@ test('registry pages hold a few hundred entries on chain, not PAGE_SIZE', async 
         .map(x => `${x.entries}:${x.bytes}B/${x.cells}c`)
         .join(
           ' ',
-        )}; ${p.bytesPerEntry} B/entry, fits about ${p.capacityEntries} entries under ${maxAccountStateBytes} B; write gas ${p.firstGas} -> ${p.lastGas}; PAGE_SIZE is ${p.pageSize}`,
+        )}; ${p.bytesPerEntry} B/entry, ${p.pageSize} entries under ${p.limit} cells; write gas ${p.firstGas} -> ${p.lastGas}; PAGE_SIZE is ${p.pageSize}`,
     );
-    assert.ok(p.bytesPerEntry > 0 && p.capacityEntries < p.pageSize, `${kind} page cannot reach PAGE_SIZE on chain`);
-    assert.ok(
-      p.samples.some(x => x.bytes > maxAccountStateBytes),
-      `${kind} page exceeds the state limit well before PAGE_SIZE`,
-    );
+    assert.equal(p.samples.at(-1).entries, 1000);
+    assert.ok(p.samples.every(x => x.withinLimit));
+    // A binary dictionary needs at most two additional cells per inline record.
+    assert.ok(p.final.cells + 2 * (p.pageSize - 1000) <= p.limit);
   }
 });
 
