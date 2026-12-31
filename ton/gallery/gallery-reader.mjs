@@ -2,13 +2,14 @@ import { Address, Cell, contractAddress } from '@ton/core';
 import { identity } from '../protocol/drawing-item.mjs';
 import { validName } from '../protocol/client.mjs';
 import origins from '../../deploy/origins.json' with { type: 'json' };
+import { verifiedMintTerms } from '../protocol/mint-policy.mjs';
 import { createReader } from '../chain/vimmers-reader.mjs';
 
 const hex = id => id.toString(16).padStart(64, '0');
 const post = body => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
 // No browser RPC fallback. The wallet still signs a locally built message,
-// after checking the exact responses used by the engine's payment review.
+// after checking the synchronized terms against the embedded release.
 export function galleryReader(config, drawingId, fetcher = fetch, validatorPlan) {
   const format = a => a.toString({ testOnly: config.network === 'testnet', bounceable: false });
   const collection = Address.parse(config.vimmersAddress),
@@ -79,19 +80,18 @@ export function galleryReader(config, drawingId, fetcher = fetch, validatorPlan)
   }
   async function prepareMint(bytes, handle, work, attempt) {
     const id = Buffer.from(drawingId(bytes)).toString('hex');
-    const { responses, mintCode } = await api('mint', post({ operation: 'review', id, handle }));
+    const { snapshot, observed, mintCode } = await api('mint', post({ operation: 'review', id, handle }));
     if (mintCode) throw Object.assign(Error('Mint preflight failed'), { mintCode });
-    const replay = async (url, options) => {
-      const row = responses.shift();
-      if (!row || row.url !== url || row.body !== options.body) throw Error('Mismatched mint review');
-      return Response.json(row.value);
-    };
-    return createReader(config, { drawingId, validatorPlan, fetcher: replay, wait: async () => {} }).prepareMint(
-      bytes,
-      handle,
-      work,
-      attempt,
-    );
+    const synchronizedTerms = verifiedMintTerms(config, snapshot, observed);
+    const prepared = await createReader(config, {
+      drawingId,
+      validatorPlan,
+      synchronizedTerms,
+      fetcher: () => {
+        throw Error('Unexpected browser RPC');
+      },
+    }).prepareMint(bytes, handle, work, attempt);
+    return { ...prepared, expiresAt: (observed + 30) * 1000 };
   }
   return {
     address,
@@ -122,11 +122,9 @@ export function galleryReader(config, drawingId, fetcher = fetch, validatorPlan)
         return { ...a, bytes };
       });
     },
-    async mintOutcome(id, { payer, token, controller, pricing, price }) {
-      const outcome = await api(
-        'mint',
-        post({ operation: 'outcome', id: hex(id), payer, token, controller, pricing, price: price?.toString() }),
-      );
+    async mintOutcome(id, { payer, token }) {
+      const outcome = await api('mint', post({ operation: 'outcome', payer, token }));
+      if (outcome && outcome.id !== hex(id)) throw Error('Payment drawing mismatch');
       if (outcome?.item) {
         outcome.item = await confirmedMint(id);
         if (!outcome.item) return { state: 'submitted' };

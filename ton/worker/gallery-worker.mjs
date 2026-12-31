@@ -1,9 +1,10 @@
 import * as engine from './vimmer_engine.js';
-import { initSync, interval_ms, synchronize_collection } from './vimmer_engine.js';
+import { runCycle } from './collection-cycle.mjs';
+import { initSync, interval_ms } from './vimmer_engine.js';
 import wasm from './vimmer_engine_bg.wasm';
 import { engineBindings, provider } from './engine-bindings.mjs';
 import { drawingKey, drawingRequest, smallJson } from './drawing-store.mjs';
-import { render } from './drawing-renderer.mjs';
+import { drawingId, render } from './drawing-renderer.mjs';
 import { mintRequest } from './mint-request.mjs';
 
 const config = VIMMER_TON_CONFIG;
@@ -32,18 +33,17 @@ export class CollectionSync {
       if (this.hints.size < 100 && !this.hints.has(body.id)) this.hints.set(body.id, Date.now() + 60000);
       return Response.json(null);
     }
-    return mintRequest(config, this.env, this.fetcher, body, engine);
+    return new Response(null, { status: 400 });
   }
   async alarm() {
     const start = Date.now();
-    const now = Math.floor(start / 1000);
-    // Arm before network work so provider errors cannot terminate the loop.
-    await this.ctx.storage.setAlarm(start + interval_ms());
+    // Recovery alarm if the isolate terminates before the regular reschedule.
+    await this.ctx.storage.setAlarm(start + 60000);
     for (const [id, expiry] of this.hints) if (expiry <= start) this.hints.delete(id);
     const hints = [...this.hints.keys()].slice(0, 24);
-    const io = engineBindings(config, this.env, this.fetcher, engine, this.ctx, render);
+    const io = engineBindings(config, this.env, this.fetcher, engine, drawingId, render);
     try {
-      await synchronize_collection(io, JSON.stringify(config), now, '', JSON.stringify(hints));
+      await runCycle(config, this.env.DB, io, engine, hints, start);
       for (const id of hints) {
         const expiry = this.hints.get(id);
         this.hints.delete(id);
@@ -51,6 +51,8 @@ export class CollectionSync {
       }
     } catch (error) {
       console.error('[collection]', String(error));
+    } finally {
+      await this.ctx.storage.setAlarm(Date.now() + interval_ms());
     }
   }
 }
@@ -67,7 +69,14 @@ export default {
           return new Response(null, { status: 400 });
         const key = request.headers.get('CF-Connecting-IP') || 'unknown';
         if (!(await env.DRAWING_LIMIT.limit({ key })).success) return new Response(null, { status: 429 });
-        return await writer().fetch(request);
+        const body = await smallJson(request);
+        if (body?.operation === 'wake' || body?.operation === 'hint')
+          return await writer().fetch(request.url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+          });
+        return await mintRequest(config, env.DB, body);
       }
       if (pathname.startsWith('/api/')) return await drawingRequest(request, env, scope, engine);
       return env.ASSETS.fetch(request);

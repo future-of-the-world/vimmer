@@ -3,7 +3,7 @@ import { preview } from './preview.mjs';
 import { drawingId, render } from './drawing-renderer.mjs';
 
 export default {
-  fetch(request, env, context) {
+  fetch(request, _env, context) {
     const config = VIMMER_TON_CONFIG;
     const namespace = config.network + ':' + config.vimmersAddress;
     const read = createReader(config, { drawingId }).previewBytes;

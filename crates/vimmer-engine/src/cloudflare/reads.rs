@@ -120,8 +120,8 @@ async fn status(io: &Bindings, scope: &str) -> Result<Value> {
         .call(
             "historyQuery",
             json!([
-                "SELECT state FROM activity WHERE scope=? AND revision>0",
-                [format!("engine:{scope}")]
+                "SELECT state FROM activity WHERE scope IN (?,?) AND revision>0 ORDER BY scope DESC LIMIT 1",
+                [format!("engine:{scope}"),format!("payments:{scope}")]
             ]),
         )
         .await

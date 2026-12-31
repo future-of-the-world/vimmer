@@ -6,12 +6,16 @@ const encode = value => JSON.stringify(value, (_, v) => (typeof v === 'bigint' ?
 
 // The engine requests historical reads only against the pinned snapshot.
 // D1 handles the guarded cursor and daily totals as one transaction.
-export function aggregate(engine, db, { scope, snapshot, report }) {
+export function aggregate(engine, db, { scope, snapshot, report, payments }) {
   const storage = database(db);
   const deadline = Date.now() + 480000;
   const io = {
     async invoke(op, raw) {
       const args = JSON.parse(raw);
+      if (op === 'payments') {
+        if (payments) await payments(...args);
+        return '';
+      }
       if (op === 'query') return storage.query(args);
       if (op === 'commit') return storage.batch(args);
       if (op === 'transactions')

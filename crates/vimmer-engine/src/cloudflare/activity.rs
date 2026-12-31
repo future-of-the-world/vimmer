@@ -349,20 +349,20 @@ async fn archive(io: Bindings, scope: String, report: Value, time: u64, pins: Va
             let mut lt = stream.lt.parse::<u64>()?;
             ensure!(lt <= head, "Activity head regressed");
             while lt < head {
-                if pages >= 50 || days.len() >= 250 {
+                if pages >= 8 || days.len() >= 250 {
                     state.complete = false;
                     break;
                 }
                 pages += 1;
                 let page: Value = serde_json::from_str(
-                    &io.call("transactions", json!([key, stream.lt, 250]))
-                        .await?,
+                    &io.call("transactions", json!([key, stream.lt, 32])).await?,
                 )?;
                 let txs = page["transactions"]
                     .as_array()
                     .context("Invalid transaction page")?;
-                ensure!(txs.len() <= 250, "Invalid transaction page");
+                ensure!(txs.len() <= 32, "Invalid transaction page");
                 let start = lt;
+                let mut verified = Vec::new();
                 for tx in txs {
                     if tx["emulated"] == true
                         || (!tx["finality"].is_null()
@@ -387,12 +387,19 @@ async fn archive(io: Bindings, scope: String, report: Value, time: u64, pins: Va
                             .add(&event)?;
                         state.totals.add(&event)?;
                     }
+                    if role != Role::Collection && tx["description"]["aborted"] == false {
+                        verified.push(tx);
+                    }
                     lt = next;
                     stream.lt = lt.to_string();
                     stream.hash = hash(&tx["hash"])?;
                     if lt == head {
                         break;
                     }
+                }
+                // Persist idempotently before the independent monitoring cursor advances.
+                if !verified.is_empty() {
+                    io.call("payments", json!([role, key, verified])).await?;
                 }
                 if lt == start {
                     state.complete = false;

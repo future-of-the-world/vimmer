@@ -1,3 +1,4 @@
+import { indexPayments, verifyDeliveries } from './payment-index.mjs';
 import { Address } from '@ton/core';
 import { monitor } from '../chain/collection-monitor.mjs';
 import { database } from './drawing-store.mjs';
@@ -7,7 +8,7 @@ import { tonNetwork } from '../protocol/network.mjs';
 const encode = data => JSON.stringify(data, (_, v) => (typeof v === 'bigint' ? String(v) : v));
 
 // Only the Durable Object has a provider. The same quota covers history,
-// mint review, receipts and the pinned operational snapshot.
+// receipts and the pinned operational snapshot.
 export function provider(config, apiKey, transport = fetch) {
   const { origin } = tonNetwork(config.network);
   let next = 0;
@@ -33,7 +34,7 @@ export function provider(config, apiKey, transport = fetch) {
   };
 }
 
-export function engineBindings(config, { DB, MONITOR, DRAWINGS }, fetcher, engine, context, render) {
+export function engineBindings(config, { DB, MONITOR, DRAWINGS }, fetcher, engine, drawingId, render) {
   const { origin } = tonNetwork(config.network);
   const storage = database(DB);
   async function index(path, params) {
@@ -42,6 +43,16 @@ export function engineBindings(config, { DB, MONITOR, DRAWINGS }, fetcher, engin
     const text = await response.text();
     if (text.length > 32 * 1024 * 1024) throw Error('Oversized index response');
     return text;
+  }
+  const pages = new Map();
+  async function history(account, lt) {
+    const key = account.toLowerCase() + ':' + lt;
+    if (!pages.has(key)) {
+      const params = new URLSearchParams({ account, start_lt: String(BigInt(lt) + 1n), sort: 'asc', limit: '32' });
+      if (pages.size >= 4) pages.delete(pages.keys().next().value);
+      pages.set(key, await index('transactions', params));
+    }
+    return pages.get(key);
   }
   let pinned, primary;
   // V3 lacks storage counters and worker deployment details. Pin these
@@ -53,9 +64,34 @@ export function engineBindings(config, { DB, MONITOR, DRAWINGS }, fetcher, engin
     await MONITOR.prepare('INSERT OR IGNORE INTO snapshots(scope,scheduled,observed,seqno,data) VALUES(?,?,?,?,?)')
       .bind(scope, slot, snapshot.block.time, snapshot.block.seqno, encode(data))
       .run();
-    await aggregate(engine, MONITOR, { scope, snapshot, report: { address: config.vimmersAddress, ...data } });
+  }
+  async function activity() {
+    const collection = config.network + ':' + config.vimmersAddress;
+    const row = await DB.prepare('SELECT reference,data FROM live_status WHERE collection=?').bind(collection).first();
+    if (!row) return;
+    const scope = 'payments:' + collection;
+    const saved = await MONITOR.prepare('SELECT state FROM activity WHERE scope=?').bind(scope).first();
+    const state = saved && JSON.parse(saved.state);
+    if (state?.complete && state.published?.through >= row.reference) return;
+    // History and discovery share the same aligned transaction pages. Historical
+    // routes need block-pinned reads only when they are actually encountered.
+    const snapshot = {
+      block: { time: row.reference },
+      history: async (account, lt) => JSON.parse(await history(account, lt)),
+      health: async (...args) => (await reference()).health(...args),
+      getter: async (...args) => (await reference()).getter(...args),
+    };
+    await aggregate(engine, MONITOR, {
+      scope,
+      snapshot,
+      report: { address: config.vimmersAddress, ...JSON.parse(row.data) },
+      payments: (...args) => indexPayments(DB, config, drawingId, ...args),
+    });
   }
   return {
+    index,
+    activity,
+    deliveries: () => verifyDeliveries(DB, index),
     async invoke(op, raw) {
       const args = JSON.parse(raw);
       switch (op) {
@@ -66,17 +102,16 @@ export function engineBindings(config, { DB, MONITOR, DRAWINGS }, fetcher, engin
           return index('accountStates', params);
         }
         case 'history':
-          return index(
-            'transactions',
-            new URLSearchParams({ account: args[0], start_lt: args[1], sort: 'asc', limit: '100' }),
-          );
+          // Discovery retries must not reuse a rejected or truncated page.
+          pages.delete(args[0].toLowerCase() + ':' + String(BigInt(args[1]) - 1n));
+          return history(args[0], String(BigInt(args[1]) - 1n));
         case 'publish': {
           const [id, encoded] = args;
           const bytes = Buffer.from(encoded, 'base64');
           const put = async (ext, type, value) => {
             const key = id + '.' + ext;
             const saved = await DRAWINGS.put(key, value, {
-              onlyIf: { etagDoesNotMatch: '*' },
+              onlyIf: new Headers({ 'If-None-Match': '*' }),
               httpMetadata: { contentType: type, cacheControl: 'public, max-age=31536000, immutable, no-transform' },
             });
             // A retry after a failed D1 commit must not replace an immutable object.
@@ -114,9 +149,7 @@ export function engineBindings(config, { DB, MONITOR, DRAWINGS }, fetcher, engin
           console.error('[status]', args);
           return '';
         case 'archive': {
-          const task = archive(...args);
-          if (context) context.waitUntil(task.catch(e => console.error('[history]', String(e))));
-          else await task;
+          await archive(...args);
           return '';
         }
         default:

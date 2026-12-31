@@ -1,4 +1,7 @@
 import { test } from 'node:test';
+import { database } from './discovery-db.mjs';
+import { indexPayments, verifyDeliveries } from '../worker/payment-index.mjs';
+import { mintRequest } from '../worker/mint-request.mjs';
 import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -575,6 +578,83 @@ test('wallet history identifies the submitted attempt, refund and actual winner 
   assert.equal((await freshReader().discoverMints(payer)).length, 2);
   assert.equal(await freshReader([]).mintOutcome(again.id, tracked(again)), null);
   await assert.rejects(freshReader([{}]).mintOutcome(again.id, tracked(again)), /Invalid wallet/);
+
+  // Replay actual messages from the retired route, not a user-provided wallet history.
+  const db = database(t);
+  const policy = { pricing: contracts.pricing.address, controller: contracts.controller.address };
+  const releases = {
+    mintPolicies: [{ controller: next.contracts.controller.address, pricing: next.contracts.pricing.address }, policy],
+  };
+  function messageRow(m) {
+    if (m?.info.type !== 'internal') return null;
+    const hash = m.info.createdLt.toString();
+    return {
+      hash,
+      created_lt: hash,
+      created_at: m.info.createdAt,
+      source: m.info.src.toRawString(),
+      destination: m.info.dest.toRawString(),
+      value: String(m.info.value.coins),
+      bounced: m.info.bounced,
+      opcode:
+        m.body.bits.length >= 32 ? '0x' + m.body.beginParse().preloadUint(32).toString(16).padStart(8, '0') : null,
+      message_content: { body: m.body.toBoc().toString('base64') },
+    };
+  }
+  for (const role of ['controller', 'pricing']) {
+    const target = Address.parse(policy[role]);
+    const txs = (await chain.getTransactions(target, { limit: 100 })).map(tx => ({
+      account: target.toRawString(),
+      finality: 'finalized',
+      description: tx.description,
+      in_msg: messageRow(tx.inMessage),
+      out_msgs: tx.outMessages.values().map(messageRow).filter(Boolean),
+    }));
+    for (let i = 0; i < 2; i++) await indexPayments(db, releases, engine.drawing_id, role, target.toRawString(), txs);
+  }
+  const outcome = async token =>
+    (await (await mintRequest(releases, db, { operation: 'outcome', payer, token })).json())?.state;
+  assert.equal(await outcome('aa'), 'submitted');
+  const received = (await chain.getTransactions(artist.address, { limit: 100 }))
+    .map(t => messageRow(t.inMessage))
+    .filter(Boolean);
+  await verifyDeliveries(db, async (path, params) => {
+    if (path === 'messages')
+      return JSON.stringify({
+        messages: received.map(m => ({ ...m, in_msg_tx_hash: m.hash, out_msg_tx_hash: 'sent' })),
+      });
+    const hash = params.get('hash');
+    return JSON.stringify({
+      transactions: [
+        {
+          account: payer,
+          finality: 2,
+          description: { aborted: false },
+          hash,
+          in_msg: received.find(m => m.hash === hash),
+        },
+      ],
+    });
+  });
+  assert.equal(await outcome('cc'), 'submitted');
+  const register = (id, handle) =>
+    db
+      .prepare("INSERT INTO registered_items(id,name,owner,registered_lt) VALUES(?,?,?,'1')")
+      .bind(id.toString(16).padStart(64, '0'), handle, payer)
+      .run();
+  register(drawing.id, 'First');
+  assert.equal(await outcome('aa'), 'drawing');
+  assert.equal(await outcome('bb'), 'name');
+  register(again.id, 'Free');
+  assert.equal(await outcome('cc'), 'minted');
+  assert.equal(db.prepare("SELECT recovery FROM payment_quotes WHERE token='cc'").first().recovery, null);
+  const retry = await (await mintRequest(releases, db, { operation: 'recover', payer })).json();
+  assert(retry.some(q => q.token === 'bb' && q.bytes === other.toString('base64')));
+  assert(!retry.some(q => q.token === 'cc'));
+  assert.equal(await outcome('dd'), 'declined');
+  assert.equal(await outcome('ee'), 'declined');
+  db.prepare("UPDATE payment_receipts SET amount='1' WHERE token='aa'").run();
+  assert.equal(await outcome('aa'), 'submitted');
 });
 
 test('only geometry Validators can take new mints across service rotations', async t => {
