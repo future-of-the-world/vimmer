@@ -22,6 +22,9 @@ pub use toncenter::Toncenter;
 
 pub const INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
 // Leave one account slot for the permanent collection, even on a full batch.
+#[cfg(target_arch = "wasm32")]
+const ITEMS: usize = 99;
+#[cfg(not(target_arch = "wasm32"))]
 const ITEMS: usize = 49;
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -260,27 +263,29 @@ async fn synchronize(
         fetch.push(root);
     }
     if !fetch.is_empty() {
-        for account in provider.accounts(&fetch).await? {
-            if account.address == root {
-                ensure!(
-                    check_root && root_state.matches(&account)?,
-                    "collection changed during read"
-                );
-                check_root = false;
-                continue;
+        for group in fetch.chunks(8) {
+            for account in provider.accounts(group).await? {
+                if account.address == root {
+                    ensure!(
+                        check_root && root_state.matches(&account)?,
+                        "collection changed during read"
+                    );
+                    check_root = false;
+                    continue;
+                }
+                let (id, state) = changed
+                    .remove(&account.address)
+                    .ok_or_else(|| anyhow::anyhow!("unexpected or duplicate item"))?;
+                let update = if state.matches(&account)? {
+                    collection
+                        .decode(id, account, observed)
+                        .map(ItemUpdate::Verified)
+                        .unwrap_or(ItemUpdate::Unavailable)
+                } else {
+                    ItemUpdate::Unavailable
+                };
+                results.push((id, update));
             }
-            let (id, state) = changed
-                .remove(&account.address)
-                .ok_or_else(|| anyhow::anyhow!("unexpected or duplicate item"))?;
-            let update = if state.matches(&account)? {
-                collection
-                    .decode(id, account, observed)
-                    .map(ItemUpdate::Verified)
-                    .unwrap_or(ItemUpdate::Unavailable)
-            } else {
-                ItemUpdate::Unavailable
-            };
-            results.push((id, update));
         }
         ensure!(!check_root, "missing collection body");
         results.extend(

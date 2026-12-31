@@ -40,3 +40,39 @@ CREATE TABLE IF NOT EXISTS mint_attempts (
   CHECK(state='submitted' OR receipt IS NOT NULL),
   PRIMARY KEY(payer,token,id,controller,pricing)
 ) STRICT, WITHOUT ROWID;
+
+-- A wallet token is not globally unique. Retain the originating message hash
+-- and refuse ambiguous outcomes rather than picking a competing registration.
+CREATE TABLE IF NOT EXISTS payment_quotes (
+  message TEXT PRIMARY KEY, payer TEXT NOT NULL, token TEXT NOT NULL, id TEXT NOT NULL,
+  controller TEXT NOT NULL, pricing TEXT NOT NULL, handle TEXT NOT NULL,
+  lt TEXT NOT NULL, price TEXT, recovery TEXT
+) STRICT;
+CREATE INDEX IF NOT EXISTS wallet_tokens ON payment_quotes(payer,token);
+CREATE INDEX IF NOT EXISTS wallet_recovery ON payment_quotes(payer,lt DESC);
+CREATE TABLE IF NOT EXISTS payment_receipts (
+  message TEXT PRIMARY KEY, payer TEXT NOT NULL, token TEXT NOT NULL, issuer TEXT NOT NULL,
+  lt TEXT NOT NULL, kind TEXT NOT NULL, id TEXT, amount TEXT NOT NULL,
+  delivered INTEGER NOT NULL DEFAULT 0, checked INTEGER NOT NULL DEFAULT 0
+) STRICT;
+CREATE INDEX IF NOT EXISTS receipt_attempt ON payment_receipts(payer,token);
+CREATE INDEX IF NOT EXISTS awaiting_delivery ON payment_receipts(checked) WHERE delivered=0;
+CREATE TABLE IF NOT EXISTS reconciliation (singleton INTEGER PRIMARY KEY CHECK(singleton=1), due INTEGER NOT NULL) STRICT;
+-- Discard the extra wallet recovery copy after a verified successful mint.
+-- R2 holds the canonical VMA. Either stream may be replayed first.
+CREATE TRIGGER IF NOT EXISTS clear_minted_quote AFTER UPDATE OF delivered ON payment_receipts
+WHEN NEW.delivered=1 AND NEW.kind='minted' BEGIN
+  UPDATE payment_quotes SET recovery=NULL WHERE payer=NEW.payer AND token=NEW.token
+    AND id=NEW.id AND controller=NEW.issuer AND lt<NEW.lt;
+END;
+CREATE TRIGGER IF NOT EXISTS skip_minted_recovery AFTER INSERT ON payment_quotes
+WHEN EXISTS(SELECT 1 FROM payment_receipts WHERE payer=NEW.payer AND token=NEW.token AND id=NEW.id
+   AND issuer=NEW.controller AND lt>NEW.lt AND delivered=1 AND kind='minted') BEGIN
+  UPDATE payment_quotes SET recovery=NULL WHERE message=NEW.message;
+END;
+CREATE TABLE IF NOT EXISTS transfer_sync (
+  singleton INTEGER PRIMARY KEY CHECK(singleton=1), lt TEXT NOT NULL, page INTEGER NOT NULL
+) STRICT;
+CREATE TABLE IF NOT EXISTS owner_checks (id TEXT PRIMARY KEY, lt TEXT NOT NULL, requested INTEGER NOT NULL) STRICT;
+CREATE INDEX IF NOT EXISTS owner_queue ON owner_checks(requested);
+CREATE INDEX IF NOT EXISTS item_address ON registered_items(address);

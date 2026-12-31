@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { DatabaseSync } from 'node:sqlite';
+import { database } from '../sim/discovery-db.mjs';
+import { transfers } from '../worker/collection-cycle.mjs';
 import { Address, beginCell, contractAddress } from '@ton/core';
 import { artwork, identity } from '../protocol/drawing-item.mjs';
 import { canvasEngine } from '../build/canvas-engine.mjs';
@@ -23,40 +23,6 @@ const config = {
   mintCode: { initializer: initializer.hash().toString('hex'), item: itemCode.hash().toString('hex') },
 };
 const scope = 'testnet:' + config.vimmersAddress;
-
-// Exercise the real schema and atomic D1 batch boundary without a cloud account.
-function database(t) {
-  const db = new DatabaseSync(':memory:');
-  t.after(() => db.close());
-  db.exec(readFileSync(new URL('./discovery.sql', import.meta.url), 'utf8'));
-  return {
-    prepare(sql) {
-      const stmt = db.prepare(sql);
-      let args = [];
-      return {
-        bind(...values) {
-          args = values;
-          return this;
-        },
-        first: () => stmt.get(...args),
-        all: () => ({ results: stmt.all(...args) }),
-        run: () => stmt.run(...args),
-      };
-    },
-    batch(statements) {
-      db.exec('BEGIN');
-      try {
-        statements.forEach(s => {
-          s.run();
-        });
-        db.exec('COMMIT');
-      } catch (error) {
-        db.exec('ROLLBACK');
-        throw error;
-      }
-    },
-  };
-}
 
 const lt = n => (n ? String(9007199254740992n + BigInt(n)) : '0');
 const hash = n => Buffer.alloc(32, n).toString('base64');
@@ -210,7 +176,18 @@ test('real WASM, D1 and gallery: one shared batch, atomic recovery and no provid
   assert.equal((await reader.search('cat_')).items[0].id, key);
   assert.equal(calls.length, 1);
   state = item(3);
+  const event = {
+    nft_address: address.toRawString(),
+    nft_collection: config.vimmersAddress,
+    transaction_lt: lt(3),
+    transaction_aborted: false,
+  };
+  await transfers(DB, async () => JSON.stringify({ nft_transfers: [event] }), config.vimmersAddress);
+  assert.equal(DB.prepare('SELECT count(*) n FROM owner_checks').first().n, 1);
+  config.reconcile = false;
   await tick(20);
+  assert.equal(DB.prepare('SELECT count(*) n FROM owner_checks').first().n, 0);
+  delete config.reconcile;
   assert.deepEqual(calls.at(-1).searchParams.getAll('address'), [address.toRawString()]);
   assert.equal((await reader.page(0, items[0].ownerKey)).items.length, 0);
   state = item(2);
@@ -218,7 +195,7 @@ test('real WASM, D1 and gallery: one shared batch, atomic recovery and no provid
   assert.equal((await reader.page()).items[0].ownerKey, '0:' + '03'.repeat(32));
   const page = await (await fetcher('/api/gallery')).json();
   assert.equal(page.rows[0].stale, 1);
-  assert.equal(page.ownersCheckedSince, 20);
+  assert.equal(page.ownersCheckedSince, 15);
   state = item(3);
   await tick(30);
   assert.equal(DB.prepare('SELECT stale FROM registered_items').first().stale, 0);

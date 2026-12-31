@@ -101,6 +101,9 @@ async fn update(
     after: &str,
     hints: &str,
 ) -> Result<String> {
+    let reconcile = serde_json::from_str::<Value>(config)?["reconcile"]
+        .as_bool()
+        .unwrap_or(true);
     let collection = Collection::from_config(config)?;
     let pins = collection.scope()?;
     let scope = collection.identity();
@@ -145,7 +148,7 @@ async fn update(
     for row in io
         .query::<Item>(
             "SELECT id,lt,hash,stale FROM registered_items WHERE owner IS NULL ORDER BY id LIMIT ?",
-            json!([ITEMS / 4]),
+            json!([8]),
         )
         .await?
     {
@@ -153,9 +156,19 @@ async fn update(
         ids.push(id);
         previous.insert(id, row);
     }
+    let mut queued = std::collections::BTreeSet::new();
+    for row in io.query::<Item>(
+        "SELECT i.id,i.lt,i.hash,i.stale FROM owner_checks c JOIN registered_items i ON i.id=c.id ORDER BY requested LIMIT 32",
+        json!([]),
+    ).await? {
+        let id = DrawingId(row.id.parse()?);
+        queued.insert(id);
+        if !ids.contains(&id) { ids.push(id); }
+        previous.insert(id,row);
+    }
     let hints = serde_json::from_str::<Vec<String>>(hints)?
         .into_iter()
-        .take(ITEMS / 2)
+        .take(24)
         .collect::<Vec<_>>();
     if !hints.is_empty() {
         let keys = vec!["?"; hints.len()].join(",");
@@ -177,37 +190,39 @@ async fn update(
             }
         }
     }
-    let mut rows = io
-        .query::<Item>(
-            "SELECT id,lt,hash,stale FROM registered_items WHERE id>? ORDER BY id LIMIT ?",
-            json!([after, limit]),
-        )
-        .await?;
-    if rows.len() < limit && !after.is_empty() {
-        rows.extend(
-            io.query::<Item>(
-                "SELECT id,lt,hash,stale FROM registered_items WHERE id<=? ORDER BY id LIMIT ?",
-                json!([after, limit - rows.len()]),
-            )
-            .await?,
-        );
-    }
     let mut next = String::new();
-    for row in rows {
-        let id = DrawingId(row.id.parse()?);
-        if !ids.contains(&id) {
-            ids.push(id);
+    if reconcile {
+        let mut rows = io
+            .query::<Item>(
+                "SELECT id,lt,hash,stale FROM registered_items WHERE id>? ORDER BY id LIMIT ?",
+                json!([after, limit]),
+            )
+            .await?;
+        if rows.len() < limit && !after.is_empty() {
+            rows.extend(
+                io.query::<Item>(
+                    "SELECT id,lt,hash,stale FROM registered_items WHERE id<=? ORDER BY id LIMIT ?",
+                    json!([after, limit - rows.len()]),
+                )
+                .await?,
+            );
         }
-        // A wrap proves the previous pass covered every previously
-        // registered item. Failed observations retain their stale bit.
-        if row.id.as_str() <= after && (next.is_empty() || next.as_str() > after) {
-            covered = Some(started);
-            started = observed;
-        }
-        next = row.id.clone();
-        previous.insert(id, row);
-        if ids.len() == limit {
-            break;
+        for row in rows {
+            let id = DrawingId(row.id.parse()?);
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+            // A wrap proves the previous pass covered every previously
+            // registered item. Failed observations retain their stale bit.
+            if row.id.as_str() <= after && (next.is_empty() || next.as_str() > after) {
+                covered = Some(started);
+                started = observed;
+            }
+            next = row.id.clone();
+            previous.insert(id, row);
+            if ids.len() == limit {
+                break;
+            }
         }
     }
     let mut pending = std::collections::BTreeSet::new();
@@ -291,6 +306,9 @@ async fn update(
                 lt
             ]
         ]));
+    }
+    for id in queued {
+        writes.push(json!(["DELETE FROM owner_checks WHERE id=? AND lt <= (SELECT lt FROM registered_items WHERE id=? AND stale=0)", [id.0.to_hex(),id.0.to_hex()]]));
     }
     // A failed supplementary read must not stop drawing discovery or
     // attach a new timestamp to the last complete status.
