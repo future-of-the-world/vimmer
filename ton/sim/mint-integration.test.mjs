@@ -637,15 +637,16 @@ test('wallet history identifies the submitted attempt, refund and actual winner 
     });
   });
   assert.equal(await outcome('cc'), 'submitted');
-  const register = (id, handle) =>
+  const register = (id, handle, lt) =>
     db
-      .prepare("INSERT INTO registered_items(id,name,owner,registered_lt) VALUES(?,?,?,'1')")
-      .bind(id.toString(16).padStart(64, '0'), handle, payer)
+      .prepare('INSERT INTO registered_items(id,name,owner,registered_lt) VALUES(?,?,?,?)')
+      .bind(id.toString(16).padStart(64, '0'), handle, payer, String(lt).padStart(20, '0'))
       .run();
-  register(drawing.id, 'First');
+  register(drawing.id, 'First', 1);
   assert.equal(await outcome('aa'), 'drawing');
   assert.equal(await outcome('bb'), 'name');
-  register(again.id, 'Free');
+  register(again.id, 'Free', db.prepare("SELECT lt FROM payment_receipts WHERE token='cc'").first().lt);
+  assert.equal(await outcome('bb'), 'name');
   assert.equal(await outcome('cc'), 'minted');
   assert.equal(db.prepare("SELECT recovery FROM payment_quotes WHERE token='cc'").first().recovery, null);
   const retry = await (await mintRequest(releases, db, { operation: 'recover', payer })).json();
