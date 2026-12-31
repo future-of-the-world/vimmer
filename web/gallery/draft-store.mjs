@@ -25,10 +25,10 @@ function run(mode, operation, database = 'vimmers-drafts') {
   });
 }
 
-// A separate disposable database keeps cached artwork out of draft recovery.
+// A separate disposable database keeps cached drawings out of draft recovery.
 export const drawingCache = {
-  get: key => run('readonly', store => store.get(key), 'vimmers-art').then(row => row?.bytes),
-  put: (id, bytes) => run('readwrite', store => store.put({ id, bytes }), 'vimmers-art'),
+  get: key => run('readonly', store => store.get(key), 'vimmers-drawings').then(row => row?.bytes),
+  put: (id, bytes) => run('readwrite', store => store.put({ id, bytes }), 'vimmers-drawings'),
 };
 
 export const loadDrafts = () => run('readonly', store => store.getAll());

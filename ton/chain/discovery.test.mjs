@@ -128,23 +128,43 @@ test('real WASM, D1 and gallery: one shared batch, atomic recovery and no provid
     writes++;
     batch(statements);
   };
-  const io = engineBindings(config, { DB }, async url => {
-    const u = new URL(url);
-    calls.push(u);
-    if (u.pathname.endsWith('/transactions')) return Response.json({ transactions: history });
-    assert.equal(u.pathname, '/api/v3/accountStates');
-    const accounts = [];
-    const addresses = u.searchParams.getAll('address');
-    assert.equal(new Set(addresses).size, addresses.length);
-    if (addresses.includes(collection.toRawString())) accounts.push(account(collection, initializer, initializer, 2));
-    if (addresses.includes(address.toRawString())) accounts.push({ ...state });
-    if (u.searchParams.get('include_boc') === 'false')
-      for (const a of accounts) {
-        delete a.code_boc;
-        delete a.data_boc;
-      }
-    return Response.json({ accounts: accounts.reverse() });
-  });
+  const files = new Map();
+  let fail = true;
+  const DRAWINGS = {
+    async put(key, value) {
+      if (key.endsWith('.webp') && fail) throw Error('upload failed');
+      if (files.has(key)) return null;
+      files.set(key, value);
+      return {};
+    },
+    async get(key) {
+      return new Response(files.get(key));
+    },
+  };
+  const io = engineBindings(
+    config,
+    { DB, DRAWINGS },
+    async url => {
+      const u = new URL(url);
+      calls.push(u);
+      if (u.pathname.endsWith('/transactions')) return Response.json({ transactions: history });
+      assert.equal(u.pathname, '/api/v3/accountStates');
+      const accounts = [];
+      const addresses = u.searchParams.getAll('address');
+      assert.equal(new Set(addresses).size, addresses.length);
+      if (addresses.includes(collection.toRawString())) accounts.push(account(collection, initializer, initializer, 2));
+      if (addresses.includes(address.toRawString())) accounts.push({ ...state });
+      if (u.searchParams.get('include_boc') === 'false')
+        for (const a of accounts) {
+          delete a.code_boc;
+          delete a.data_boc;
+        }
+      return Response.json({ accounts: accounts.reverse() });
+    },
+    undefined,
+    undefined,
+    data => data,
+  );
   // A failed supplementary service measurement cannot block discovery.
   const tick = (now, hints = []) =>
     engine.synchronize_collection(
@@ -165,6 +185,9 @@ test('real WASM, D1 and gallery: one shared batch, atomic recovery and no provid
   await assert.rejects(tick(5), /inconsistent collection history/);
   assert.equal(writes, 0);
   history[1].prev_trans_hash = hash(1);
+  await assert.rejects(tick(10, [key]), /upload failed/);
+  assert.equal(writes, 0);
+  fail = false;
   await tick(10, [key, key]);
   assert.equal(writes, 1);
   assert.equal(calls.at(-1).searchParams.get('include_boc'), 'true');
@@ -175,7 +198,9 @@ test('real WASM, D1 and gallery: one shared batch, atomic recovery and no provid
   assert.equal(calls[0].searchParams.get('include_boc'), 'false');
   const env = { DB, SEARCH_LIMIT: { limit: () => ({ success: true }) } };
   const fetcher = (url, options) =>
-    drawingRequest(new Request('https://vimmer.dev' + url, options), env, scope, engine);
+    url.startsWith('https://preview.vimmer.dev/')
+      ? new Response(files.get(url.split('/').pop()))
+      : drawingRequest(new Request('https://vimmer.dev' + url, options), env, scope, engine);
   const reader = galleryReader(config, drawing_id, fetcher);
   const { items } = await reader.page();
   assert.equal(items.length, 1);
@@ -197,7 +222,7 @@ test('real WASM, D1 and gallery: one shared batch, atomic recovery and no provid
   state = item(3);
   await tick(30);
   assert.equal(DB.prepare('SELECT stale FROM registered_items').first().stale, 0);
-  assert.equal(DB.prepare('SELECT count(*) AS n FROM artwork').first().n, 1);
+  assert.equal(files.size, 2);
 });
 
 test('literal prefix search is bounded, scope checked and paginated', async t => {

@@ -3,6 +3,7 @@ import { initSync, interval_ms, synchronize_collection } from './vimmer_engine.j
 import wasm from './vimmer_engine_bg.wasm';
 import { engineBindings, provider } from './engine-bindings.mjs';
 import { drawingKey, drawingRequest, smallJson } from './drawing-store.mjs';
+import { render } from './drawing-renderer.mjs';
 import { mintRequest } from './mint-request.mjs';
 
 const config = VIMMER_TON_CONFIG;
@@ -40,7 +41,7 @@ export class CollectionSync {
     await this.ctx.storage.setAlarm(start + interval_ms());
     for (const [id, expiry] of this.hints) if (expiry <= start) this.hints.delete(id);
     const hints = [...this.hints.keys()].slice(0, 24);
-    const io = engineBindings(config, this.env, this.fetcher, engine, this.ctx);
+    const io = engineBindings(config, this.env, this.fetcher, engine, this.ctx, render);
     try {
       await synchronize_collection(io, JSON.stringify(config), now, '', JSON.stringify(hints));
       for (const id of hints) {

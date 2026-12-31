@@ -214,6 +214,7 @@ def publish(args, environment, output):
                 compatibility_flags=["fetch_redirect_error"],
                 d1_databases=[{"binding": "DB", "database_id": args.discovery_db},
                               {"binding": "MONITOR", "database_id": args.monitoring_db}],
+                r2_buckets=[{"binding": "DRAWINGS", "bucket_name": f"vimmer-{name}-drawings-{config['vimmersAddress'][2:10]}"}],
                 triggers={"crons": []},
                 durable_objects={"bindings": [{"name": "COLLECTION_SYNC", "class_name": "CollectionSync"}]},
                 migrations=[{"tag": "collection-sync-v1", "new_sqlite_classes": ["CollectionSync"]}],
@@ -224,12 +225,10 @@ def publish(args, environment, output):
             )
         elif args.discovery_db or args.monitoring_db:
             raise ValueError("Discovery and monitoring require a registry gallery")
-        art = worker_config(f"vimmer-preview-{name}", urlsplit(sites["preview"]).hostname)
-        art.update(main="worker.mjs", compatibility_flags=["fetch_redirect_error"])
-        # Preview reads the same committed artwork as the gallery.
-        if args.discovery_db:
-            art.update(d1_databases=[{"binding": "DB", "database_id": args.discovery_db}])
-        publish_worker(tmp, art)
+        if not args.discovery_db:
+            preview = worker_config(f"vimmer-preview-{name}", urlsplit(sites["preview"]).hostname)
+            preview.update(main="worker.mjs", compatibility_flags=["fetch_redirect_error"])
+            publish_worker(tmp, preview)
         publish_worker(tmp, site)
         if args.discovery_db:
             # Status is a pure database read, including on an empty install.

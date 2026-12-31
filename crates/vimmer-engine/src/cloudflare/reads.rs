@@ -146,36 +146,6 @@ async fn status(io: &Bindings, scope: &str) -> Result<Value> {
 async fn read(io: &Bindings, scope: &str, path: &str, params: &str) -> Result<Value> {
     match path {
         "status" => status(io, scope).await,
-        "artwork" => {
-            let Ok(mut ids) = serde_json::from_str::<Vec<String>>(params) else {
-                return Ok(json!(400));
-            };
-            if !(1..=25).contains(&ids.len()) || !ids.iter().all(|s| key(s)) {
-                return Ok(json!(400));
-            }
-            let fields = vec!["?"; ids.len()].join(",");
-            ids.push(scope.to_owned());
-            #[derive(Deserialize)]
-            struct Art {
-                id: String,
-                encoded: String,
-            }
-            let rows = io
-                .query::<Art>(
-                    &format!(
-                        "SELECT a.id,a.encoded FROM artwork a JOIN registered_items i ON i.id=a.id
-                WHERE a.id IN ({fields}) AND i.owner IS NOT NULL AND EXISTS
-                (SELECT 1 FROM collection_sync WHERE collection=?)"
-                    ),
-                    json!(ids),
-                )
-                .await?;
-            let mut result = serde_json::Map::new();
-            for row in rows {
-                result.insert(row.id, Value::String(row.encoded));
-            }
-            Ok(Value::Object(result))
-        }
         "gallery" | "search" => {
             let Some((filter, args, limit)) = serde_json::from_str::<Page>(params)
                 .ok()

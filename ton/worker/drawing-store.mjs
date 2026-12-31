@@ -46,15 +46,15 @@ export async function smallJson(request) {
 export async function drawingRequest(request, env, scope, engine) {
   const { pathname, searchParams } = new URL(request.url);
   const route = pathname.slice('/api/'.length);
-  if (!['gallery', 'artwork', 'search', 'status'].includes(route)) return new Response(null, { status: 404 });
-  const method = route === 'artwork' ? 'POST' : 'GET';
+  if (!['gallery', 'search', 'status'].includes(route)) return new Response(null, { status: 404 });
+  const method = 'GET';
   if (request.method !== method) return new Response(null, { status: 405, headers: { Allow: method } });
   if (route === 'search') {
     if (searchParams.getAll('limit').length > 1) return new Response(null, { status: 400 });
     if (!(await env.SEARCH_LIMIT.limit({ key: request.headers.get('CF-Connecting-IP') || 'unknown' })).success)
       return new Response(null, { status: 429, headers: { 'Retry-After': '60' } });
   }
-  const params = method === 'POST' ? await smallJson(request) : Object.fromEntries(searchParams);
+  const params = Object.fromEntries(searchParams);
   const body = await engine.read_collection(reads(env), scope, route, JSON.stringify(params));
   if (body === '400') return new Response(null, { status: 400 });
   if (body === 'null')

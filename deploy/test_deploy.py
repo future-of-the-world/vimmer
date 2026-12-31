@@ -230,9 +230,8 @@ cp -R build/. target/web/
         self.assertEqual([limit["name"] for limit in site["ratelimits"]], ["SEARCH_LIMIT", "DRAWING_LIMIT"])
         self.assertTrue(all(limit["simple"] == {"limit": 30, "period": 60} for limit in site["ratelimits"]))
         self.assertEqual(site["assets"]["run_worker_first"], ["/api/*"])
-        # The preview shares only the discovery index, never the monitoring history.
-        self.assertEqual(json.loads(self.upload.with_suffix(".art").read_text())["d1_databases"],
-                         [{"binding": "DB", "database_id": db}])
+        self.assertEqual(site["r2_buckets"][0]["binding"], "DRAWINGS")
+        self.assertFalse(self.upload.with_suffix(".art").exists())
 
     def test_upload_routes_preview_subdomain_and_verifies_unified_site(self):
         result = self.deploy("--stage-dir", self.stage)

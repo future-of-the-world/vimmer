@@ -274,10 +274,9 @@ async fn update(
         let lt = format!("{:020}", d.last.lt);
         let hash = d.last.hash.to_hex();
         if old.is_none_or(|r| r.lt.is_none()) {
-            writes.push(json!([
-                "INSERT OR IGNORE INTO artwork(id,encoded) VALUES(?,?)",
-                [key, STANDARD.encode(&d.bytes)]
-            ]));
+            // Neither metadata nor the checkpoint can become visible before both files exist.
+            io.call("publish", json!([key, STANDARD.encode(&d.bytes)]))
+                .await?;
         }
         writes.push(json!([
             "UPDATE registered_items SET name=?,owner=?,address=?,lt=?,hash=?,stale=0

@@ -1,7 +1,7 @@
 import { createReader } from '../chain/vimmers-reader.mjs';
 import { validName } from '../protocol/client.mjs';
 import { database, drawingKey } from './drawing-store.mjs';
-import { drawingId } from './art-engine.mjs';
+import { drawingId } from './drawing-renderer.mjs';
 
 const reply = value =>
   new Response(

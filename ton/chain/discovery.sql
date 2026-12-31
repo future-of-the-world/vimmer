@@ -12,8 +12,7 @@ CREATE TABLE IF NOT EXISTS registered_items (
 );
 CREATE INDEX IF NOT EXISTS gallery_order ON registered_items(registered_lt DESC,id);
 CREATE INDEX IF NOT EXISTS wallet_order ON registered_items(owner,registered_lt DESC,id);
-CREATE INDEX IF NOT EXISTS missing_art ON registered_items(id) WHERE owner IS NULL;
-CREATE TABLE IF NOT EXISTS artwork (id TEXT PRIMARY KEY, encoded TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS pending_drawings ON registered_items(id) WHERE owner IS NULL;
 
 -- One replaceable live observation. Historical totals stay in MONITOR.
 CREATE TABLE IF NOT EXISTS live_status (

@@ -1,6 +1,7 @@
 import { Address, Cell, contractAddress } from '@ton/core';
 import { identity } from '../protocol/drawing-item.mjs';
 import { validName } from '../protocol/client.mjs';
+import origins from '../../deploy/origins.json' with { type: 'json' };
 import { createReader } from '../chain/vimmers-reader.mjs';
 
 const hex = id => id.toString(16).padStart(64, '0');
@@ -49,24 +50,26 @@ export function galleryReader(config, drawingId, fetcher = fetch, validatorPlan)
   };
   async function drawings(items, cache, signal) {
     const output = [];
-    for (let i = 0; i < items.length; i += 25) {
+    for (let i = 0; i < items.length; i += 6) {
       const rows = await Promise.all(
-        items.slice(i, i + 25).map(async item => {
+        items.slice(i, i + 6).map(async item => {
           const key = [config.network, address, item.address, item.id];
-          const bytes = await cache?.get(key).catch(() => undefined);
-          return { key, item, bytes: matches(bytes, item.id) ? bytes : null };
+          let bytes = await cache?.get(key).catch(() => undefined);
+          if (!matches(bytes, item.id)) {
+            const response = await fetcher(origins[config.network].preview + '/' + item.id + '.vma', {
+              credentials: 'omit',
+              redirect: 'error',
+              signal: AbortSignal.any([AbortSignal.timeout(30000), ...(signal ? [signal] : [])]),
+            });
+            if (!response.ok) throw Error('Drawing HTTP ' + response.status);
+            bytes = new Uint8Array(await response.arrayBuffer());
+            if (!matches(bytes, item.id)) throw Error('Invalid drawing geometry');
+            await cache?.put(key, bytes).catch(() => {});
+          }
+          return { ...item, bytes };
         }),
       );
-      const ids = rows.filter(row => !row.bytes).map(row => row.item.id);
-      const loaded = ids.length ? await api('artwork', { ...post(ids), signal }) : {};
-      for (const { key, item, bytes } of rows) {
-        const art = bytes ?? Uint8Array.from(Buffer.from(loaded[item.id], 'base64'));
-        if (!bytes) {
-          if (!matches(art, item.id)) throw Error('Invalid drawing geometry');
-          await cache?.put(key, art).catch(() => {});
-        }
-        output.push({ ...item, bytes: art });
-      }
+      output.push(...rows);
     }
     return output;
   }

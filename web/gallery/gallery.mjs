@@ -333,7 +333,7 @@ function renderShelf() {
 }
 
 // Only a complete prefix covers more specific queries. The matching cards
-// already contain verified artwork; never treat a partial page as complete.
+// already contain verified drawings; never treat a partial page as complete.
 const searched = new Map();
 function findByName(prefix) {
   const controller = new AbortController();
@@ -435,7 +435,7 @@ async function loadMatches(view, owner) {
             view.rows.delete(row.id);
           }
         }
-        // Publish each batch before loading the next artwork batch.
+        // Publish each batch before loading the next drawing batch.
         const batchSize = 50;
         for (let i = 0; i < remote.length; i += batchSize) {
           if (i && finding && query.value.trim().toLowerCase() !== prefix) break;

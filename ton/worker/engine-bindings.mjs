@@ -33,7 +33,7 @@ export function provider(config, apiKey, transport = fetch) {
   };
 }
 
-export function engineBindings(config, { DB, MONITOR }, fetcher, engine, context) {
+export function engineBindings(config, { DB, MONITOR, DRAWINGS }, fetcher, engine, context, render) {
   const { origin } = tonNetwork(config.network);
   const storage = database(DB);
   async function index(path, params) {
@@ -70,6 +70,26 @@ export function engineBindings(config, { DB, MONITOR }, fetcher, engine, context
             'transactions',
             new URLSearchParams({ account: args[0], start_lt: args[1], sort: 'asc', limit: '100' }),
           );
+        case 'publish': {
+          const [id, encoded] = args;
+          const bytes = Buffer.from(encoded, 'base64');
+          const put = async (ext, type, value) => {
+            const key = id + '.' + ext;
+            const saved = await DRAWINGS.put(key, value, {
+              onlyIf: { etagDoesNotMatch: '*' },
+              httpMetadata: { contentType: type, cacheControl: 'public, max-age=31536000, immutable, no-transform' },
+            });
+            // A retry after a failed D1 commit must not replace an immutable object.
+            if (!saved) {
+              const old = await DRAWINGS.get(key);
+              if (!old || !Buffer.from(await old.arrayBuffer()).equals(Buffer.from(value)))
+                throw Error('Conflicting drawing: ' + key);
+            }
+          };
+          await put('vma', 'application/octet-stream', bytes);
+          await put('webp', 'image/webp', render(bytes));
+          return '';
+        }
         case 'query':
           return storage.query(args);
         case 'commit':
