@@ -46,6 +46,11 @@ impl<'a> Observation<'a> {
             ),
             None => (Value::Null, 0, 0),
         };
+        let mut previous = previous;
+        // Rehydrate legacy snapshots that predate the storage term.
+        if previous["years"].is_null() && previous["health"]["pricing"].is_object() {
+            previous["health"]["pricing"] = Value::Null;
+        }
         let mut services = Vec::new();
         for role in ["controller", "pricing", "validator"] {
             if !previous[role].is_null() {
@@ -263,8 +268,14 @@ impl<'a> Observation<'a> {
                     data["revision"] = json!(p.read_num::<u64>(64)?.to_string());
                     data["mintFeeNano"] = json!(TLBCoins::read(&mut p)?.to_u128().to_string());
                     data["paused"] = json!(p.read_bit()?);
+                    let mut funding = p.read_next_ref()?.parser();
+                    for _ in 0..7 {
+                        TLBCoins::read(&mut funding)?;
+                    }
+                    data["years"] = json!(funding.read_num::<u16>(16)?);
+                    funding.ensure_empty()?;
                 } else if data["health"][role]["status"] != "active" {
-                    for field in ["revision", "mintFeeNano", "paused"] {
+                    for field in ["revision", "mintFeeNano", "paused", "years"] {
                         data.as_object_mut().unwrap().remove(field);
                     }
                 }

@@ -96,6 +96,7 @@ export function createReader(
     engine,
     ledger,
     validatorPlan,
+    synchronizedTerms,
   } = {},
 ) {
   const network = tonNetwork(config.network);
@@ -363,7 +364,7 @@ export function createReader(
       compact,
       strokes,
       geometryMint,
-    } = await reviewMint(id, handle);
+    } = synchronizedTerms ?? (await reviewMint(id, handle));
     if (!geometryMint) throw Error('Validator does not support VMA 1 geometry identity');
     if (mintPaused) throw mintError('Minting is paused on the contract.', 'MINT_PAUSED');
     const token = receipts && attempt ? BigInt('0x' + attempt.replaceAll('-', '')) : undefined;

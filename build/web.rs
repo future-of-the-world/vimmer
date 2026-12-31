@@ -146,6 +146,8 @@ pub fn build(out: &Path) -> io::Result<()> {
             "ton/package.json",
             "ton/package-lock.json",
             "ton/build/build-vimmers.mjs",
+            "deploy/testnet.json",
+            "deploy/origins.json",
             "ton/contracts/nft",
             "ton/protocol",
             "ton/chain",

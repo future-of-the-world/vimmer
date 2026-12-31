@@ -1415,7 +1415,7 @@ function createDraftEditor(record, fresh, shelveDraft, removeDraftCard, local, i
       epoch = draftEpoch,
       handle = input.value;
     const current = () => draft.open && epoch === draftEpoch && walletKey() === payer && record.mint === previous;
-    const reviewed = quote;
+    const reviewed = quote?.expiresAt <= Date.now() ? undefined : quote;
     if (reviewed && local.state === 'DRAFT') {
       working = true;
       // Do not leave a previous bill looking actionable while the

@@ -1,6 +1,18 @@
 {
   "collection": "0:0e5144e798b20fe55090e4a791daeadb1405f158c06ef4a8c076c5b86e404725",
   "collectionCodeHash": "486442bbe07e31491d5a922a0018eab7c952d6d6a31ae76ffa15e575a698bc6a",
+  "mintPolicies": [
+    {
+      "controller": "0QCeO1NheCV1oXXF4g00SYAr8iSuZ1_Lv8tXh-EHe3uXNP2q",
+      "pricing": "0QCtSa2e2K6hcayY4MdaG060x9Z7m9LGaE27-2IRkKZ3L0F7",
+      "validator": "0QBr34RqZGmTXP-1M7Zo56Gp2Xg6pwcc6doTqIgMXjIWJ1M8",
+      "route": "1",
+      "revision": "541699431875462674",
+      "mintFeeNano": "100000000",
+      "years": 100,
+      "maxUnitNano": "6496300"
+    }
+  ],
   "discoveryDb": "49db0107-aad6-4e1a-8ef0-93f42f916a1e",
   "monitoringDb": "55c63fb3-481b-491a-8ec0-60b00258b3b5"
 }

@@ -115,6 +115,7 @@ export async function checkRoute(root, io, replacement) {
     revision: quote[0],
     mintFee: quote[2],
     unit: quote[5],
+    years: Number(quote[6]),
     codeCells,
     draining: draining !== 0n,
     mintPaused: draining !== 0n || quote[3] !== 0n,

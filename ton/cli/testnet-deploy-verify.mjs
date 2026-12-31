@@ -1,6 +1,7 @@
 import { Address, Cell } from '@ton/core';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { approvedPolicy } from '../protocol/mint-policy.mjs';
 import { checkRoute } from '../protocol/verify-contracts.mjs';
 import { code } from './testnet.mjs';
 import { createTonRpc, deploymentReview } from './testnet-local-sign.mjs';
@@ -56,6 +57,19 @@ export async function verifyGallery(bundle, rpc) {
           entry[0] === 'num' ? integer(entry) : Cell.fromBase64(entry[1].bytes),
         ),
     });
+    if (config.mintPolicies) {
+      const policy = approvedPolicy(config, {
+        controller: route.controller.toRawString(),
+        pricing: route.pricing.toRawString(),
+        validator: route.validator.toRawString(),
+        route: String(route.route),
+        revision: String(route.revision),
+        mintFeeNano: String(route.mintFee),
+        years: route.years,
+      });
+      if (route.unit > BigInt(policy.maxUnitNano) || route.codeCells !== BigInt(config.itemCells))
+        throw Error('Unapproved storage terms');
+    }
     if (route.draining) throw Error('Controller is draining');
   } else {
     address((await rpc.getMethod(collection, 'get_validator', deadline))[0]);

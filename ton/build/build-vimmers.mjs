@@ -1,4 +1,5 @@
 import { collectionAddress, publicRpc, tonNetwork } from '../protocol/network.mjs';
+import testnet from '../../deploy/testnet.json' with { type: 'json' };
 import { build } from 'esbuild';
 import { code } from '../cli/testnet.mjs';
 import { fileURLToPath } from 'node:url';
@@ -24,9 +25,22 @@ if (config.collectionCodeHash !== legacy) {
     throw Error('Unrecognized collection code hash');
   }
   config.mintCode = {};
+  if (config.network === 'testnet' && config.vimmersAddress === testnet.collection)
+    config.mintPolicies = testnet.mintPolicies;
   for (const component of ['initializer', 'page', 'item']) {
     const compiled = await code('mint/' + component);
     config.mintCode[component] = compiled.hash().toString('hex');
+    if (component === 'item') {
+      const cells = new Set();
+      function count(cell) {
+        const hash = cell.hash().toString('hex');
+        if (cells.has(hash)) return;
+        cells.add(hash);
+        cell.refs.forEach(count);
+      }
+      count(compiled);
+      config.itemCells = cells.size;
+    }
     if (component === 'initializer') config.initializer = compiled.toBoc().toString('base64');
   }
   for (const component of ['controller', 'pricing', 'validator']) {
