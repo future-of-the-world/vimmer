@@ -1,8 +1,9 @@
 // Approval is by compiled code, not source revision or deployment order.
 // The layout determines where to encode a new instance in StateInit.
-export const collectionHash = '486442bbe07e31491d5a922a0018eab7c952d6d6a31ae76ffa15e575a698bc6a';
+export const collectionHash = '4f9d3fb0320403aeb71ca24f180104c08a822ccfdfc8d689cfbceeac11e5a091';
+// The original permanent Collection has the same service and getter ABI.
+export const originalCollectionHash = '486442bbe07e31491d5a922a0018eab7c952d6d6a31ae76ffa15e575a698bc6a';
 const services = {
-  collection: collectionHash,
   controller: '9036da1e6f61b394ba3f7a165c466f710edb54b7aa870936d2dc9661efb9abcf',
   pricing: 'add45737676cad71f74b6e3300ae07174bac202056161eab6feff21ca28554d9',
   strokes: 8192,
@@ -17,6 +18,7 @@ const initialValidator = '666397942f154723eebfc4e34d0599e8d65989fd9bcc67e31515a6
 const guardedValidator = 'a7629b5a32e60d168bc595b6957574e5624777cb5eaebabca4f28dd1c671b27e';
 const versionedValidator = '05de5a68210ac00f70cefe50d35a8cbf54c6224853761109196237474c54d392';
 const geometryValidator = 'b77d3605b6f99c679a605237bc27e4d1d9147f037350eed50c988002e261c4cf';
+export const collectionHashes = Object.freeze([originalCollectionHash, collectionHash]);
 const implementations = [
   { ...services, validator: 'abe8c4b670421eeffe8c6908ead9c9392aa719103837a613375a03a7c9b57b40' },
   { ...services, validator: '56fba53121a27eee7b06547eec557eed9f53dd1f2276d84d7fc40fea3ae0d58b', compact: true },
@@ -66,12 +68,12 @@ export function bindsTemplate(controller) {
 export const serviceHashes = Object.fromEntries(
   ['collection', 'controller', 'pricing', 'validator'].map(role => [
     role,
-    [...new Set(implementations.filter(entry => entry.collection === collectionHash).map(entry => entry[role]))],
+    role === 'collection' ? collectionHashes : [...new Set(implementations.map(entry => entry[role]))],
   ]),
 );
 
 export function approvedService(role, hash) {
-  return implementations.some(entry => entry.collection === collectionHash && entry[role] === hash);
+  return serviceHashes[role]?.includes(hash) ?? false;
 }
 
 // Independent rotations need not share an instance or release. Do not
@@ -96,7 +98,7 @@ export function supportsReceipts(controller, pricing) {
 export function serviceLayout(collection, hashes) {
   const match = implementations.find(
     entry =>
-      entry.collection === collection &&
+      collectionHashes.includes(collection) &&
       ['controller', 'pricing', 'validator'].every(role => entry[role] === hashes[role]),
   );
   if (!match) throw Error('Unapproved service implementation');
@@ -106,5 +108,9 @@ export function serviceLayout(collection, hashes) {
 export function acceptsService(config, role, hash) {
   const expected = config[role + 'CodeHash'];
   if (config.network !== 'testnet') return hash === expected;
-  return config.collectionCodeHash === collectionHash && approvedService(role, expected) && approvedService(role, hash);
+  return (
+    collectionHashes.includes(config.collectionCodeHash) &&
+    approvedService(role, expected) &&
+    approvedService(role, hash)
+  );
 }

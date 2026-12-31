@@ -4,7 +4,7 @@ import {
   approvedService,
   bindsTemplate,
   checkPeer,
-  collectionHash,
+  collectionHashes,
   compactScan,
   supportsReceipts,
   supportsGeometryMint,
@@ -19,7 +19,7 @@ export function checkedCode(state, role, config) {
   const hash = state?.state === 'active' && state.code && Cell.fromBase64(state.code).hash().toString('hex');
   const valid =
     role === 'collection'
-      ? hash === collectionHash && (!config || config.collectionCodeHash === hash)
+      ? collectionHashes.includes(hash) && (!config || config.collectionCodeHash === hash)
       : config
         ? acceptsService(config, role, hash)
         : approvedService(role, hash);

@@ -12,9 +12,14 @@ use std::{
 use tempfile::NamedTempFile;
 use ton_core::{cell::TonCell, traits::tlb::TLB};
 
-// ton/protocol/contract-releases.mjs: only the permanent Collection implementation identifies a registry.
-pub(crate) const COLLECTION_HASH: &str =
-    "486442bbe07e31491d5a922a0018eab7c952d6d6a31ae76ffa15e575a698bc6a";
+pub(crate) const COLLECTION_HASH: &str = env!("VIMMER_COLLECTION_HASH");
+
+fn supported_collection(hash: &str) -> bool {
+    matches!(
+        hash,
+        COLLECTION_HASH | env!("VIMMER_ORIGINAL_COLLECTION_HASH")
+    )
+}
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Collection {
@@ -57,7 +62,7 @@ pub(crate) fn verify_state(state: &State) -> Result<()> {
         return Err("Collection contract is not active. Check the address and network, or wait for deployment to complete.".into());
     }
     let code = state.code.as_deref().ok_or("missing collection code")?;
-    if TonCell::from_boc_base64(code)?.hash()?.to_hex() != COLLECTION_HASH {
+    if !supported_collection(&TonCell::from_boc_base64(code)?.hash()?.to_hex()) {
         return Err("Unsupported Collection code hash. Check that the address belongs to a supported Vimmer Collection.".into());
     }
     Ok(())
@@ -68,7 +73,7 @@ fn verify_contract(contract: &explorer::Contract) -> Result<()> {
         return Err("Collection contract is not active. Check the address and network, or wait for deployment to complete.".into());
     }
     let hash = contract.code_hash.ok_or("missing collection code hash")?;
-    if hash.to_hex() != COLLECTION_HASH {
+    if !supported_collection(&hash.to_hex()) {
         return Err("Unsupported Collection code hash. Check that the address belongs to a supported Vimmer Collection.".into());
     }
     if let Some(code) = &contract.code_boc

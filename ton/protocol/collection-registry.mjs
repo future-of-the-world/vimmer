@@ -26,7 +26,8 @@ export function registryData(admin, controller, itemCode, initializer, page, net
     .storeMaybeRef(null)
     .storeRef(settings)
     .storeUint(0, 64)
-    .storeUint(0, 8)
+    .storeUint(0, 8) // active issuances
+    .storeUint(0, 16) // reserved draft cells
     .storeDict(null)
     .storeDict(null)
     .storeAddress(null)

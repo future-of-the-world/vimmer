@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { internal } from '@ton/sandbox';
 import { createChain } from '../sim/chain.mjs';
-import { beginCell, contractAddress, Dictionary, toNano } from '@ton/core';
+import { beginCell, Cell, contractAddress, Dictionary, toNano } from '@ton/core';
 import { code } from '../cli/testnet.mjs';
 import { artwork } from './drawing-item.mjs';
 import { initializer, page, lookup } from '../sim/registry-fixture.mjs';
@@ -211,7 +211,7 @@ test('temporary duplicate probes cannot mask a settled claim or redirect a name'
 test('bounded in-flight locks release their slots after settlement', async () => {
   const { chain, controller, to, make, send, status } = await setup();
   const streams = [];
-  for (let i = 0; i < 16; i++) {
+  for (let i = 0; i < 128; i++) {
     const { body } = make(Buffer.of(i), 'Test' + i);
     const iter = await chain.sendMessageIter(
       internal({ from: controller.address, to, createdAt: chain.now, body, value: toNano('0.3') }),
@@ -220,12 +220,122 @@ test('bounded in-flight locks release their slots after settlement', async () =>
     assert(!(await iter.next()).value.description.aborted);
     streams.push(iter);
   }
-  const next = make(Buffer.of(16), 'Test16');
+  const next = make(Buffer.of(128), 'Test128');
   await send(controller, next.body, 412);
   assert.equal(await status(next.id), 0);
   for (const iter of streams) for await (const tx of iter) assert(!tx.description.aborted);
   await send(controller, next.body);
-  for (let i = 0; i <= 16; i++) assert.equal(await status(hash(Buffer.of(i))), 2);
+  for (let i = 0; i <= 128; i++) assert.equal(await status(hash(Buffer.of(i))), 2);
+});
+
+test('a packed directory with 34,814 page markers can commit two new paths without losing neighboring bits', async () => {
+  const { chain, to, controller, make, read, send, status, resolve } = await setup();
+  let claim;
+  for (let i = 0; i < 10000; i++) {
+    const candidate = make(Buffer.from('packed' + i), 'Packed');
+    if (((candidate.id >> 246n) & 255n) === 255n) {
+      claim = candidate;
+      break;
+    }
+  }
+  assert(claim);
+  const groups = Dictionary.empty(Dictionary.Keys.BigUint(240), Dictionary.Values.BigUint(256));
+  const full = (1n << 256n) - 1n;
+  for (const [first, end] of [
+    [8n, 16n],
+    [128n, 256n],
+  ])
+    for (let k = first; k < end; k++) groups.set(k, full);
+  for (const [ns, key] of [
+    [2n, claim.id],
+    [3n, claim.key],
+  ]) {
+    const path = (ns << 10n) | (key >> 246n);
+    groups.set(path >> 8n, full ^ (1n << (path & 255n)));
+  }
+  // Seed only the directory. Both actual writes must create fresh pages.
+  const root = await chain.getContract(to),
+    shard = root.account;
+  const data = shard.account.storage.state.state.data,
+    settings = data.refs[0],
+    routing = settings.refs[3];
+  const routes = beginCell()
+    .storeRef(routing.refs[0])
+    .storeRef(routing.refs[1])
+    .storeBits(routing.bits.substring(0, 256))
+    .storeDict(groups)
+    .storeUint(groups.size, 16)
+    .endCell();
+  const updated = new Cell({ bits: settings.bits, refs: [...settings.refs.slice(0, 3), routes] });
+  shard.account.storage.state.state.data = new Cell({ bits: data.bits, refs: [updated] });
+  root.account = shard;
+  const neighbor = async () => {
+    const r = await read('get_registry', arg(claim.id ^ (1n << 246n)), arg(0n), arg(10n));
+    r.readBigNumber();
+    return r.readBoolean();
+  };
+  assert(await neighbor());
+  await send(controller, claim.body);
+  assert.equal(await status(claim.id), 2);
+  assert.equal(await resolve(claim.key), claim.id);
+  assert(await neighbor());
+  const stored = root.accountState.state.data.refs[0].refs[3].beginParse();
+  stored.skip(256);
+  stored.loadRef();
+  stored.loadRef();
+  const pages = stored.loadDict(Dictionary.Keys.BigUint(240), Dictionary.Values.BigUint(256));
+  assert.equal(stored.loadUint(16), 136);
+  assert.equal(pages.size, 136);
+  assert(pages.values().every(bits => bits === full));
+});
+
+test('draft reservations count physical cells and release after failed installation', async () => {
+  const { chain, to, controller, make, send, status } = await setup();
+  // Simulate an authenticated replacement Validator with a larger payload
+  // than its reported dataCells. The deliberately wrong content bounces.
+  const tree = (size, index = 0) => {
+    const b = beginCell().storeUint(index, 32);
+    if (size > 1) {
+      const left = Math.floor(size / 2);
+      b.storeRef(tree(left, index + 1));
+      if (size > left + 1) b.storeRef(tree(size - left - 1, index + 1 + left));
+    }
+    return b.endCell();
+  };
+  const payload = tree(1998);
+  const streams = [];
+  for (let i = 0; i < 20; i++) {
+    const { body } = make(Buffer.of(i), 'Large' + i);
+    const issue = body.refs[0];
+    const large = new Cell({ bits: issue.bits, refs: [beginCell().endCell(), payload] });
+    const iter = await chain.sendMessageIter(
+      internal({
+        from: controller.address,
+        to,
+        createdAt: chain.now,
+        body: new Cell({ bits: body.bits, refs: [large] }),
+        value: toNano('3'),
+      }),
+      { allowParallel: true },
+    );
+    assert(!(await iter.next()).value.description.aborted);
+    streams.push(iter);
+  }
+  const root = await chain.getContract(to);
+  const reserved = () =>
+    root.accountState.state.data
+      .beginParse()
+      .skip(64 + 1 + 64 + 8)
+      .loadUint(16);
+  assert.equal(reserved(), 40000);
+  const next = make(Buffer.of(200), 'Next');
+  await send(controller, next.body, 412);
+  assert.equal(await status(next.id), 0);
+  for (const iter of streams)
+    for await (const tx of iter) if (tx.inMessage?.info.dest.equals(to)) assert(!tx.description.aborted);
+  assert.equal(reserved(), 0);
+  await send(controller, next.body);
+  assert.equal(await status(next.id), 2);
 });
 
 test('interrupted registry writes keep both locks and resume once after rotation', async () => {

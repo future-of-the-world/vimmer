@@ -5,13 +5,33 @@ import "validation"
 import "issuance"
 import "registry"
 
+// Keep 256 permanent page markers per directory key. An absent marker is
+// the only proof that the corresponding page can be initialized.
+const MAX_GROUPS = 8192
+const MAX_ISSUANCES = 128
+const DRAFT_BUDGET = 40000
+const MAX_DRAFT_CELLS = 2560
+
 struct Routing {
     initializer:cell
     page:cell
     originalTemplate:uint256
-    paths:map<uint248,bool>
+    groups:map<uint240,uint256>
     count:uint16
 }
+fun Routing.hasPage(self,path:uint248):bool {
+    val entry = self.groups.get((path >> 8) as uint240);
+    return entry.isFound && (entry.loadValue() & (1 << (path & 255))) != 0;
+}
+fun Routing.recordPage(mutate self,path:uint248) {
+    val group = (path >> 8) as uint240;
+    val entry = self.groups.get(group);
+    var markers = 0;
+    if (entry.isFound) { markers = entry.loadValue(); }
+    else { self.count += 1; }
+    self.groups.set(group,(markers | (1 << (path & 255))) as uint256);
+}
+
 struct Settings {
     admin:address
     successor:address?
@@ -32,6 +52,7 @@ struct Pending {
     owner:address
     key:uint256
     until:uint32
+    weight:uint16
     draft:Cell<Issue>?
     template:cell?
     nameReading:Cell<Reading>? = null
@@ -47,6 +68,7 @@ struct Registry {
     settings:Cell<Settings>
     seq:uint64
     active:uint8
+    reservedCells:uint16
     drawings:map<uint256,Cell<Pending>>
     names:map<uint256,uint256>
     draining:address?
@@ -80,6 +102,7 @@ fun finish(mutate r:Registry,id:uint256,p:Pending,pages:cell? = null) {
     r.drawings.delete(id);
     r.names.delete(p.key);
     r.active -= 1;
+    r.reservedCells -= p.weight;
     contract.setData(r.toCell());
     notify(p.controller,p.request,id,pages);
 }
@@ -87,7 +110,7 @@ fun finish(mutate r:Registry,id:uint256,p:Pending,pages:cell? = null) {
 fun access(routing:Routing,cursor:Cursor,key:uint256,value:cell?) {
     val path = pathFor(key,byName(cursor.step),cursor.width);
     val dest = pageInit(routing,path);
-    val initialize = !routing.paths.exists(path);
+    val initialize = !routing.hasPage(path);
     val body = Access {cursor,key,initialize,value};
     if (initialize) {
         assert (value != null) throw 417;
@@ -113,7 +136,7 @@ fun advance(mutate r:Registry,id:uint256,mutate p:Pending,incoming:coins) {
     while (p.step < INSTALLING) {
         val name = p.step == CHECK_NAME;
         val key = name ? p.key : id;
-        if (routing.paths.exists(pathFor(key,name,p.width))) { break; }
+        if (routing.hasPage(pathFor(key,name,p.width))) { break; }
         if (name) { p.nameWidth = p.width; }
         else { p.drawingWidth = p.width; }
         p.step += 1;
@@ -183,7 +206,7 @@ fun onBouncedMessage(in:InMessageBounced) {
 // A missing acknowledged page is an error, never a negative answer. A
 // missing directory path means no permanent entry was ever committed there.
 fun reconcile(routing:Routing,controller:address,request:uint64,id:uint256,width:uint8) {
-    if (!routing.paths.exists(pathFor(id,false,width))) {
+    if (!routing.hasPage(pathFor(id,false,width))) {
         notify(controller,request,id,null);
         return;
     }
@@ -218,13 +241,13 @@ fun onInternalMessage(in:InMessage) {
         }
         assert (!r.drawings.exists(msg.id) && !r.names.exists(msg.key)) throw 411;
         assert (msg.unit > 0 && msg.dataCells > 0 && in.valueCoins >= ACTION_ALLOWANCE) throw 412;
-        // Bound transient bundles and directory growth independently of
-        // drawing count. Leave room for both writes of every active job.
-        assert (r.active < 16 && routing.count + 2*r.active + 2 <= 8192) throw 412;
-        // 8192 directory keys take at most 16383 cells. Even for a
-        // replacement validator, 16 queued drafts must fit alongside them.
-        val (_,_,_,fits) = report.issue.calculateSize(2560);
-        assert (fits) throw 412;
+        // Reserve both possible new groups. At most 16,383 dictionary cells
+        // plus 40,000 draft cells leave room for locks, code and handover.
+        assert (r.active < MAX_ISSUANCES && routing.count + 2*r.active + 2 <= MAX_GROUPS) throw 412;
+        // Count the actual validated bundle, never the caller's dataCells field.
+        val (weight,_,_,fits) = report.issue.calculateSize(MAX_DRAFT_CELLS);
+        assert (fits && r.reservedCells + weight! <= DRAFT_BUDGET) throw 412;
+        r.reservedCells += weight!;
         // A later admission can wake the draining issuer even when Pricing
         // skips replenishment. Fund the pulse from the Collection, not the
         // new request's forwarding budget. Silence never causes a retry loop.
@@ -240,7 +263,7 @@ fun onInternalMessage(in:InMessage) {
         var p = Pending {issuance:r.seq,step:CHECK_DRAWING,width:FIRST_BITS,
             drawingWidth:FIRST_BITS,nameWidth:FIRST_BITS,controller:in.senderAddress,
             request:msg.request,owner:msg.owner,key:msg.key,until:in.createdAt+2*DELIVERY_WINDOW,
-            draft:report.issue,template:settings.template};
+            weight:weight! as uint16,draft:report.issue,template:settings.template};
         advance(mutate r,msg.id,mutate p,in.valueCoins);
         return;
     }
@@ -294,8 +317,7 @@ fun onInternalMessage(in:InMessage) {
                 p.width = FIRST_BITS;
             }
         } else {
-            if (!routing.paths.exists(path)) { routing.count += 1; }
-            routing.paths.set(path,true);
+            routing.recordPage(path);
             settings.routing = routing.toCell();
             r.settings = settings.toCell();
             if (msg.value == null) {
@@ -477,7 +499,7 @@ get fun get_registry(key:uint256,name:bool,width:int):(int,bool,address) {
         val entry = r.names.get(key);
         if (entry.isFound) { pending = entry.loadValue(); }
     } else if (r.drawings.exists(key)) { pending = 1; }
-    return (pending,routing.paths.exists(path),pageInit(routing,path).calculateAddress());
+    return (pending,routing.hasPage(path),pageInit(routing,path).calculateAddress());
 }
 get fun get_nft_address_by_index(index:uint256):address {
     return itemInit(Registry.fromCell(contract.getData()).settings.load().routing.load(),index).calculateAddress();

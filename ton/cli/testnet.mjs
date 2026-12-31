@@ -1,5 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import { checkPeer, serviceLayout, geometryValidators, supportsGeometryMint } from '../protocol/contract-releases.mjs';
+import {
+  collectionHashes,
+  checkPeer,
+  serviceLayout,
+  geometryValidators,
+  supportsGeometryMint,
+} from '../protocol/contract-releases.mjs';
 import { checkedCode, checkPool, checkQuote, checkRoute } from '../protocol/verify-contracts.mjs';
 import { readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
@@ -321,14 +327,10 @@ export async function plan([cmd, ...args], { only, network = 'testnet', read = g
       const instance = uint(e, 32);
       if (!instance) throw Error('Use a fresh nonzero deployment instance');
       const policy = funding(6);
-      const expected = (await code('mint/collection')).hash().toString('hex');
       const collection = await state(root);
-      if (
-        collection.state !== 'active' ||
-        !collection.code ||
-        Cell.fromBase64(collection.code).hash().toString('hex') !== expected
-      )
-        throw Error('Incompatible Collection');
+      if (collection.state !== 'active' || !collection.code) throw Error('Incompatible Collection');
+      const expected = Cell.fromBase64(collection.code).hash().toString('hex');
+      if (!collectionHashes.includes(expected)) throw Error('Incompatible Collection');
       const release = await compileServices(f, expected);
       // Layouts without a dedicated field use the initial Pricing revision.
       // No policy or quote format depends on the deployment order.

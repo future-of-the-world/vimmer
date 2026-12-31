@@ -1,5 +1,21 @@
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");
+    // Recognition is needed even in read-only builds without Node.
+    let path = "../../ton/protocol/contract-releases.mjs";
+    println!("cargo::rerun-if-changed={path}");
+    let pins = std::fs::read_to_string(path).expect("missing Collection releases");
+    for (name, variable) in [
+        ("collectionHash", "VIMMER_COLLECTION_HASH"),
+        ("originalCollectionHash", "VIMMER_ORIGINAL_COLLECTION_HASH"),
+    ] {
+        let prefix = format!("export const {name} = '");
+        let hash = pins
+            .lines()
+            .find_map(|line| line.strip_prefix(&prefix)?.strip_suffix("';"))
+            .expect("missing Collection pin");
+        assert!(hash.len() == 64 && hash.bytes().all(|c| c.is_ascii_hexdigit()));
+        println!("cargo::rustc-env={variable}={hash}");
+    }
     compile_mint_contracts();
     #[cfg(feature = "sandbox")]
     sandbox::link();

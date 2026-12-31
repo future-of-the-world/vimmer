@@ -1,6 +1,7 @@
 import { Address, Cell } from '@ton/core';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { collectionHashes, deploymentHashes } from '../protocol/contract-releases.mjs';
 import { approvedPolicy } from '../protocol/mint-policy.mjs';
 import { checkRoute } from '../protocol/verify-contracts.mjs';
 import { code } from './testnet.mjs';
@@ -30,11 +31,20 @@ export async function verifyGallery(bundle, rpc) {
   rpc ??= createTonRpc(network.name, { apiKey: null });
   const collection = Address.parseRaw(config.vimmersAddress);
   const expected = await code(config.controllerCodeHash ? 'mint/collection' : 'collection');
-  if (config.collectionCodeHash !== expected.hash().toString('hex'))
+  const compiled = expected.hash().toString('hex');
+  if (
+    config.controllerCodeHash
+      ? compiled !== deploymentHashes.collection || !collectionHashes.includes(config.collectionCodeHash)
+      : config.collectionCodeHash !== compiled
+  )
     throw Error('Staged gallery collection code hash mismatch');
   const deadline = Date.now() + 60_000;
   const state = await rpc.getState(collection, deadline);
-  if (state.state !== 'active' || !state.code || !Cell.fromBase64(state.code).hash().equals(expected.hash())) {
+  if (
+    state.state !== 'active' ||
+    !state.code ||
+    Cell.fromBase64(state.code).hash().toString('hex') !== config.collectionCodeHash
+  ) {
     throw Error(`The ${network.name} collection is inactive or its code hash differs from the compiled contract`);
   }
   if (config.controllerCodeHash) {

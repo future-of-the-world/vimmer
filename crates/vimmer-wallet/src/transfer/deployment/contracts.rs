@@ -180,7 +180,7 @@ impl MintContracts {
             root.write_bit(false)?;
             root.write_ref(settings.build()?)?;
             root.write_num(&sequence, 64)?;
-            root.write_num(&0u64, 8 + 1 + 1 + 2 + 32)?;
+            root.write_num(&0u64, 8 + 16 + 1 + 1 + 2 + 32)?;
             Ok(root.build()?)
         };
         let code = cell(&bundle, "collection")?;

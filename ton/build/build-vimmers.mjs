@@ -1,5 +1,6 @@
 import { collectionAddress, publicRpc, tonNetwork } from '../protocol/network.mjs';
 import testnet from '../../deploy/testnet.json' with { type: 'json' };
+import { collectionHashes, deploymentHashes } from '../protocol/contract-releases.mjs';
 import { build } from 'esbuild';
 import { code } from '../cli/testnet.mjs';
 import { fileURLToPath } from 'node:url';
@@ -21,7 +22,10 @@ const config = liveConfig();
 const legacy = (await code('collection')).hash().toString('hex');
 config.collectionCodeHash = process.env.VIMMER_TON_COLLECTION_CODE_HASH ?? legacy;
 if (config.collectionCodeHash !== legacy) {
-  if (config.collectionCodeHash !== (await code('mint/collection')).hash().toString('hex')) {
+  if (
+    !collectionHashes.includes(config.collectionCodeHash) ||
+    deploymentHashes.collection !== (await code('mint/collection')).hash().toString('hex')
+  ) {
     throw Error('Unrecognized collection code hash');
   }
   config.mintCode = {};
