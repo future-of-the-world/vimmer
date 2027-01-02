@@ -64,8 +64,9 @@ function acceptedPrice(m, quote) {
 // Called only for the final transactions accepted by the activity chain reader.
 // Controller and Pricing streams can arrive in either order, including on replay.
 export async function indexPayments(db, config, drawingId, role, account, txs) {
-  const writes = [];
-  if (!config.mintPolicies?.some(p => raw(p[role]) === account)) return;
+  const writes = [],
+    ids = [];
+  if (!config.mintPolicies?.some(p => raw(p[role]) === account)) return ids;
   for (const tx of txs) {
     if (!final(tx) || tx.description.aborted || raw(tx.account) !== account) continue;
     const input = tx.in_msg;
@@ -78,6 +79,7 @@ export async function indexPayments(db, config, drawingId, role, account, txs) {
         continue;
       }
       if (!q) continue;
+      ids.push(q.id);
       const priced = tx.out_msgs.find(m => m.opcode === '0x504d494e');
       const price = priced ? acceptedPrice(priced, q) : null;
       writes.push(
@@ -118,36 +120,109 @@ export async function indexPayments(db, config, drawingId, role, account, txs) {
     }
   }
   if (writes.length) await db.batch(writes);
+  return ids;
 }
 
-// Contract history proves emission, not delivery. Match the destination transaction
-// before exposing a final outcome. Rotate unresolved receipts so none starve.
-export async function verifyDeliveries(db, index) {
-  const { results } = await db
-    .prepare('SELECT message,payer FROM payment_receipts WHERE delivered=0 ORDER BY checked,rowid LIMIT 8')
-    .all();
-  if (!results.length) return;
-  const params = new URLSearchParams();
-  for (const row of results) params.append('msg_hash', row.message);
-  const { messages } = JSON.parse(await index('messages', params));
-  for (const row of results) {
-    const m = messages.find(m => m.hash === row.message);
-    let ok = false;
-    if (m?.in_msg_tx_hash && m.out_msg_tx_hash) {
-      const { transactions } = JSON.parse(await index('transactions', new URLSearchParams({ hash: m.in_msg_tx_hash })));
-      const tx = transactions[0];
-      ok =
-        !!tx &&
-        final(tx) &&
-        tx.hash === m.in_msg_tx_hash &&
-        tx.description.aborted === false &&
-        raw(tx.account) === row.payer &&
-        tx.in_msg?.hash === row.message &&
-        !tx.in_msg.bounced;
-    }
-    await db
-      .prepare('UPDATE payment_receipts SET checked=unixepoch(),delivered=? WHERE message=?')
-      .bind(Number(ok), row.message)
-      .run();
+// Any of the three events can arrive last. Do not collapse refunds,
+// unresolved or ambiguous payments. Deletes name exact immutable messages.
+export async function compactSales(db, ids) {
+  if (!ids.length) return;
+  const keys = JSON.stringify([...new Set(ids)]);
+  await db.batch([
+    db
+      .prepare(`INSERT OR IGNORE INTO published_sales(payer,token,id,quote,receipt)
+ SELECT q.payer,q.token,unhex(q.id),q.message,r.message FROM payment_receipts r
+ JOIN payment_quotes q ON q.payer=r.payer AND q.token=r.token AND q.id=r.id
+ JOIN registered_items i ON i.id=r.id AND i.owner IS NOT NULL AND i.registered_lt<=r.lt
+ WHERE r.kind='minted' AND r.delivered=1 AND r.id IN (SELECT value FROM json_each(?))
+ AND q.controller=r.issuer AND q.price IS NOT NULL AND q.lt<r.lt
+ AND NOT EXISTS(SELECT 1 FROM payment_quotes o WHERE o.payer=q.payer AND o.token=q.token AND o.message<>q.message)
+ AND NOT EXISTS(SELECT 1 FROM payment_receipts o WHERE o.payer=q.payer AND o.token=q.token AND o.message<>r.message)`)
+      .bind(keys),
+    db
+      .prepare(`DELETE FROM payment_quotes WHERE message IN (
+ SELECT s.quote FROM payment_receipts r JOIN published_sales s ON s.receipt=r.message
+ WHERE r.kind='minted' AND r.delivered=1 AND r.id IN (SELECT value FROM json_each(?)))`)
+      .bind(keys),
+    db
+      .prepare(`DELETE FROM payment_receipts WHERE kind='minted' AND delivered=1 AND id IN (SELECT value FROM json_each(?))
+ AND EXISTS(SELECT 1 FROM published_sales s WHERE s.receipt=payment_receipts.message)`)
+      .bind(keys),
+  ]);
+}
+
+// Match the actual incoming message to the already verified outbound receipt.
+// A wallet address, token or provider delivery hint alone cannot settle an attempt.
+export function deliveredReceipt(row, tx) {
+  const m = tx?.in_msg;
+  return (
+    !!m &&
+    final(tx) &&
+    tx.description?.aborted === false &&
+    m.bounced === false &&
+    m.hash === row.message &&
+    raw(tx.account) === row.payer &&
+    raw(m.destination) === row.payer &&
+    raw(m.source) === row.issuer &&
+    m.value === row.amount &&
+    logicTime(m) === row.lt
+  );
+}
+
+export async function confirmDeliveries(db, proofs) {
+  const writes = [];
+  for (const { row, tx } of proofs) {
+    if (!deliveredReceipt(row, tx)) throw Error('Invalid receipt delivery');
+    writes.push(
+      db
+        .prepare(`UPDATE payment_receipts SET delivered=1 WHERE delivered=0
+      AND message=? AND payer=? AND issuer=? AND lt=? AND amount=?`)
+        .bind(row.message, row.payer, row.issuer, row.lt, row.amount),
+    );
   }
+  if (writes.length) await db.batch(writes);
+}
+
+// Bounded multi-account reads. Busy wallets can crowd a receipt out of the
+// window; use an exact message lookup on retry instead of advancing past it.
+export async function verifyDeliveries(db, index, record = proofs => confirmDeliveries(db, proofs)) {
+  const { results } = await db
+    .prepare(`SELECT message,payer,issuer,lt,amount,checked,id FROM payment_receipts
+   WHERE delivered=0 AND checked<unixepoch()-15 ORDER BY checked,rowid LIMIT 100`)
+    .all();
+  if (!results.length) return 0;
+  const params = new URLSearchParams({
+    sort: 'asc',
+    start_lt: String(BigInt(results.map(r => r.lt).sort()[0])),
+    limit: '500',
+  });
+  for (const address of new Set(results.map(r => r.payer))) params.append('account', address);
+  const { transactions } = JSON.parse(await index('transactions', params));
+  const candidates = new Map(transactions.map(tx => [tx.in_msg?.hash, tx]));
+  const proofs = [];
+  const missing = [];
+  for (const row of results) {
+    const tx = candidates.get(row.message);
+    if (deliveredReceipt(row, tx)) proofs.push({ row, tx });
+    else if (row.checked) missing.push(row);
+  }
+  // Limit fallback work per pass. Keep a missing/aborted payment pending.
+  for (const row of missing.slice(0, 2)) {
+    const { transactions: inbound } = JSON.parse(
+      await index('transactionsByMessage', new URLSearchParams({ msg_hash: row.message, direction: 'in' })),
+    );
+    const tx = inbound.find(t => deliveredReceipt(row, t));
+    if (tx) proofs.push({ row, tx });
+  }
+  if (proofs.length) await record(proofs);
+  // Keep exact-lookup candidates behind the rest of the batch on the next
+  // pass. An unavailable wallet must not monopolize both fallback slots.
+  const tried = missing.slice(0, 2).map(r => r.message);
+  await db
+    .prepare(`UPDATE payment_receipts SET checked=unixepoch()+
+    (message IN (SELECT value FROM json_each(?))) WHERE delivered=0
+    AND message IN (SELECT value FROM json_each(?))`)
+    .bind(JSON.stringify(tried), JSON.stringify(results.map(r => r.message)))
+    .run();
+  return results.length;
 }

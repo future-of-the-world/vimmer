@@ -619,21 +619,16 @@ test('wallet history identifies the submitted attempt, refund and actual winner 
     .map(t => messageRow(t.inMessage))
     .filter(Boolean);
   await verifyDeliveries(db, async (path, params) => {
-    if (path === 'messages')
-      return JSON.stringify({
-        messages: received.map(m => ({ ...m, in_msg_tx_hash: m.hash, out_msg_tx_hash: 'sent' })),
-      });
-    const hash = params.get('hash');
+    assert.equal(path, 'transactions');
+    assert.deepEqual(params.getAll('account'), [payer]);
     return JSON.stringify({
-      transactions: [
-        {
-          account: payer,
-          finality: 2,
-          description: { aborted: false },
-          hash,
-          in_msg: received.find(m => m.hash === hash),
-        },
-      ],
+      transactions: received.map(m => ({
+        account: payer,
+        finality: 2,
+        description: { aborted: false },
+        hash: m.hash,
+        in_msg: m,
+      })),
     });
   });
   assert.equal(await outcome('cc'), 'submitted');
