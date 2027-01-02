@@ -14,6 +14,7 @@ import { getSecureRandomBytes, keyPairFromSeed } from '@ton/crypto';
 import { code } from '../cli/testnet.mjs';
 import { submission, validatorData, validationAllowance, canvasBudget } from '../protocol/drawing-validator.mjs';
 import { registrationPlan, registrationRecord, verifiedDirectory } from '../protocol/registration-plan.mjs';
+import { claimPage } from '../protocol/claim-storage.mjs';
 import { directoryHashes } from '../protocol/contract-releases.mjs';
 import { lookup } from './registry-fixture.mjs';
 import { registryData, authorize } from '../protocol/collection-registry.mjs';
@@ -470,13 +471,13 @@ export async function fundWallets(_chain, count, { funder, balance = toNano('30'
 }
 
 // Wallets sign an absolute expire_at 60 seconds ahead, as real clients do.
-export async function walletTransfer(wallet, { to, value, body, bounce = true, expireAt } = {}) {
+export async function walletTransfer(wallet, { to, value, body, init, bounce = true, expireAt } = {}) {
   const transfer = await wallet.wallet.createTransfer({
     seqno: wallet.seqno,
     secretKey: wallet.pair.secretKey,
     authType: 'external',
     timeout: expireAt,
-    messages: [relaxedInternal({ to, value, body, bounce })],
+    messages: [relaxedInternal({ to, value, body, bounce, init })],
     sendMode: SendMode.PAY_GAS_SEPARATELY | SendMode.IGNORE_ERRORS,
   });
   wallet.seqno++;
@@ -523,7 +524,7 @@ export class Tracker {
     if (!role) {
       const op = opcode(tx.inMessage.body);
       role =
-        op === OP.Access || op === 0x4f50454e
+        op === OP.Access || op === 0x4f50454e || op === 0x4c475231
           ? 'page'
           : [OP.Activate, OP.Sealed, OP.Seal].includes(op)
             ? 'item'
@@ -561,6 +562,10 @@ export class Tracker {
       e.aborted++;
       const exit = tx.description.computePhase?.exitCode ?? tx.description.actionPhase?.resultCode ?? -1;
       this.aborted[`${name} exit ${exit}`] = (this.aborted[`${name} exit ${exit}`] ?? 0) + 1;
+    }
+    if (role === 'page' && op === 0x4c475231 && !tx.description.aborted) {
+      const writes = this.pages.get(key)?.writes ?? 0;
+      this.pages.set(key, { writes: writes + Number(afterOp(body).skip(256).loadBit()) });
     }
     if (role === 'page' && op === OP.Access && !tx.description.aborted) {
       // Access: op, id, issuance, step, width, requester?, key, initialize, value?
@@ -1355,6 +1360,47 @@ function gasSummary(tracker, econ) {
   };
 }
 
+// Walk the two independent ledgers from their pinned roots, not from
+// transaction traces. Count exactly one claim in each direction per sale.
+async function verifyLedgers({ chain, tracker, contracts }, read, minted) {
+  const storage = [];
+  for (const index of [contracts.issuers, contracts.names]) {
+    const seen = new Set(),
+      pending = [];
+    for (const [slot, parent] of index) {
+      const key = BigInt(slot) << 252n;
+      const root = await read(parent, 'locate', key);
+      assert.equal(root.readCellOpt(), null);
+      const address = root.readAddressOpt(),
+        generation = root.readBigNumber();
+      if (address) pending.push({ address, generation, parent, key, depth: 4 });
+      else assert.equal(generation, 0n);
+    }
+    while (pending.length) {
+      const ref = pending.pop(),
+        account = await chain.getContract(ref.address);
+      assert.equal(account.accountState.type, 'active');
+      const { entries, pages } = claimPage(ref, account.accountState.state);
+      storage.push(accountStateSize(account));
+      pending.push(...pages);
+      for (const [key, record] of entries) {
+        const sale = tracker.bySeq.get(Number(record.request));
+        assert.equal(sale?.outcome, 'minted');
+        assert(!seen.has(record.request), 'repeated issuance');
+        seen.add(record.request);
+        const name = BigInt(
+          '0x' + beginCell().storeStringTail(sale.handle.toLowerCase()).endCell().hash().toString('hex'),
+        );
+        const drawing = index === contracts.issuers;
+        assert.equal(key, drawing ? sale.id : name);
+        assert.equal(record.counterpart, drawing ? name : sale.id);
+      }
+    }
+    assert.equal(seen.size, minted, 'missing permanent claim');
+  }
+  return storage;
+}
+
 // Verify the terminal state: every minted Item is active and owned by its
 // minter, names and drawings resolve, pages are within the state limit.
 export async function verifyFinal(ctx, { sample = 200 } = {}) {
@@ -1365,7 +1411,7 @@ export async function verifyFinal(ctx, { sample = 200 } = {}) {
       ? registrationRecord(
           async (a, m, args) => {
             const result = await read(a, m, ...args);
-            return [result.readCellOpt(), result.readAddressOpt()];
+            return [result.readCellOpt(), result.readAddressOpt(), result.readBigNumber()];
           },
           contracts,
           key,
@@ -1396,9 +1442,11 @@ export async function verifyFinal(ctx, { sample = 200 } = {}) {
       assert.equal(await find(m.drawing.id), 2n, 'drawing is settled');
     }
   }
-  const pages = [];
-  for (const address of contracts.parts ?? []) pages.push(accountStateSize(await chain.getContract(address)));
-  for (const key of tracker.pages.keys()) pages.push(accountStateSize(await chain.getContract(Address.parse(key))));
+  const pages = contracts.parts ? await verifyLedgers(ctx, read, minted.length) : [];
+  if (!contracts.parts)
+    for (const key of tracker.pages.keys()) pages.push(accountStateSize(await chain.getContract(Address.parse(key))));
+  const registrars = [];
+  for (const address of contracts.parts ?? []) registrars.push(accountStateSize(await chain.getContract(address)));
   pages.sort((a, b) => b.cells - a.cells);
   const collection = accountStateSize(await chain.getContract(contracts.collection));
   const maxPage = pages[0] ?? { bytes: 0, cells: 0 };
@@ -1413,7 +1461,8 @@ export async function verifyFinal(ctx, { sample = 200 } = {}) {
     collection,
     pageLimit: ctx.maxAccountCells,
     collectionWithinLimit: collection.cells <= ctx.maxAccountCells,
-    pagesWithinLimit: maxPage.cells <= ctx.maxAccountCells,
+    pagesWithinLimit: maxPage.cells <= ctx.maxAccountCells && registrars.every(r => r.cells <= ctx.maxAccountCells),
+    ...(contracts.parts ? { verifiedClaimPairs: minted.length, registrars: registrars.length } : {}),
   };
 }
 
