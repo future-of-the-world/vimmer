@@ -10,7 +10,9 @@ import { defaultConfig } from '@ton/sandbox';
 
 export const bundledConfig = Cell.fromBase64(defaultConfig);
 export const bundledConfigSeqno = 92871331;
-export const blockTime = 5;
+// Single-shard timing model, not a TON guarantee. Sample: basechain
+// 120393505..120495046, 101541 intervals in 40687 seconds (~401 ms).
+export const blockTime = 0.4;
 // Testnet can upgrade before mainnet. Keep the bundled baseline on mainnet
 // economics and protocol, and require an explicit review of each network bump.
 export const liveGlobalVersion = Object.freeze({ mainnet: 18, testnet: 19 });

@@ -1,7 +1,7 @@
 // Block-level simulation of the deployed mint contracts under synthetic load.
 //
 // Messages produced in one block are delivered in the next, as on a single
-// shard. Blocks stop at the network gas soft limit and carry the rest over.
+// shard. Gas, estimated bytes and logical time can defer a delivery.
 // Minters are real W5R1 wallets; every request carries a token so its
 // lifecycle can be followed through Pricing, Controller, Validator,
 // Collection, pages and Item without trusting message lineage.
@@ -13,6 +13,8 @@ import { WalletContractV5R1 } from '@ton/ton';
 import { getSecureRandomBytes, keyPairFromSeed } from '@ton/crypto';
 import { code } from '../cli/testnet.mjs';
 import { submission, validatorData, validationAllowance, canvasBudget } from '../protocol/drawing-validator.mjs';
+import { registrationPlan, registrationRecord, verifiedDirectory } from '../protocol/registration-plan.mjs';
+import { directoryHashes } from '../protocol/contract-releases.mjs';
 import { lookup } from './registry-fixture.mjs';
 import { registryData, authorize } from '../protocol/collection-registry.mjs';
 import { controllerData } from '../protocol/mint-controller.mjs';
@@ -78,7 +80,13 @@ const afterOp = cell => {
 };
 const isAddress = a => a instanceof Address;
 
-let compiled, enginePromise;
+let compiled, enginePromise, routedCodes;
+export async function directoryArtifacts() {
+  routedCodes ??= Promise.all(Object.keys(directoryHashes).map(async name => [name, await code('mint/' + name)])).then(
+    Object.fromEntries,
+  );
+  return routedCodes;
+}
 export async function mintArtifacts() {
   compiled ??= Promise.all(
     [
@@ -209,16 +217,18 @@ export function drawingClasses(engine) {
 }
 
 // Delivers one block at a time. Outbound messages wait for the next block.
-// A block ends at the gas soft limit; the message that would exceed it is
-// returned to the head of the queue, as a collator would leave it.
+// Use transaction BOC bytes and one logical time per transaction and
+// outbound message as proxies. This is not a collator or a sharding model.
 export class SimChain {
-  constructor(blockchain, { start, gasSoft, gasHard } = {}) {
+  constructor(blockchain, { start, gasSoft, gasHard, byteSoft = Infinity, ltSoft = Infinity } = {}) {
     this.bc = blockchain;
     this.start = start;
     this.block = 0;
     this.pending = [];
     this.gasSoft = gasSoft;
     this.gasHard = gasHard;
+    this.byteSoft = byteSoft;
+    this.ltSoft = ltSoft;
     this.onTx = null;
     this.onError = null;
     this.stats = {
@@ -234,7 +244,7 @@ export class SimChain {
     };
   }
   get now() {
-    return this.start + this.block * blockTime;
+    return this.start + Math.floor(this.block * blockTime);
   }
   inject(message, { mint = null, depth = 0, notBefore = this.block, wallet = null, expireAt = null } = {}) {
     this.pending.push({ message, mint, depth, notBefore, parent: null, wallet, expireAt });
@@ -256,6 +266,8 @@ export class SimChain {
     this.pending = [];
     const carried = new Map(); // destination -> deferred, keeps account order
     let gas = 0n,
+      bytes = 0,
+      lt = 0,
       txs = 0,
       deferred = 0,
       limited = false;
@@ -277,7 +289,8 @@ export class SimChain {
         continue;
       }
       const contract = await this.bc.getContract(message.info.dest);
-      const snapshot = this.gasSoft ? contract.snapshot() : null;
+      const snapshot =
+        this.gasSoft || Number.isFinite(this.byteSoft) || Number.isFinite(this.ltSoft) ? contract.snapshot() : null;
       this.bc.increaseLt();
       let tx;
       try {
@@ -310,7 +323,12 @@ export class SimChain {
       // A block fills up to the soft limit. One transaction may overshoot it
       // alone as long as it stays under the hard limit; a transaction that no
       // longer fits this block waits for the next one behind its own account.
-      if (this.gasSoft && gas > 0n && gas + gasUsed > this.gasSoft) {
+      const size = Number.isFinite(this.byteSoft) ? tx.raw.toBoc({ idx: false, crc32: false }).length : 0;
+      const delta = 1 + tx.outMessages.size;
+      if (
+        txs > 0 &&
+        ((this.gasSoft && gas + gasUsed > this.gasSoft) || bytes + size > this.byteSoft || lt + delta > this.ltSoft)
+      ) {
         await contract.loadFrom(snapshot);
         this.pending.push(item);
         carried.set(dest, true);
@@ -318,6 +336,8 @@ export class SimChain {
         continue;
       }
       gas += gasUsed;
+      bytes += size;
+      lt += delta;
       txs++;
       this.stats.txs++;
       // totalFees leaves the account directly; forward fees additionally
@@ -355,7 +375,7 @@ export class SimChain {
 
 export async function deployMintContracts(
   _chain,
-  { admin, treasury, price = toNano('0.2'), codes, release = 42 } = {},
+  { admin, treasury, price = toNano('0.2'), codes, release = 42, distributed = false } = {},
 ) {
   codes ??= (await mintArtifacts()).codes;
   const send = async (to, { init, value, body }) => {
@@ -363,6 +383,37 @@ export async function deployMintContracts(
     for (const tx of transactions) assert(!tx.description.aborted, 'deploy ' + to.toString());
     return transactions.reduce((s, t) => s + t.totalFees.coins, 0n);
   };
+  if (distributed) {
+    const releases = await directoryArtifacts();
+    const terms = {
+      admin: admin.address,
+      treasury: treasury.address,
+      network: 'testnet',
+      price,
+      release,
+      deadline: _chain.now + 600,
+    };
+    const plan = registrationPlan(releases, terms);
+    let fees = 0n;
+    for (const { to, ...msg } of plan.messages) fees += await send(to, msg);
+    const config = await verifiedDirectory(
+      releases,
+      terms,
+      async to => (await _chain.getContract(to)).accountState.state,
+    );
+    return {
+      ...plan,
+      config,
+      fees,
+      codes: {
+        ...codes,
+        registry: releases.directory,
+        initializer: releases.installer,
+        item: releases['registered-item'],
+        page: releases['ledger-page'],
+      },
+    };
+  }
   const at = (code, data) => contractAddress(0, { code, data });
   const registry = registryData(
     admin.address,
@@ -445,6 +496,7 @@ export class Tracker {
       [contracts.validator.toString(), 'validator'],
       [contracts.collection.toString(), 'collection'],
     ]);
+    for (const address of contracts.parts ?? []) this.roles.set(address.toString(), 'registrar');
     this.items = new Map();
     this.pages = new Map();
     this.workers = new Map();
@@ -471,7 +523,7 @@ export class Tracker {
     if (!role) {
       const op = opcode(tx.inMessage.body);
       role =
-        op === OP.Access
+        op === OP.Access || op === 0x4f50454e
           ? 'page'
           : [OP.Activate, OP.Sealed, OP.Seal].includes(op)
             ? 'item'
@@ -582,7 +634,7 @@ export class Tracker {
             this.settle(afterOp(out.body).loadUintBig(128), 'declined', sim.block, depth);
         }
     }
-    if (role === 'collection' && op === OP.ReportIssue) {
+    if ((role === 'collection' || role === 'registrar') && op === OP.ReportIssue) {
       const s = afterOp(body);
       const m = this.bySeq.get(s.loadUint(64));
       if (m) {
@@ -724,12 +776,21 @@ export async function simulate(options) {
     onEvent = null,
   } = options;
   const t0 = Date.now();
+  if (options.perSecond != null) {
+    assert(Number.isFinite(options.perSecond) && options.perSecond >= 0 && !ramp, 'invalid constant arrival rate');
+  }
   const { codes, engine } = await mintArtifacts();
   const econ = economicConfig(config);
   const chain = await Blockchain.create({ config });
   chain.now = start;
   const [admin, treasury, funder] = await Promise.all(['admin', 'treasury', 'funder'].map(n => chain.treasury(n)));
-  const contracts = await deployMintContracts(chain, { admin, treasury, price, codes });
+  const contracts = await deployMintContracts(chain, {
+    admin,
+    treasury,
+    price,
+    codes,
+    distributed: options.distributed,
+  });
   const ledger = {
     strict: options.strictLedger ?? true,
     fees: contracts.fees,
@@ -766,6 +827,8 @@ export async function simulate(options) {
     start,
     gasSoft: BigInt(econ.block.gas.soft),
     gasHard: BigInt(econ.block.gas.hard),
+    byteSoft: econ.block.bytes.soft,
+    ltSoft: econ.block.lt.soft,
   });
   sim.onTx = record => tracker.tx(record, sim);
   const classes = drawingClasses(engine);
@@ -796,7 +859,7 @@ export async function simulate(options) {
   if (ramp?.plateaus) {
     // Offered load per block in steps, so the knee between "all settle" and
     // "the controller refuses" is visible per step.
-    const blocks = Math.round(HOUR_BLOCKS / 8);
+    const blocks = ramp.span ?? Math.round(HOUR_BLOCKS / 8);
     ramp.plateaus.forEach((lambda, i) => {
       push(Math.round(i * blocks), 'plateau', { lambda, index: i, until: Math.round((i + 1) * blocks) });
     });
@@ -1000,7 +1063,12 @@ export async function simulate(options) {
           await adminSend(to, { value: toNano('0.05') });
       }
     }
-    let n = random.poisson(lambda);
+    // Constant-rate runs distribute integral requests over the entire
+    // interval, without a synthetic opening burst.
+    let n =
+      options.perSecond == null
+        ? random.poisson(lambda)
+        : Math.floor((now + 1) * blockTime * options.perSecond) - Math.floor(now * blockTime * options.perSecond);
     if (kind?.burst) n += kind.burst;
     if (now >= endBlock) n = 0;
     if (now === endBlock - 1 && finalMints) n += finalMints;
@@ -1084,7 +1152,18 @@ export async function simulate(options) {
     };
   }
   const final = await checkpoint(ctx, { strict: false });
+  const during = tracker.settleLog.filter(m => m.outcome === 'minted' && m.block < endBlock);
+  const half = Math.floor(endBlock / 2);
   const report = {
+    registration: contracts.parts ? 'distributed' : 'collection',
+    offeredPerSecond: options.perSecond,
+    observation: {
+      blockSeconds: blockTime,
+      submissionSeconds: endBlock * blockTime,
+      mintedDuringSubmission: during.length,
+      finalHalfPerSecond: during.filter(m => m.block >= half).length / Math.max(1, (endBlock - half) * blockTime),
+      drainSeconds: Math.max(0, sim.block - endBlock) * blockTime,
+    },
     name,
     days,
     rate,
@@ -1216,7 +1295,7 @@ function byClass(tracker) {
     c.validatorGas += m.gas?.worker ?? 0n;
     c.validatorGas += m.gas?.validator ?? 0n;
     c.controllerGas += m.gas?.controller ?? 0n;
-    c.collectionGas += m.gas?.collection ?? 0n;
+    c.collectionGas += (m.gas?.collection ?? 0n) + (m.gas?.registrar ?? 0n);
     c.fees += m.fees ?? 0n;
     c.hops += m.depth ?? 0;
     c.txs += m.txCount ?? 0;
@@ -1234,7 +1313,7 @@ function byClass(tracker) {
 function gasSummary(tracker, econ) {
   const n = BigInt(Math.max(1, tracker.outcomes.minted ?? 0));
   const perRole = Object.fromEntries(Object.entries(tracker.roleGas).map(([k, v]) => [k, (v / n).toString()]));
-  const mintRoles = ['controller', 'pricing', 'validator', 'collection', 'page', 'item', 'worker'];
+  const mintRoles = ['controller', 'pricing', 'validator', 'collection', 'registrar', 'page', 'item', 'worker'];
   const total = mintRoles.reduce((s, r) => s + (tracker.roleGas[r] ?? 0n), 0n) / n;
   const soft = BigInt(econ.block.gas.soft);
   const depths = Object.entries(tracker.depthHist)
@@ -1281,6 +1360,18 @@ function gasSummary(tracker, econ) {
 export async function verifyFinal(ctx, { sample = 200 } = {}) {
   const { chain, tracker, contracts } = ctx;
   const read = async (to, method, ...args) => (await chain.runGetMethod(to, method, args.map(arg))).stackReader;
+  const find = (key, name = false) =>
+    contracts.parts
+      ? registrationRecord(
+          async (a, m, args) => {
+            const result = await read(a, m, ...args);
+            return [result.readCellOpt(), result.readAddressOpt()];
+          },
+          contracts,
+          key,
+          name,
+        )
+      : lookup(chain, contracts.collection, key, name);
   const minted = [...tracker.mints.values()].filter(m => m.outcome === 'minted');
   const random = rng(99);
   const chosen =
@@ -1301,11 +1392,12 @@ export async function verifyFinal(ctx, { sample = 200 } = {}) {
     minItem = minItem === null ? item.balance : item.balance < minItem ? item.balance : minItem;
     if (random.next() < 0.2) {
       const name = BigInt('0x' + beginCell().storeStringTail(m.handle.toLowerCase()).endCell().hash().toString('hex'));
-      assert.equal(await lookup(chain, contracts.collection, name, true), m.id, 'name resolves to the drawing');
-      assert.equal(await lookup(chain, contracts.collection, m.drawing.id), 2n, 'drawing is settled');
+      assert.equal(await find(name, true), m.id, 'name resolves to the drawing');
+      assert.equal(await find(m.drawing.id), 2n, 'drawing is settled');
     }
   }
   const pages = [];
+  for (const address of contracts.parts ?? []) pages.push(accountStateSize(await chain.getContract(address)));
   for (const key of tracker.pages.keys()) pages.push(accountStateSize(await chain.getContract(Address.parse(key))));
   pages.sort((a, b) => b.cells - a.cells);
   const collection = accountStateSize(await chain.getContract(contracts.collection));

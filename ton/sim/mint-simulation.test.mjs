@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { Cell, toNano } from '@ton/core';
-import { simulate, verifyFinal, probePageCapacity, DAY_BLOCKS, HOUR_BLOCKS } from './mint-simulation.mjs';
+import { simulate, verifyFinal, probePageCapacity, HOUR_BLOCKS } from './mint-simulation.mjs';
 import {
   bundledConfig,
   economicConfig,
@@ -188,22 +188,23 @@ test('load steps find the sustained throughput ceiling under mainnet and testnet
   const steps = { mainnet: [0.5, 1, 2, 4, 6], testnet: [0.05, 0.2, 0.5, 1] };
   for (const [label, plateaus] of Object.entries(steps)) {
     const config = Cell.fromBase64(liveConfig(label).boc);
-    const hours = (plateaus.length * (HOUR_BLOCKS / 8)) / HOUR_BLOCKS;
+    const span = 90;
+    const hours = (plateaus.length * span) / HOUR_BLOCKS;
     const run = await simulate({
       name: `saturate-${label}`,
       config,
       days: hours / 24,
-      ramp: { plateaus },
+      ramp: { plateaus, span },
       wallets: 80,
       share: { dot: 0.6, small: 0.3, medium: 0.1 },
       checkEveryDays: 0,
     });
     const { report } = run;
-    const span = Math.round(HOUR_BLOCKS / 8);
     // Settled and refused per step from the per-block tally.
     const tally = plateaus.map(lambda => ({ lambda, offered: 0, minted: 0, rejected: 0, declined: 0 }));
     for (const [block, b] of run.ctx.tracker.perBlock.entries()) {
-      const x = tally[Math.min(plateaus.length - 1, Math.floor(Number(block) / span))];
+      if (Number(block) >= span * plateaus.length) continue;
+      const x = tally[Math.floor(Number(block) / span)];
       x.minted += b.minted;
       x.rejected += b.rejected;
       x.declined += b.declined;
@@ -214,7 +215,7 @@ test('load steps find the sustained throughput ceiling under mainnet and testnet
     for (const [i, x] of tally.entries()) x.offered = offeredPer[i];
     for (const x of tally)
       t.diagnostic(
-        `[saturate-${label}] offered ${x.lambda} mints/block: ${x.offered} requested, ${x.minted} minted, ${x.rejected} refused (${((100 * x.rejected) / Math.max(1, x.offered)).toFixed(1)}%), ${x.declined} declined; sustained about ${(x.minted / span).toFixed(2)}/block = ${Math.round((x.minted / span) * DAY_BLOCKS)}/day`,
+        `[saturate-${label}] offered ${x.lambda} mints/block: ${x.offered} requested, ${x.minted} minted, ${x.rejected} refused (${((100 * x.rejected) / Math.max(1, x.offered)).toFixed(1)}%), ${x.declined} declined; observed ${(x.minted / span).toFixed(2)}/block`,
       );
     const unfit = {};
     for (const u of report.sim.unfit) {
