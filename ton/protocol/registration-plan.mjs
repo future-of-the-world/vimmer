@@ -1,6 +1,7 @@
 import { beginCell, contractAddress, Dictionary, toNano } from '@ton/core';
 import origins from '../../deploy/origins.json' with { type: 'json' };
-import { directoryHashes } from './contract-releases.mjs';
+import { lookupClaim } from './claim-storage.mjs';
+import { directoryHashes, claimRegistrarReleases } from './contract-releases.mjs';
 import { controllerData } from './mint-controller.mjs';
 import { pricingData, defaultFunding } from './mint-pricing.mjs';
 import { validatorData } from './drawing-validator.mjs';
@@ -29,11 +30,11 @@ export function registrationPlan(codes, { admin, treasury, network, price, relea
       const data = beginCell()
         .storeAddress(admin)
         .storeUint(deadline, 32)
-        .storeDict(null)
+        .storeUint(0, 64) // No committed root page yet.
         .storeUint(kind, 8)
         .storeUint(i, 8)
         .storeMaybeRef(null)
-        .storeUint(0, 14 + 16 + 16 + 32)
+        .storeUint(0, 16 + 32)
         .storeDict(null)
         .storeDict(null)
         .endCell();
@@ -72,7 +73,20 @@ export function registrationPlan(codes, { admin, treasury, network, price, relea
     .endCell();
   const body = beginCell().storeUint(0x42494e44, 32).storeRef(binding).endCell();
   for (const to of parts) messages.push({ to, body, value: toNano('0.1') });
-  return { messages, parts, collection, controller, validator, pricing, issuers, names, binding, route };
+  return {
+    messages,
+    parts,
+    collection,
+    controller,
+    validator,
+    pricing,
+    issuers,
+    names,
+    binding,
+    route,
+    storageVersion: 1,
+    ledger: codes['ledger-page'],
+  };
 }
 
 // Produce deployment pins only from locally derived StateInit and a
@@ -89,7 +103,7 @@ export async function verifiedDirectory(codes, terms, read) {
       const state = observed.data.beginParse();
       const initial = init.data.beginParse();
       if (
-        !state.loadBits(267 + 32 + 1 + 16).equals(initial.loadBits(267 + 32 + 1 + 16)) ||
+        !state.loadBits(267 + 32 + 64 + 16).equals(initial.loadBits(267 + 32 + 64 + 16)) ||
         !state.loadMaybeRef()?.equals(plan.binding) ||
         !state.asCell().equals(initial.skip(1).asCell())
       )
@@ -112,6 +126,8 @@ export async function verifiedDirectory(codes, terms, read) {
     validatorCodeHash: directoryHashes.validator,
     pricingCodeHash: directoryHashes.pricing,
     directory: {
+      storageVersion: plan.storageVersion,
+      ledger: plan.ledger.toBoc().toString('base64'),
       controller: plan.controller.toRawString(),
       code: directoryHashes.controller,
       routes: plan.route.hash().toString('hex'),
@@ -129,7 +145,7 @@ export async function verifiedDirectory(codes, terms, read) {
 }
 
 export function registrarUpgrade(version, prior, next) {
-  if (![prior, next].every(c => c.hash().toString('hex') === directoryHashes.registrar))
+  if (![prior, next].every(c => claimRegistrarReleases.includes(c.hash().toString('hex'))))
     throw Error('Unexpected registrar release');
   return beginCell()
     .storeUint(0x55504752, 32)
@@ -141,6 +157,12 @@ export function registrarUpgrade(version, prior, next) {
 
 export async function registrationRecord(read, plan, key, byName = false) {
   let address = (byName ? plan.names : plan.issuers).get(Number(key >> 252n));
+  if (plan.storageVersion === 1) {
+    const claim = await lookupClaim(read, plan.ledger, address, key);
+    return byName ? (claim?.counterpart ?? -1n) : claim ? 2n : 0n;
+  }
+  if (plan.storageVersion != null) throw Error('Unknown registration storage');
+  // Pre-v1 directories kept the first records inside the registrars.
   for (let bits = 4; bits <= 256; bits += 4) {
     const [record, child] = await read(address, 'locate', [key]);
     if (record) return byName ? record.beginParse().loadUintBig(256) : 2n;

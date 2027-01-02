@@ -31,6 +31,39 @@ struct (0x434d4954) Commit {
     id: uint256
 }
 
+struct Grant {
+    page: address
+    reading: Reading
+}
+
+struct Reservation {
+    id: uint256
+    request: uint64
+}
+
+const QUERY = 1
+const SAVE = 2
+const RESERVE = 3
+const RELEASE = 4
+const RETRY = 5
+const SAVE_NAME_CLAIM = 6
+const REPLAY_NAME = 7
+
+struct (0x434c414d) Ask {
+    id: uint256
+    key: uint256
+    request: uint64
+    until: uint32
+    action: uint8
+    grant: Cell<Grant>? = null
+}
+
+struct (0x43414e53) Ack {
+    query: Cell<Ask>
+    page: address
+    value: cell?
+}
+
 struct Job {
     request: uint64
     key: uint256
@@ -47,20 +80,22 @@ const WAITING = 3
 const FINALIZING = 4
 const ARCHIVING = 5
 const CANCELLING = 6
+const RECORDING_NAME = 7
 
+// Only transient work and the birth LT of our first page live here.
+// The stable account authorizes storage writes. A code upgrade must keep
+// this layout, but cannot edit the facts on an existing page.
 struct Registrar {
     bootstrap: address
     commissionedBy: uint32
-    births: map<uint8, uint64>
+    generation: uint64
     kind: uint8
     slot: uint8
     binding: Cell<Binding>?
-    count: uint14
-    seen: uint16
     budget: uint16
     version: uint32
     pending: map<uint256, Cell<Job>>
-    entries: map<uint256, slice>
+    reservations: map<uint256, Reservation>
 }
 
 fun notify(dest: address, id: uint256, request: uint64, pages: cell?) {
@@ -73,16 +108,18 @@ fun notify(dest: address, id: uint256, request: uint64, pages: cell?) {
 
 // No root balance observation on the distributed path. The pricing
 // policy disables root grants; the immutable directory is prepaid.
-fun receipt(s: Saved, drawingHost: address): cell {
+fun receipt(drawing: Grant, name: Grant): cell {
     val dest = Pages {
-        drawings: drawingHost,
-        names: s.name.page,
+        drawings: drawing.page,
+        names: name.page,
     };
     val facts = RegistryFacts {
         collectionBalance: 0,
-        fixedCells: 512,
-        drawing: s.drawing,
-        name: s.name.reading,
+        // The v1 ledger uses 57 fixed cells including all 16 child
+        // generations. The remaining grant is linear in committed claims.
+        fixedCells: 64,
+        drawing: drawing.reading,
+        name: name.reading,
     };
     return Registration {
         destinations: dest,
@@ -91,17 +128,124 @@ fun receipt(s: Saved, drawingHost: address): cell {
     }.toCell();
 }
 
-fun ask(c: Route, id: uint256, j: Job) {
-    val body = Ask {
-        id,
-        key: j.key,
-        request: j.request,
-        until: j.until,
-        action: j.phase == CANCELLING ? RELEASE : RESERVE,
-    };
-    createMessage({ dest: names(c, j.key), value: 0, bounce: BounceMode.NoBounce, body }).send(
+fun sendName(c: Route, q: Ask) {
+    createMessage({ dest: names(c, q.key), value: 0, bounce: BounceMode.NoBounce, body: q }).send(
         SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE,
     );
+}
+
+fun ask(c: Route, id: uint256, j: Job) {
+    val action = j.phase == CANCELLING
+        ? RELEASE
+        : j.phase == RECORDING_NAME ? SAVE_NAME_CLAIM : RESERVE;
+    sendName(
+        c,
+        Ask {
+            id,
+            key: j.key,
+            request: j.request,
+            until: j.until,
+            action,
+        },
+    );
+}
+
+fun answer(dest: address, q: Ask, page: address, value: cell?) {
+    createMessage({ dest, value: 0, bounce: BounceMode.NoBounce, body: Ack {
+            query: q.toCell(),
+            page,
+            value,
+        } }).send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
+}
+
+fun access(p: Registrar, b: Binding, q: Ask, append: bool) {
+    val key = p.kind == 0 ? q.id : q.key;
+    assert (digit(key, 0) == p.slot) throw 413;
+    val other = p.kind == 0 ? q.key : q.id;
+    accessChild(
+        b.book,
+        0,
+        p.generation,
+        AccessClaim {
+            key,
+            counterpart: append ? other : null,
+            request: q.request,
+            context: q.toCell(),
+        },
+    );
+}
+
+fun owns(p: Registrar, q: Ask): bool {
+    val e = p.reservations.get(q.key);
+    if (!e.isFound) {
+        return false;
+    }
+    val lock = e.loadValue();
+    return lock.id == q.id && lock.request == q.request;
+}
+
+// Reservations exist only here. Cancellation can never reach a storage
+// write. A lost append acknowledgement is recovered by reading the claim.
+fun handleName(mutate p: Registrar, b: Binding, c: Route, sender: address, q: Ask) {
+    assert (names(c, q.key) == contract.getAddress() && registrar(c, q.id) == sender) throw 413;
+    if (q.action == REPLAY_NAME || q.action == SAVE_NAME_CLAIM) {
+        access(p, b, q, q.action == SAVE_NAME_CLAIM && owns(p, q));
+        return;
+    }
+    if (q.action == RELEASE) {
+        assert (blockchain.now() >= q.until) throw 417;
+        if (owns(p, q)) {
+            p.reservations.delete(q.key);
+            contract.setData(p.toCell());
+        }
+        answer(sender, q, contract.getAddress(), null);
+        return;
+    }
+    assert (q.action == RESERVE) throw 413;
+    if (
+        blockchain.now() >= q.until - DELIVERY_WINDOW ||
+        !p
+            .reservations
+            .addIfNotExists(
+                q.key,
+                Reservation {
+                    id: q.id,
+                    request: q.request,
+                },
+            )
+    ) {
+        answer(sender, q, contract.getAddress(), null);
+        return;
+    }
+    contract.setData(p.toCell());
+    if (p.generation == 0) {
+        answer(sender, q, contract.getAddress(), beginCell().endCell());
+    } else {
+        access(p, b, q, false);
+    }
+}
+
+fun nameResult(mutate p: Registrar, c: Route, a: ClaimResult, q: Ask) {
+    val dest = registrar(c, q.id);
+    if (q.action == RESERVE) {
+        assert (owns(p, q)) throw 417;
+        if (a.record != null) {
+            p.reservations.delete(q.key);
+            contract.setData(p.toCell());
+            answer(dest, q, a.page, null);
+        } else {
+            answer(dest, q, a.page, beginCell().endCell());
+        }
+        return;
+    }
+    assert (q.action == SAVE_NAME_CLAIM || q.action == REPLAY_NAME) throw 417;
+    val record = a.record!.load();
+    assert (record.counterpart == q.id && record.request == q.request) throw 417;
+    if (q.action == SAVE_NAME_CLAIM && owns(p, q)) {
+        p.reservations.delete(q.key);
+        contract.setData(p.toCell());
+    }
+    answer(dest, q, a.page, record.reading.toCell());
 }
 
 fun save(mutate p: Registrar, id: uint256, j: Job) {
@@ -116,23 +260,61 @@ fun finish(mutate p: Registrar, b: Binding, id: uint256, j: Job, reg: cell?) {
     notify(b.controller, id, j.request, reg);
 }
 
-fun persist(mutate p: Registrar, b: Binding, id: uint256, mutate j: Job, base: int) {
-    val q = Ask {
-        id,
-        key: j.key,
-        request: j.request,
-        until: j.until,
-        action: SAVE,
-        grant: j.name,
-    };
-    if (p.count >= PAGE_SIZE) {
-        j.phase = ARCHIVING;
-        forward(b.book, 4, p.births, q);
-        save(mutate p, id, j);
+// A lost Issued reply is rebuilt from the two immutable records. Neither
+// the grants nor their original destinations have to stay in a job.
+fun drawingResult(mutate p: Registrar, b: Binding, c: Route, a: ClaimResult, q: Ask) {
+    if (q.action == RETRY) {
+        if (a.record == null || a.record!.load().request != q.request) {
+            notify(b.controller, q.id, q.request, null);
+            return;
+        }
+        val s = a.record!.load();
+        sendName(
+            c,
+            Ask {
+                id: q.id,
+                key: s.counterpart,
+                request: q.request,
+                until: q.until,
+                action: REPLAY_NAME,
+                grant: Grant {
+                    page: a.page,
+                    reading: s.reading,
+                }.toCell(),
+            },
+        );
         return;
     }
-    val s = Saved.fromCell(write(mutate p.entries, mutate p.count, q, base)!);
-    finish(mutate p, b, id, j, receipt(s, contract.getAddress()));
+    var j = p.pending.mustGet(q.id, 417).load();
+    assert (j.request == q.request && j.key == q.key) throw 417;
+    if (q.action == QUERY) {
+        assert (j.phase == CHECK) throw 417;
+        if (a.record != null) {
+            finish(mutate p, b, q.id, j, null);
+            return;
+        }
+        j.phase = NAMING;
+        save(mutate p, q.id, j);
+        ask(c, q.id, j);
+        return;
+    }
+    val s = a.record!.load();
+    assert (
+        q.action == SAVE && j.phase == ARCHIVING && s.request == q.request && s.counterpart == j.key
+    ) throw 417;
+    finish(
+        mutate p,
+        b,
+        q.id,
+        j,
+        receipt(
+            Grant {
+                page: a.page,
+                reading: s.reading,
+            },
+            j.name!.load(),
+        ),
+    );
 }
 
 fun onInternalMessage(in: InMessage) {
@@ -169,44 +351,35 @@ fun onInternalMessage(in: InMessage) {
     }
     val b = p.binding!.load();
     val c = b.config.load();
-    val base = contract.getOriginalBalance() - in.valueCoins;
+
     if (op == 0x50414745) {
-        opened(
-            b.book,
-            4,
-            mutate p.seen,
-            mutate p.births,
-            Opened.fromSlice(in.body),
-            in.senderAddress,
-        );
+        val a = Opened.fromSlice(in.body);
+        val q = a.query.load();
+        verifyChild(b.book, 0, q.key, in.senderAddress);
+        assert (
+            digit(q.key, 0) == p.slot && a.generation != 0 &&
+            (p.generation == 0 || p.generation == a.generation)
+        ) throw 417;
+        p.generation = a.generation;
         contract.setData(p.toCell());
+        accessChild(b.book, 0, p.generation, q);
+        return;
+    }
+    if (op == 0x4c475341) {
+        val a = ClaimResult.fromSlice(in.body);
+        val request = a.query.load();
+        verifyChild(b.book, 0, request.key, in.senderAddress);
+        assert (p.generation != 0 && digit(request.key, 0) == p.slot) throw 417;
+        val q = Ask.fromCell(request.context);
+        if (p.kind == 1) {
+            nameResult(mutate p, c, a, q);
+        } else {
+            drawingResult(mutate p, b, c, a, q);
+        }
         return;
     }
     if (p.kind == 1) {
-        if (op == 0x43414e53) {
-            val a = Ack.fromSlice(in.body);
-            val q = a.query.load();
-            verify(b.book, 4, p.seen, q, in.senderAddress);
-            createMessage({ dest: registrar(
-                    c,
-                    q.id,
-                ), value: 0, bounce: BounceMode.NoBounce, body: a }).send(
-                SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE,
-            );
-            return;
-        }
-        val q = Ask.fromSlice(in.body);
-        assert (
-            nameOp(q) && names(c, q.key) == contract.getAddress() &&
-            registrar(c, q.id) == in.senderAddress
-        ) throw 413;
-        if (descend(p.entries, p.count, p.seen, 4, q)) {
-            forward(b.book, 4, p.births, q);
-        } else {
-            val v = write(mutate p.entries, mutate p.count, q, base);
-            answer(in.senderAddress, q, v);
-        }
-        contract.setData(p.toCell());
+        handleName(mutate p, b, c, in.senderAddress, Ask.fromSlice(in.body));
         return;
     }
     if (op == 0x49534654) {
@@ -219,7 +392,7 @@ fun onInternalMessage(in: InMessage) {
         ) throw 413;
         assert (report.template == null || report.template == c.template.hash()) throw 416;
         assert (blockchain.now() < in.createdAt + DELIVERY_WINDOW && x.unit > 0) throw 417;
-        if (p.entries.exists(x.id) || p.pending.exists(x.id)) {
+        if (p.pending.exists(x.id)) {
             notify(b.controller, x.id, x.request, null);
             return;
         }
@@ -235,12 +408,12 @@ fun onInternalMessage(in: InMessage) {
             phase: NAMING,
         };
         p.budget += j.weight;
-        if ((p.seen & (1 << digit(x.id, 4))) != 0) {
+
+        if (p.generation != 0) {
             j.phase = CHECK;
-            forward(
-                b.book,
-                4,
-                p.births,
+            access(
+                p,
+                b,
                 Ask {
                     id: x.id,
                     key: x.key,
@@ -248,6 +421,7 @@ fun onInternalMessage(in: InMessage) {
                     until: j.until,
                     action: QUERY,
                 },
+                false,
             );
         } else {
             ask(c, x.id, j);
@@ -258,39 +432,46 @@ fun onInternalMessage(in: InMessage) {
     if (op == 0x43414e53) {
         val a = Ack.fromSlice(in.body);
         val q = a.query.load();
-        if (!nameOp(q)) {
-            verify(b.book, 4, p.seen, q, in.senderAddress);
-            if (q.action == RETRY) {
-                var reg: cell? = null;
-                if (a.value != null) {
-                    val old = Saved.fromCell(a.value!);
-                    if (old.request == q.request) {
-                        reg = receipt(old, a.page);
-                    }
-                }
-                notify(b.controller, q.id, q.request, reg);
-                return;
-            }
-        } else {
-            assert (in.senderAddress == names(c, q.key)) throw 413;
+        assert (
+            in.senderAddress == names(c, q.key) && registrar(c, q.id) == contract.getAddress()
+        ) throw 413;
+        if (q.action == REPLAY_NAME) {
+            notify(
+                b.controller,
+                q.id,
+                q.request,
+                receipt(
+                    q.grant!.load(),
+                    Grant {
+                        page: a.page,
+                        reading: Reading.fromCell(a.value!),
+                    },
+                ),
+            );
+            return;
         }
         var j = p.pending.mustGet(q.id, 417).load();
         assert (j.request == q.request && j.key == q.key) throw 417;
-        if (q.action == QUERY) {
-            assert (j.phase == CHECK) throw 417;
-            if (a.value != null) {
-                finish(mutate p, b, q.id, j, null);
-                return;
-            }
-            j.phase = NAMING;
+        if (q.action == SAVE_NAME_CLAIM) {
+            assert (j.phase == RECORDING_NAME) throw 417;
+            j.name = Grant {
+                page: a.page,
+                reading: Reading.fromCell(a.value!),
+            }.toCell();
+            j.phase = ARCHIVING;
             save(mutate p, q.id, j);
-            ask(c, q.id, j);
-            return;
-        }
-        if (q.action == SAVE) {
-            val s = Saved.fromCell(a.value!);
-            assert (j.phase == ARCHIVING && s.request == q.request && s.key == j.key) throw 417;
-            finish(mutate p, b, q.id, j, receipt(s, a.page));
+            access(
+                p,
+                b,
+                Ask {
+                    id: q.id,
+                    key: j.key,
+                    request: j.request,
+                    until: j.until,
+                    action: SAVE,
+                },
+                true,
+            );
             return;
         }
         assert (
@@ -309,10 +490,6 @@ fun onInternalMessage(in: InMessage) {
         ) throw 412;
         j.draft = null;
         j.phase = WAITING;
-        j.name = Grant {
-            page: a.page,
-            reading: Reading.fromCell(a.value!),
-        }.toCell();
         save(mutate p, q.id, j);
         val activation = Activate {
             issuance: q.request,
@@ -338,24 +515,13 @@ fun onInternalMessage(in: InMessage) {
             in.senderAddress == b.controller && blockchain.now() >= q.due &&
             registrar(c, q.id) == contract.getAddress()
         ) throw 413;
-        val old = p.entries.get(q.id);
-        if (old.isFound) {
-            val s = Saved.fromSlice(old.loadValue());
-            notify(
-                b.controller,
-                q.id,
-                q.request,
-                s.request == q.request ? receipt(s, contract.getAddress()) : null,
-            );
-            return;
-        }
+
         val e = p.pending.get(q.id);
         if (!e.isFound || e.loadValue().load().request != q.request) {
-            if ((p.seen & (1 << digit(q.id, 4))) != 0) {
-                forward(
-                    b.book,
-                    4,
-                    p.births,
+            if (p.generation != 0) {
+                access(
+                    p,
+                    b,
                     Ask {
                         id: q.id,
                         key: 0,
@@ -363,6 +529,7 @@ fun onInternalMessage(in: InMessage) {
                         until: q.due,
                         action: RETRY,
                     },
+                    false,
                 );
             } else {
                 notify(b.controller, q.id, q.request, null);
@@ -376,7 +543,22 @@ fun onInternalMessage(in: InMessage) {
             return;
         }
         if (j.phase == ARCHIVING) {
-            persist(mutate p, b, q.id, mutate j, base);
+            access(
+                p,
+                b,
+                Ask {
+                    id: q.id,
+                    key: j.key,
+                    request: j.request,
+                    until: j.until,
+                    action: SAVE,
+                },
+                true,
+            );
+            return;
+        }
+        if (j.phase == RECORDING_NAME) {
+            ask(c, q.id, j);
             return;
         }
         if (j.phase == NAMING || j.phase == CANCELLING) {
@@ -430,32 +612,23 @@ fun onInternalMessage(in: InMessage) {
     assert (in.senderAddress == itemAddress(c, b.root, q.id).calculateAddress()) throw 413;
     var j = p.pending.mustGet(q.id, 417).load();
     assert (j.request == q.issuance && j.phase == FINALIZING) throw 417;
-    persist(mutate p, b, q.id, mutate j, base);
+
+    // Irreversible: after Commit, no timeout can turn this into a refund.
+    j.phase = RECORDING_NAME;
+    save(mutate p, q.id, j);
+    ask(c, q.id, j);
 }
 
-get fun locate(key: uint256): (cell?, address?) {
+get fun locate(key: uint256): (cell?, address?, uint64) {
     val p = Registrar.fromCell(contract.getData());
-    val e = p.entries.get(key);
-    if (e.isFound) {
-        return (beginCell().storeSlice(e.loadValue()).endCell(), null);
+    assert (p.binding != null && digit(key, 0) == p.slot) throw 413;
+    if (p.generation == 0) {
+        return (null, null, 0);
     }
-    val n = digit(key, 4);
-    if ((p.seen & (1 << n)) == 0) {
-        return (null, null);
-    }
-    return (null, child(p.binding!.load().book, n, 4).calculateAddress());
+    return (null, child(p.binding!.load().book, p.slot, 0).calculateAddress(), p.generation);
 }
 
 get fun get_binding(): (uint32, Cell<Binding>?) {
     val p = Registrar.fromCell(contract.getData());
     return (p.version, p.binding);
-}
-
-get fun lookup(key: uint256): int {
-    val p = Registrar.fromCell(contract.getData());
-    val e = p.entries.get(key);
-    if (!e.isFound) {
-        return -1;
-    }
-    return p.kind == 1 ? Lock.fromSlice(e.loadValue()).id : 2;
 }

@@ -211,9 +211,18 @@ export function createReader(
         const stack = await get(a, m, values.map(numberArg));
         const optional = (i, kind) =>
           ['null', 'tvm.null'].includes(stack[i]?.[0]) ? null : stackValue(stack, i, kind);
-        return [optional(0, 'cell'), optional(1, 'address')];
+        return [
+          optional(0, 'cell'),
+          optional(1, 'address'),
+          config.directory.storageVersion === 1 ? stackValue(stack, 2, 'num') : undefined,
+        ];
       },
-      { issuers: map(issuers), names: map(names) },
+      {
+        issuers: map(issuers),
+        names: map(names),
+        storageVersion: config.directory.storageVersion,
+        ledger: config.directory.ledger,
+      },
       key,
       name,
     );

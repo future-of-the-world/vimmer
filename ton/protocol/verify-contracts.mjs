@@ -6,6 +6,7 @@ import {
   checkPeer,
   collectionHashes,
   directoryHashes,
+  embeddedClaimHashes,
   compactScan,
   supportsReceipts,
   supportsGeometryMint,
@@ -70,9 +71,12 @@ export async function checkCollection(root, { state, read, config, expected }) {
   if (config?.directory) {
     const [routes] = await read(root, 'get_routes');
     if (routes.hash().toString('hex') !== config.directory.routes) throw Error('Unexpected registrar routes');
-    registry = [directoryHashes.installer, directoryHashes['ledger-page'], directoryHashes['registered-item']].map(h =>
-      BigInt('0x' + h),
-    );
+    const storage = config.directory.storageVersion;
+    if (storage != null && storage !== 1) throw Error('Unknown registration storage');
+    const page = (storage === 1 ? directoryHashes : embeddedClaimHashes)['ledger-page'];
+    if (storage === 1 && Cell.fromBase64(config.directory.ledger).hash().toString('hex') !== page)
+      throw Error('Unexpected claim page code');
+    registry = [directoryHashes.installer, page, directoryHashes['registered-item']].map(h => BigInt('0x' + h));
   } else registry = await read(root, 'get_registry_code');
   for (const [i, role] of ['initializer', 'page'].entries()) {
     if (registry[i] !== BigInt('0x' + expected[role])) throw Error('Unexpected ' + role + ' code hash');
