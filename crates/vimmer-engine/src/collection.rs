@@ -11,12 +11,26 @@ pub(crate) enum Network {
 }
 
 #[derive(Clone)]
+pub(crate) struct Directory {
+    pub controller: TonAddress,
+    pub code: TonHash,
+    pub issuers: [TonAddress; 16],
+}
+
+#[derive(Clone)]
 pub struct Collection {
     pub(crate) network: Network,
     pub(crate) address: TonAddress,
     pub(crate) code: TonHash,
     pub(crate) initializer: TonCell,
     pub(crate) item: TonHash,
+    pub(crate) directory: Option<Directory>,
+}
+
+impl Directory {
+    pub fn issuer(&self, id: DrawingId) -> TonAddress {
+        self.issuers[usize::from(id.0.as_slice_sized()[0] >> 4)]
+    }
 }
 
 impl Collection {
@@ -31,6 +45,13 @@ impl Collection {
             collection_code_hash: String,
             initializer: String,
             mint_code: Pins,
+            directory: Option<Routing>,
+        }
+        #[derive(Deserialize)]
+        struct Routing {
+            controller: String,
+            code: String,
+            issuers: [String; 16],
         }
         #[derive(Deserialize)]
         struct Pins {
@@ -43,7 +64,33 @@ impl Collection {
             initializer.hash()?.to_hex() == config.mint_code.initializer,
             "wrong initializer"
         );
+        let directory = if let Some(r) = config.directory {
+            let issuers = r
+                .issuers
+                .iter()
+                .map(|s| s.parse::<TonAddress>())
+                .collect::<Result<Vec<_>, _>>()?;
+            ensure!(
+                issuers.iter().all(|a| a.workchain == 0)
+                    && issuers
+                        .iter()
+                        .collect::<std::collections::HashSet<_>>()
+                        .len()
+                        == 16,
+                "invalid registrar set"
+            );
+            Some(Directory {
+                controller: r.controller.parse()?,
+                code: r.code.parse()?,
+                issuers: issuers
+                    .try_into()
+                    .map_err(|_| anyhow::anyhow!("invalid routing length"))?,
+            })
+        } else {
+            None
+        };
         Ok(Self {
+            directory,
             network: config.network,
             address: config.vimmers_address.parse()?,
             code: config.collection_code_hash.parse()?,
@@ -61,19 +108,30 @@ impl Collection {
     }
 
     pub(crate) fn scope(&self) -> Result<String> {
-        Ok(format!(
+        let mut scope = format!(
             "{}:{}:{}:{}",
             self.identity(),
             self.code,
             self.initializer.hash()?,
             self.item
-        ))
+        );
+        if let Some(r) = &self.directory {
+            scope.push_str(&format!(":{}:{}", r.controller.to_hex(), r.code));
+            for a in &r.issuers {
+                scope.push(':');
+                scope.push_str(&a.to_hex());
+            }
+        }
+        Ok(scope)
     }
 
     pub(crate) fn item_address(&self, id: DrawingId) -> Result<TonAddress> {
         let mut identity = TonCell::builder();
         self.address.write(&mut identity)?;
         id.0.write(&mut identity)?;
+        if let Some(directory) = &self.directory {
+            directory.issuer(id).write(&mut identity)?;
+        }
         Ok(StateInit::new(self.initializer.clone(), identity.build()?).derive_address(0)?)
     }
 
@@ -123,6 +181,8 @@ impl Collection {
             "drawing identity mismatch"
         );
         Ok(Drawing {
+            #[cfg(target_arch = "wasm32")]
+            recovery: StateInit::new(state.code, state.data).to_cell()?,
             id,
             name,
             owner,

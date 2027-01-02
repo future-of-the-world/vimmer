@@ -1,5 +1,5 @@
 import { Address } from '@ton/core';
-import { serviceHashes } from '../protocol/contract-releases.mjs';
+import { serviceHashes, directoryHashes } from '../protocol/contract-releases.mjs';
 import { database } from '../worker/drawing-store.mjs';
 
 const encode = value => JSON.stringify(value, (_, v) => (typeof v === 'bigint' ? String(v) : v));
@@ -34,5 +34,7 @@ export function aggregate(engine, db, { scope, snapshot, report, payments }) {
       throw Error('Unexpected activity operation');
     },
   };
-  return engine.aggregate_activity(io, scope, snapshot.block.time, encode(report), encode(serviceHashes));
+  const routed = report.health?.collection?.hash === directoryHashes.directory;
+  const pins = routed ? { ...serviceHashes, collection: [directoryHashes.directory], directory: true } : serviceHashes;
+  return engine.aggregate_activity(io, scope, snapshot.block.time, encode(report), encode(pins));
 }

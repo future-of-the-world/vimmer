@@ -11,6 +11,7 @@ use anyhow::Context;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use ton_core::traits::tlb::TLB;
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
@@ -85,6 +86,8 @@ struct Item {
     lt: Option<String>,
     hash: Option<String>,
     stale: u8,
+    #[serde(default)]
+    unarchived: u8,
 }
 
 fn cursor(lt: &str, hash: &str) -> Result<Cursor> {
@@ -194,14 +197,14 @@ async fn update(
     if reconcile {
         let mut rows = io
             .query::<Item>(
-                "SELECT id,lt,hash,stale FROM registered_items WHERE id>? ORDER BY id LIMIT ?",
+                "SELECT id,lt,hash,stale,NOT EXISTS(SELECT 1 FROM item_rent r WHERE r.id=registered_items.id) AS unarchived FROM registered_items WHERE id>? ORDER BY id LIMIT ?",
                 json!([after, limit]),
             )
             .await?;
         if rows.len() < limit && !after.is_empty() {
             rows.extend(
                 io.query::<Item>(
-                    "SELECT id,lt,hash,stale FROM registered_items WHERE id<=? ORDER BY id LIMIT ?",
+                    "SELECT id,lt,hash,stale,NOT EXISTS(SELECT 1 FROM item_rent r WHERE r.id=registered_items.id) AS unarchived FROM registered_items WHERE id<=? ORDER BY id LIMIT ?",
                     json!([after, limit - rows.len()]),
                 )
                 .await?,
@@ -228,7 +231,9 @@ async fn update(
     let mut pending = std::collections::BTreeSet::new();
     let mut known = BTreeMap::new();
     for (&id, row) in &previous {
-        if let Some((lt, hash)) = row.lt.as_deref().zip(row.hash.as_deref()) {
+        if row.unarchived != 0 {
+            pending.insert(id);
+        } else if let Some((lt, hash)) = row.lt.as_deref().zip(row.hash.as_deref()) {
             known.insert(id, cursor(lt, hash)?);
         } else {
             pending.insert(id);
@@ -288,11 +293,25 @@ async fn update(
         };
         let lt = format!("{:020}", d.last.lt);
         let hash = d.last.hash.to_hex();
+        // Backfill missing archives without accepting a stale index response.
+        if let Some(old) = old.filter(|r| r.unarchived != 0)
+            && let Some(prior) = old.lt.as_ref()
+            && (prior > &lt || (prior == &lt && old.hash.as_ref() != Some(&hash)))
+        {
+            continue;
+        }
         if old.is_none_or(|r| r.lt.is_none()) {
             // Neither metadata nor the checkpoint can become visible before both files exist.
             io.call("publish", json!([key, STANDARD.encode(&d.bytes)]))
                 .await?;
         }
+        let state = d.recovery.hash()?.to_hex();
+        io.call("backup", json!([state, d.recovery.to_boc_base64()?]))
+            .await?;
+        writes.push(json!([
+            "INSERT INTO item_rent(id,lt,state) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET lt=excluded.lt,state=excluded.state,review=0,amount=NULL,status='pending' WHERE excluded.lt>item_rent.lt",
+            [key,lt,state]
+        ]));
         writes.push(json!([
             "UPDATE registered_items SET name=?,owner=?,address=?,lt=?,hash=?,stale=0
              WHERE id=? AND (lt IS NULL OR lt<=?)",

@@ -12,6 +12,16 @@ CREATE TABLE IF NOT EXISTS registered_items (
 );
 CREATE INDEX IF NOT EXISTS gallery_order ON registered_items(registered_lt DESC,id);
 CREATE INDEX IF NOT EXISTS wallet_order ON registered_items(owner,registered_lt DESC,id);
+-- Each state names a content-addressed StateInit in R2. A quote is an
+-- unsigned maintenance proposal, never authority to spend treasury funds.
+CREATE TABLE IF NOT EXISTS item_rent (
+  id TEXT PRIMARY KEY, lt TEXT NOT NULL, state TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending', review INTEGER NOT NULL DEFAULT 0,
+  measured INTEGER, amount TEXT, rate INTEGER
+) STRICT;
+CREATE INDEX IF NOT EXISTS rent_deadline ON item_rent(review,id);
+CREATE INDEX IF NOT EXISTS rent_schedule ON item_rent(rate,review);
+CREATE INDEX IF NOT EXISTS rent_proposals ON item_rent(measured,id) WHERE amount IS NOT NULL;
 CREATE INDEX IF NOT EXISTS pending_drawings ON registered_items(id) WHERE owner IS NULL;
 
 -- One replaceable live observation. Historical totals stay in MONITOR.

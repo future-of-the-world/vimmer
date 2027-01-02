@@ -18,6 +18,7 @@ fn cell(bytes: &[u8]) -> TonCell {
 fn collection() -> Collection {
     Collection {
         network: collection::Network::Testnet,
+        directory: None,
         address: address(1),
         initializer: cell(&[2]),
         code: *cell(&[3]).hash().unwrap(),
@@ -113,6 +114,7 @@ impl Source {
         let previous = cursor(self.head);
         self.head += 1;
         self.page.push(Transaction {
+            accepted: None,
             previous,
             current: cursor(self.head),
             messages,

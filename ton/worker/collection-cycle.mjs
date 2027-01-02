@@ -79,4 +79,5 @@ export async function runCycle(config, db, io, engine, hints, start) {
   }
   await io.activity().catch(e => report('activity', e));
   await io.deliveries().catch(e => report('receipts', e));
+  await io.maintenance().catch(e => report('storage', e));
 }

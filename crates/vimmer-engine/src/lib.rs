@@ -61,6 +61,9 @@ impl Fingerprint {
 }
 
 pub struct Transaction {
+    // Successful inbound Issued followed by a matching Calculate on the
+    // pinned Controller. Check the responsible registrar before publication.
+    pub accepted: Option<(TonAddress, DrawingId)>,
     pub previous: Cursor,
     pub current: Cursor,
     pub messages: Vec<TonCell>,
@@ -75,6 +78,9 @@ pub trait Provider {
 
 #[derive(Debug)]
 pub struct Drawing {
+    // Cloudflare persists the exact verified code and data, not a re-encoding of VMA.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) recovery: TonCell,
     pub id: DrawingId,
     pub name: String,
     pub owner: TonAddress,
@@ -186,7 +192,11 @@ async fn synchronize(
     plan: Plan,
     observed: u64,
 ) -> Result<Batch> {
-    let root = collection.address;
+    let (root, code) = collection
+        .directory
+        .as_ref()
+        .map(|r| (r.controller, r.code))
+        .unwrap_or((collection.address, collection.code));
     let mut requested = HashMap::new();
     for id in plan.items {
         requested.insert(collection.item_address(id)?, id);
@@ -207,7 +217,7 @@ async fn synchronize(
     let root_state = states
         .remove(&root)
         .ok_or_else(|| anyhow::anyhow!("missing collection"))?;
-    ensure!(root_state.code == collection.code, "wrong collection code");
+    ensure!(root_state.code == code, "wrong collection code");
     let head = root_state.last;
     ensure!(
         head.follows(plan.head),
@@ -223,9 +233,16 @@ async fn synchronize(
                 tx.previous == synced && tx.current.lt > synced.lt && head.follows(tx.current),
                 "inconsistent collection history"
             );
-            for message in tx.messages {
-                if let Some(id) = collection::registration(&message)? {
+            if let Some(directory) = &collection.directory {
+                if let Some((source, id)) = tx.accepted {
+                    ensure!(source == directory.issuer(id), "wrong drawing registrar");
                     registrations.entry(id).or_insert(tx.current.lt);
+                }
+            } else {
+                for message in tx.messages {
+                    if let Some(id) = collection::registration(&message)? {
+                        registrations.entry(id).or_insert(tx.current.lt);
+                    }
                 }
             }
             synced = tx.current;

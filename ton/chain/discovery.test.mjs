@@ -199,7 +199,77 @@ test('real WASM, D1 and gallery: one shared batch, atomic recovery and no provid
   state = item(3);
   await tick(30);
   assert.equal(DB.prepare('SELECT stale FROM registered_items').first().stale, 0);
-  assert.equal(files.size, 2);
+  assert.equal(files.size, 4);
+  const backup = DB.prepare('SELECT state FROM item_rent WHERE id=?').bind(key).first();
+  assert(files.has('state/' + backup.state + '.boc'));
+  assert.equal([...files.keys()].filter(k => k.startsWith('state/')).length, 2);
+});
+
+test('routed registration follows the authorized Controller and derives the same Item from its drawing registrar', async t => {
+  const DB = database(t);
+  const controller = new Address(0, Buffer.alloc(32, 32)),
+    issuers = Array.from({ length: 16 }, (_, i) => new Address(0, Buffer.alloc(32, i + 10)).toRawString());
+  const dir = {
+    ...config,
+    directory: { controller: controller.toRawString(), code: initializer.hash().toString('hex'), issuers },
+  };
+  const routed = contractAddress(0, { code: initializer, data: identity(collection, id, dir.directory) });
+  const tx = transaction(1, id);
+  tx.account = controller.toRawString();
+  tx.description = { aborted: false };
+  tx.in_msg = tx.out_msgs[0];
+  tx.out_msgs = [
+    {
+      source: tx.account,
+      message_content: {
+        body: beginCell().storeUint(0x46414354, 32).storeUint(1, 64).endCell().toBoc().toString('base64'),
+      },
+    },
+  ];
+  const records = [
+    account(collection, initializer, initializer, 1),
+    account(controller, initializer, initializer, 1),
+    { ...item(2), address: routed.toRawString() },
+  ];
+  const io = engineBindings(
+    dir,
+    { DB, DRAWINGS: { put: async () => ({}) } },
+    async url => {
+      const u = new URL(url);
+      if (u.pathname.endsWith('/transactions')) {
+        assert.equal(u.searchParams.get('account'), tx.account);
+        return Response.json({ transactions: [tx] });
+      }
+      const fields = u.searchParams.getAll('address');
+      return Response.json({ accounts: records.filter(a => fields.includes(a.address)) });
+    },
+    undefined,
+    undefined,
+    v => v,
+  );
+  const tick = () =>
+    engine.synchronize_collection(
+      {
+        async invoke(op, args) {
+          if (op === 'measure') throw Error('offline');
+          if (op === 'warning') return '';
+          return io.invoke(op, args);
+        },
+      },
+      JSON.stringify(dir),
+      1,
+      '',
+      JSON.stringify([key]),
+    );
+  await assert.rejects(tick(), /wrong drawing registrar/);
+  tx.in_msg.source = issuers[Number(id >> 252n)];
+  await tick();
+  const row = DB.prepare('SELECT address FROM registered_items').first();
+  assert.equal(row.address, routed.toRawString());
+  const reader = galleryReader(dir, drawing_id, path =>
+    drawingRequest(new Request('https://vimmer.dev' + path), { DB }, scope, engine),
+  );
+  assert(Address.parse((await reader.page()).items[0].address).equals(routed));
 });
 
 test('literal prefix search is bounded, scope checked and paginated', async t => {

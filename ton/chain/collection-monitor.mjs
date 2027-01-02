@@ -201,5 +201,9 @@ export async function monitor(
       sort: 'asc',
       limit: String(limit),
     });
-  return { block, health, collectionStatus, capacity, history, getter, reprice };
+  async function account(address) {
+    const { bytes } = await read('getShardAccountCell', { address: address.toRawString(), seqno });
+    return Cell.fromBase64(bytes);
+  }
+  return { block, health, collectionStatus, capacity, history, getter, reprice, account, schedule };
 }

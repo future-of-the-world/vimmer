@@ -147,6 +147,8 @@ struct Tx {
     finality: Option<serde_json::Value>,
     emulated: Option<bool>,
     out_msgs: Vec<Message>,
+    in_msg: Option<serde_json::Value>,
+    description: Option<serde_json::Value>,
 }
 #[derive(Deserialize)]
 struct Message {
@@ -156,6 +158,42 @@ struct Message {
 #[derive(Deserialize)]
 struct Content {
     body: String,
+}
+
+// A duplicate Issued after settlement cannot start a second calculation.
+// The Controller authenticates the origin and binds the id and request
+// before emitting Calculate. Do not index aborted or merely queued inputs.
+fn accepted_registration(
+    input: Option<&serde_json::Value>,
+    outputs: &[TonCell],
+) -> Result<Option<(TonAddress, DrawingId)>> {
+    let Some(input) = input else { return Ok(None) };
+    let Some(encoded) = input["message_content"]["body"].as_str() else {
+        return Ok(None);
+    };
+    for output in outputs {
+        let mut calculate = output.parser();
+        if output.data_len_bits() < 96 || calculate.read_num::<u32>(32)? != 0x46414354 {
+            continue;
+        }
+        let body = TonCell::from_boc_base64(encoded)?;
+        if let Some(id) = collection::registration(&body)? {
+            let mut issue = body.parser();
+            issue.seek_bits(32)?;
+            ensure!(
+                issue.read_num::<u64>(64)? == calculate.read_num::<u64>(64)?,
+                "wrong registration request"
+            );
+            return Ok(Some((
+                input["source"]
+                    .as_str()
+                    .context("missing registrar")?
+                    .parse()?,
+                id,
+            )));
+        }
+    }
+    Ok(None)
 }
 
 impl History {
@@ -179,7 +217,14 @@ impl History {
                 );
                 messages.push(TonCell::from_boc_base64(&msg.message_content.body)?);
             }
+            let accepted =
+                if tx.description.as_ref().and_then(|d| d["aborted"].as_bool()) == Some(false) {
+                    accepted_registration(tx.in_msg.as_ref(), &messages)?
+                } else {
+                    None
+                };
             page.push(Transaction {
+                accepted,
                 previous: Cursor {
                     lt: tx.prev_trans_lt.parse()?,
                     hash: tx.prev_trans_hash.parse()?,

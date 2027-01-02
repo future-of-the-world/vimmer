@@ -52,8 +52,13 @@ impl<'a> Observation<'a> {
             previous["health"]["pricing"] = Value::Null;
         }
         let mut services = Vec::new();
+        if collection.directory.is_some() {
+            services.push(collection.address);
+        }
         for role in ["controller", "pricing", "validator"] {
-            if !previous[role].is_null() {
+            if !(collection.directory.is_some() && role == "controller")
+                && !previous[role].is_null()
+            {
                 services.push(address(&previous[role])?);
             }
         }
@@ -93,7 +98,12 @@ impl<'a> Observation<'a> {
         let mut active = Vec::new();
         for row in response.accounts {
             let key = row.address.parse()?;
-            if key != self.collection.address && !self.services.contains(&key) {
+            let source = self
+                .collection
+                .directory
+                .as_ref()
+                .map_or(self.collection.address, |d| d.controller);
+            if key != source && !self.services.contains(&key) {
                 if row.status == "active" {
                     active.push(row.fingerprint()?);
                 }
@@ -105,7 +115,7 @@ impl<'a> Observation<'a> {
                 identity["hash"] = json!(state.code.to_hex());
                 identity["lastTransactionLt"] = json!(state.last.lt.to_string());
                 identity["lastHash"] = json!(state.last.hash.to_hex());
-                if key == self.collection.address {
+                if key == source {
                     active.push(state);
                 }
             }
@@ -207,7 +217,13 @@ impl<'a> Observation<'a> {
             )
             .await?;
         data["health"]["collection"] = health;
-        let controller = if let Some(cell) = registry {
+        let controller = if let Some(dir) = &self.collection.directory {
+            ensure!(
+                data["health"]["collection"]["hash"] == self.collection.code.to_hex(),
+                "unexpected directory"
+            );
+            dir.controller
+        } else if let Some(cell) = registry {
             let mut r = cell.parser();
             r.seek_bits(64)?;
             if r.read_bit()? {

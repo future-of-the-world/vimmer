@@ -245,6 +245,11 @@ fn classify(role: Role, tx: &Value, state: &mut Activity, pins: &Value) -> Resul
                 }
                 split.ensure_empty()?;
                 event.settled = 1;
+                // A directory has no issuance traffic. Count completed sales
+                // here rather than counting repeated registration replies.
+                if pins["directory"] == true {
+                    event.registered = 1;
+                }
             }
         }
         Role::Pricing => {

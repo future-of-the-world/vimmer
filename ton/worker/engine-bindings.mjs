@@ -1,5 +1,6 @@
 import { indexPayments, verifyDeliveries } from './payment-index.mjs';
 import { Address } from '@ton/core';
+import { backupState, reviewStorage } from './storage-review.mjs';
 import { monitor } from '../chain/collection-monitor.mjs';
 import { database } from './drawing-store.mjs';
 import { aggregate } from '../chain/activity.mjs';
@@ -91,6 +92,7 @@ export function engineBindings(config, { DB, MONITOR, DRAWINGS }, fetcher, engin
   return {
     index,
     activity,
+    maintenance: () => reviewStorage(DB, DRAWINGS, reference),
     deliveries: () => verifyDeliveries(DB, index),
     async invoke(op, raw) {
       const args = JSON.parse(raw);
@@ -105,6 +107,9 @@ export function engineBindings(config, { DB, MONITOR, DRAWINGS }, fetcher, engin
           // Discovery retries must not reuse a rejected or truncated page.
           pages.delete(args[0].toLowerCase() + ':' + String(BigInt(args[1]) - 1n));
           return history(args[0], String(BigInt(args[1]) - 1n));
+        case 'backup':
+          await backupState(DRAWINGS, ...args);
+          return '';
         case 'publish': {
           const [id, encoded] = args;
           const bytes = Buffer.from(encoded, 'base64');
