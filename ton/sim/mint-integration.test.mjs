@@ -852,7 +852,9 @@ test('only geometry Validators can take new mints across service rotations', asy
   const third = await deploy('13', 'HEAD');
   for (const role of roles) {
     assert.equal(first[role].codeHash, third[role].codeHash);
-    assert.equal(legacy[role].codeHash === second[role].codeHash, role !== 'validator');
+    // The routed Controller and geometry Validator are both new releases.
+    // Pricing alone retains the original compiled code.
+    assert.equal(legacy[role].codeHash === second[role].codeHash, role === 'pricing');
     assert.equal(new Set([first, second, third].map(g => g[role].address)).size, 3);
   }
   assert(first.funding.equals(third.funding));
