@@ -16,6 +16,15 @@ struct Terms {
     pricing: address
     validator: address
     revision: uint64
+    // Original terms end here. Distributed deployments pin all drawing
+    // registrars at creation; pricing and Validator rotations preserve them.
+    routes:RemainingBitsAndRefs
+}
+fun Controller.registrar(self,id:uint256):address {
+    var routes = self.terms.load().routes;
+    if (routes.isEmpty()) { return self.collection; }
+    val issuers = map<uint8,address>.fromSlice(routes);
+    return issuers.mustGet((id>>252) as uint8,413);
 }
 struct Allocation {
     pricing:address
@@ -143,8 +152,7 @@ fun onBouncedMessage(in: InMessageBounced) {
     }
     val entry = c.requests.get(seq);
     if (!entry.isFound) {
-        if (op == 0x49534654 && in.senderAddress == c.collection) {
-            body.skipBits(256);
+        if (op == 0x49534654 && in.senderAddress == c.registrar(body.loadUint(256))) {
             returnMessageFunds(body.loadAddress());
         }
         return;
@@ -152,7 +160,7 @@ fun onBouncedMessage(in: InMessageBounced) {
     val req = entry.loadValue().load();
     if (req.registration != null) { returnMessageFunds(req.payment.load().payer); return; }
     if (req.submitted) {
-        assert (op == 0x49534654 && in.senderAddress == c.collection && body.loadUint(256) == req.id) throw 413;
+        assert (op == 0x49534654 && in.senderAddress == c.registrar(req.id) && body.loadUint(256) == req.id) throw 413;
     } else {
         val p = req.payment.load();
         assert (op == 0x43484b21 && in.senderAddress == p.validator && body.loadAddress() == p.payer) throw 413;
@@ -192,8 +200,8 @@ fun onInternalMessage(in: InMessage) {
         if (req.registration != null) {
             c.calculate(msg.seq,req,contract.getOriginalBalance()-in.valueCoins);
         } else if (req.submitted) {
-            // Only a Collection result can release a submitted request.
-            createMessage({dest:c.collection,value:0,bounce:BounceMode.NoBounce,
+            // Only an authenticated registration result can release a submitted request.
+            createMessage({dest:c.registrar(req.id),value:0,bounce:BounceMode.NoBounce,
                 body:Reconcile {request:msg.seq,id:req.id,due:req.due}}).send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
         } else {
             createMessage({dest:p.validator,value:grams("0.036"),bounce:BounceMode.NoBounce,
@@ -276,7 +284,7 @@ fun onInternalMessage(in: InMessage) {
     }
     if (op == 0x444f4e49) {
         val msg = Issued.fromSlice(in.body);
-        assert (in.senderAddress == c.collection) throw 413;
+        assert (in.senderAddress == c.registrar(msg.id)) throw 413;
         val entry = c.requests.get(msg.request);
         if (!entry.isFound) {
             if (msg.pages != null) {
@@ -351,7 +359,7 @@ fun onInternalMessage(in: InMessage) {
     c.deadlines.set(deadlineKey(msg.seq,req.due),true);
     c.requests.set(msg.seq,req.toCell());
     contract.setData(c.toCell());
-    createMessage({dest:c.collection,value:0,bounce:BounceMode.RichBounceOnlyRootCell,
+    createMessage({dest:c.registrar(req.id),value:0,bounce:BounceMode.RichBounceOnlyRootCell,
         body:ReportIssue {request:msg.seq,id:req.id,owner:p.payer,template:allocation.template,issue:issue.toCell()}})
         .send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
 }

@@ -18,33 +18,56 @@ const initialValidator = '666397942f154723eebfc4e34d0599e8d65989fd9bcc67e31515a6
 const guardedValidator = 'a7629b5a32e60d168bc595b6957574e5624777cb5eaebabca4f28dd1c671b27e';
 const versionedValidator = '05de5a68210ac00f70cefe50d35a8cbf54c6224853761109196237474c54d392';
 const geometryValidator = 'b77d3605b6f99c679a605237bc27e4d1d9147f037350eed50c988002e261c4cf';
+const specializedValidator = '693417205a089a0eed93d30f92176a44341e3ec67887fc840980a3d3113e2194';
 export const collectionHashes = Object.freeze([originalCollectionHash, collectionHash]);
-const implementations = [
+const routingController = '08f3a1f628b3fe557f20755a01b514cce4c00211911323af4b3f532906aa0b41';
+const previousControllers = [
   { ...services, validator: 'abe8c4b670421eeffe8c6908ead9c9392aa719103837a613375a03a7c9b57b40' },
   { ...services, validator: '56fba53121a27eee7b06547eec557eed9f53dd1f2276d84d7fc40fea3ae0d58b', compact: true },
   { ...services, validator: initialValidator, compact: true, strokes: 32768 },
   { ...services, validator: guardedValidator, compact: true, strokes: 32768 },
   { ...services, validator: versionedValidator, compact: true, strokes: 32768, vmaVersion: 1 },
   { ...services, validator: geometryValidator, compact: true, strokes: 32768, vmaVersion: 1, geometryId: true },
+  { ...services, validator: specializedValidator, compact: true, strokes: 32768, vmaVersion: 1, geometryId: true },
+];
+
+// Empty route extensions retain the existing Collection ABI. Do not
+// approve byte-identity Validators for a new Controller.
+const implementations = [
+  ...previousControllers,
+  ...previousControllers.filter(entry => entry.geometryId).map(entry => ({ ...entry, controller: routingController })),
 ];
 
 // Fresh deployments and Validator upgrades embed this release. Keep prior
 // code recognizable for monitoring, independently of mint eligibility.
 export const deploymentHashes = Object.freeze({
   collection: collectionHash,
-  controller: services.controller,
+  controller: routingController,
   pricing: services.pricing,
-  validator: geometryValidator,
+  validator: specializedValidator,
   initializer: '50631487075195b45872992fcd8c2145f0536c18e8dd1d662b6232cc08634dbd',
   page: '4b002d1126f413a31bc3fb1431d5ecd56c61d586002762577e9dace7a3374ea9',
   item: 'c8726e7877797eddd5a51843538915c17ae4bea32d6a396439fc3f2c37aa8cd3',
 });
 
+// A directory has a different discovery and authorization ABI. These
+// pins do not admit it through the legacy Collection verification path.
+export const directoryHashes = Object.freeze({
+  directory: '44aa4fa39dbae92a03c4e8266e2af3a717846bf81423bbb436eb1744f3b2dfc7',
+  registrar: 'aa5b691b26db91f45ee4eedbf556729051b359dc0609097c2f5624a580bed373',
+  'ledger-page': '494c3841106949175507d5116467d930411c1e2f6adbc2be127110e12cdcc468',
+  installer: '0b32dc7e5021293f9eda69da15bc0486238ccb3de534de4764450d190f8746e3',
+  'registered-item': 'f0d3dd003ec7f404426bcaece3886517f3a81d2e01b483f76221f6a50ecac606',
+  controller: routingController,
+  pricing: services.pricing,
+  validator: specializedValidator,
+});
+
 // Upgrading an existing registry also requires its previous Validator to
 // use the permanent ID. Future formats can share it without sharing VMA 1.
-export const geometryValidators = Object.freeze(
-  implementations.filter(entry => entry.geometryId).map(entry => entry.validator),
-);
+export const geometryValidators = Object.freeze([
+  ...new Set(implementations.filter(entry => entry.geometryId).map(entry => entry.validator)),
+]);
 
 // The first versioned Validator still used byte IDs. Recognition for
 // monitoring does not make a release eligible for geometry mints.
@@ -73,7 +96,9 @@ export const serviceHashes = Object.fromEntries(
 );
 
 export function approvedService(role, hash) {
-  return serviceHashes[role]?.includes(hash) ?? false;
+  return (
+    (role === 'collection' && hash === directoryHashes.directory) || (serviceHashes[role]?.includes(hash) ?? false)
+  );
 }
 
 // Independent rotations need not share an instance or release. Do not
@@ -107,6 +132,9 @@ export function serviceLayout(collection, hashes) {
 
 export function acceptsService(config, role, hash) {
   const expected = config[role + 'CodeHash'];
+  if (config.directory) {
+    return config.collectionCodeHash === directoryHashes.directory && hash === expected && approvedService(role, hash);
+  }
   if (config.network !== 'testnet') return hash === expected;
   return (
     collectionHashes.includes(config.collectionCodeHash) &&

@@ -251,7 +251,7 @@ fun checkpoint(mutate service:Service,ticket:Ticket,data:Bundle,scan:Cell<Canvas
         body:ContinueScan {job:next.job,round:next.round,payer:next.payer}}).send(SEND_MODE_CARRY_ALL_BALANCE);
 }
 
-fun validate(mutate service:Service,original:Ticket,mutate data:Bundle,saved:Cell<CanvasScan>?,budget:coins,base:coins) {
+fun validate(mutate service:Service,original:Ticket,mutate data:Bundle,saved:Cell<CanvasScan>?,budget:coins,base:coins,key:uint256?) {
     var ticket = original;
     assert (budget >= grams("0.09")) throw 412;
     var scan:CanvasScan;
@@ -299,7 +299,7 @@ fun validate(mutate service:Service,original:Ticket,mutate data:Bundle,saved:Cel
     // cell pays rent once, even though its bytes are validated on every visit.
     val (physical,_,_) = beginCell().storeRef(art).storeRef(data.content).endCell().calculateSizeStrict(2560);
     val issue = Issue {request:ticket.seq,id:ticket.id,owner:ticket.payer,
-        key:canonicalHandle(ticket.name).hash(),dataCells:physical,unit:0,artwork:art,
+        key:key == null ? canonicalHandle(ticket.name).hash() : key!,dataCells:physical,unit:0,artwork:art,
         content:data.content};
     answer(ticket.issuer,ticket.seq,ticket.payer,0,issue.toCell(),base);
 }
@@ -404,7 +404,7 @@ fun onInternalMessage(in: InMessage) {
             return;
         }
         var data = job.bundle.load();
-        try { validate(mutate service,ticket,mutate data,job.scan,in.valueCoins,base); }
+        try { validate(mutate service,ticket,mutate data,job.scan,in.valueCoins,base,null); }
         catch (error) {
             // Capacity can be known only after a framing checkpoint. The
             // old job has already been removed, so no scan remains in flight.
@@ -508,7 +508,7 @@ fun onInternalMessage(in: InMessage) {
         assert (blockchain.now() < expires) throw 417;
         assert (service.active < MAX_JOBS) throw BUSY;
         val mint = Draft.fromCell(check.art);
-        canonicalHandle(mint.handle);
+        val handleKey = canonicalHandle(mint.handle).hash();
         val msg = Submission.fromCell(mint.art);
         var reverse = reverseLeaves(msg.content);
         var data = Bundle {content:msg.content,size:0,count:0,checked:0,leaves:[]};
@@ -524,7 +524,7 @@ fun onInternalMessage(in: InMessage) {
         assert (service.reserved + cells <= JOB_CELLS) throw BUSY;
         val ticket = Ticket {issuer,seq:check.seq,payer:check.payer,id:msg.id,name:mint.handle,
             job:service.seq+1,round:0,expires,retry,cells};
-        validate(mutate service,ticket,mutate data,null,budget,base);
+        validate(mutate service,ticket,mutate data,null,budget,base,handleKey);
     } catch (error) {
         service.refuse(issuer,check,expires,retry,error,base,budget);
     }

@@ -1,10 +1,11 @@
-import { Cell } from '@ton/core';
+import { Address, Cell } from '@ton/core';
 import {
   acceptsService,
   approvedService,
   bindsTemplate,
   checkPeer,
   collectionHashes,
+  directoryHashes,
   compactScan,
   supportsReceipts,
   supportsGeometryMint,
@@ -19,7 +20,8 @@ export function checkedCode(state, role, config) {
   const hash = state?.state === 'active' && state.code && Cell.fromBase64(state.code).hash().toString('hex');
   const valid =
     role === 'collection'
-      ? collectionHashes.includes(hash) && (!config || config.collectionCodeHash === hash)
+      ? (config?.directory ? hash === directoryHashes.directory : collectionHashes.includes(hash)) &&
+        (!config || config.collectionCodeHash === hash)
       : config
         ? acceptsService(config, role, hash)
         : approvedService(role, hash);
@@ -64,7 +66,14 @@ export function checkQuote(quote) {
 
 export async function checkCollection(root, { state, read, config, expected }) {
   checkedCode(await state(root), 'collection', config);
-  const registry = await read(root, 'get_registry_code');
+  let registry;
+  if (config?.directory) {
+    const [routes] = await read(root, 'get_routes');
+    if (routes.hash().toString('hex') !== config.directory.routes) throw Error('Unexpected registrar routes');
+    registry = [directoryHashes.installer, directoryHashes['ledger-page'], directoryHashes['registered-item']].map(h =>
+      BigInt('0x' + h),
+    );
+  } else registry = await read(root, 'get_registry_code');
   for (const [i, role] of ['initializer', 'page'].entries()) {
     if (registry[i] !== BigInt('0x' + expected[role])) throw Error('Unexpected ' + role + ' code hash');
   }
@@ -87,7 +96,10 @@ export async function checkCollection(root, { state, read, config, expected }) {
 export async function checkRoute(root, io, replacement) {
   const { state, read, config, expected } = io;
   const { codeCells, original } = await checkCollection(root, io);
-  const controller = replacement ?? (await read(root, 'get_mint_controller'))[0].beginParse().loadAddress();
+  if (config?.directory && replacement) throw Error('Directory controller is pinned');
+  const controller = config?.directory
+    ? Address.parse(config.directory.controller)
+    : (replacement ?? (await read(root, 'get_mint_controller'))[0].beginParse().loadAddress());
   const issuer = checkedCode(await state(controller), 'controller', config);
   const [route, admin, p, v, collection, draining] = await read(controller, 'get_config');
   if (!collection.beginParse().loadAddress().equals(root)) throw Error('Controller is not bound to this collection');

@@ -1,15 +1,11 @@
 import { beginCell } from '@ton/core';
 
-export function controllerData(collection, admin, validator, pricing, instance = 0, recovery = true) {
+export function controllerData(collection, admin, validator, pricing, instance = 0, recovery = true, issuers = null) {
   for (const address of [collection, admin, validator, pricing]) {
     if (address.workChain !== 0) throw Error('Use basechain addresses');
   }
-  const terms = beginCell()
-    .storeAddress(admin)
-    .storeAddress(pricing)
-    .storeAddress(validator)
-    .storeUint(1, 64)
-    .endCell();
+  const terms = beginCell().storeAddress(admin).storeAddress(pricing).storeAddress(validator).storeUint(1, 64);
+  if (issuers) terms.storeDict(issuers);
   const data = beginCell()
     .storeAddress(collection)
     .storeRef(terms)

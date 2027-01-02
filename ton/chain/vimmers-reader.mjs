@@ -3,6 +3,7 @@ import { sha256_sync } from '@ton/crypto';
 import { Buffer } from 'buffer';
 import { identity } from '../protocol/drawing-item.mjs';
 import { itemStorage } from '../protocol/mint-pricing.mjs';
+import { registrationRecord } from '../protocol/registration-plan.mjs';
 import { registryLookup } from '../protocol/collection-registry.mjs';
 import { supportsReceipts } from '../protocol/contract-releases.mjs';
 import { checkedCode, checkRoute } from '../protocol/verify-contracts.mjs';
@@ -201,10 +202,24 @@ export function createReader(
     if (method === 'get_registry') data.push(stackValue(result, 2, 'address'));
     return data;
   }
+  async function resolveClaim(key, name = false) {
+    if (!config.directory) return registryLookup(registryRead, vimmersContract, key, name);
+    const map = addresses => ({ get: i => Address.parse(addresses[i]) });
+    const { issuers, names } = config.directory;
+    return registrationRecord(
+      async (a, m, values) => {
+        const stack = await get(a, m, values.map(numberArg));
+        const optional = (i, kind) =>
+          ['null', 'tvm.null'].includes(stack[i]?.[0]) ? null : stackValue(stack, i, kind);
+        return [optional(0, 'cell'), optional(1, 'address')];
+      },
+      { issuers: map(issuers), names: map(names) },
+      key,
+      name,
+    );
+  }
   const claimStatus = async id =>
-    usesRegistry
-      ? registryLookup(registryRead, vimmersContract, id)
-      : stackValue(await get(vimmersContract, 'claim_status', [numberArg(id)]), 0, 'num');
+    usesRegistry ? resolveClaim(id) : stackValue(await get(vimmersContract, 'claim_status', [numberArg(id)]), 0, 'num');
 
   const itemAddress = async id =>
     stackValue(await get(vimmersContract, 'get_nft_address_by_index', [numberArg(id)]), 0, 'address');
@@ -225,7 +240,7 @@ export function createReader(
     if (code.hash().toString('hex') !== config.mintCode.initializer) throw Error('Unexpected initializer');
     return {
       id: hexId(id),
-      address: format(contractAddress(0, { code, data: identity(vimmersContract, id) })),
+      address: format(contractAddress(0, { code, data: identity(vimmersContract, id, config.directory) })),
       derived: true,
     };
   }
@@ -341,7 +356,7 @@ export function createReader(
       throw mintError('This drawing already has an on-chain claim.', 'DRAWING_CLAIMED');
     if (!usesRegistry) throw mintError('Minting is unavailable for this collection', 'MINT_PAUSED');
     const key = BigInt('0x' + beginCell().storeStringTail(handle.toLowerCase()).endCell().hash().toString('hex'));
-    const resolved = await registryLookup(registryRead, vimmersContract, key, true);
+    const resolved = await resolveClaim(key, true);
     if (resolved !== noClaim)
       throw mintError('This name is already claimed (names are case-insensitive).', 'NAME_CLAIMED');
     return controllerTerms();
@@ -485,7 +500,7 @@ export function createReader(
             const key = BigInt(
               '0x' + beginCell().storeStringTail(JSON.parse(raw).toLowerCase()).endCell().hash().toString('hex'),
             );
-            const name = await registryLookup(registryRead, vimmersContract, key, true);
+            const name = await resolveClaim(key, true);
             return name === noClaim ? '-1' : hexId(name);
           }
           default:

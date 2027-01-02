@@ -1995,7 +1995,9 @@ test('32768 packed verticals mint with the work quote and retain rent', async t 
   const bytes = Buffer.concat([Buffer.from('564d4101fef9ff1f0200002a', 'hex'), Buffer.alloc(8191, 0xaa)]);
   assert.equal(bytes.length, 8203);
   const old = 340_000_000n + 600_000n * BigInt(bytes.length) + 65_000_000n;
-  assert.equal(rejected(await mint(bytes, 'Low', 1, 1, old)), price);
+  // Specialized vertical runs fit the previous byte-only quote. Keep
+  // exercising a genuinely short quote before proving the saving.
+  assert.equal(rejected(await mint(bytes, 'Low', 1, 1, 500_000_000n)), price);
   assert.equal(await escrow(), 0n);
   assert.equal(await status(bytes), 0);
   const before = await alice.getBalance();
@@ -2008,7 +2010,7 @@ test('32768 packed verticals mint with the work quote and retain rent', async t 
   assert.deepEqual(Buffer.from(readDrawing(data.readCell(), bytes.length)), bytes);
   const balance = (await chain.getContract(itemAddress)).balance;
   const spent = before - (await alice.getBalance()) - price;
-  assert(spent > old && spent < allowance(bytes));
+  assert(spent > 0n && spent < old && spent < allowance(bytes));
   t.diagnostic(
     `${bytes.length} bytes, ${allowance(bytes)} validation allowance, ${balance} Item storage: ${receipt.transactions.length} transactions, ${spent} nanotons above mint fee`,
   );

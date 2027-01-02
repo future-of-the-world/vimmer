@@ -29,7 +29,7 @@ export function galleryReader(config, drawingId, fetcher = fetch, validatorPlan)
   }
   function metadata({ id, handle, owner, address, stale, lt }) {
     if (!/^[0-9a-f]{64}$/.test(id) || !validName(handle)) throw Error('Invalid drawing metadata');
-    const item = contractAddress(0, { code, data: identity(collection, BigInt('0x' + id)) });
+    const item = contractAddress(0, { code, data: identity(collection, BigInt('0x' + id), config.directory) });
     if (!item.equals(Address.parse(address))) throw Error('Unexpected item address');
     const wallet = Address.parse(owner);
     return {

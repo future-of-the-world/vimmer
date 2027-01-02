@@ -1,4 +1,4 @@
-import { beginCell } from '@ton/core';
+import { Address, beginCell } from '@ton/core';
 import { contentTree } from './drawing-validator.mjs';
 
 export function artwork(bytes, name, width) {
@@ -11,7 +11,11 @@ export function artwork(bytes, name, width) {
   return { content, descriptor };
 }
 
-export const identity = (collection, id) => beginCell().storeAddress(collection).storeUint(id, 256).endCell();
+export function identity(collection, id, directory) {
+  const data = beginCell().storeAddress(collection).storeUint(id, 256);
+  if (directory) data.storeAddress(Address.parse(directory.issuers[Number(id >> 252n)]));
+  return data.endCell();
+}
 export const activate = (issuance, id, owner, funding, template, descriptor, content) =>
   beginCell()
     .storeUint(0x494e5354, 32)

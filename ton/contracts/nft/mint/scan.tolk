@@ -13,6 +13,31 @@ const SEPARATE = 8
 const HAS_VECTORS = 16
 const MAX_WORK = CANVAS_STROKES * 20 + 4
 
+fun putRecord(mutate dst:builder,x:int,y:int,u:int,v:int):void
+    asm(v u y x dst) "31 STU" "31 STU" "31 STU" "31 STU"
+
+fun emit(mutate dst:builder,x:int,y:int,u:int,v:int) {
+    putRecord(mutate dst,x,y,u,v);
+    if (dst.bitsCount() == 1000) {
+        val hash = dst.storeUint(6,8).toSlice().bitsHash();
+        dst = beginCell().storeUint(hash,256);
+    }
+}
+
+@inline
+fun slope(dx:int,dy:int):uint63 {
+    var result = VERTICAL;
+    if (dx!=0) {
+        var n=dx;
+        var m=abs(dy);
+        while (m!=0) {
+            (n,m)=(m,n%m);
+        }
+        result = ((dx/n)<<32) | (dy/n+MAX_COORD);
+    }
+    return result;
+}
+
 fun nextVarint(mutate s: slice, mutate leaf: uint16, leaves: map<uint16, cell>): int {
     // A u32 fits in five bytes. Keep repeated extended row coordinates
     // on the local slice; only the last four bytes need boundary checks.
@@ -165,15 +190,26 @@ fun span(mutate s: slice, mutate leaf: uint16, leaves: map<uint16, cell>,
     } else {
         y += started ? 1 : 0;
         if (tag == 255) {
-            val gap = nextVarint(mutate s, mutate leaf, leaves);
+            val gap = s.remainingBitsCount()>=8 && s.preloadUint(8)<128 ? s.loadUint(8) : nextVarint(mutate s, mutate leaf, leaves);
             y += 1+(gap>>1);
             if ((gap&1) == 0) {
-                val b = part(mutate s, mutate leaf, leaves, 8);
+                val b = s.remainingBitsCount()>=8 ? s.loadUint(8) : part(mutate s, mutate leaf, leaves, 8);
                 x = b>>4;
                 len = b&15;
             } else {
-                x = nextVarint(mutate s, mutate leaf, leaves);
-                len = nextVarint(mutate s, mutate leaf, leaves);
+                if (s.remainingBitsCount()>=16 && (s.preloadUint(16)&0x8080)==0) {
+                    x = s.loadUint(8);
+                    len = s.loadUint(8);
+                } else if (s.remainingBitsCount()>=24 && (s.preloadUint(24)&0x808080)==0x800000) {
+                    val lo = s.loadUint(8)&127;
+                    val hi = s.loadUint(8);
+                    assert (hi!=0) throw BAD_VMA;
+                    x = lo|(hi<<7);
+                    len = s.loadUint(8);
+                } else {
+                    x = nextVarint(mutate s,mutate leaf,leaves);
+                    len = nextVarint(mutate s,mutate leaf,leaves);
+                }
                 assert (x >= 16 || len >= 16) throw BAD_VMA;
             }
         } else if (tag >= 224) {
@@ -182,16 +218,17 @@ fun span(mutate s: slice, mutate leaf: uint16, leaves: map<uint16, cell>,
             len = firstLen+zigzag((tag-224)%6);
         } else {
             val dx = tag == 223 ? 31+nextVarint(mutate s, mutate leaf, leaves) : tag-192;
-            val dl = nextVarint(mutate s, mutate leaf, leaves);
+            val dl = s.remainingBitsCount()>=8 && s.preloadUint(8)<128 ? s.loadUint(8) : nextVarint(mutate s, mutate leaf, leaves);
             assert ((dx >= 5 || dl >= 6) && dx<4294967296) throw BAD_VMA;
             x = firstX+zigzag(dx);
             len = firstLen+zigzag(dl);
         }
-        assert (x >= 0 && len >= 0) throw BAD_VMA;
+        // A signed OR retains the sign bit of either invalid coordinate.
+        assert ((x|len)>=0) throw BAD_VMA;
         firstX = x;
         firstLen = len;
     }
-    assert (x+len <= MAX_COORD && y <= MAX_COORD) throw BAD_VMA;
+    assert (((x+len)|y) <= MAX_COORD) throw BAD_VMA;
     return len;
 }
 
@@ -376,9 +413,9 @@ fun checkColumn(mutate slopes: map<uint64, bool>, mutate ends: map<uint158, uint
         val priorDx = (prev>>32)&MAX_COORD;
         if (priorDx != 0) {
             if (slopes.isEmpty()) {
-                slopes.set(direction(priorDx, (prev&0xffffffff)-MAX_COORD) as uint64, true);
+                slopes.set(slope(priorDx, (prev&0xffffffff)-MAX_COORD) as uint64, true);
             }
-            assert (slopes.addIfNotExists(direction(dx, dy) as uint64, true)) throw BAD_VMA;
+            assert (slopes.addIfNotExists(slope(dx, dy) as uint64, true)) throw BAD_VMA;
         }
     }
 }
@@ -440,7 +477,7 @@ fun CanvasScan.vectors(mutate self, mutate s: slice, leaves: map<uint16, cell>, 
         else { page = page.storeSlice(tail); }
     }
     while (remaining>0 && getGasConsumedAtTheMoment()<760000) {
-        var raw = part(mutate s, mutate leaf, leaves, sum);
+        var raw = s.remainingBitsCount()>=sum ? s.loadUint(sum) : part(mutate s, mutate leaf, leaves, sum);
         used |= raw;
         val rv = raw&((1<<d)-1);
         raw >>= d;
@@ -454,7 +491,7 @@ fun CanvasScan.vectors(mutate self, mutate s: slice, leaves: map<uint16, cell>, 
         val x = px+step;
         val end = x+dx;
         val v = y+dy;
-        assert (end <= MAX_COORD && v >= 0 && v <= MAX_COORD) throw BAD_VMA;
+        assert (((end|v)>>31)==0) throw BAD_VMA;
         if (axes) {
             assert (ru<3) throw BAD_VMA;
         } else {
@@ -477,8 +514,8 @@ fun CanvasScan.vectors(mutate self, mutate s: slice, leaves: map<uint16, cell>, 
         }
         assert (order>prev) throw BAD_VMA;
         px = x;
-        touchX = touchX || x == 0;
-        touchY = touchY || y == 0 || v == 0;
+        touchX = touchX | (x==0);
+        touchY = touchY | (y==0) | (v==0);
         if (checkLines) {
             if (columnDots != 0) {
                 // All vector starts precede all rows in paint order. Each
@@ -490,7 +527,7 @@ fun CanvasScan.vectors(mutate self, mutate s: slice, leaves: map<uint16, cell>, 
                     assert (u > dx || delta < min(0,dy) || delta > max(0,dy) || u*dy != delta*dx) throw BAD_VMA;
                     q >>= 31;
                 }
-                val dir = direction(dx,dy);
+                val dir = slope(dx,dy);
                 val prior = ends.setAndGetPrevious(dir as uint158, dx == 0 ? v : y);
                 if (prior.isFound) { assert (prior.loadValue() < y) throw BAD_VMA; }
                 else if (dir != VERTICAL && dir != RISING && dir != FALLING) {
@@ -510,15 +547,15 @@ fun CanvasScan.vectors(mutate self, mutate s: slice, leaves: map<uint16, cell>, 
                     if (step != 0) { known = []; }
                     else if (prev >= 0) {
                         if (known.isEmpty()) {
-                            known.set(direction((prev>>32)&MAX_COORD,(prev&0xffffffff)-MAX_COORD) as uint64,true);
+                            known.set(slope((prev>>32)&MAX_COORD,(prev&0xffffffff)-MAX_COORD) as uint64,true);
                         }
-                        assert (known.addIfNotExists(direction(dx,dy) as uint64,true)) throw BAD_VMA;
+                        assert (known.addIfNotExists(slope(dx,dy) as uint64,true)) throw BAD_VMA;
                     }
                 } else if (c == 0 && !indexDots) {
                     val prior = ends.setAndGetPrevious(0,v);
                     assert (step > 0 || !prior.isFound || prior.loadValue() < y) throw BAD_VMA;
                 } else {
-                    val dir = direction(dx, dy);
+                    val dir = slope(dx, dy);
                     val t = dir == VERTICAL ? y : x;
                     val key = lineKey(x, y, dir);
                     val stop = dir == VERTICAL ? v : end;
@@ -554,7 +591,7 @@ fun CanvasScan.vectors(mutate self, mutate s: slice, leaves: map<uint16, cell>, 
                 }
             }
         }
-        appendStroke(mutate fold,x,y,end,v);
+        emit(mutate fold,x,y,end,v);
         prev = order;
         remaining -= 1;
     }
@@ -596,16 +633,155 @@ fun CanvasScan.vectors(mutate self, mutate s: slice, leaves: map<uint16, cell>, 
         self.ends = [];
         if (columnDots == 0) { self.known = []; }
     }
+    // Once vectors finish these two vector-only checkpoint fields are free.
+    // Sorted starts plus the validated width bound every endpoint's x.
+    // To the right of that bound every first direction has already occurred.
+    self.prev = px + (axes ? (1<<d) : ((1<<c)-1));
+    self.used = pageNo*8 + page.bitsCount()/125;
     self.x = 0;
     return true;
 }
 
-fun CanvasScan.advance(mutate self, leaves: map<uint16, cell>, total: int, mutate fold: builder): bool {
-    var s = self.cursor.beginParse();
-    if (self.remain>0 && !self.vectors(mutate s, leaves, mutate fold)) {
-        self.cursor = beginCell().storeSlice(s).endCell();
+// Strictly increasing starts, disjoint open x intervals. The only possible
+// collinear contact is at the previous endpoint, with the same direction.
+fun CanvasScan.axisRun(mutate self, mutate s:slice, leaves:map<uint16,cell>, mutate fold:builder):bool {
+    val w = self.widths;
+    val a = w>>16;
+    val b = (w>>11)&31;
+    val c = (w>>6)&31;
+    val d = w&63;
+    val sum = a+b+c+d;
+    val lenMask = (1<<d)-1;
+    val dirMask = (1<<c)-1;
+    val yMask = (1<<b)-1;
+    var (px,remaining,leaf,prev,used,touchX,touchY) =
+        (self.x,self.remain,self.leaf,self.prev,self.used,self.touchesX,self.touchesY);
+    // With no dx field all directions are vertical. Strict x growth
+    // excludes overlaps. Decode runs within a cell in bounded groups.
+    if (c==0) {
+        while (remaining>0 && getGasConsumedAtTheMoment()<760000) {
+            var batch = min(8, min(remaining,s.remainingBitsCount()/sum));
+            if (batch==0) { batch=1; }
+            repeat (batch) {
+                val raw = s.remainingBitsCount() >= sum ? s.loadUint(sum) : part(mutate s,mutate leaf,leaves,sum);
+                used |= raw;
+                val y = (raw>>d)&yMask;
+                val v = y+(raw&lenMask)+1;
+                val step = raw>>(b+d);
+                assert (step>0 || prev<0) throw BAD_VMA;
+                px += step;
+                assert (px<=MAX_COORD && v<=MAX_COORD) throw BAD_VMA;
+                touchX = touchX || px==0;
+                touchY = touchY || y==0;
+                emit(mutate fold,px,y,px,v);
+                prev=0;
+            }
+            remaining -= batch;
+        }
+    }
+    while (remaining>0 && getGasConsumedAtTheMoment()<760000) {
+        var raw = s.remainingBitsCount() >= sum ? s.loadUint(sum) : part(mutate s,mutate leaf,leaves,sum);
+        used |= raw;
+        val n = (raw & lenMask)+1;
+        raw >>= d;
+        val dir = raw & dirMask;
+        assert (dir<3) throw BAD_VMA;
+        raw >>= c;
+        val y = raw & yMask;
+        val step = raw>>b;
+        val x = px+step;
+        val end = dir == 0 ? x : x+n;
+        val v = dir == 2 ? y-n : y+n;
+        assert (((end|v)>>31)==0) throw BAD_VMA;
+        if (prev >= 0) {
+            assert (step > 0 && x >= (prev>>33)) throw BAD_VMA;
+            assert (prev != ((x<<33)|(y<<2)|dir)) throw BAD_VMA;
+        }
+        prev = (end<<33)|(v<<2)|dir;
+        px = x;
+        touchX = touchX | (x==0);
+        touchY = touchY | (y==0) | (v==0);
+        emit(mutate fold,x,y,end,v);
+        remaining -= 1;
+    }
+    self.count += self.remain-remaining;
+    self.remain = remaining;
+    self.leaf = leaf;
+    self.touchesX = touchX;
+    self.touchesY = touchY;
+    if (remaining>0) {
+        self.x = px;
+        self.prev = prev;
+        self.used = used;
         return false;
     }
+    val wd = bits(used&lenMask);
+    used >>= d;
+    val wc = bits(used&dirMask);
+    used >>= c;
+    val wb = bits(used&yMask);
+    val wa = bits(used>>b);
+    val tiny = self.count <= 3 && wa <= 4 && wb <= 5 && wd <= 5;
+    assert (tiny == ((self.flags&SHORT) != 0) && (tiny || (wa == a && wb == b && wc == c && wd == d))) throw BAD_VMA;
+    val padding = s.remainingBitsCount()&7;
+    if (padding != 0) { assert (s.loadUint(padding) == 0) throw BAD_VMA; }
+    self.x = 0;
+    return true;
+}
+
+// No vectors, or vector prefix explicitly forbids dots. No spatial
+// index can be needed, provided a zero length is rejected in the latter.
+fun CanvasScan.simpleRows(mutate self,mutate s:slice, leaves:map<uint16,cell>, total:int,mutate fold:builder):bool {
+    var (x,y,count,leaf,tx,ty,firstX,firstLen,started) = (self.x as int,self.y as int,self.count,self.leaf,
+        self.touchesX,self.touchesY,self.firstX as int,self.firstLen as int,self.started);
+    val vectors = self.flags != 0;
+    while (getGasConsumedAtTheMoment()<760000) {
+        if (s.isEndOfBits()) {
+            if (s.remainingRefsCount()!=0) { s = s.loadRef().beginParse(); }
+            else {
+                if (leaf+1 == total) { break; }
+                leaf += 1;
+                s = leaves.mustGet(leaf,BAD_VMA).beginParse();
+            }
+        }
+        count += 1;
+        assert (count <= CANVAS_STROKES) throw BAD_VMA;
+        val len = span(mutate s,mutate leaf,leaves,mutate x,mutate y,mutate firstX,mutate firstLen,started);
+        assert (!vectors || len!=0) throw BAD_VMA;
+        started = true;
+        tx = tx | (x==0);
+        ty = ty | (y==0);
+        appendStroke(mutate fold,x,y,x+len,y);
+        x += len;
+    }
+    if (s.isEmpty() && leaf+1==total) {
+        assert (tx && ty) throw BAD_VMA;
+        return true;
+    }
+    self.cursor = beginCell().storeSlice(s).endCell();
+    self.x=x;
+    self.y=y;
+    self.count=count;
+    self.leaf=leaf;
+    self.touchesX=tx;
+    self.touchesY=ty;
+    self.firstX=firstX;
+    self.firstLen=firstLen;
+    self.started=started;
+    return false;
+}
+
+fun CanvasScan.advance(mutate self, leaves: map<uint16, cell>, total: int, mutate fold: builder): bool {
+    var s = self.cursor.beginParse();
+    if (self.remain>0) {
+        val simple = (self.flags & (AXES|SEPARATE|DOTS)) == (AXES|SEPARATE);
+        val done = simple ? self.axisRun(mutate s,leaves,mutate fold) : self.vectors(mutate s,leaves,mutate fold);
+        if (!done) {
+        self.cursor = beginCell().storeSlice(s).endCell();
+        return false;
+        }
+    }
+    if ((self.flags&DOTS)==0) { return self.simpleRows(mutate s,leaves,total,mutate fold); }
     var known = self.known;
     var dotBudget = self.dotBudget;
     val ends = self.ends;
@@ -634,7 +810,16 @@ fun CanvasScan.advance(mutate self, leaves: map<uint16, cell>, total: int, mutat
                     }
                     assert (workLeft>0) throw BAD_VMA;
                     workLeft -= 1;
-                    assert (!covers(ends, x, y, dir)) throw BAD_VMA;
+                    // For a common x=0 origin a primitive direction can meet
+                    // a lattice dot only at a multiple of its horizontal step.
+                    if (self.afterColumn) {
+                        val dx = dir>>32;
+                        if (x%dx==0) {
+                            val k = lineKey(x,y,dir);
+                            val hit = ends.get((k<<31) as uint158);
+                            assert (!hit.isFound || hit.loadValue()<x) throw BAD_VMA;
+                        }
+                    } else { assert (!covers(ends, x, y, dir)) throw BAD_VMA; }
                 }
             }
             continue;
@@ -659,18 +844,23 @@ fun CanvasScan.advance(mutate self, leaves: map<uint16, cell>, total: int, mutat
         if (len == 0 && self.flags != 0) {
             assert ((self.flags&DOTS) != 0) throw BAD_VMA;
             seenDot = true;
+            if (x > self.prev) {
+                assert (workLeft>=self.used) throw BAD_VMA;
+                workLeft -= self.used;
+            } else {
             if (self.points == 0) {
                 assert (!covers(ends, x, y, VERTICAL) && !covers(ends, x, y, RISING) &&
                         !covers(ends, x, y, FALLING)) throw BAD_VMA;
             }
             dotPending = !extra.isEmpty();
             dotAfter = 0;
+            }
         }
         if (charge) {
             dotBudget += addCost(mutate known, x, y, len, 0);
         }
         // A dot may need more checkpoints for coverage. Emit it only here.
-        appendStroke(mutate fold,x,y,x+len,y);
+        emit(mutate fold,x,y,x+len,y);
         x += len;
     }
     if (s.isEmpty() && leaf+1 == total && !dotPending) {
