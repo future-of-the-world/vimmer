@@ -324,9 +324,8 @@ async fn archive(io: Bindings, scope: String, report: Value, time: u64, pins: Va
         known.insert(addr.to_hex(), report["health"][role.key()].clone());
     }
     let mut days = BTreeMap::<u64, Totals>::new();
-    let mut pages = 0;
     state.complete = true;
-    'roles: for role in ROLES {
+    for role in ROLES {
         for i in 0..state.streams.len() {
             let mut stream = state.streams[i].clone();
             if stream.role != role {
@@ -353,19 +352,25 @@ async fn archive(io: Bindings, scope: String, report: Value, time: u64, pins: Va
             let head = field(&info, "lastTransactionLt")?.parse::<u64>()?;
             let mut lt = stream.lt.parse::<u64>()?;
             ensure!(lt <= head, "Activity head regressed");
+            if lt == head {
+                ensure!(info["lastHash"] == stream.hash, "Activity head mismatch");
+            }
+            // One busy controller must never consume the pricing stream's budget.
+            let mut pages = 0;
             while lt < head {
-                if pages >= 8 || days.len() >= 250 {
+                if pages >= 4 || days.len() >= 250 {
                     state.complete = false;
                     break;
                 }
                 pages += 1;
                 let page: Value = serde_json::from_str(
-                    &io.call("transactions", json!([key, stream.lt, 32])).await?,
+                    &io.call("transactions", json!([key, stream.lt, 256]))
+                        .await?,
                 )?;
                 let txs = page["transactions"]
                     .as_array()
                     .context("Invalid transaction page")?;
-                ensure!(txs.len() <= 32, "Invalid transaction page");
+                ensure!(txs.len() <= 256, "Invalid transaction page");
                 let start = lt;
                 let mut verified = Vec::new();
                 for tx in txs {
@@ -402,6 +407,9 @@ async fn archive(io: Bindings, scope: String, report: Value, time: u64, pins: Va
                         break;
                     }
                 }
+                if lt == head {
+                    ensure!(info["lastHash"] == stream.hash, "Activity head mismatch");
+                }
                 // Persist idempotently before the independent monitoring cursor advances.
                 if !verified.is_empty() {
                     io.call("payments", json!([role, key, verified])).await?;
@@ -411,13 +419,7 @@ async fn archive(io: Bindings, scope: String, report: Value, time: u64, pins: Va
                     break;
                 }
             }
-            if lt == head {
-                ensure!(info["lastHash"] == stream.hash, "Activity head mismatch");
-            }
             state.streams[i] = stream;
-            if !state.complete {
-                break 'roles;
-            }
         }
     }
     let mut writes = vec![json!([

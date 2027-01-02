@@ -13,7 +13,7 @@ function enqueue(db, { parent, address, key, depth, generation }) {
     .bind(address.toRawString(), parent.toRawString(), prefix, generation?.toString() ?? null);
 }
 
-// One scheduled page per background cycle, independent of gallery reads.
+// Each call advances one due page; the background lane bounds each sweep.
 // A new root is followed only after its registrar has acknowledged its birth.
 // Child addresses and generations come directly from the immutable parent.
 export async function reviewClaimPages(db, bucket, reference, directory) {
@@ -89,4 +89,5 @@ export async function reviewClaimPages(db, bucket, reference, directory) {
       .bind(generation?.toString() ?? null, hash, status, amount, time, time + 3600, rate.since, row.address, time),
   );
   await db.batch(writes);
+  return true;
 }

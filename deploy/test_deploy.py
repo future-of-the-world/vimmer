@@ -230,7 +230,12 @@ cp -R build/. target/web/
         self.assertEqual([limit["name"] for limit in site["ratelimits"]], ["SEARCH_LIMIT", "DRAWING_LIMIT"])
         self.assertTrue(all(limit["simple"] == {"limit": 30, "period": 60} for limit in site["ratelimits"]))
         self.assertEqual(site["assets"]["run_worker_first"], ["/api/*"])
-        self.assertEqual(site["r2_buckets"][0]["binding"], "DRAWINGS")
+        self.assertEqual([b["binding"] for b in site["r2_buckets"]], ["DRAWINGS", "EVENTS"])
+        self.assertNotEqual(site["r2_buckets"][0]["bucket_name"], site["r2_buckets"][1]["bucket_name"])
+        producers = site["queues"]["producers"]
+        self.assertEqual([q["binding"] for q in producers], ["PAYMENTS", "PUBLICATION"])
+        self.assertEqual({q["queue"] for q in producers}, {q["queue"] for q in site["queues"]["consumers"]})
+        self.assertEqual(len({q["queue"] for q in producers}), 2)
         self.assertFalse(self.upload.with_suffix(".art").exists())
 
     def test_upload_routes_preview_subdomain_and_verifies_unified_site(self):

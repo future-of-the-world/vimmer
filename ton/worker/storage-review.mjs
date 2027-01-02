@@ -87,4 +87,5 @@ export async function reviewStorage(db, bucket, reference) {
     )
     .bind(status, amount, review, time, rate.since, row.id, row.state, time)
     .run();
+  return true;
 }

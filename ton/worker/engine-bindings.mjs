@@ -1,6 +1,7 @@
 import { indexPayments, verifyDeliveries } from './payment-index.mjs';
 import { Address } from '@ton/core';
 import { reviewClaimPages } from './claim-review.mjs';
+import { publications, publishFiles, recordPayments, retain } from './event-journal.mjs';
 import { backupState, reviewStorage } from './storage-review.mjs';
 import { monitor } from '../chain/collection-monitor.mjs';
 import { database } from './drawing-store.mjs';
@@ -36,7 +37,11 @@ export function provider(config, apiKey, transport = fetch) {
   };
 }
 
-export function engineBindings(config, { DB, MONITOR, DRAWINGS }, fetcher, engine, drawingId, render) {
+export function engineBindings(config, env, fetcher, engine, drawingId, render) {
+  const { DB, MONITOR, DRAWINGS } = env;
+  const identity = config.network + ':' + config.vimmersAddress;
+  const staged = env.EVENTS ? publications(env, identity) : null;
+  let anchor;
   const { origin } = tonNetwork(config.network);
   const storage = database(DB);
   async function index(path, params) {
@@ -46,13 +51,29 @@ export function engineBindings(config, { DB, MONITOR, DRAWINGS }, fetcher, engin
     if (text.length > 32 * 1024 * 1024) throw Error('Oversized index response');
     return text;
   }
+  async function accounts(addresses, body) {
+    if (!addresses.length) return [];
+    const params = new URLSearchParams({ include_boc: String(body) });
+    for (const a of addresses) params.append('address', a);
+    const text = await index('accountStates', params);
+    if (body && text.length > 8 * 1024 * 1024) throw Error('Oversized account batch');
+    return JSON.parse(text).accounts;
+  }
   const pages = new Map();
   async function history(account, lt) {
     const key = account.toLowerCase() + ':' + lt;
     if (!pages.has(key)) {
-      const params = new URLSearchParams({ account, start_lt: String(BigInt(lt) + 1n), sort: 'asc', limit: '32' });
-      if (pages.size >= 4) pages.delete(pages.keys().next().value);
-      pages.set(key, await index('transactions', params));
+      const params = new URLSearchParams({ account, start_lt: String(BigInt(lt) + 1n), sort: 'asc' });
+      if (pages.size >= 2) pages.delete(pages.keys().next().value);
+      for (let limit = 256; limit >= 1; limit /= 2) {
+        params.set('limit', String(limit));
+        const text = await index('transactions', params);
+        if (text.length <= 4 * 1024 * 1024) {
+          pages.set(key, text);
+          break;
+        }
+        if (limit === 1) throw Error('Oversized transaction');
+      }
     }
     return pages.get(key);
   }
@@ -87,28 +108,56 @@ export function engineBindings(config, { DB, MONITOR, DRAWINGS }, fetcher, engin
       scope,
       snapshot,
       report: { address: config.vimmersAddress, ...JSON.parse(row.data) },
-      payments: (...args) => indexPayments(DB, config, drawingId, ...args),
+      payments: async (role, account, txs) => {
+        if (!staged) return indexPayments(DB, config, drawingId, role, account, txs);
+        for (let i = 0; i < txs.length; i += 64)
+          await recordPayments(env, collection, { role, account, txs: txs.slice(i, i + 64) });
+      },
     });
   }
   return {
     index,
     activity,
     async maintenance() {
-      if (config.directory?.storageVersion === 1)
-        await reviewClaimPages(DB, DRAWINGS, reference, config.directory).catch(e =>
-          console.error('[claim storage]', String(e)),
-        );
-      await reviewStorage(DB, DRAWINGS, reference);
+      // Bound provider use even when every deadline becomes due on repricing.
+      // Keep the two schedules independent and share one pinned block.
+      const sweep = async (limit, review) => {
+        for (let i = 0; i < limit; i++) if (!(await review())) break;
+      };
+      await Promise.all([
+        config.directory?.storageVersion === 1
+          ? sweep(16, () => reviewClaimPages(DB, DRAWINGS, reference, config.directory)).catch(e =>
+              console.error('[claim storage]', String(e)),
+            )
+          : null,
+        sweep(4, () => reviewStorage(DB, DRAWINGS, reference)).catch(e => console.error('[item storage]', String(e))),
+      ]);
     },
-    deliveries: () => verifyDeliveries(DB, index),
+    deferred: !!staged,
+    deliveries: () =>
+      verifyDeliveries(DB, index, staged ? proofs => recordPayments(env, identity, { proofs }) : undefined),
     async invoke(op, raw) {
       const args = JSON.parse(raw);
       switch (op) {
         case 'fingerprints':
         case 'accounts': {
-          const params = new URLSearchParams({ include_boc: String(op === 'accounts') });
-          for (const address of args) params.append('address', address);
-          return index('accountStates', params);
+          const root = config.directory?.controller;
+          const body = op === 'accounts';
+          if (!staged || !root || !args.includes(root)) return encode({ accounts: await accounts(args, body) });
+          // The Controller can advance between two reads. Pin its body and
+          // fingerprint together, not to different live index observations.
+          if (op === 'fingerprints') {
+            const q = new URLSearchParams({ include_boc: 'true', address: root });
+            anchor = JSON.parse(await index('accountStates', q)).accounts.find(
+              a => Address.parse(a.address).toRawString() === root,
+            );
+          }
+          if (!anchor) throw Error('Missing registration controller');
+          const rows = await accounts(
+            args.filter(a => a !== root),
+            body,
+          );
+          return encode({ accounts: [...rows, anchor] });
         }
         case 'history':
           // Discovery retries must not reuse a rejected or truncated page.
@@ -117,30 +166,21 @@ export function engineBindings(config, { DB, MONITOR, DRAWINGS }, fetcher, engin
         case 'backup':
           await backupState(DRAWINGS, ...args);
           return '';
-        case 'publish': {
-          const [id, encoded] = args;
-          const bytes = Buffer.from(encoded, 'base64');
-          const put = async (ext, type, value) => {
-            const key = id + '.' + ext;
-            const saved = await DRAWINGS.put(key, value, {
-              onlyIf: new Headers({ 'If-None-Match': '*' }),
-              httpMetadata: { contentType: type, cacheControl: 'public, max-age=31536000, immutable, no-transform' },
-            });
-            // A retry after a failed D1 commit must not replace an immutable object.
-            if (!saved) {
-              const old = await DRAWINGS.get(key);
-              if (!old || !Buffer.from(await old.arrayBuffer()).equals(Buffer.from(value)))
-                throw Error('Conflicting drawing: ' + key);
-            }
-          };
-          await put('vma', 'application/octet-stream', bytes);
-          await put('webp', 'image/webp', render(bytes));
+        case 'registrations':
+          await retain(env, identity, 'registrations', args);
           return '';
-        }
+        case 'stage':
+          await staged.stage(args);
+          return '';
+        case 'publish':
+          await publishFiles(DRAWINGS, render, ...args);
+          return '';
         case 'query':
           return storage.query(args);
-        case 'commit':
-          return storage.batch(args);
+        case 'commit': {
+          const writes = staged ? await staged.commit(args) : args;
+          return writes.length ? storage.batch(writes) : '';
+        }
         case 'measure': {
           const [role, key, worker] = args;
           const details = {};

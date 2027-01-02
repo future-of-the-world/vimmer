@@ -45,7 +45,8 @@ export async function runCycle(config, db, io, engine, hints, start) {
   const now = Math.floor(Date.now() / 1000);
   const sweep = await db.prepare('SELECT due FROM reconciliation').first();
   const reconcile = !sweep || now >= sweep.due;
-  let previous;
+  let previous,
+    more = false;
   for (let n = 0; n < 6; n++) {
     if (backlog)
       backlog = await transfers(db, io.index, config.vimmersAddress).catch(e => {
@@ -54,13 +55,13 @@ export async function runCycle(config, db, io, engine, hints, start) {
       });
     await engine.synchronize_collection(
       io,
-      JSON.stringify({ ...config, reconcile: reconcile && n === 0 }),
+      JSON.stringify({ ...config, deferPublication: io.deferred, reconcile: reconcile && n === 0 }),
       Math.floor(Date.now() / 1000),
       '',
       JSON.stringify(n ? [] : hints),
     );
     if (n === 0 && reconcile) {
-      const { count } = await db.prepare('SELECT count(*) AS count FROM registered_items').first();
+      const { count } = await db.prepare('SELECT n AS count FROM registered_total WHERE singleton=1').first();
       // Leave space for transfers, new registrations and hints.
       const delay = Math.max(5, Math.floor(86400 / Math.max(1, Math.ceil(count / 64))) - 5);
       await db
@@ -68,16 +69,15 @@ export async function runCycle(config, db, io, engine, hints, start) {
         .bind(now + delay)
         .run();
     }
-    if (Date.now() - start >= 12000) break;
+    if (Date.now() - start >= 12000) return true;
     const row = await db
       .prepare(`SELECT lt,lt=head_lt AS caught,
-      (SELECT id FROM registered_items WHERE owner IS NULL ORDER BY id LIMIT 1) AS pending FROM collection_sync`)
+      (SELECT id FROM registered_items WHERE owner IS NULL AND NOT EXISTS(SELECT 1 FROM publishing p WHERE p.id=registered_items.id) ORDER BY id LIMIT 1) AS pending FROM collection_sync`)
       .first();
     const progress = row.lt + ':' + row.pending;
-    if (!backlog && ((row.caught && !row.pending) || progress === previous)) break;
+    more = backlog || ((!row.caught || !!row.pending) && progress !== previous);
+    if (!more) break;
     previous = progress;
   }
-  await io.activity().catch(e => report('activity', e));
-  await io.deliveries().catch(e => report('receipts', e));
-  await io.maintenance().catch(e => report('storage', e));
+  return more;
 }

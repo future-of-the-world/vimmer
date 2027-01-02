@@ -280,7 +280,9 @@ async fn synchronize(
         fetch.push(root);
     }
     if !fetch.is_empty() {
-        for group in fetch.chunks(8) {
+        // Worker responses are size-bounded. Native providers retain their smaller window.
+        let window = if cfg!(target_arch = "wasm32") { 32 } else { 8 };
+        for group in fetch.chunks(window) {
             for account in provider.accounts(group).await? {
                 if account.address == root {
                     ensure!(
