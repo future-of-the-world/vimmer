@@ -95,10 +95,10 @@ test('real WASM, D1 and gallery: one shared batch, atomic recovery and no provid
     batch(statements);
   };
   const files = new Map();
-  let fail = true;
+  let fail = '.webp';
   const DRAWINGS = {
     async put(key, value) {
-      if (key.endsWith('.webp') && fail) throw Error('upload failed');
+      if (fail && key.endsWith(fail)) throw Error('upload failed');
       if (files.has(key)) return null;
       files.set(key, value);
       return {};
@@ -153,7 +153,12 @@ test('real WASM, D1 and gallery: one shared batch, atomic recovery and no provid
   history[1].prev_trans_hash = hash(1);
   await assert.rejects(tick(10, [key]), /upload failed/);
   assert.equal(writes, 0);
-  fail = false;
+  fail = '.boc';
+  await assert.rejects(tick(10, [key]), /upload failed/);
+  assert.equal(writes, 0);
+  assert.equal(files.size, 2);
+  assert.equal(DB.prepare('SELECT n FROM registered_total').first().n, 0);
+  fail = null;
   await tick(10, [key, key]);
   assert.equal(writes, 1);
   assert.equal(calls.at(-1).searchParams.get('include_boc'), 'true');
@@ -185,6 +190,11 @@ test('real WASM, D1 and gallery: one shared batch, atomic recovery and no provid
   await transfers(DB, async () => JSON.stringify({ nft_transfers: [event] }), config.vimmersAddress);
   assert.equal(DB.prepare('SELECT count(*) n FROM owner_checks').first().n, 1);
   config.reconcile = false;
+  fail = '.boc';
+  await assert.rejects(tick(20), /upload failed/);
+  assert.equal(DB.prepare('SELECT count(*) n FROM owner_checks').first().n, 1);
+  assert.equal(DB.prepare('SELECT owner FROM registered_items').first().owner, items[0].ownerKey);
+  fail = null;
   await tick(20);
   assert.equal(DB.prepare('SELECT count(*) n FROM owner_checks').first().n, 0);
   delete config.reconcile;

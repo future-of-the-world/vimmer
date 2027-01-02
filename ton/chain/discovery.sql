@@ -109,14 +109,6 @@ END;
 INSERT OR IGNORE INTO registered_total SELECT 1,(SELECT count(*) FROM registered_items)
  WHERE NOT EXISTS(SELECT 1 FROM registered_total);
 CREATE INDEX IF NOT EXISTS open_recovery ON payment_quotes(payer,lt DESC) WHERE recovery IS NOT NULL;
--- Only unfinished work lives here. The immutable, content-addressed events live in private R2.
-CREATE TABLE IF NOT EXISTS event_outbox(
- digest BLOB PRIMARY KEY, lane TEXT NOT NULL, due INTEGER NOT NULL DEFAULT 0
-) STRICT, WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS dispatch_due ON event_outbox(lane,due);
-CREATE TABLE IF NOT EXISTS publishing(id TEXT PRIMARY KEY,digest BLOB NOT NULL) STRICT, WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS publishing_batch ON publishing(digest);
-
 -- Only final, matched and published sales can retire both working records.
 -- Preserve both message identities for replay, including after a cursor reset.
 CREATE TABLE IF NOT EXISTS published_sales(

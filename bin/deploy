@@ -209,20 +209,12 @@ def publish(args, environment, output):
                 raise ValueError("Registry gallery requires --discovery-db and --monitoring-db")
             assets.update(binding="ASSETS", run_worker_first=["/api/*"])
             # The reader refuses redirects on RPC reads; that needs this flag.
-            prefix = f"vimmer-{name}-{config['vimmersAddress'][2:10]}"
-            lanes = ("payments", "publication")
             site.update(
                 main="discovery.mjs",
                 compatibility_flags=["fetch_redirect_error"],
                 d1_databases=[{"binding": "DB", "database_id": args.discovery_db},
                               {"binding": "MONITOR", "database_id": args.monitoring_db}],
-                r2_buckets=[{"binding": "DRAWINGS", "bucket_name": f"vimmer-{name}-drawings-{config['vimmersAddress'][2:10]}"},
-                            {"binding": "EVENTS", "bucket_name": f"{prefix}-events"}],
-                queues={
-                    "producers": [{"binding": lane.upper(), "queue": f"{prefix}-{lane}"} for lane in lanes],
-                    "consumers": [{"queue": f"{prefix}-{lane}", "max_batch_size": 4,
-                                   "max_batch_timeout": 1, "max_retries": 4} for lane in lanes],
-                },
+                r2_buckets=[{"binding": "DRAWINGS", "bucket_name": f"vimmer-{name}-drawings-{config['vimmersAddress'][2:10]}"}],
                 triggers={"crons": []},
                 durable_objects={"bindings": [{"name": "COLLECTION_SYNC", "class_name": "CollectionSync"}]},
                 migrations=[{"tag": "collection-sync-v1", "new_sqlite_classes": ["CollectionSync"]}],

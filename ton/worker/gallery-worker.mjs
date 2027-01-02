@@ -1,5 +1,4 @@
 import * as engine from './vimmer_engine.js';
-import { consumeEvent, dispatch } from './event-journal.mjs';
 import { runCycle } from './collection-cycle.mjs';
 import { initSync, interval_ms } from './vimmer_engine.js';
 import wasm from './vimmer_engine_bg.wasm';
@@ -38,7 +37,7 @@ export class CollectionSync {
     return new Response(null, { status: 400 });
   }
   // Independent lanes share the same provider budget. The persistent cursors
-  // and outbox, not these in-memory guards, recover work after eviction.
+  // and direct idempotent writes, not these in-memory guards, recover work after eviction.
   schedule(name, run) {
     if (this.running.has(name)) return;
     this.running.add(name);
@@ -71,24 +70,12 @@ export class CollectionSync {
       console.error('[collection]', String(error));
     } finally {
       this.schedule('activity', io.activity);
-      for (const lane of ['publication', 'payments']) this.schedule(lane, () => dispatch(this.env, lane));
       await this.ctx.storage.setAlarm(Date.now() + (more ? 250 : interval_ms()));
     }
   }
 }
 
 export default {
-  async queue(batch, env) {
-    for (const message of batch.messages) {
-      try {
-        await consumeEvent(env, config, message.body, drawingId, render);
-        message.ack();
-      } catch (error) {
-        console.error('[queue]', String(error));
-        message.retry({ delaySeconds: 15 });
-      }
-    }
-  },
   async fetch(request, env, _context) {
     const { pathname } = new URL(request.url);
     const writer = () => env.COLLECTION_SYNC.get(env.COLLECTION_SYNC.idFromName(scope));

@@ -55,7 +55,7 @@ export async function runCycle(config, db, io, engine, hints, start) {
       });
     await engine.synchronize_collection(
       io,
-      JSON.stringify({ ...config, deferPublication: io.deferred, reconcile: reconcile && n === 0 }),
+      JSON.stringify({ ...config, reconcile: reconcile && n === 0 }),
       Math.floor(Date.now() / 1000),
       '',
       JSON.stringify(n ? [] : hints),
@@ -72,7 +72,7 @@ export async function runCycle(config, db, io, engine, hints, start) {
     if (Date.now() - start >= 12000) return true;
     const row = await db
       .prepare(`SELECT lt,lt=head_lt AS caught,
-      (SELECT id FROM registered_items WHERE owner IS NULL AND NOT EXISTS(SELECT 1 FROM publishing p WHERE p.id=registered_items.id) ORDER BY id LIMIT 1) AS pending FROM collection_sync`)
+      (SELECT id FROM registered_items WHERE owner IS NULL ORDER BY id LIMIT 1) AS pending FROM collection_sync`)
       .first();
     const progress = row.lt + ':' + row.pending;
     more = backlog || ((!row.caught || !!row.pending) && progress !== previous);

@@ -66,7 +66,7 @@ function acceptedPrice(m, quote) {
 export async function indexPayments(db, config, drawingId, role, account, txs) {
   const writes = [],
     ids = [];
-  if (!config.mintPolicies?.some(p => raw(p[role]) === account)) return ids;
+  if (!config.mintPolicies?.some(p => raw(p[role]) === account)) return;
   for (const tx of txs) {
     if (!final(tx) || tx.description.aborted || raw(tx.account) !== account) continue;
     const input = tx.in_msg;
@@ -119,36 +119,38 @@ export async function indexPayments(db, config, drawingId, role, account, txs) {
       );
     }
   }
-  if (writes.length) await db.batch(writes);
-  return ids;
+  await commitPayments(db, writes, ids);
 }
 
 // Any of the three events can arrive last. Do not collapse refunds,
 // unresolved or ambiguous payments. Deletes name exact immutable messages.
-export async function compactSales(db, ids) {
-  if (!ids.length) return;
+export function saleWrites(ids) {
+  if (!ids.length) return [];
   const keys = JSON.stringify([...new Set(ids)]);
-  await db.batch([
-    db
-      .prepare(`INSERT OR IGNORE INTO published_sales(payer,token,id,quote,receipt)
+  return [
+    [
+      `INSERT OR IGNORE INTO published_sales(payer,token,id,quote,receipt)
  SELECT q.payer,q.token,unhex(q.id),q.message,r.message FROM payment_receipts r
  JOIN payment_quotes q ON q.payer=r.payer AND q.token=r.token AND q.id=r.id
  JOIN registered_items i ON i.id=r.id AND i.owner IS NOT NULL AND i.registered_lt<=r.lt
  WHERE r.kind='minted' AND r.delivered=1 AND r.id IN (SELECT value FROM json_each(?))
  AND q.controller=r.issuer AND q.price IS NOT NULL AND q.lt<r.lt
  AND NOT EXISTS(SELECT 1 FROM payment_quotes o WHERE o.payer=q.payer AND o.token=q.token AND o.message<>q.message)
- AND NOT EXISTS(SELECT 1 FROM payment_receipts o WHERE o.payer=q.payer AND o.token=q.token AND o.message<>r.message)`)
-      .bind(keys),
-    db
-      .prepare(`DELETE FROM payment_quotes WHERE message IN (
+ AND NOT EXISTS(SELECT 1 FROM payment_receipts o WHERE o.payer=q.payer AND o.token=q.token AND o.message<>r.message)`,
+      [keys],
+    ],
+    [
+      `DELETE FROM payment_quotes WHERE message IN (
  SELECT s.quote FROM payment_receipts r JOIN published_sales s ON s.receipt=r.message
- WHERE r.kind='minted' AND r.delivered=1 AND r.id IN (SELECT value FROM json_each(?)))`)
-      .bind(keys),
-    db
-      .prepare(`DELETE FROM payment_receipts WHERE kind='minted' AND delivered=1 AND id IN (SELECT value FROM json_each(?))
- AND EXISTS(SELECT 1 FROM published_sales s WHERE s.receipt=payment_receipts.message)`)
-      .bind(keys),
-  ]);
+ WHERE r.kind='minted' AND r.delivered=1 AND r.id IN (SELECT value FROM json_each(?)))`,
+      [keys],
+    ],
+    [
+      `DELETE FROM payment_receipts WHERE kind='minted' AND delivered=1 AND id IN (SELECT value FROM json_each(?))
+ AND EXISTS(SELECT 1 FROM published_sales s WHERE s.receipt=payment_receipts.message)`,
+      [keys],
+    ],
+  ];
 }
 
 // Match the actual incoming message to the already verified outbound receipt.
@@ -169,7 +171,12 @@ export function deliveredReceipt(row, tx) {
   );
 }
 
-export async function confirmDeliveries(db, proofs) {
+async function commitPayments(db, writes, ids) {
+  for (const [sql, args] of saleWrites(ids)) writes.push(db.prepare(sql).bind(...args));
+  if (writes.length) await db.batch(writes);
+}
+
+async function confirmDeliveries(db, proofs) {
   const writes = [];
   for (const { row, tx } of proofs) {
     if (!deliveredReceipt(row, tx)) throw Error('Invalid receipt delivery');
@@ -180,12 +187,12 @@ export async function confirmDeliveries(db, proofs) {
         .bind(row.message, row.payer, row.issuer, row.lt, row.amount),
     );
   }
-  if (writes.length) await db.batch(writes);
+  await commitPayments(db, writes, proofs.map(p => p.row.id).filter(Boolean));
 }
 
 // Bounded multi-account reads. Busy wallets can crowd a receipt out of the
 // window; use an exact message lookup on retry instead of advancing past it.
-export async function verifyDeliveries(db, index, record = proofs => confirmDeliveries(db, proofs)) {
+export async function verifyDeliveries(db, index) {
   const { results } = await db
     .prepare(`SELECT message,payer,issuer,lt,amount,checked,id FROM payment_receipts
    WHERE delivered=0 AND checked<unixepoch()-15 ORDER BY checked,rowid LIMIT 100`)
@@ -214,7 +221,7 @@ export async function verifyDeliveries(db, index, record = proofs => confirmDeli
     const tx = inbound.find(t => deliveredReceipt(row, t));
     if (tx) proofs.push({ row, tx });
   }
-  if (proofs.length) await record(proofs);
+  if (proofs.length) await confirmDeliveries(db, proofs);
   // Keep exact-lookup candidates behind the rest of the batch on the next
   // pass. An unavailable wallet must not monopolize both fallback slots.
   const tried = missing.slice(0, 2).map(r => r.message);

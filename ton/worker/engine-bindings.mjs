@@ -1,7 +1,6 @@
-import { indexPayments, verifyDeliveries } from './payment-index.mjs';
+import { indexPayments, verifyDeliveries, saleWrites } from './payment-index.mjs';
 import { Address } from '@ton/core';
 import { reviewClaimPages } from './claim-review.mjs';
-import { publications, publishFiles, recordPayments, retain } from './event-journal.mjs';
 import { backupState, reviewStorage } from './storage-review.mjs';
 import { monitor } from '../chain/collection-monitor.mjs';
 import { database } from './drawing-store.mjs';
@@ -37,11 +36,27 @@ export function provider(config, apiKey, transport = fetch) {
   };
 }
 
-export function engineBindings(config, env, fetcher, engine, drawingId, render) {
-  const { DB, MONITOR, DRAWINGS } = env;
-  const identity = config.network + ':' + config.vimmersAddress;
-  const staged = env.EVENTS ? publications(env, identity) : null;
+async function publishFiles(bucket, render, id, encoded) {
+  const bytes = Buffer.from(encoded, 'base64');
+  const put = async (ext, type, value) => {
+    const name = id + '.' + ext;
+    const saved = await bucket.put(name, value, {
+      onlyIf: new Headers({ 'If-None-Match': '*' }),
+      httpMetadata: { contentType: type, cacheControl: 'public, max-age=31536000, immutable, no-transform' },
+    });
+    if (!saved) {
+      const old = await bucket.get(name);
+      if (!old || !Buffer.from(await old.arrayBuffer()).equals(Buffer.from(value)))
+        throw Error('Conflicting drawing: ' + name);
+    }
+  };
+  await put('vma', 'application/octet-stream', bytes);
+  await put('webp', 'image/webp', render(bytes));
+}
+
+export function engineBindings(config, { DB, MONITOR, DRAWINGS }, fetcher, engine, drawingId, render) {
   let anchor;
+  const published = [];
   const { origin } = tonNetwork(config.network);
   const storage = database(DB);
   async function index(path, params) {
@@ -108,11 +123,7 @@ export function engineBindings(config, env, fetcher, engine, drawingId, render) 
       scope,
       snapshot,
       report: { address: config.vimmersAddress, ...JSON.parse(row.data) },
-      payments: async (role, account, txs) => {
-        if (!staged) return indexPayments(DB, config, drawingId, role, account, txs);
-        for (let i = 0; i < txs.length; i += 64)
-          await recordPayments(env, collection, { role, account, txs: txs.slice(i, i + 64) });
-      },
+      payments: (...args) => indexPayments(DB, config, drawingId, ...args),
     });
   }
   return {
@@ -133,17 +144,16 @@ export function engineBindings(config, env, fetcher, engine, drawingId, render) 
         sweep(4, () => reviewStorage(DB, DRAWINGS, reference)).catch(e => console.error('[item storage]', String(e))),
       ]);
     },
-    deferred: !!staged,
-    deliveries: () =>
-      verifyDeliveries(DB, index, staged ? proofs => recordPayments(env, identity, { proofs }) : undefined),
+    deliveries: () => verifyDeliveries(DB, index),
     async invoke(op, raw) {
       const args = JSON.parse(raw);
       switch (op) {
         case 'fingerprints':
         case 'accounts': {
+          if (op === 'fingerprints') published.length = 0;
           const root = config.directory?.controller;
           const body = op === 'accounts';
-          if (!staged || !root || !args.includes(root)) return encode({ accounts: await accounts(args, body) });
+          if (!root || !args.includes(root)) return encode({ accounts: await accounts(args, body) });
           // The Controller can advance between two reads. Pin its body and
           // fingerprint together, not to different live index observations.
           if (op === 'fingerprints') {
@@ -163,24 +173,21 @@ export function engineBindings(config, env, fetcher, engine, drawingId, render) 
           // Discovery retries must not reuse a rejected or truncated page.
           pages.delete(args[0].toLowerCase() + ':' + String(BigInt(args[1]) - 1n));
           return history(args[0], String(BigInt(args[1]) - 1n));
-        case 'backup':
-          await backupState(DRAWINGS, ...args);
-          return '';
-        case 'registrations':
-          await retain(env, identity, 'registrations', args);
-          return '';
-        case 'stage':
-          await staged.stage(args);
-          return '';
-        case 'publish':
-          await publishFiles(DRAWINGS, render, ...args);
+        case 'files':
+          await Promise.all(
+            args.map(async ([id, art, state, boc]) => {
+              if (art !== null) {
+                await publishFiles(DRAWINGS, render, id, art);
+                published.push(id);
+              }
+              await backupState(DRAWINGS, state, boc);
+            }),
+          );
           return '';
         case 'query':
           return storage.query(args);
-        case 'commit': {
-          const writes = staged ? await staged.commit(args) : args;
-          return writes.length ? storage.batch(writes) : '';
-        }
+        case 'commit':
+          return storage.batch([...args, ...saleWrites(published.splice(0))]);
         case 'measure': {
           const [role, key, worker] = args;
           const details = {};

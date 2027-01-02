@@ -104,9 +104,9 @@ async fn update(
     after: &str,
     hints: &str,
 ) -> Result<String> {
-    let options = serde_json::from_str::<Value>(config)?;
-    let reconcile = options["reconcile"].as_bool().unwrap_or(true);
-    let deferred = options["deferPublication"] == true;
+    let reconcile = serde_json::from_str::<Value>(config)?["reconcile"]
+        .as_bool()
+        .unwrap_or(true);
     let collection = Collection::from_config(config)?;
     let pins = collection.scope()?;
     let scope = collection.identity();
@@ -150,8 +150,8 @@ async fn update(
     // over older ownership refreshes, even if they sort behind the cursor.
     for row in io
         .query::<Item>(
-            "SELECT id,lt,hash,stale FROM registered_items WHERE owner IS NULL AND NOT EXISTS (SELECT 1 FROM publishing p WHERE p.id=registered_items.id) ORDER BY id LIMIT ?",
-            json!([if deferred { 32 } else { 8 }]),
+            "SELECT id,lt,hash,stale FROM registered_items WHERE owner IS NULL ORDER BY id LIMIT ?",
+            json!([32]),
         )
         .await?
     {
@@ -255,20 +255,15 @@ async fn update(
             [next, started, covered]
         ]));
     }
-    if deferred && !batch.registrations.is_empty() {
-        let rows: Vec<_> = batch
-            .registrations
-            .iter()
-            .map(|(id, lt)| json!([id.0.to_hex(), format!("{lt:020}")]))
-            .collect();
-        io.call("registrations",json!({"rows":rows,"through":batch.synced.lt.to_string(),"hash":batch.synced.hash.to_hex()})).await?;
-    }
     for (id, lt) in &batch.registrations {
         writes.push(json!([
             "INSERT OR IGNORE INTO registered_items(id,registered_lt) VALUES(?,?)",
             [id.0.to_hex(), format!("{lt:020}")]
         ]));
     }
+    // Bound R2 concurrency and retain the prior cursor until every verified
+    // file and current ownership backup is durable.
+    let mut files = Vec::new();
     for (id, result) in batch.results {
         let key = id.0.to_hex();
         let old = previous.get(&id);
@@ -308,25 +303,15 @@ async fn update(
         {
             continue;
         }
-        if deferred {
-            // Only the engine may supply a publication. Retain the exact verified state
-            // and bind each new owner to the same transaction and immutable artwork.
-            io.call("stage", json!({
-                "id":key,"lt":lt,"hash":hash,"owner":d.owner.to_hex(),
-                "address":collection.item_address(id)?.to_hex(),"name":d.name,
-                "art":if old.is_none_or(|r|r.lt.is_none()) {Some(STANDARD.encode(&d.bytes))} else {None},
-                "state":d.recovery.hash()?.to_hex(),"boc":d.recovery.to_boc_base64()?
-            })).await?;
-            continue;
-        }
-        if old.is_none_or(|r| r.lt.is_none()) {
-            // Neither metadata nor the checkpoint can become visible before both files exist.
-            io.call("publish", json!([key, STANDARD.encode(&d.bytes)]))
+        let art = old
+            .is_none_or(|r| r.lt.is_none())
+            .then(|| STANDARD.encode(&d.bytes));
+        let state = d.recovery.hash()?.to_hex();
+        files.push(json!([key, art, state, d.recovery.to_boc_base64()?]));
+        if files.len() == 6 {
+            io.call("files", Value::Array(std::mem::take(&mut files)))
                 .await?;
         }
-        let state = d.recovery.hash()?.to_hex();
-        io.call("backup", json!([state, d.recovery.to_boc_base64()?]))
-            .await?;
         writes.push(json!([
             "INSERT INTO item_rent(id,lt,state) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET lt=excluded.lt,state=excluded.state,review=0,amount=NULL,status='pending' WHERE excluded.lt>item_rent.lt",
             [key,lt,state]
@@ -344,6 +329,9 @@ async fn update(
                 lt
             ]
         ]));
+    }
+    if !files.is_empty() {
+        io.call("files", Value::Array(files)).await?;
     }
     for id in queued {
         writes.push(json!(["DELETE FROM owner_checks WHERE id=? AND lt <= (SELECT lt FROM registered_items WHERE id=? AND stale=0)", [id.0.to_hex(),id.0.to_hex()]]));
@@ -370,7 +358,7 @@ async fn update(
             io.call("warning", json!(error.to_string())).await?;
         }
     }
-    if deferred || !writes.is_empty() {
+    if !writes.is_empty() {
         io.call("commit", Value::Array(writes)).await?;
     }
     if publish {
