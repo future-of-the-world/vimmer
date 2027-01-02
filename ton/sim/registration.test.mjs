@@ -1,5 +1,6 @@
 import { claimCapacity, claimPage, lookupClaim } from '../protocol/claim-storage.mjs';
 import {
+  directoryArtifacts,
   fundWallets,
   walletTransfer,
   deployMintContracts,
@@ -22,7 +23,7 @@ import { identity } from '../protocol/drawing-item.mjs';
 import { readFileSync } from 'node:fs';
 import { runTolkCompiler } from '@ton/tolk-js';
 import { checkCollection } from '../protocol/verify-contracts.mjs';
-import { registrarUpgrade } from '../protocol/registration-plan.mjs';
+import { registrationPlan, registrarUpgrade } from '../protocol/registration-plan.mjs';
 import { stateCell, storageRenewal } from '../protocol/storage-renewal.mjs';
 import { economicConfig } from './network-fees.mjs';
 import { chainConfig } from './chain.mjs';
@@ -89,6 +90,16 @@ test('distributed registration, settlement and owner-preserving restoration', as
       });
     assert.equal((await verify(c.config)).codeCells, q.itemCells);
     await assert.rejects(
+      verify({ ...c.config, directory: { ...c.config.directory, registrarsPerNamespace: 16 } }),
+      /Overlapping registrar assignments/,
+    );
+    const swapped = c.config.directory.names.slice();
+    swapped[0] = c.config.directory.issuers[0];
+    await assert.rejects(
+      verify({ ...c.config, directory: { ...c.config.directory, names: swapped } }),
+      /Unexpected registrar assignment/,
+    );
+    await assert.rejects(
       verify({ ...c.config, directory: { ...c.config.directory, ledger: c.config.initializer } }),
       /Unexpected claim page code/,
     );
@@ -96,6 +107,77 @@ test('distributed registration, settlement and owner-preserving restoration', as
       verify({ ...c.config, directory: { ...c.config.directory, storageVersion: 2 } }),
       /Unknown registration storage/,
     );
+  });
+  await t.test('commissioning prices physical registrars, not logical prefixes', async () => {
+    assert.equal(c.parts.length, 2);
+    assert.equal(c.messages.length, 8);
+    assert.equal(
+      c.messages.reduce((total, m) => total + m.value, 0n),
+      toNano('4.9'),
+    );
+    const codes = await directoryArtifacts();
+    const plan = registrarsPerNamespace =>
+      registrationPlan(codes, {
+        admin: admin.address,
+        treasury: treasury.address,
+        network: 'testnet',
+        release: 42,
+        price,
+        deadline: chain.now + 600,
+        registrarsPerNamespace,
+      });
+    for (const n of [1, 2, 4, 8, 16]) {
+      const group = plan(n);
+      assert.equal(group.parts.length, 2 * n);
+      assert.equal(new Set(group.parts.map(a => a.toRawString())).size, 2 * n);
+      assert.equal(
+        group.messages.reduce((total, m) => total + m.value, 0n),
+        toNano('2.7') + BigInt(n) * toNano('2.2'),
+      );
+      for (const [kind, map] of [group.issuers, group.names].entries()) {
+        assert.equal(map.size, 16);
+        for (let i = 0; i < 16; i++) assert(map.get(i).equals(group.parts[kind * n + (i % n)]));
+      }
+      assert(group.ledger.equals(c.ledger));
+    }
+    for (const n of [0, 3, 32]) assert.throws(() => plan(n), /registrar count/);
+    const original = plan(1);
+    assert(original.collection.equals(c.collection));
+    assert(original.controller.equals(c.controller));
+
+    // An authorized commissioner still cannot bind a registrar to an
+    // extra prefix which was not in that account's initial state.
+    const snapshot = chain.snapshot();
+    try {
+      const partial = plan(2);
+      const { to, init, value } = partial.messages[0];
+      await admin.send({ to, init, value });
+      partial.issuers.set(1, to);
+      const route = beginCell()
+        .storeDict(partial.issuers)
+        .storeDict(partial.names)
+        .storeRef(codes.installer)
+        .storeRef(codes['registered-item'])
+        .endCell();
+      const wrong = new Cell({ bits: partial.binding.bits, refs: [route, partial.ledger] });
+      const bind = async binding =>
+        (
+          await run(
+            internal({
+              from: admin.address,
+              to,
+              value: toNano('0.1'),
+              body: beginCell().storeUint(0x42494e44, 32).storeRef(binding).endCell(),
+            }),
+          )
+        )[0];
+      assert((await bind(wrong)).description.aborted);
+      assert(!(await bind(partial.binding)).description.aborted);
+      assert.equal((await read(to, 'locate', 0n)).readCellOpt(), null);
+      await assert.rejects(read(to, 'locate', 1n << 252n));
+    } finally {
+      await chain.loadFrom(snapshot);
+    }
   });
   const snap = chain.snapshot();
   const recover = (seq = 1) =>
@@ -373,6 +455,41 @@ test('distributed registration, settlement and owner-preserving restoration', as
     return [dr, nr];
   }
 
+  await t.test('one pair keeps all 32 page roots distinct and each prefix independently readable', async () => {
+    await chain.loadFrom(snap);
+    const drawings = new Map(),
+      names = new Map();
+    for (let i = 200; i < 2000 && (drawings.size < 16 || names.size < 16); i++) {
+      const d = dot.bytes(i),
+        handle = 'Slot' + i;
+      drawings.set(Number(d.id >> 252n), d);
+      names.set(Number(keyFor(handle) >> 252n), handle);
+    }
+    assert.equal(drawings.size, 16);
+    assert.equal(names.size, 16);
+    const start = entries.length;
+    try {
+      for (let slot = 0; slot < 16; slot++) {
+        const d = drawings.get(slot);
+        entries.push(d);
+        assert.deepEqual(results(await run(draw(start + slot, names.get(slot), BigInt(slot + 1)))), ['mint']);
+      }
+      const roots = new Set();
+      for (let slot = 0; slot < 16; slot++) {
+        const d = drawings.get(slot),
+          handle = names.get(slot);
+        const pair = await records(d.id, keyFor(handle), 1);
+        for (const record of pair) roots.add(record.address.toRawString());
+      }
+      assert.equal(roots.size, 32);
+      assert.deepEqual(results(await run(draw(start, 'AlreadyDrawn', 17n))), ['refund']);
+      assert.deepEqual(results(await run(draw(0, names.get(15).toUpperCase(), 18n))), ['refund']);
+      assert.equal(await escrow(), 0n);
+    } finally {
+      entries.length = start;
+    }
+  });
+
   await t.test('a reinitialized ledger is not proof of absence and cannot authorize a duplicate', async () => {
     for (const byName of [false, true]) {
       await chain.loadFrom(snap);
@@ -394,6 +511,25 @@ test('distributed registration, settlement and owner-preserving restoration', as
       const pending = await run(competing);
       assert.deepEqual(results(pending), []);
       assert.equal(await escrow(), price);
+      // Only this storage path is unavailable. An unrelated drawing and
+      // name on the same pair of registrars must still settle.
+      let independent;
+      for (let i = 30; i < 100; i++) {
+        const d = dot.bytes(i);
+        if (d.id >> 252n !== id0 >> 252n) {
+          independent = d;
+          break;
+        }
+      }
+      assert(independent);
+      let handle = 'Other';
+      while (keyFor(handle) >> 252n === key0 >> 252n) handle += 'X';
+      entries.push(independent);
+      try {
+        assert.deepEqual(results(await run(draw(entries.length - 1, handle, 3n, bob))), ['mint']);
+      } finally {
+        entries.pop();
+      }
       chain.now += 172800;
       const refund = await run(recover(2));
       assert.deepEqual(results(refund), ['refund']);

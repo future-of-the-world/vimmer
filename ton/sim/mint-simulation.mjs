@@ -376,7 +376,7 @@ export class SimChain {
 
 export async function deployMintContracts(
   _chain,
-  { admin, treasury, price = toNano('0.2'), codes, release = 42, distributed = false } = {},
+  { admin, treasury, price = toNano('0.2'), codes, release = 42, distributed = false, registrarsPerNamespace } = {},
 ) {
   codes ??= (await mintArtifacts()).codes;
   const send = async (to, { init, value, body }) => {
@@ -393,6 +393,7 @@ export async function deployMintContracts(
       price,
       release,
       deadline: _chain.now + 600,
+      registrarsPerNamespace,
     };
     const plan = registrationPlan(releases, terms);
     let fees = 0n;
@@ -795,6 +796,7 @@ export async function simulate(options) {
     price,
     codes,
     distributed: options.distributed,
+    registrarsPerNamespace: options.registrarsPerNamespace,
   });
   const ledger = {
     strict: options.strictLedger ?? true,
