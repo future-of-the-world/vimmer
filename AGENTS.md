@@ -7,6 +7,17 @@
 - Never use the word “ideally.” An ideal is unreachable by definition, and presenting a required result as an ideal gives us permission not to achieve it.
 - Work with reality: define the required result, identify actual constraints and take concrete steps to achieve it. If something is impossible, explain why. Do not turn requirements into aspirations.
 
+## Attention and autonomous decision-making
+
+- Treat human attention as scarce. The user defines requirements and direction. The agent owns investigation, implementation and verification.
+- Once authorized, continue within the approved scope until you reach a justified decision. Do not ask for approval at each experiment. Escalate only when a decision requires changing a fundamental requirement, accepting a significant tradeoff or exceeding authorization.
+- Preserve important findings for future work. Unless the user asks for details, skip intermediate experiments and report only meaningful decision checkpoints:
+  - **Start** — the problem and the required result.
+  - **Accept** — what worked, the evidence and what changes for the user.
+  - **Change direction** — why the current approach falls short and what replaces it.
+  - **Reject** — what failed and the decisive reason.
+- Make each conclusion understandable without rereading the conversation or repeating the investigation. Prefer a short before-and-after comparison to a technical narrative.
+
 ## Naming
 
 - Name files, directories, modules and symbols for what they do or represent. Do not use vague catch-all names such as `core`, `utils`, `common`, `helpers`, `domain`, `misc` or `shared`. Split unrelated responsibilities instead of collecting them under a generic label. Keep externally defined names and precise technical terms (for example, a DNS domain).
