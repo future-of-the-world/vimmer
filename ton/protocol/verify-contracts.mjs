@@ -1,4 +1,4 @@
-import { Address, Cell } from '@ton/core';
+import { Address, Cell, Dictionary } from '@ton/core';
 import {
   acceptsService,
   approvedService,
@@ -65,12 +65,33 @@ export function checkQuote(quote) {
     throw Error('Invalid mint funding terms');
 }
 
+// Verify the expanded routing table, not just its hash: local Item
+// derivation and page monitoring consume the individual addresses.
+function checkPrefixes(routes, directory) {
+  const groups = directory.registrarsPerNamespace ?? 16;
+  if (![1, 2, 4, 8, 16].includes(groups)) throw Error('Invalid registrar count');
+  const data = routes.beginParse(),
+    accounts = new Set();
+  for (const addresses of [directory.issuers, directory.names]) {
+    const map = data.loadDict(Dictionary.Keys.Uint(8), Dictionary.Values.Address());
+    if (map.size !== 16 || addresses?.length !== 16) throw Error('Incomplete registrar routes');
+    for (let i = 0; i < 16; i++) {
+      const actual = map.get(i)?.toRawString();
+      if (!actual || actual !== addresses[i] || actual !== addresses[i % groups])
+        throw Error('Unexpected registrar assignment');
+      accounts.add(actual);
+    }
+  }
+  if (accounts.size !== 2 * groups) throw Error('Overlapping registrar assignments');
+}
+
 export async function checkCollection(root, { state, read, config, expected }) {
   checkedCode(await state(root), 'collection', config);
   let registry;
   if (config?.directory) {
     const [routes] = await read(root, 'get_routes');
     if (routes.hash().toString('hex') !== config.directory.routes) throw Error('Unexpected registrar routes');
+    checkPrefixes(routes, config.directory);
     const storage = config.directory.storageVersion;
     if (storage != null && storage !== 1) throw Error('Unknown registration storage');
     const page = (storage === 1 ? directoryHashes : embeddedClaimHashes)['ledger-page'];

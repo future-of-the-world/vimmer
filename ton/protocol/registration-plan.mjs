@@ -1,13 +1,17 @@
 import { beginCell, contractAddress, Dictionary, toNano } from '@ton/core';
 import origins from '../../deploy/origins.json' with { type: 'json' };
 import { lookupClaim } from './claim-storage.mjs';
-import { directoryHashes, claimRegistrarReleases } from './contract-releases.mjs';
+import { directoryHashes, claimRegistrarReleases, singlePrefixRegistrar } from './contract-releases.mjs';
 import { controllerData } from './mint-controller.mjs';
 import { pricingData, defaultFunding } from './mint-pricing.mjs';
 import { validatorData } from './drawing-validator.mjs';
 
 const routes = () => Dictionary.empty(Dictionary.Keys.Uint(8), Dictionary.Values.Address());
-export function registrationPlan(codes, { admin, treasury, network, price, release, deadline }) {
+export function registrationPlan(
+  codes,
+  { admin, treasury, network, price, release, deadline, registrarsPerNamespace = 1 },
+) {
+  if (![1, 2, 4, 8, 16].includes(registrarsPerNamespace)) throw Error('Invalid registrar count');
   if (!origins[network]?.preview || !Number.isSafeInteger(deadline) || deadline <= 0)
     throw Error('Invalid commissioning terms');
   for (const [role, hash] of Object.entries(directoryHashes)) {
@@ -26,13 +30,17 @@ export function registrationPlan(codes, { admin, treasury, network, price, relea
   // Commit to registrar addresses before the Collection address is known.
   // Only the commissioning wallet can close this cycle, and only once.
   for (const [kind, map] of [issuers, names].entries())
-    for (let i = 0; i < 16; i++) {
+    for (let i = 0; i < registrarsPerNamespace; i++) {
+      // The directory, Controller and ledger protocol retain their 16
+      // logical routes even when one contract serves multiple prefixes.
+      let prefixes = 0;
+      for (let n = i; n < 16; n += registrarsPerNamespace) prefixes |= 1 << n;
       const data = beginCell()
         .storeAddress(admin)
         .storeUint(deadline, 32)
-        .storeUint(0, 64) // No committed root page yet.
+        .storeDict(null) // No root generations committed yet.
         .storeUint(kind, 8)
-        .storeUint(i, 8)
+        .storeUint(prefixes, 16)
         .storeMaybeRef(null)
         .storeUint(0, 16 + 32)
         .storeDict(null)
@@ -40,7 +48,7 @@ export function registrationPlan(codes, { admin, treasury, network, price, relea
         .endCell();
       const to = deploy('registrar', data, '1');
       parts.push(to);
-      map.set(i, to);
+      for (let n = i; n < 16; n += registrarsPerNamespace) map.set(n, to);
     }
   const route = beginCell()
     .storeDict(issuers)
@@ -76,6 +84,7 @@ export function registrationPlan(codes, { admin, treasury, network, price, relea
   return {
     messages,
     parts,
+    registrarsPerNamespace,
     collection,
     controller,
     validator,
@@ -103,7 +112,7 @@ export async function verifiedDirectory(codes, terms, read) {
       const state = observed.data.beginParse();
       const initial = init.data.beginParse();
       if (
-        !state.loadBits(267 + 32 + 64 + 16).equals(initial.loadBits(267 + 32 + 64 + 16)) ||
+        !state.loadBits(267 + 32 + 1 + 8 + 16).equals(initial.loadBits(267 + 32 + 1 + 8 + 16)) ||
         !state.loadMaybeRef()?.equals(plan.binding) ||
         !state.asCell().equals(initial.skip(1).asCell())
       )
@@ -127,6 +136,7 @@ export async function verifiedDirectory(codes, terms, read) {
     pricingCodeHash: directoryHashes.pricing,
     directory: {
       storageVersion: plan.storageVersion,
+      registrarsPerNamespace: plan.registrarsPerNamespace,
       ledger: plan.ledger.toBoc().toString('base64'),
       controller: plan.controller.toRawString(),
       code: directoryHashes.controller,
@@ -145,7 +155,11 @@ export async function verifiedDirectory(codes, terms, read) {
 }
 
 export function registrarUpgrade(version, prior, next) {
-  if (![prior, next].every(c => claimRegistrarReleases.includes(c.hash().toString('hex'))))
+  const hashes = [prior, next].map(c => c.hash().toString('hex'));
+  if (
+    !hashes.every(hash => claimRegistrarReleases.includes(hash)) &&
+    !hashes.every(hash => hash === singlePrefixRegistrar)
+  )
     throw Error('Unexpected registrar release');
   return beginCell()
     .storeUint(0x55504752, 32)

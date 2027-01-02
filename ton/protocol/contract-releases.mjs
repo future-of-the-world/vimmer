@@ -56,9 +56,12 @@ export const embeddedClaimHashes = Object.freeze({
   registrar: 'aa5b691b26db91f45ee4eedbf556729051b359dc0609097c2f5624a580bed373',
   'ledger-page': '494c3841106949175507d5116467d930411c1e2f6adbc2be127110e12cdcc468',
 });
+// The single-prefix implementation has a different state layout. Keep
+// its pin for existing plans, never authorize a cross-layout code swap.
+export const singlePrefixRegistrar = 'fae6617caf20e76a5f64e1ad5ea80f76ca17b6ad7b2bf8391fb0362a139fee1d';
 export const directoryHashes = Object.freeze({
   directory: '44aa4fa39dbae92a03c4e8266e2af3a717846bf81423bbb436eb1744f3b2dfc7',
-  registrar: 'fae6617caf20e76a5f64e1ad5ea80f76ca17b6ad7b2bf8391fb0362a139fee1d',
+  registrar: '063ab38721d0045b93580d9e1c66f45ceae6d00c090bc9e7888795ec3a38d1e1',
   'ledger-page': '4d3e9520c68903b7609431fcf2421d7a6583a495538def4230ce6e3a1b6442ae',
   installer: '0b32dc7e5021293f9eda69da15bc0486238ccb3de534de4764450d190f8746e3',
   'registered-item': 'f0d3dd003ec7f404426bcaece3886517f3a81d2e01b483f76221f6a50ecac606',

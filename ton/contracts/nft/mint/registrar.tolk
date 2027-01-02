@@ -82,15 +82,16 @@ const ARCHIVING = 5
 const CANCELLING = 6
 const RECORDING_NAME = 7
 
-// Only transient work and the birth LT of our first page live here.
+// Work is shared across assigned prefixes, but each immutable root has
+// its own birth LT. A missing prefix is never evidence about other pages.
 // The stable account authorizes storage writes. A code upgrade must keep
 // this layout, but cannot edit the facts on an existing page.
 struct Registrar {
     bootstrap: address
     commissionedBy: uint32
-    generation: uint64
+    generations: map<uint8, uint64>
     kind: uint8
-    slot: uint8
+    prefixes: uint16
     binding: Cell<Binding>?
     budget: uint16
     version: uint32
@@ -158,14 +159,20 @@ fun answer(dest: address, q: Ask, page: address, value: cell?) {
         } }).send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
 }
 
+fun Registrar.generation(self, key: uint256): uint64 {
+    val n = digit(key, 0);
+    assert ((self.prefixes & (1 << n)) != 0) throw 413;
+    val known = self.generations.get(n);
+    return known.isFound ? known.loadValue() : 0;
+}
+
 fun access(p: Registrar, b: Binding, q: Ask, append: bool) {
     val key = p.kind == 0 ? q.id : q.key;
-    assert (digit(key, 0) == p.slot) throw 413;
     val other = p.kind == 0 ? q.key : q.id;
     accessChild(
         b.book,
         0,
-        p.generation,
+        p.generation(key),
         AccessClaim {
             key,
             counterpart: append ? other : null,
@@ -218,7 +225,7 @@ fun handleName(mutate p: Registrar, b: Binding, c: Route, sender: address, q: As
         return;
     }
     contract.setData(p.toCell());
-    if (p.generation == 0) {
+    if (p.generation(q.key) == 0) {
         answer(sender, q, contract.getAddress(), beginCell().endCell());
     } else {
         access(p, b, q, false);
@@ -330,10 +337,16 @@ fun onInternalMessage(in: InMessage) {
         ) throw 413;
         val initial = Bind.fromSlice(in.body).binding;
         val routes = initial.load().config.load();
-        val assigned = p.kind == 0
-            ? routes.issuers.mustGet(p.slot, 413)
-            : routes.names.mustGet(p.slot, 413);
-        assert (assigned == contract.getAddress()) throw 413;
+        val assigned = p.kind == 0 ? routes.issuers : routes.names;
+        val me = contract.getAddress();
+        assert (p.kind <= 1 && p.prefixes != 0) throw 413;
+        var i = 0;
+        repeat (16) {
+            assert (
+                (assigned.mustGet(i as uint8, 413) == me) == ((p.prefixes & (1 << i)) != 0)
+            ) throw 413;
+            i += 1;
+        }
         p.binding = initial;
         contract.setData(p.toCell());
         return;
@@ -356,20 +369,20 @@ fun onInternalMessage(in: InMessage) {
         val a = Opened.fromSlice(in.body);
         val q = a.query.load();
         verifyChild(b.book, 0, q.key, in.senderAddress);
-        assert (
-            digit(q.key, 0) == p.slot && a.generation != 0 &&
-            (p.generation == 0 || p.generation == a.generation)
-        ) throw 417;
-        p.generation = a.generation;
-        contract.setData(p.toCell());
-        accessChild(b.book, 0, p.generation, q);
+        val prior = p.generation(q.key);
+        assert (a.generation != 0 && (prior == 0 || prior == a.generation)) throw 417;
+        if (prior == 0) {
+            p.generations.set(digit(q.key, 0), a.generation);
+            contract.setData(p.toCell());
+        }
+        accessChild(b.book, 0, a.generation, q);
         return;
     }
     if (op == 0x4c475341) {
         val a = ClaimResult.fromSlice(in.body);
         val request = a.query.load();
         verifyChild(b.book, 0, request.key, in.senderAddress);
-        assert (p.generation != 0 && digit(request.key, 0) == p.slot) throw 417;
+        assert (p.generation(request.key) != 0) throw 417;
         val q = Ask.fromCell(request.context);
         if (p.kind == 1) {
             nameResult(mutate p, c, a, q);
@@ -409,7 +422,7 @@ fun onInternalMessage(in: InMessage) {
         };
         p.budget += j.weight;
 
-        if (p.generation != 0) {
+        if (p.generation(x.id) != 0) {
             j.phase = CHECK;
             access(
                 p,
@@ -518,7 +531,7 @@ fun onInternalMessage(in: InMessage) {
 
         val e = p.pending.get(q.id);
         if (!e.isFound || e.loadValue().load().request != q.request) {
-            if (p.generation != 0) {
+            if (p.generation(q.id) != 0) {
                 access(
                     p,
                     b,
@@ -621,11 +634,12 @@ fun onInternalMessage(in: InMessage) {
 
 get fun locate(key: uint256): (cell?, address?, uint64) {
     val p = Registrar.fromCell(contract.getData());
-    assert (p.binding != null && digit(key, 0) == p.slot) throw 413;
-    if (p.generation == 0) {
+    assert (p.binding != null) throw 413;
+    val generation = p.generation(key);
+    if (generation == 0) {
         return (null, null, 0);
     }
-    return (null, child(p.binding!.load().book, p.slot, 0).calculateAddress(), p.generation);
+    return (null, child(p.binding!.load().book, digit(key, 0), 0).calculateAddress(), generation);
 }
 
 get fun get_binding(): (uint32, Cell<Binding>?) {

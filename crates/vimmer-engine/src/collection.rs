@@ -52,6 +52,8 @@ impl Collection {
             controller: String,
             code: String,
             issuers: [String; 16],
+            #[serde(rename = "registrarsPerNamespace")]
+            registrars: Option<usize>,
         }
         #[derive(Deserialize)]
         struct Pins {
@@ -70,13 +72,20 @@ impl Collection {
                 .iter()
                 .map(|s| s.parse::<TonAddress>())
                 .collect::<Result<Vec<_>, _>>()?;
+            // Older plans required a different account for every prefix.
+            // Repetition is valid only for the exact commissioned pattern.
+            let groups = r.registrars.unwrap_or(16);
             ensure!(
-                issuers.iter().all(|a| a.workchain == 0)
+                matches!(groups, 1 | 2 | 4 | 8 | 16)
                     && issuers
+                        .iter()
+                        .enumerate()
+                        .all(|(i, a)| a.workchain == 0 && *a == issuers[i % groups])
+                    && issuers[..groups]
                         .iter()
                         .collect::<std::collections::HashSet<_>>()
                         .len()
-                        == 16,
+                        == groups,
                 "invalid registrar set"
             );
             Some(Directory {
