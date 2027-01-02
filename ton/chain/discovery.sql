@@ -97,3 +97,37 @@ CREATE TABLE IF NOT EXISTS transfer_sync (
 CREATE TABLE IF NOT EXISTS owner_checks (id TEXT PRIMARY KEY, lt TEXT NOT NULL, requested INTEGER NOT NULL) STRICT;
 CREATE INDEX IF NOT EXISTS owner_queue ON owner_checks(requested);
 CREATE INDEX IF NOT EXISTS item_address ON registered_items(address);
+
+-- A single transaction seeds a populated database; subsequent releases never recount.
+CREATE TABLE IF NOT EXISTS registered_total(singleton INTEGER PRIMARY KEY CHECK(singleton=1),n INTEGER NOT NULL) STRICT;
+CREATE TRIGGER IF NOT EXISTS count_registration AFTER INSERT ON registered_items BEGIN
+ UPDATE registered_total SET n=n+1 WHERE singleton=1;
+END;
+CREATE TRIGGER IF NOT EXISTS count_removal AFTER DELETE ON registered_items BEGIN
+ UPDATE registered_total SET n=n-1 WHERE singleton=1;
+END;
+INSERT OR IGNORE INTO registered_total SELECT 1,(SELECT count(*) FROM registered_items)
+ WHERE NOT EXISTS(SELECT 1 FROM registered_total);
+CREATE INDEX IF NOT EXISTS open_recovery ON payment_quotes(payer,lt DESC) WHERE recovery IS NOT NULL;
+-- Only unfinished work lives here. The immutable, content-addressed events live in private R2.
+CREATE TABLE IF NOT EXISTS event_outbox(
+ digest BLOB PRIMARY KEY, lane TEXT NOT NULL, due INTEGER NOT NULL DEFAULT 0
+) STRICT, WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS dispatch_due ON event_outbox(lane,due);
+CREATE TABLE IF NOT EXISTS publishing(id TEXT PRIMARY KEY,digest BLOB NOT NULL) STRICT, WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS publishing_batch ON publishing(digest);
+
+-- Only final, matched and published sales can retire both working records.
+-- Preserve both message identities for replay, including after a cursor reset.
+CREATE TABLE IF NOT EXISTS published_sales(
+ payer TEXT NOT NULL, token TEXT NOT NULL, id BLOB NOT NULL,
+ quote TEXT NOT NULL UNIQUE, receipt TEXT NOT NULL UNIQUE,
+ PRIMARY KEY(payer,token)
+) STRICT, WITHOUT ROWID;
+CREATE TRIGGER IF NOT EXISTS replay_quote BEFORE INSERT ON payment_quotes
+ WHEN EXISTS(SELECT 1 FROM published_sales WHERE quote=NEW.message)
+ BEGIN SELECT RAISE(IGNORE); END;
+CREATE TRIGGER IF NOT EXISTS replay_receipt BEFORE INSERT ON payment_receipts
+ WHEN EXISTS(SELECT 1 FROM published_sales WHERE receipt=NEW.message)
+ BEGIN SELECT RAISE(IGNORE); END;
+CREATE INDEX IF NOT EXISTS delivered_sales ON payment_receipts(id) WHERE kind='minted' AND delivered=1;

@@ -101,7 +101,7 @@ async fn status(io: &Bindings, scope: &str) -> Result<Value> {
             "SELECT s.observed,s.seqno,s.reference,s.data,
         c.lt=c.head_lt AND c.hash=c.head_hash AND NOT EXISTS
           (SELECT 1 FROM registered_items WHERE owner IS NULL) AS ready,
-        (SELECT count(*) FROM registered_items) AS registered
+        (SELECT n FROM registered_total WHERE singleton=1) AS registered
         FROM live_status s JOIN collection_sync c ON c.collection=s.collection
         WHERE s.singleton=1 AND s.collection=?",
             json!([scope]),

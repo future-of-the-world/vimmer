@@ -74,6 +74,40 @@ export function galleryReader(config, drawingId, fetcher = fetch, validatorPlan)
     }
     return output;
   }
+  // Coalesce concurrent drafts per wallet. Each caller still validates its
+  // own drawing and resolves the Item independently of any other attempt.
+  const waiting = new Map(),
+    nextCheck = new Map();
+  function readOutcome(payer, token) {
+    return new Promise((resolve, reject) => {
+      let queue = waiting.get(payer);
+      if (!queue) {
+        queue = [];
+        waiting.set(payer, queue);
+        setTimeout(
+          async () => {
+            waiting.delete(payer);
+            nextCheck.set(payer, Date.now() + 10000);
+            for (let i = 0; i < queue.length; i += 16) {
+              const group = queue.slice(i, i + 16);
+              try {
+                const result = await api(
+                  'mint',
+                  post({ operation: 'outcomes', payer, tokens: group.map(q => q.token) }),
+                );
+                if (!Array.isArray(result) || result.length !== group.length) throw Error('Invalid payment batch');
+                for (const [n, q] of group.entries()) q.resolve(result[n]);
+              } catch (error) {
+                for (const q of group) q.reject(error);
+              }
+            }
+          },
+          Math.max(100, (nextCheck.get(payer) ?? 0) - Date.now()),
+        );
+      }
+      queue.push({ token, resolve, reject });
+    });
+  }
   async function confirmedMint(id) {
     const { rows } = await api('gallery?id=' + hex(id));
     return rows.length ? (await drawings(rows.map(metadata)))[0] : null;
@@ -123,7 +157,7 @@ export function galleryReader(config, drawingId, fetcher = fetch, validatorPlan)
       });
     },
     async mintOutcome(id, { payer, token }) {
-      const outcome = await api('mint', post({ operation: 'outcome', payer, token }));
+      const outcome = await readOutcome(payer, token);
       if (outcome && outcome.id !== hex(id)) throw Error('Payment drawing mismatch');
       if (outcome?.item) {
         outcome.item = await confirmedMint(id);

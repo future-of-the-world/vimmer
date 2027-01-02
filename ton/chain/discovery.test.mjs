@@ -205,6 +205,29 @@ test('real WASM, D1 and gallery: one shared batch, atomic recovery and no provid
   assert.equal([...files.keys()].filter(k => k.startsWith('state/')).length, 2);
 });
 
+test('Gallery groups pending outcomes by wallet and checks every returned identity', async () => {
+  const batches = [];
+  const reader = galleryReader(config, drawing_id, async (path, options) => {
+    assert.equal(path, '/api/mint');
+    const body = JSON.parse(options.body);
+    assert.equal(body.operation, 'outcomes');
+    batches.push(body);
+    return Response.json(body.tokens.map(() => ({ id: key, state: 'submitted' })));
+  });
+  const result = await Promise.allSettled([
+    reader.mintOutcome(id, { payer: 'one', token: 'a' }),
+    reader.mintOutcome(id + 1n, { payer: 'one', token: 'b' }),
+    reader.mintOutcome(id, { payer: 'two', token: 'c' }),
+  ]);
+  assert.deepEqual(
+    batches.map(b => b.tokens),
+    [['a', 'b'], ['c']],
+  );
+  assert.equal(result[0].value.state, 'submitted');
+  assert.match(result[1].reason.message, /drawing mismatch/);
+  assert.equal(result[2].value.state, 'submitted');
+});
+
 for (const groups of [1, 2, 16])
   test('routed registration verifies the assigned issuer with ' + groups + ' drawing registrars', async t => {
     const DB = database(t);
