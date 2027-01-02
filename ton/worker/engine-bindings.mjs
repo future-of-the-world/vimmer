@@ -1,7 +1,7 @@
 import { indexPayments, verifyDeliveries, saleWrites } from './payment-index.mjs';
 import { Address } from '@ton/core';
 import { reviewClaimPages } from './claim-review.mjs';
-import { backupState, reviewStorage } from './storage-review.mjs';
+import { backupState, reviewStorage, reviewChanges, repriceStorage } from './storage-review.mjs';
 import { monitor } from '../chain/collection-monitor.mjs';
 import { database } from './drawing-store.mjs';
 import { aggregate } from '../chain/activity.mjs';
@@ -57,6 +57,8 @@ async function publishFiles(bucket, render, id, encoded) {
 export function engineBindings(config, { DB, MONITOR, DRAWINGS }, fetcher, engine, drawingId, render) {
   let anchor;
   const published = [];
+  const bodies = new Map();
+  let cachedBytes = 0;
   const { origin } = tonNetwork(config.network);
   const storage = database(DB);
   async function index(path, params) {
@@ -72,7 +74,17 @@ export function engineBindings(config, { DB, MONITOR, DRAWINGS }, fetcher, engin
     for (const a of addresses) params.append('address', a);
     const text = await index('accountStates', params);
     if (body && text.length > 8 * 1024 * 1024) throw Error('Oversized account batch');
-    return JSON.parse(text).accounts;
+    const rows = JSON.parse(text).accounts;
+    // Keep only this alarm's hydrated Items. Over-budget or missing bodies
+    // use the ordinary durable review path rather than growing Worker memory.
+    if (body && cachedBytes + text.length <= 8 * 1024 * 1024) {
+      cachedBytes += text.length;
+      for (const row of rows) {
+        const address = Address.parse(row.address).toRawString();
+        if (address !== config.vimmersAddress) bodies.set(address, row);
+      }
+    }
+    return rows;
   }
   const pages = new Map();
   async function history(account, lt) {
@@ -95,7 +107,8 @@ export function engineBindings(config, { DB, MONITOR, DRAWINGS }, fetcher, engin
   let pinned, primary;
   // V3 lacks storage counters and worker deployment details. Pin these
   // supplementary reads to one block only when Rust asks for them.
-  const reference = () => (pinned ??= monitor(config.network, { engine, fetcher, wait: async () => {} }));
+  const snapshot = () => monitor(config.network, { engine, fetcher, wait: async () => {} });
+  const reference = () => (pinned ??= snapshot());
   async function archive(slot, data) {
     const snapshot = await reference();
     const scope = 'engine:' + config.network + ':' + config.vimmersAddress;
@@ -129,6 +142,21 @@ export function engineBindings(config, { DB, MONITOR, DRAWINGS }, fetcher, engin
   return {
     index,
     activity,
+    async reviewChanges() {
+      try {
+        // A later catch-up pass can see transactions newer than the block
+        // pinned for infrastructure. Refresh once without moving that anchor.
+        let refreshed;
+        await reviewChanges(DB, bodies, index, async latest => {
+          const initial = await reference();
+          if (latest <= initial.block.time) return initial;
+          return (refreshed ??= snapshot());
+        });
+      } finally {
+        bodies.clear();
+        cachedBytes = 0;
+      }
+    },
     async maintenance() {
       // Bound provider use even when every deadline becomes due on repricing.
       // Keep the two schedules independent and share one pinned block.
@@ -141,6 +169,7 @@ export function engineBindings(config, { DB, MONITOR, DRAWINGS }, fetcher, engin
               console.error('[claim storage]', String(e)),
             )
           : null,
+        repriceStorage(DB, reference).catch(e => console.error('[Item prices]', String(e))),
         sweep(4, () => reviewStorage(DB, DRAWINGS, reference)).catch(e => console.error('[item storage]', String(e))),
       ]);
     },

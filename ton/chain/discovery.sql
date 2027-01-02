@@ -19,6 +19,12 @@ CREATE TABLE IF NOT EXISTS item_rent (
   status TEXT NOT NULL DEFAULT 'pending', review INTEGER NOT NULL DEFAULT 0,
   measured INTEGER, amount TEXT, rate INTEGER
 ) STRICT;
+-- Exact active-account inputs only. A top-up can change the balance and
+-- transaction without changing the archived StateInit.
+CREATE TABLE IF NOT EXISTS item_storage (
+  id TEXT PRIMARY KEY, lt TEXT NOT NULL, paid INTEGER NOT NULL,
+  cells INTEGER NOT NULL, bits INTEGER NOT NULL, coins TEXT NOT NULL, debt TEXT NOT NULL
+) STRICT, WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS rent_deadline ON item_rent(review,id);
 CREATE INDEX IF NOT EXISTS rent_schedule ON item_rent(rate,review);
 CREATE INDEX IF NOT EXISTS rent_proposals ON item_rent(measured,id) WHERE amount IS NOT NULL;

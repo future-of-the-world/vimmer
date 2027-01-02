@@ -32,6 +32,16 @@ function restoredSize(cell) {
   return { cells: BigInt(cells.size), bits: bits + 256n };
 }
 
+// Cached inputs can raise a warning, never authorize a payment.
+export function renewalAmount(stats, coins, schedule, now, restore = null) {
+  const free = coins - rentDue(stats, schedule, now);
+  const price = schedule.findLast(p => p.since <= now);
+  const rent = annual(restore ?? stats.used, price);
+  if (!restore && free > rent * 2n) return null;
+  const value = rent * 10n - free;
+  return (value > 0n ? value : 0n) + 10000000n;
+}
+
 // Both treasury and independent sponsors use this unsigned message.
 // A frozen account authenticates the exact StateInit, not just the VMA.
 export function storageRenewal({ address, account, backup, schedule, now }) {
@@ -44,13 +54,9 @@ export function storageRenewal({ address, account, backup, schedule, now }) {
   if (BigInt('0x' + backup.hash().toString('hex')) !== hash) throw Error('State archive mismatch');
   const init = loadStateInit(backup.beginParse());
   if (!init.code || !init.data || !stateCell(init).equals(backup)) throw Error('Invalid state archive');
-  const due = rentDue(account.storageStats, schedule, now);
-  const price = schedule.findLast(p => p.since <= now);
-  const rent = annual(frozen ? restoredSize(backup) : account.storageStats.used, price);
-  const free = balance.coins - due;
-  if (!frozen && free > rent * 2n) return null;
+  const value = renewalAmount(account.storageStats, balance.coins, schedule, now, frozen ? restoredSize(backup) : null);
+  if (value === null) return null;
   // Credit before collecting storage. Do not send a bounceable transfer
   // that could trigger deletion before the replenishment is credited.
-  const value = rent * 10n - free;
-  return { to: address, value: (value > 0n ? value : 0n) + 10000000n, bounce: false, ...(frozen ? { init } : {}) };
+  return { to: address, value, bounce: false, ...(frozen ? { init } : {}) };
 }

@@ -69,7 +69,10 @@ export async function runCycle(config, db, io, engine, hints, start) {
         .bind(now + delay)
         .run();
     }
-    if (Date.now() - start >= 12000) return true;
+    if (Date.now() - start >= 12000) {
+      more = true;
+      break;
+    }
     const row = await db
       .prepare(`SELECT lt,lt=head_lt AS caught,
       (SELECT id FROM registered_items WHERE owner IS NULL ORDER BY id LIMIT 1) AS pending FROM collection_sync`)
@@ -79,5 +82,6 @@ export async function runCycle(config, db, io, engine, hints, start) {
     if (!more) break;
     previous = progress;
   }
+  await io.reviewChanges().catch(e => report('Item reviews', e));
   return more;
 }
