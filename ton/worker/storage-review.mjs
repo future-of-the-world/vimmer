@@ -32,13 +32,19 @@ export async function renewalMessage(row, bucket, snapshot) {
 // A signer must approve both the treasury and an upper spending limit.
 // Repricing never signs or broadcasts. A fresh sponsor payment removes
 // the need for a proposal even before the next background measurement.
-export async function treasuryProposal({ db, bucket, snapshot, treasury, limit }) {
+export async function treasuryProposal({ db, bucket, snapshot, treasury, limit, claimPages = false }) {
   if (!(treasury instanceof Address) || treasury.workChain !== 0 || typeof limit !== 'bigint' || limit <= 0n)
     throw Error('Invalid treasury budget');
-  const row = await db
-    .prepare(`SELECT i.address,r.state,r.amount,r.id FROM item_rent r JOIN registered_items i ON i.id=r.id
+  const row = claimPages
+    ? await db
+        .prepare(
+          `SELECT address,state,address AS id FROM claim_pages WHERE amount IS NOT NULL ORDER BY measured,address LIMIT 1`,
+        )
+        .first()
+    : await db
+        .prepare(`SELECT i.address,r.state,r.amount,r.id FROM item_rent r JOIN registered_items i ON i.id=r.id
  WHERE r.amount IS NOT NULL ORDER BY r.measured,r.id LIMIT 1`)
-    .first();
+        .first();
   if (!row) return null;
   const message = await renewalMessage(row, bucket, snapshot);
   if (!message) return null;

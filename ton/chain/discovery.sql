@@ -24,6 +24,17 @@ CREATE INDEX IF NOT EXISTS rent_schedule ON item_rent(rate,review);
 CREATE INDEX IF NOT EXISTS rent_proposals ON item_rent(measured,id) WHERE amount IS NOT NULL;
 CREATE INDEX IF NOT EXISTS pending_drawings ON registered_items(id) WHERE owner IS NULL;
 
+-- Only directories using independent v1 pages have rows here. Generation
+-- and child addresses are learned from the parent, never from an empty page.
+CREATE TABLE IF NOT EXISTS claim_pages (
+  address TEXT PRIMARY KEY, parent TEXT NOT NULL, prefix TEXT NOT NULL,
+  generation TEXT, state TEXT, status TEXT NOT NULL DEFAULT 'pending',
+  review INTEGER NOT NULL DEFAULT 0, measured INTEGER, rate INTEGER, amount TEXT
+) STRICT;
+CREATE INDEX IF NOT EXISTS claim_review ON claim_pages(review,address);
+CREATE INDEX IF NOT EXISTS claim_rate ON claim_pages(rate,review);
+CREATE INDEX IF NOT EXISTS claim_proposals ON claim_pages(measured,address) WHERE amount IS NOT NULL;
+
 -- One replaceable live observation. Historical totals stay in MONITOR.
 CREATE TABLE IF NOT EXISTS live_status (
   singleton INTEGER PRIMARY KEY CHECK(singleton=1), collection TEXT NOT NULL,

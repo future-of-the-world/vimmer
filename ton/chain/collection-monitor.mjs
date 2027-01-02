@@ -104,6 +104,21 @@ export async function monitor(
     if (![0, 1].includes(result.exit_code)) throw Error('Monitoring getter failed: ' + method);
     return getterValues(result.stack);
   }
+  async function claimRoot(parent, key) {
+    const result = await read('runGetMethod', {
+      address: parent.toRawString(),
+      method: 'locate',
+      stack: [['num', key.toString()]],
+      seqno,
+    });
+    if (![0, 1].includes(result.exit_code) || result.stack.length !== 3 || result.stack[2][0] !== 'num')
+      throw Error('Missing storage binding');
+    const generation = BigInt(result.stack[2][1]);
+    const [type, data] = result.stack[1];
+    if (['null', 'tvm.null'].includes(type) && generation === 0n) return null;
+    if (generation <= 0n || !['slice', 'cell'].includes(type)) throw Error('Invalid storage binding');
+    return { generation, address: Cell.fromBase64(data.bytes).beginParse().loadAddress() };
+  }
   async function capacity(address, known) {
     const validator = known ?? (await health(address, 'validator'));
     const report = { block, address: format(address), health: validator };
@@ -205,5 +220,5 @@ export async function monitor(
     const { bytes } = await read('getShardAccountCell', { address: address.toRawString(), seqno });
     return Cell.fromBase64(bytes);
   }
-  return { block, health, collectionStatus, capacity, history, getter, reprice, account, schedule };
+  return { block, health, collectionStatus, capacity, history, getter, reprice, account, schedule, claimRoot };
 }

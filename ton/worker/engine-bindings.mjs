@@ -1,5 +1,6 @@
 import { indexPayments, verifyDeliveries } from './payment-index.mjs';
 import { Address } from '@ton/core';
+import { reviewClaimPages } from './claim-review.mjs';
 import { backupState, reviewStorage } from './storage-review.mjs';
 import { monitor } from '../chain/collection-monitor.mjs';
 import { database } from './drawing-store.mjs';
@@ -92,7 +93,13 @@ export function engineBindings(config, { DB, MONITOR, DRAWINGS }, fetcher, engin
   return {
     index,
     activity,
-    maintenance: () => reviewStorage(DB, DRAWINGS, reference),
+    async maintenance() {
+      if (config.directory?.storageVersion === 1)
+        await reviewClaimPages(DB, DRAWINGS, reference, config.directory).catch(e =>
+          console.error('[claim storage]', String(e)),
+        );
+      await reviewStorage(DB, DRAWINGS, reference);
+    },
     deliveries: () => verifyDeliveries(DB, index),
     async invoke(op, raw) {
       const args = JSON.parse(raw);
